@@ -409,6 +409,66 @@ EOF
   pass "an idea never takes a captain hold"
 }
 
+# A worker's captain call is often held on a separate captain row raised for it
+# (`hold --origin`). `open` alone asks about the named row, which the cleanup
+# and merge closers rely on; `--include-origin` asks whether a call is open FOR
+# the task, counting those rows too, and names each counted call in its identity.
+test_open_include_origin_counts_calls_held_for_the_task() {
+  local home out rc
+  home=$(make_home open-include-origin)
+  cat > "$home/data/backlog.md" <<'EOF'
+## In flight
+- [ ] board-scout - Draw the rules board (repo: sample) (kind: scout) (since 2026-07-14)
+
+## Queued
+- [ ] other-scout - Some other work (repo: sample) (kind: scout) (since 2026-07-14)
+
+## Done
+EOF
+  run_captain "$home" hold board-calls --title 'Calls from the rules board' \
+    --reason 'captain picks the board layout' --repo sample --origin board-scout >/dev/null \
+    || fail "could not hold a call for the board scout"
+  run_captain "$home" hold other-calls --title 'Calls for other work' \
+    --reason 'captain picks elsewhere' --repo sample --origin other-scout >/dev/null \
+    || fail "could not hold a call for the other scout"
+
+  rc=0; run_captain "$home" open board-scout >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "plain open counted a call held on another row (exit $rc)"
+  out=$(run_captain "$home" open board-scout --include-origin --identity) \
+    || fail "--include-origin missed the call held for the task"
+  case "$out" in
+    board-calls@????-??-??T??:??:??Z#0) ;;
+    *) fail "--include-origin identity did not name only the call held for the task: $out" ;;
+  esac
+
+  run_captain "$home" hold board-scout --reason 'captain also gates the scout itself' >/dev/null \
+    || fail "could not hold the scout's own row"
+  out=$(run_captain "$home" open board-scout --include-origin --identity) \
+    || fail "--include-origin lost the calls once the own row was held too"
+  case "$out" in
+    board-calls@*'#0 board-scout@'*'#0') ;;
+    *) fail "--include-origin identity did not list both calls in task-id order: $out" ;;
+  esac
+
+  rc=0; run_captain "$home" open missing-scout --include-origin --distinguish-absent >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 3 ] || fail "an absent task with no call held for it was not reported absent (exit $rc)"
+
+  printf 'Use the two-column layout.\n' > "$home/decision.txt"
+  run_captain "$home" answer board-calls --decision-file "$home/decision.txt" >/dev/null \
+    || fail "could not answer the call held for the task"
+  out=$(run_captain "$home" open board-scout --include-origin --identity) \
+    || fail "--include-origin dropped the scout's own open call"
+  case "$out" in
+    board-scout@*'#0') ;;
+    *) fail "an answered call held for the task still counted: $out" ;;
+  esac
+  run_captain "$home" answer board-scout --decision-file "$home/decision.txt" >/dev/null \
+    || fail "could not answer the scout's own call"
+  rc=0; run_captain "$home" open board-scout --include-origin >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "a call raised for another task counted for this one (exit $rc)"
+  pass "open --include-origin counts open captain calls held for the task on other rows"
+}
+
 test_uninventoried_report_decision_refuses_completion() {
   local home id json rc
   home=$(make_home omitted-decision)
@@ -2897,3 +2957,4 @@ test_verify_resolves_a_pre_collapse_key_through_its_derived_marker
 test_captain_hold_mutations_address_the_beads_backend
 test_hold_creates_a_captain_row_when_beads_requires_due_without_custom_type
 test_hold_refuses_an_idea
+test_open_include_origin_counts_calls_held_for_the_task

@@ -2888,14 +2888,18 @@ pause_state_class() {  # <window> <task>
 # read as a wait. An alarm bounded only by the line therefore re-fires for the
 # captain's whole thinking time, on exactly the work they already have in hand.
 #
-# `open` is that record's own read-only predicate and owns its semantics: exit 0
-# still an open captain call, 1 not, 2 could not be established. Only a 0 bounds
+# `open --include-origin` is that record's own read-only predicate and owns its
+# semantics: exit 0 a captain call is still open for the task - on its own row or
+# on a separate captain row whose recorded hold origin is the task, as when a
+# scout's calls are held on their own task - 1 not, 2 could not be established.
+# Every caller here asks through this one helper, so they all get that same
+# answer and the same per-call identity for their throttles. Only a 0 bounds
 # an alarm here, so an unreadable backlog, an incompatible or absent tasks-axi,
 # and a row this home does not carry all keep alarming exactly as they do today -
 # a wait this watcher cannot prove is not a wait.
 #
-# The read costs one subprocess and runs where the watcher is about to
-# alarm: for stale-pane callers, at most once per distinct stale hash per window, or once per
+# The read costs one helper call (a row read, one backlog listing, and a row read
+# per counted call) and runs where the watcher is about to alarm: for stale-pane callers, at most once per distinct stale hash per window, or once per
 # STALE_ESCALATE_SECS at the wedge threshold (wedge_wait_evidence), beside the
 # crew-state read the same paths already pay. The secondmate stale gate deliberately runs
 # before this bound and admits only status-declared waits: a backlog-only hold
@@ -2912,7 +2916,7 @@ task_captain_call_open() {  # <task>
   CAPTAIN_CALL_IDENTITY=
   [ -n "$task" ] || return 1
   CAPTAIN_CALL_IDENTITY=$(FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-captain-hold.sh" \
-    open "$task" --identity 2>/dev/null) || return 1
+    open "$task" --include-origin --identity 2>/dev/null) || return 1
   return 0
 }
 

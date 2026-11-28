@@ -32,7 +32,7 @@
 #   fm-captain-hold.sh binding <source-id>
 #   fm-captain-hold.sh complete <origin-id> (--none | <task-id>...)
 #   fm-captain-hold.sh verify <origin-id>
-#   fm-captain-hold.sh open <task-id> [--identity] [--distinguish-absent]
+#   fm-captain-hold.sh open <task-id> [--include-origin] [--identity] [--distinguish-absent]
 #   fm-captain-hold.sh diverged
 #   fm-captain-hold.sh reconcile list
 #   fm-captain-hold.sh reconcile close <task-id> --evidence-file <path>
@@ -201,20 +201,26 @@
 # treat "cannot tell" as its own case instead of as a no. With
 # `--distinguish-absent`, an absent local task returns 3 instead of 1; a home
 # with no backlog file counts as absent, because it records no captain calls.
+# By default it asks about the named row alone. `--include-origin` asks
+# instead whether a captain call is open FOR the task: its own row, or any
+# other open captain row whose `Captain hold origin:` line (written by
+# `hold --origin`) names it, as when a worker's calls are held on a separate
+# captain task.
 # It prints nothing on these predicate results and mutates nothing, unless
-# `--identity` asks it to print this call's
-# LIFECYCLE identity, which it does on an exit 0 only. That identity - the
-# hold-set stamp and the count of recorded answers - is what distinguishes two
-# successive calls on one task id: re-holding released work starts a new
-# lifecycle without necessarily touching the task's status log, so a consumer
-# that bounds repeated work per call cannot use the task id alone.
+# `--identity` asks it to print the LIFECYCLE identity of the open calls it
+# counted, which it does on an exit 0 only: one line of space-separated
+# `<task-id>@<hold-set stamp>#<recorded-answer count>` tokens in task-id
+# order. The stamp and count distinguish two successive calls on one task id:
+# re-holding released work starts a new lifecycle without necessarily touching
+# the task's status log, so a consumer that bounds repeated work per call
+# cannot use the task id alone; the task id keeps each held row distinct.
 # bin/fm-teardown.sh asks it before its automatic
 # backlog close and, on 0, returns the row to Queued with its deliverable
 # recorded instead (bin/fm-backlog-transition-lib.sh owns that transition), so
 # holding the very work item a question gates is safe; only `answer` with the
 # captain's words, evidence-backed `reconcile close`, or the opt-in PR policy
 # below settles the call.
-# bin/fm-watch.sh asks it when an ordinary
+# bin/fm-watch.sh asks it with `--include-origin` when an ordinary
 # crew task reaches a due stale alarm - its open backlog hold need not appear in
 # the task's last status line - and on a 0 bounds repeated alarms from new pane
 # hashes for the decision.
@@ -2450,12 +2456,14 @@ EOF
 # exist holds nothing. Every read failure over a record that DOES exist is a 2,
 # printed to stderr, because a mechanical closer must never read "cannot tell"
 # as permission to close.
-command_open() {  # <task-id> [--identity] [--distinguish-absent]
-  local id='' identity=0 distinguish_absent=0 data state root file backend show shown_body
+command_open() {  # <task-id> [--include-origin] [--identity] [--distinguish-absent]
+  local id='' identity=0 distinguish_absent=0 include_origin=0 data state root file backend
+  local own=absent calls='' held_for call tokens=''
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --identity) identity=1 ;;
       --distinguish-absent) distinguish_absent=1 ;;
+      --include-origin) include_origin=1 ;;
       -*) usage >&2; exit 2 ;;
       *)
         [ -z "$id" ] || { usage >&2; exit 2; }
@@ -2491,29 +2499,89 @@ command_open() {  # <task-id> [--identity] [--distinguish-absent]
   fi
   fm_tasks_axi_compatible || { printf 'fm-captain-hold: compatible tasks-axi is required\n' >&2; exit 2; }
   if fm_backlog_row_probe "$data" "$id"; then
+    own=found
     state=${FM_BACKLOG_ROW_STATE%% *}
     if [ "$state" != "done" ] && [ "$FM_BACKLOG_ROW_HOLD_KIND" = captain ]; then
-      if [ "$identity" -eq 1 ]; then
-        task_show "$id" || {
-          printf 'fm-captain-hold: captain call %s is open but its record could not be read\n' "$id" >&2
-          exit 2
-        }
-        show=$TASK_SHOW_OUTPUT
-        shown_body=$(show_field "$show" body)
-        printf '%s#%s\n' \
-          "$(body_hold_set_timestamp "$(decode_shown_value "$shown_body")")" \
-          "$(resolution_record_count "$shown_body")"
-      fi
-      return 0
+      calls=$id
     fi
+  elif [ "$FM_BACKLOG_ROW_RESULT" != not_found ]; then
+    printf 'fm-captain-hold: %s\n' "$FM_BACKLOG_ROW_ERROR" >&2
+    exit 2
+  fi
+  if [ "$include_origin" -eq 1 ]; then
+    held_for=$(open_calls_held_for "$data" "$id" "$own") || {
+      printf 'fm-captain-hold: the captain calls held for %s could not be listed\n' "$id" >&2
+      exit 2
+    }
+    calls=$(printf '%s\n%s\n' "$calls" "$held_for" | awk 'NF' | LC_ALL=C sort -u)
+  fi
+  if [ -z "$calls" ]; then
+    [ "$own" = found ] || [ "$distinguish_absent" = 0 ] || return 3
     return 1
   fi
-  if [ "$FM_BACKLOG_ROW_RESULT" = not_found ]; then
-    [ "$distinguish_absent" = 0 ] || return 3
-    return 1
+  if [ "$identity" -eq 1 ]; then
+    while IFS= read -r call; do
+      task_show "$call" || {
+        printf 'fm-captain-hold: captain call %s is open but its record could not be read\n' "$call" >&2
+        exit 2
+      }
+      tokens="$tokens${tokens:+ }$(call_lifecycle_token "$call" "$TASK_SHOW_OUTPUT")"
+    done <<EOF
+$calls
+EOF
+    printf '%s\n' "$tokens"
   fi
-  printf 'fm-captain-hold: %s\n' "$FM_BACKLOG_ROW_ERROR" >&2
-  exit 2
+  return 0
+}
+
+# One open call's lifecycle token for `open --identity`: its task id, hold-set
+# stamp, and recorded-answer count, so each held row reads distinctly and a
+# re-held row reads as a new call.
+call_lifecycle_token() {  # <task-id> <show-output>
+  local shown_body
+  shown_body=$(show_field "$2" body)
+  printf '%s@%s#%s' "$1" \
+    "$(body_hold_set_timestamp "$(decode_shown_value "$shown_body")")" \
+    "$(resolution_record_count "$shown_body")"
+}
+
+# Every OTHER row that is an open captain call whose recorded `Captain hold
+# origin:` names <task>, one id per line. The listing only nominates candidates
+# by their escaped body text; each is then re-read and confirmed through the
+# same fields `open` and body_hold_origin read, so a title or note that merely
+# quotes an origin line cannot count. The origin is matched by the task id
+# asked and, when this home carries that row, by the backend identity
+# `hold --origin` recorded for it. Nonzero when the listing or a read fails.
+open_calls_held_for() {  # <resolved-data-dir> <task-id> <absent|found>
+  local data=$1 id=$2 own=$3 origins=$2 listing candidates candidate shown_id origin
+  if [ "$own" = found ]; then
+    task_show "$id" || return 1
+    shown_id=$(show_field_value "$TASK_SHOW_OUTPUT" id)
+    [ -z "$shown_id" ] || [ "$shown_id" = "$id" ] || origins="$origins $shown_id"
+  fi
+  listing=$(fm_backlog_row_list "$data" --fields hold_kind,body 2>/dev/null) || return 1
+  candidates=$(printf '%s\n' "$listing" | awk -F, -v origins="$origins" '
+    BEGIN { n = split(origins, want, " ") }
+    /^  [A-Za-z0-9._-]+,/ {
+      row = $1
+      sub(/^ +/, "", row)
+      if ($2 == "done") next
+      for (i = 1; i <= n; i++) {
+        line = "\\nCaptain hold origin: " want[i]
+        if (index($0, line "\\n") || index($0, line "\"")) { print row; next }
+      }
+    }')
+  while IFS= read -r candidate; do
+    [ -n "$candidate" ] || continue
+    case " $origins " in *" $candidate "*) continue ;; esac
+    task_show "$candidate" || return 1
+    [ "$(show_field "$TASK_SHOW_OUTPUT" state)" != "done" ] || continue
+    [ "$(show_field_value "$TASK_SHOW_OUTPUT" hold_kind)" = captain ] || continue
+    origin=$(body_hold_origin "$(decode_shown_value "$(show_field "$TASK_SHOW_OUTPUT" body)")")
+    case " $origins " in *" $origin "*) printf '%s\n' "$candidate" ;; esac
+  done <<EOF
+$candidates
+EOF
 }
 
 case "${1:-}" in
