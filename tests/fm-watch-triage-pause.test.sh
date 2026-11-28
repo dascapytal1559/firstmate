@@ -597,7 +597,10 @@ hold_key() {
   watch_window_key test:fm-held-merge
 }
 
-make_hold_home() {  # <name> <status-line> <hold|nohold>
+# <hold> places the captain call: `hold` on the worker's own row, `origin-hold`
+# on a separate captain row whose recorded hold origin is the worker's task,
+# `other-origin` on a separate row raised for some other task, `nohold` nowhere.
+make_hold_home() {  # <name> <status-line> <hold|origin-hold|other-origin|nohold>
   local name=$1 line=$2 hold=$3 dir state
   dir=$(make_case "$name"); state="$dir/state"
   mkdir -p "$dir/data" "$dir/config"
@@ -605,9 +608,21 @@ make_hold_home() {  # <name> <status-line> <hold|nohold>
   printf '## In flight\n\n## Queued\n\n## Done\n' > "$dir/data/backlog.md"
   (cd "$dir" && tasks-axi add held-merge 'delivered work' --file data/backlog.md) >/dev/null 2>&1 \
     || return 1
-  if [ "$hold" = hold ]; then
-    run_hold "$dir" hold held-merge --reason 'awaiting the captain on the merge' || return 1
-  fi
+  case "$hold" in
+    hold)
+      run_hold "$dir" hold held-merge --reason 'awaiting the captain on the merge' || return 1
+      ;;
+    origin-hold)
+      run_hold "$dir" hold held-merge-calls --title 'calls from the board' \
+        --origin held-merge --reason 'awaiting the captain on the board' || return 1
+      ;;
+    other-origin)
+      (cd "$dir" && tasks-axi add other-work 'unrelated work' --file data/backlog.md) >/dev/null 2>&1 \
+        || return 1
+      run_hold "$dir" hold other-work-calls --title 'calls for other work' \
+        --origin other-work --reason 'awaiting the captain elsewhere' || return 1
+      ;;
+  esac
   printf 'window=test:fm-held-merge\nkind=ship\nharness=grok\nbackend=tmux\n' \
     > "$state/held-merge.meta"
   printf '%s\n' "$line" > "$state/held-merge.status"
@@ -714,6 +729,63 @@ test_open_captain_call_bounds_stale_churn() {
       || fail "[$name] elapsed re-surface window produced $wakes wakes instead of one"
   done
   pass "work under an open captain call surfaces once, absorbs pane churn, then re-surfaces when the window elapses"
+}
+
+
+# The same call recorded on a DIFFERENT row. A worker's captain call is often held
+# on a separate captain row raised for it (`hold --origin <task>`), as a board
+# scout's calls are, while the worker itself parks on a `needs-decision` line. That
+# call is just as much in the captain's hands, so it must bound the churn exactly
+# as a hold on the worker's own row does; before the lookup counted the recorded
+# hold origin, every new pane hash re-alarmed. A call raised for another task must
+# not bound this worker at all.
+test_captain_call_held_for_the_task_bounds_stale_churn() {
+  local spec name line dir state out capture throttle wakes
+  command -v tasks-axi >/dev/null 2>&1 \
+    || fail "tasks-axi is required (captain call held for the task)"
+  for spec in \
+    'origin-decision|needs-decision [key=board-review]: board round ready for review' \
+    'origin-worker-line|working: still tidying the board'
+  do
+    name=${spec%%|*}; line=${spec#*|}
+    dir=$(make_hold_home "$name" "$line" origin-hold) \
+      || fail "[$name] could not build a backlog fixture with a call held for the task"
+    state="$dir/state"; out="$dir/watch.out"; capture="$dir/pane.txt"
+    throttle="$state/.paused-resurfaced-$(hold_key)"
+
+    hold_watch_surface "$dir" "$out" "$capture" 'idle, elapsed 1s' \
+      || fail "[$name] first sight of work with a call held for it did not surface"
+    wakes=$(hold_stale_wakes "$state")
+    [ "$wakes" -eq 1 ] || fail "[$name] first sight produced $wakes wakes instead of one"
+    ack_stopped_cycle "$state" || fail "[$name] could not acknowledge the first surface"
+
+    hold_watch_churn "$dir" "$out" "$capture" 'idle, tick' 2 \
+      || fail "[$name] watcher exited during pane churn under a call held for the task: $(cat "$out")"
+    wakes=$(hold_stale_wakes "$state")
+    [ "$wakes" -eq 0 ] \
+      || fail "[$name] pane churn re-alarmed $wakes time(s) although a call is held for the task"
+
+    [ -e "$throttle" ] || fail "[$name] the absorbed churn recorded no re-surface cadence to elapse"
+    set_mtime "$(( $(date +%s) - 5000 ))" "$throttle"
+    hold_watch_surface "$dir" "$out" "$capture" 'idle, elapsed 9s' \
+      || fail "[$name] work did not re-surface once its re-surface window elapsed"
+    wakes=$(hold_stale_wakes "$state")
+    [ "$wakes" -eq 1 ] \
+      || fail "[$name] elapsed re-surface window produced $wakes wakes instead of one"
+  done
+
+  dir=$(make_hold_home other-origin 'needs-decision [key=board-review]: board round ready for review' other-origin) \
+    || fail "could not build a backlog fixture with a call held for another task"
+  state="$dir/state"; out="$dir/watch.out"; capture="$dir/pane.txt"
+  hold_watch_surface "$dir" "$out" "$capture" 'idle, elapsed 1s' \
+    || fail "first sight beside another task's call did not surface"
+  ack_stopped_cycle "$state" || fail "could not acknowledge the first surface beside another task's call"
+  hold_watch_surface "$dir" "$out" "$capture" 'idle, elapsed 2s' \
+    || fail "a call held for another task absorbed this worker's new pane hash"
+  wakes=$(hold_stale_wakes "$state")
+  [ "$wakes" -eq 1 ] \
+    || fail "a new pane hash beside another task's call produced $wakes wakes instead of one"
+  pass "a captain call held on a separate row for the task bounds stale churn like a hold on its own row"
 }
 
 
@@ -1837,6 +1909,7 @@ test_required_captain_hold_tests_fail_without_tasks_axi() {
   out="$TMP_ROOT/missing-tasks-axi.out"
   for name in \
     test_open_captain_call_bounds_stale_churn \
+    test_captain_call_held_for_the_task_bounds_stale_churn \
     test_stale_churn_without_a_captain_call_still_alarms \
     test_failed_wake_append_does_not_arm_the_captain_hold_throttle \
     test_reheld_captain_call_starts_its_own_resurface_window
@@ -1861,7 +1934,7 @@ test_required_captain_hold_tests_fail_without_tasks_axi() {
     grep -F 'skip:' "$out" >/dev/null \
       && fail "$name skipped a required test: $(cat "$out")"
   done
-  pass "all four required captain-hold tests fail when tasks-axi is unavailable"
+  pass "all five required captain-hold tests fail when tasks-axi is unavailable"
 }
 
 # The superseded-wait check is opt-in through config/paused-wait-supersession;
@@ -2051,6 +2124,7 @@ fm_test_run \
   test_live_declared_wait_churn_honors_the_resurface_throttle \
   test_live_paused_until_controls_recheck_time \
   test_open_captain_call_bounds_stale_churn \
+  test_captain_call_held_for_the_task_bounds_stale_churn \
   test_stale_churn_without_a_captain_call_still_alarms \
   test_failed_wake_append_does_not_arm_the_captain_hold_throttle \
   test_reheld_captain_call_starts_its_own_resurface_window \

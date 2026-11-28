@@ -2293,3 +2293,24 @@ The choices made:
 - The note that opens a rotated session still says to reply in one line. Changing it so that turn handles what is waiting is the T3 fork's half and follows separately.
 
 The evidence is a regression test that fails on the old code (a startup nobody reads, then a drain that must still show the note), the session-start, queue, watcher and Stop-wrapper suites with new cases for each scenario, and a mutation check that the legacy-cursor case really bites.
+
+## 84. A call held on a linked task counts as the captain's (29 November 2026)
+
+On 28 November the rules-board scout parked on a review-board decision after each round, and each time the monitoring sent the right notification and then, about 40 seconds later, a stale alarm for the same parked worker; six times in one afternoon.
+The scout's open call was held not on its own task but on a separate captain task raised for it, and the monitoring only asked whether the worker's own task was held.
+Firstmate recommended fixing the cause, a small change so the monitoring also counts a call held on a linked task, and the reply was:
+
+> ur call
+
+What was built:
+
+- **One question, one answer.** The captain-hold tool's open-call check can now ask whether a call is open for a task, on its own row or on any open captain row whose recorded hold origin is that task. Every monitoring path that asks this question goes through one helper, so the stale-alarm bound, the wedge alarm and the overdue-decision reminder all get the same answer.
+- **Each held call keeps its own identity.** The alarm throttle is keyed by every open call's task, hold time and answer count, so a new or re-held call still alarms once on first sight.
+
+The choices made:
+
+- Cleanup, merge guards, forge settlement and the bearings board still ask about the row itself, because they decide what happens to that row, not whether the worker is waiting.
+- The check found something the fix does not change: even a hold on the worker's own task lets one stale alarm through after each new status line, because that sight counts as the first of a new status.
+  The fix removes the repeats after it, not that one; stopping it is a separate change to when the monitoring alarms.
+
+The evidence is a new watcher test, with a call held on a linked task that re-alarmed on every pane change before the fix and is bounded after it, a captain-hold test for the new check, and the watcher and captain-hold suites passing.
