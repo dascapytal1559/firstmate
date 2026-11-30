@@ -15,6 +15,9 @@ mkdir -p "$FM_STATE_OVERRIDE" "$FM_CONFIG_OVERRIDE"
 
 FM_OPEN_DECISION_OVERDUE_SECS=100
 FM_OPEN_DECISION_BACKOFF_MAX_SECS=400
+# Captain-hold dates count from local midnight; pin the zone so the fixed
+# epochs below name the same local date on every runner.
+export TZ=UTC
 
 reset_case() {
   rm -f -- "$STATE"/* "$STATE"/.[!.]* "$CONFIG"/*
@@ -160,7 +163,7 @@ test_relayed_captain_hold_is_exempt_by_key() {
 }
 
 # The structured [until=YYYY-MM-DD] field hold --until publishes re-arms the
-# relayed key from 00:00 UTC on that date; prose and malformed fields never
+# relayed key from local midnight on that date; prose and malformed fields never
 # silence a key.
 test_relayed_captain_hold_until_rearms() {
   reset_case
@@ -179,7 +182,30 @@ test_relayed_captain_hold_until_rearms() {
   printf 'needs-decision [key=captain-hold-api-3] [until=soon] [at=1000]: captain hold api: choose\n' > "$STATE/malformed.status"
   open_decision_reminder_tick 86400
   [ "$(count_wakes)" = 2 ] || fail "a malformed [until=] field silenced a relayed hold"
+  printf 'needs-decision [key=captain-hold-api-4] [until=1970-19-31] [at=1000]: captain hold api: choose\n' > "$STATE/impossible.status"
+  open_decision_reminder_tick 86400
+  [ "$(count_wakes)" = 3 ] || fail "an impossible [until=] date silenced a relayed hold"
   pass "a structured [until=] date re-arms a relayed hold; prose never does and a malformed one re-arms at once"
+}
+
+assert_relayed_hold_rearms_at() {  # <zone> <local-midnight-epoch>
+  reset_case
+  touch "$CONFIG/open-decision-reminders"
+  printf 'needs-decision [key=captain-hold-api-1] [until=2026-11-14] [at=1000]: captain hold api: choose\n' > "$STATE/mate.status"
+  TZ=$1 open_decision_reminder_tick "$(($2 - 1))"
+  [ "$(count_wakes)" = 0 ] || fail "a relayed hold re-armed before local midnight in $1"
+  TZ=$1 open_decision_reminder_tick "$2"
+  [ "$(count_wakes)" = 1 ] || fail "a relayed hold did not re-arm at local midnight in $1"
+  [ "$OPEN_DECISION_REMINDER" = "check: open decision overdue: mate key=captain-hold-api-1 age=$(($2 - 1000))s" ] \
+    || fail "unexpected relayed local-midnight reason: $OPEN_DECISION_REMINDER"
+}
+
+test_relayed_captain_hold_until_counts_local_midnight() {
+  # 2026-11-13T13:00:00Z is 00:00 on 2026-11-14 in Melbourne (UTC+11).
+  assert_relayed_hold_rearms_at Australia/Melbourne 1794574800
+  # 2026-11-14T08:00:00Z is 00:00 on 2026-11-14 in Los Angeles (UTC-8).
+  assert_relayed_hold_rearms_at America/Los_Angeles 1794643200
+  pass "a relayed captain-hold date arrives at the local midnight, not UTC's"
 }
 
 # A still-open key republished with only a new [at=] keeps its backoff instead
@@ -341,10 +367,124 @@ test_watcher_loop() {
   pass "the actual watcher wakes and exits on an overdue key without any recorded pane"
 }
 
+seed_hold_backlog() {  # <hold-line>...
+  mkdir -p "$TMP_ROOT/data"
+  printf 'backend = "markdown"\n\n[markdown]\npath = "data/backlog.md"\narchive = "data/done-archive.md"\ndone_keep = 10\n' > "$TMP_ROOT/.tasks.toml"
+  { printf '# Backlog\n\n## Queued\n'; printf '%s\n' "$@"; printf '## In flight\n\n## Done\n'; } > "$TMP_ROOT/data/backlog.md"
+}
+
+test_captain_hold_due_wakes_once() {
+  command -v tasks-axi >/dev/null 2>&1 || { pass "skipped: tasks-axi not found"; return; }
+  reset_case
+  seed_hold_backlog \
+    '- [ ] due-a - Due, with comma (since 2026-11-01) (hold: pick) (hold-kind: captain) (hold-until: 2026-11-14)' \
+    '- [ ] future-b - Future (since 2026-11-01) (hold: pick) (hold-kind: captain) (hold-until: 2026-11-15)' \
+    '- [ ] undated-c - Undated (since 2026-11-01) (hold: pick) (hold-kind: captain)' \
+    '- [ ] other-d - Other kind (since 2026-11-01) (hold: wait) (hold-kind: external) (hold-until: 2026-11-10)'
+  captain_hold_due_tick 1700000000
+  [ "$(count_wakes)" = 0 ] || fail "disabled flag queued a captain-hold wake"
+  touch "$CONFIG/open-decision-reminders"
+  captain_hold_due_tick 1794614400
+  [ "$(count_wakes)" = 1 ] || fail "arrived date did not queue exactly one wake: $(count_wakes)"
+  [ "$CAPTAIN_HOLD_DUE_REMINDER" = 'check: captain hold due-a recheck due 2026-11-14' ] \
+    || fail "unexpected wake reason: $CAPTAIN_HOLD_DUE_REMINDER"
+  captain_hold_due_tick 1794614400
+  captain_hold_due_tick 1794615000
+  [ "$(count_wakes)" = 1 ] || fail "throttled or repeated read refired a pair"
+  rm -f -- "$STATE/.captain-hold-due-checked"
+  captain_hold_due_tick 1794700800
+  [ "$(count_wakes)" = 2 ] || fail "next day's date did not queue its wake"
+  [ "$CAPTAIN_HOLD_DUE_REMINDER" = 'check: captain hold future-b recheck due 2026-11-15' ] \
+    || fail "unexpected second reason: $CAPTAIN_HOLD_DUE_REMINDER"
+  rm -f -- "$STATE/.captain-hold-due-checked"
+  captain_hold_due_tick 1794700800
+  [ "$(count_wakes)" = 2 ] || fail "a restart's fresh read refired a recorded pair"
+  pass "an arrived captain-hold date wakes once per task and date, undated and other kinds stay quiet"
+}
+
+test_captain_hold_due_counts_local_midnight() {
+  command -v tasks-axi >/dev/null 2>&1 || { pass "skipped: tasks-axi not found"; return; }
+  reset_case
+  touch "$CONFIG/open-decision-reminders"
+  seed_hold_backlog '- [ ] due-a - Due (since 2026-11-01) (hold: pick) (hold-kind: captain) (hold-until: 2026-11-14)'
+  # 2026-11-13T13:30:00Z is 00:30 on 2026-11-14 in Melbourne (UTC+11).
+  captain_hold_due_tick 1794576600
+  [ "$(count_wakes)" = 0 ] || fail "the hold fired before its date in UTC"
+  rm -f -- "$STATE/.captain-hold-due-checked"
+  TZ=Australia/Melbourne captain_hold_due_tick 1794576600
+  [ "$(count_wakes)" = 1 ] || fail "the hold did not fire at local midnight east of UTC"
+  [ "$CAPTAIN_HOLD_DUE_REMINDER" = 'check: captain hold due-a recheck due 2026-11-14' ] \
+    || fail "unexpected local-midnight reason: $CAPTAIN_HOLD_DUE_REMINDER"
+  pass "a captain-hold date arrives at the local midnight, not UTC's"
+}
+
+test_captain_hold_done_row_stays_quiet() {
+  command -v tasks-axi >/dev/null 2>&1 || { pass "skipped: tasks-axi not found"; return; }
+  reset_case
+  seed_hold_backlog
+  printf -- '- [x] done-e - Answered (since 2026-11-01) (hold: pick) (hold-kind: captain) (hold-until: 2026-11-10)\n' >> "$TMP_ROOT/data/backlog.md"
+  touch "$CONFIG/open-decision-reminders"
+  captain_hold_due_tick 1794614400
+  [ "$(count_wakes)" = 0 ] || fail "an answered (Done) captain hold queued a wake"
+  pass "a Done captain hold whose date has passed stays quiet"
+}
+
+test_captain_hold_redate_fires_again() {
+  command -v tasks-axi >/dev/null 2>&1 || { pass "skipped: tasks-axi not found"; return; }
+  reset_case
+  touch "$CONFIG/open-decision-reminders"
+  seed_hold_backlog '- [ ] due-a - Due (since 2026-11-01) (hold: pick) (hold-kind: captain) (hold-until: 2026-11-14)'
+  captain_hold_due_tick 1794614400
+  seed_hold_backlog '- [ ] due-a - Due (since 2026-11-01) (hold: pick) (hold-kind: captain) (hold-until: 2026-12-01)'
+  rm -f -- "$STATE/.captain-hold-due-checked"
+  captain_hold_due_tick 1794614400
+  [ "$(count_wakes)" = 1 ] || fail "a future re-date fired early"
+  rm -f -- "$STATE/.captain-hold-due-checked"
+  captain_hold_due_tick 1796083200
+  [ "$(count_wakes)" = 2 ] || fail "a re-dated hold did not fire on its new date"
+  pass "a re-dated hold fires again on its new date"
+}
+
+test_captain_hold_failed_read_is_throttled() {
+  reset_case
+  touch "$CONFIG/open-decision-reminders"
+  local fake="$TMP_ROOT/fake-scripts" saved=$SCRIPT_DIR
+  mkdir -p "$fake"
+  printf '#!/bin/sh\necho x >> "%s/calls"\nexit 1\n' "$TMP_ROOT" > "$fake/fm-tasks-axi.sh"
+  chmod +x "$fake/fm-tasks-axi.sh"
+  rm -f -- "$TMP_ROOT/calls"
+  SCRIPT_DIR=$fake
+  captain_hold_due_tick 1794614400
+  captain_hold_due_tick 1794614500
+  SCRIPT_DIR=$saved
+  [ "$(wc -l < "$TMP_ROOT/calls" | tr -d ' ')" = 1 ] || fail "a failed read was retried inside the throttle window"
+  [ ! -e "$STATE/.captain-hold-due" ] || fail "a failed read rewrote the ledger"
+  pass "a failed backlog read still counts as an attempt"
+}
+
+test_captain_hold_hung_read_is_bounded() {
+  reset_case
+  touch "$CONFIG/open-decision-reminders"
+  local fake="$TMP_ROOT/fake-scripts" saved=$SCRIPT_DIR start
+  mkdir -p "$fake"
+  printf '#!/bin/sh\nexec sleep 30\n' > "$fake/fm-tasks-axi.sh"
+  chmod +x "$fake/fm-tasks-axi.sh"
+  SCRIPT_DIR=$fake
+  CAPTAIN_HOLD_DUE_READ_TIMEOUT_SECS=1
+  start=$SECONDS
+  captain_hold_due_tick 1794614400
+  SCRIPT_DIR=$saved
+  [ "$((SECONDS - start))" -lt 10 ] || fail "a hung backlog read was not bounded"
+  pass "a hung backlog read is cut off by the time limit"
+}
+
 fm_test_run test_disabled test_oldest_and_backoff test_numeric_keys_are_distinct \
   test_numeric_tasks_are_distinct test_resolution_and_reopen \
   test_wait_exemptions test_relayed_captain_hold_is_exempt_by_key \
-  test_relayed_captain_hold_until_rearms test_unchanged_republish_keeps_backoff \
+  test_relayed_captain_hold_until_rearms test_relayed_captain_hold_until_counts_local_midnight \
+  test_unchanged_republish_keeps_backoff \
   test_resolved_same_text_reopen_starts_fresh test_republish_updates_until_date \
   test_unknown_times_and_keyless test_timed_fold_is_incremental \
-  test_invalid_settings test_timed_cursor_retirement test_watcher_loop
+  test_invalid_settings test_timed_cursor_retirement test_watcher_loop \
+  test_captain_hold_due_wakes_once test_captain_hold_due_counts_local_midnight test_captain_hold_done_row_stays_quiet test_captain_hold_redate_fires_again \
+  test_captain_hold_failed_read_is_throttled test_captain_hold_hung_read_is_bounded

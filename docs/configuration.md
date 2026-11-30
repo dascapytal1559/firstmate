@@ -1287,8 +1287,12 @@ The optional local, gitignored `config/open-decision-reminders` presence flag en
 On each poll, the watcher queues at most one `check: open decision overdue: <task> key=<key> age=<seconds>s` wake for the oldest eligible overdue key, independently of pane state or supervision-branch classification.
 Declared `paused:` waits and tasks already held for the captain are exempt.
 A `captain-hold-<task>-<n>` key, which a secondmate's `bin/fm-captain-hold.sh hold` relays on its parent channel, is exempt by that key prefix alone, because the captain already holds that decision.
-When that hold was set with `--until YYYY-MM-DD`, the relayed line carries a structured `[until=YYYY-MM-DD]` field before its first colon, and the key re-arms from 00:00 UTC on that date; a malformed field re-arms it at once.
+When that hold was set with `--until YYYY-MM-DD`, the relayed line carries a structured `[until=YYYY-MM-DD]` field before its first colon, and the key re-arms from local midnight on that date; a malformed field re-arms it at once.
 Note text never decides either exemption.
+With the flag present, the watcher also queues one `check: captain hold <task> recheck due <YYYY-MM-DD>` wake per main-home captain hold and `--until` date, once that date arrives at local midnight, the moment the backlog tool itself ends the hold, so the first mate can re-validate the deferred call.
+The date comes from the backlog's structured `hold_until` field of a `captain`-kind hold, never from note text; undated holds and answered (Done) rows never fire.
+Each task-and-date pair fires once and survives watcher restarts, and a hold re-held with a new date fires again on that date.
+The backlog is read at most every five minutes.
 Resolving a key stops its reminders, and a later opening starts a new reminder episode.
 Republishing a still-open key with a new `[at=<epoch>]` but the same verb and note keeps its first opened time and reminder schedule instead of restarting them, while a changed verb or note, or a resolution followed by a reopen with the same text, starts a new episode.
 Only explicit keys with valid source `[at=<epoch>]` timestamps can be aged.
@@ -1299,7 +1303,7 @@ Both settings must be canonical positive integers of at most nine digits, with t
 Invalid settings stop the watcher with an error when the flag is present.
 Pass them in the watcher's environment, or export them in `config/watch.env` for watchers started through `bin/fm-watch-arm.sh`.
 The flag is home-local and is not inherited by secondmate homes.
-`bin/fm-watch.sh`'s `open_decision_reminder_tick` owns the per-key schedule, which persists across watcher restarts.
+`bin/fm-watch.sh`'s `open_decision_reminder_tick` owns the per-key schedule, which persists across watcher restarts, and `captain_hold_due_tick` owns the captain-hold wake.
 
 ## Validating-run deferral (config/wedge-defer-validating)
 

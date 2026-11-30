@@ -317,6 +317,11 @@ test_drain_claims_the_wake_turn() {
   append_wake "$STATE_DIR" signal tk.turn-ended "signal: tk.turn-ended"
   as_agent "$DRAIN"
   assert_equals '{"threadId":"t-tk"}' "$(claim_of run:coord:run-c fromThread)" "a lone turn-ended row claims for its task, not the computer or an empty claim"
+  fresh_case drain-captain-hold-due
+  meta_with_thread due-a t-tk
+  append_wake "$STATE_DIR" check "captain-hold-due:due-a:2026-11-14" "check: captain hold due-a recheck due 2026-11-14"
+  as_agent "$DRAIN"
+  assert_equals '{"threadId":"t-tk"}' "$(claim_of run:coord:run-c fromThread)" "an arrived captain hold claims for its task"
   fresh_case drain-empty
   as_agent "$DRAIN"
   assert_equals "" "$(t3_fake_calls t3_usage_claim)" "a drain with nothing about a task claims nothing, so T3 files it as upkeep"

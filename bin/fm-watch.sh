@@ -127,6 +127,12 @@
 #                          opt-in config/open-decision-reminders record-age
 #                          backstop, independent of pane and branch state;
 #                          open_decision_reminder_tick owns its bounded repeats
+#   check: captain hold <task> recheck due <YYYY-MM-DD>
+#                          opt-in config/open-decision-reminders: a captain
+#                          hold's --until date has arrived (local midnight);
+#                          fires once per task and date, kept across watcher
+#                          restarts, and never for an undated or Done hold
+#                          (captain_hold_due_tick)
 #   check: process-event result captured: <keys>
 #                          a durably captured process-to-event result is queued
 #                          and has not been surfaced yet; reported once per
@@ -536,8 +542,8 @@ hash_pane() {
 # treated as not-provably-working and surfaces rather than being absorbed.
 # <tail40> is the same bounded capture already read for hashing and is passed
 # into the contract's harness-scoped rendered-text checks: the Grok/Rovo/AGY
-# busy fallbacks and the launch-prompt backstop that keeps a launch pinned at
-# its fm-spawn seed from reading as provably working.
+# busy fallbacks and the launch-prompt and launch-auth checks that keep a launch
+# pinned at its fm-spawn seed from reading as provably working.
 window_is_busy() {  # <window> <tail40>
   local w=$1 tail40=$2 task meta verdict
   task=$(window_to_task "$w" "$STATE")
@@ -554,11 +560,24 @@ window_is_busy() {  # <window> <tail40>
   esac
 }
 
+# Every value of <key>= in <meta>, newline-separated, read with builtins: the
+# same result as grep '^<key>=' <meta> | cut -d= -f2-, without its two forks on
+# each of the per-window lookups below.
+window_meta_values() {  # <meta> <key>
+  local line out='' sep=''
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      "$2="*) out=$out$sep${line#"$2="}; sep=$'\n' ;;
+    esac
+  done < "$1" 2>/dev/null
+  printf '%s' "$out"
+}
+
 window_kind() {
   local w=$1 meta kind
   meta=$(fm_backend_meta_for_window "$w" "$STATE" 2>/dev/null || true)
   if [ -n "$meta" ]; then
-    kind=$(grep '^kind=' "$meta" | cut -d= -f2- || true)
+    kind=$(window_meta_values "$meta" kind)
     [ -n "$kind" ] || kind=ship
     echo "$kind"
     return 0
@@ -573,7 +592,7 @@ window_backend() {
   local w=$1 meta backend
   meta=$(fm_backend_meta_for_window "$w" "$STATE" 2>/dev/null || true)
   if [ -n "$meta" ]; then
-    backend=$(grep '^backend=' "$meta" | cut -d= -f2- || true)
+    backend=$(window_meta_values "$meta" backend)
     [ -n "$backend" ] || backend=tmux
     echo "$backend"
     return 0
@@ -585,7 +604,7 @@ window_harness() {
   local w=$1 meta
   meta=$(fm_backend_meta_for_window "$w" "$STATE" 2>/dev/null || true)
   [ -n "$meta" ] || return 0
-  grep '^harness=' "$meta" | cut -d= -f2- || true
+  window_meta_values "$meta" harness
 }
 
 window_label() {
@@ -1358,7 +1377,7 @@ _wedge_cap_int FM_ROLLBACK_SENTINEL_TTL_SECS "$FM_ROLLBACK_SENTINEL_TTL_SECS" 36
 # _wedge_cap_markers_clear <window-key>
 _wedge_cap_markers_clear() {
   local key=$1
-  rm -f "$STATE/.wedge-permanent-$key" \
+  fm_rm_present "$STATE/.wedge-permanent-$key" \
     "$STATE/.wedge-terminal-queued-$key" \
     "$STATE/.wedge-rollback-failed-$key"
 }
@@ -1419,7 +1438,7 @@ wedge_episode_end() {
     if [ "$keep_count" = 1 ] && [ "$FM_WEDGE_MAX_ESCALATIONS" -eq 0 ]; then
       rm -f "$STATE/.stale-since-$key" || status=1
     else
-      rm -f "$STATE/.stale-since-$key" "$STATE/.wedge-escalations-$key" || status=1
+      fm_rm_present "$STATE/.stale-since-$key" "$STATE/.wedge-escalations-$key" || status=1
     fi
     _wedge_cap_markers_clear "$key" || status=1
   fi
@@ -1867,7 +1886,7 @@ EOF
 # unbroken quiet stretch.
 clear_write_tracking() {  # <window-key>
   local key=$1
-  rm -f "$STATE/.writing-since-$key" "$STATE/.writing-resurfaced-$key" "$STATE/.guard-deferrals-$key" \
+  fm_rm_present "$STATE/.writing-since-$key" "$STATE/.writing-resurfaced-$key" "$STATE/.guard-deferrals-$key" \
     "$STATE/.validating-since-$key" "$STATE/.validating-resurfaced-$key"
 }
 
@@ -2939,18 +2958,28 @@ task_captain_call_open() {  # <task>
   return 0
 }
 
-# 0 while a relayed captain hold stays exempt: undated (`-`), or before 00:00
-# UTC on its well-formed [until=] date. A malformed (`?`) or unreadable date
+captain_hold_local_date() {  # <now-epoch>
+  date -d "@$1" +%Y-%m-%d 2>/dev/null || date -r "$1" +%Y-%m-%d 2>/dev/null
+}
+
+# The one check of whether a captain hold's `--until` date has arrived: it does
+# at the date's local midnight, when tasks-axi itself ends the hold and the fleet
+# snapshot shows it again. <today> comes from captain_hold_local_date.
+# Returns 0 arrived, 1 still ahead, 2 not a date.
+captain_hold_date_arrived() {  # <until-date> <today>
+  [[ $1 =~ ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$ ]] || return 2
+  [[ ! "$1" > "$2" ]]
+}
+
+# 0 while a relayed captain hold stays exempt: undated (`-`), or before local
+# midnight on its well-formed [until=] date. A malformed (`?`) or unreadable date
 # re-arms the key, so a bad field never silences it.
 open_decision_hold_deferred() {  # <until-column> <now-epoch>
-  local until=$1 now=$2 rearm
-  case "$until" in
-    -) return 0 ;;
-    [0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]) ;;
-    *) return 1 ;;
-  esac
-  rearm=$(fm_utc_iso_to_epoch "${until}T00:00:00Z") || return 1
-  [ "$now" -lt "$rearm" ]
+  local until=$1 now=$2 today rc=0
+  [ "$until" != - ] || return 0
+  today=$(captain_hold_local_date "$now") || return 1
+  captain_hold_date_arrived "$until" "$today" || rc=$?
+  [ "$rc" -eq 1 ]
 }
 
 # Opt-in durable decision-age backstop. The shared fold owns all transitions;
@@ -2967,7 +2996,7 @@ open_decision_hold_deferred() {  # <until-column> <now-epoch>
 # A `captain-hold-` key is a child home's captain hold relayed on its parent
 # channel (bin/fm-captain-hold.sh), already in the captain's hands, so it is
 # exempt by that key prefix alone. Its optional structured [until=YYYY-MM-DD]
-# field (`hold --until`) re-arms it from 00:00 UTC on that date; a malformed
+# field (`hold --until`) re-arms it from local midnight on that date; a malformed
 # field re-arms it at once rather than silencing it. Note text is never read
 # for either decision.
 # FM_OPEN_DECISION_OVERDUE_SECS defaults to 1800; repeats start at that delay,
@@ -3044,6 +3073,70 @@ EOF
   fi
   tmp=$(mktemp "$STATE/.open-decision-reminders.XXXXXX") || return 1
   if ! printf '%s' "$rows" > "$tmp" || ! mv -f "$tmp" "$ledger"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+}
+
+# Opt-in wake for a main-home captain hold whose `hold --until` date has
+# arrived (bin/fm-captain-hold.sh). The date is read from the backlog's
+# structured hold_until field only, never from note text, and arrives at local
+# midnight, as the relayed key's does (captain_hold_date_arrived). A hold past
+# its date is no longer held to tasks-axi, so the read lists every row and keeps
+# captain-kind rows whose date has arrived. Each (task, date) fires once;
+# STATE/.captain-hold-due keeps those pairs across watcher restarts and drops a
+# pair once its row no longer qualifies, so a hold re-dated or answered starts
+# clean. An undated hold never fires, and an unreadable backlog changes
+# nothing. The backlog is read at most every CAPTAIN_HOLD_DUE_READ_SECS, failed
+# attempts included, and one read is bounded by CAPTAIN_HOLD_DUE_READ_TIMEOUT_SECS.
+CAPTAIN_HOLD_DUE_READ_SECS=300
+CAPTAIN_HOLD_DUE_READ_TIMEOUT_SECS=${CAPTAIN_HOLD_DUE_READ_TIMEOUT_SECS:-20}
+CAPTAIN_HOLD_DUE_REMINDER=
+
+captain_hold_due_tick() {  # [now-epoch], for deterministic clock callers
+  local now=${1:-} ledger checked last today out id until old='' kept='' due='' tmp
+  CAPTAIN_HOLD_DUE_REMINDER=
+  [ -e "$CONFIG/open-decision-reminders" ] || return 0
+  [ -n "$now" ] || fm_epoch_seconds_to now
+  checked="$STATE/.captain-hold-due-checked"
+  last=$(cat "$checked" 2>/dev/null || true)
+  case "$last" in ''|*[!0-9]*) last=0 ;; esac
+  [ "${#last}" -le 12 ] || last=0
+  if [ "$last" -ne 0 ] && [ "$now" -ge "$last" ] && [ "$((now - last))" -lt "$CAPTAIN_HOLD_DUE_READ_SECS" ]; then
+    return 0
+  fi
+  today=$(captain_hold_local_date "$now") || return 0
+  ledger="$STATE/.captain-hold-due"
+  if [ -e "$ledger" ] || [ -L "$ledger" ]; then
+    [ -f "$ledger" ] && [ -r "$ledger" ] && [ ! -L "$ledger" ] || return 1
+    old=$(cat "$ledger") || return 1
+  fi
+  printf '%s\n' "$now" > "$checked" || return 1
+  out=$(fm_run_timed "$CAPTAIN_HOLD_DUE_READ_TIMEOUT_SECS" env FM_HOME="$FM_HOME" \
+    "$SCRIPT_DIR/fm-tasks-axi.sh" list --fields hold_kind,hold_until,held 2>/dev/null) || return 0
+  while IFS=$'\t' read -r id until; do
+    captain_hold_date_arrived "$until" "$today" || continue
+    kept="$kept$id"$'\t'"$until"$'\n'
+    case $'\n'"$old"$'\n' in *$'\n'"$id"$'\t'"$until"$'\n'*) continue ;; esac
+    due="$due$id"$'\t'"$until"$'\n'
+  done <<EOF
+$(printf '%s\n' "$out" | awk -F, '
+  /^  [A-Za-z0-9._-]+,/ {
+    id = $1; sub(/^ +/, "", id)
+    kind = $(NF - 2); until = $(NF - 1)
+    if ($2 != "done" && kind == "captain")
+      printf "%s\t%s\n", id, until
+  }')
+EOF
+  while IFS=$'\t' read -r id until; do
+    [ -n "$id" ] || continue
+    CAPTAIN_HOLD_DUE_REMINDER="check: captain hold $id recheck due $until"
+    fm_wake_append check "captain-hold-due:$id:$until" "$CAPTAIN_HOLD_DUE_REMINDER" || return 1
+  done <<EOF
+$due
+EOF
+  tmp=$(mktemp "$STATE/.captain-hold-due.XXXXXX") || return 1
+  if ! printf '%s' "$kept" > "$tmp" || ! mv -f "$tmp" "$ledger"; then
     rm -f -- "$tmp"
     return 1
   fi
@@ -3333,8 +3426,8 @@ scan_signals() {
     [ -n "$sig" ] || continue
     sf=$(fm_wake_signal_seen_path "$STATE" "$f")
     case "$f" in
-      *.status) fm_wake_signal_seen_current "$STATE" "$f" && continue ;;
-      *) [ "$sig" = "$(cat "$sf" 2>/dev/null)" ] && continue ;;
+      *.status) fm_wake_signal_seen_current "$STATE" "$f" "$sig" && continue ;;
+      *) { [ "$sig" = "$(<"$sf")" ]; } 2>/dev/null && continue ;;
     esac
     printf '%s\t%s\t%s\n' "$sf" "$sig" "$f"
   done
@@ -3581,7 +3674,10 @@ watcher_waited() {  # <command...>
   set +m
   watcher_stop_signals
   [ -z "$FM_CHECK_SIGNAL_PENDING" ] || exit 1
-  pgid=$(ps -o pgid= -p "$FM_ACTIVE_CHECK_PID" 2>/dev/null | tr -d '[:space:]')
+  # Builtin whitespace strip and file read: the same answers as `| tr` and cat
+  # without two more program starts on every pane read.
+  pgid=$(ps -o pgid= -p "$FM_ACTIVE_CHECK_PID" 2>/dev/null)
+  pgid=${pgid//[[:space:]]/}
   if [ -n "$pgid" ] && [ "$pgid" != "$FM_ACTIVE_CHECK_PGID" ]; then
     fm_active_check_stop || true
     fm_capture_output_cleanup
@@ -3591,7 +3687,7 @@ watcher_waited() {  # <command...>
   rc=$?
   FM_ACTIVE_CHECK_PID=
   fm_active_check_stop || { fm_capture_output_cleanup; return 2; }
-  WATCHER_CAPTURE=$(cat "$FM_CAPTURE_OUTPUT" 2>/dev/null || true)
+  { WATCHER_CAPTURE=$(< "$FM_CAPTURE_OUTPUT"); } 2>/dev/null || WATCHER_CAPTURE=
   fm_capture_output_cleanup
   return "$rc"
 }
@@ -4363,6 +4459,12 @@ while :; do
   }
   [ -z "$OPEN_DECISION_REMINDER" ] || wake "$OPEN_DECISION_REMINDER"
 
+  captain_hold_due_tick || {
+    echo 'watcher: captain-hold due check failed' >&2
+    exit 1
+  }
+  [ -z "$CAPTAIN_HOLD_DUE_REMINDER" ] || wake "$CAPTAIN_HOLD_DUE_REMINDER"
+
   # Endpoint liveness runs before queue observation: a positively dead or
   # missing secondmate endpoint is relaunched here on a bounded cadence, which
   # is also what unsticks that mate's foreign wake queue. The tick's single
@@ -5007,7 +5109,7 @@ EOF
           busy_turn_bound_check "$w" "$task" "$h" "$ssf" "$ewf" "$dialog" && paused_bound=0
         else
           wedge_episode_end "$key"
-          rm -f "$STATE/.model-stream-episode-$key"
+          fm_rm_present "$STATE/.model-stream-episode-$key"
           clear_write_tracking "$key"
         fi
         # A busy pane normally means real work resumed, so stale pause bookkeeping
@@ -5027,7 +5129,7 @@ EOF
         busy_turn_bound_check "$w" "$task" "$h" "$ssf" "$ewf" "$dialog" && paused_bound=0
       else
         wedge_episode_end "$key"
-        rm -f "$STATE/.model-stream-episode-$key"
+        fm_rm_present "$STATE/.model-stream-episode-$key"
         clear_write_tracking "$key"
       fi
       task=$(window_to_task "$w" "$STATE")
