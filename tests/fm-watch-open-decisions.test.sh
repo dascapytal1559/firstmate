@@ -163,7 +163,7 @@ test_relayed_captain_hold_is_exempt_by_key() {
 }
 
 # The structured [until=YYYY-MM-DD] field hold --until publishes re-arms the
-# relayed key from 00:00 UTC on that date; prose and malformed fields never
+# relayed key from local midnight on that date; prose and malformed fields never
 # silence a key.
 test_relayed_captain_hold_until_rearms() {
   reset_case
@@ -182,7 +182,30 @@ test_relayed_captain_hold_until_rearms() {
   printf 'needs-decision [key=captain-hold-api-3] [until=soon] [at=1000]: captain hold api: choose\n' > "$STATE/malformed.status"
   open_decision_reminder_tick 86400
   [ "$(count_wakes)" = 2 ] || fail "a malformed [until=] field silenced a relayed hold"
+  printf 'needs-decision [key=captain-hold-api-4] [until=1970-19-31] [at=1000]: captain hold api: choose\n' > "$STATE/impossible.status"
+  open_decision_reminder_tick 86400
+  [ "$(count_wakes)" = 3 ] || fail "an impossible [until=] date silenced a relayed hold"
   pass "a structured [until=] date re-arms a relayed hold; prose never does and a malformed one re-arms at once"
+}
+
+assert_relayed_hold_rearms_at() {  # <zone> <local-midnight-epoch>
+  reset_case
+  touch "$CONFIG/open-decision-reminders"
+  printf 'needs-decision [key=captain-hold-api-1] [until=2026-11-14] [at=1000]: captain hold api: choose\n' > "$STATE/mate.status"
+  TZ=$1 open_decision_reminder_tick "$(($2 - 1))"
+  [ "$(count_wakes)" = 0 ] || fail "a relayed hold re-armed before local midnight in $1"
+  TZ=$1 open_decision_reminder_tick "$2"
+  [ "$(count_wakes)" = 1 ] || fail "a relayed hold did not re-arm at local midnight in $1"
+  [ "$OPEN_DECISION_REMINDER" = "check: open decision overdue: mate key=captain-hold-api-1 age=$(($2 - 1000))s" ] \
+    || fail "unexpected relayed local-midnight reason: $OPEN_DECISION_REMINDER"
+}
+
+test_relayed_captain_hold_until_counts_local_midnight() {
+  # 2026-11-13T13:00:00Z is 00:00 on 2026-11-14 in Melbourne (UTC+11).
+  assert_relayed_hold_rearms_at Australia/Melbourne 1794574800
+  # 2026-11-14T08:00:00Z is 00:00 on 2026-11-14 in Los Angeles (UTC-8).
+  assert_relayed_hold_rearms_at America/Los_Angeles 1794643200
+  pass "a relayed captain-hold date arrives at the local midnight, not UTC's"
 }
 
 # A still-open key republished with only a new [at=] keeps its backoff instead
@@ -458,7 +481,8 @@ test_captain_hold_hung_read_is_bounded() {
 fm_test_run test_disabled test_oldest_and_backoff test_numeric_keys_are_distinct \
   test_numeric_tasks_are_distinct test_resolution_and_reopen \
   test_wait_exemptions test_relayed_captain_hold_is_exempt_by_key \
-  test_relayed_captain_hold_until_rearms test_unchanged_republish_keeps_backoff \
+  test_relayed_captain_hold_until_rearms test_relayed_captain_hold_until_counts_local_midnight \
+  test_unchanged_republish_keeps_backoff \
   test_resolved_same_text_reopen_starts_fresh test_republish_updates_until_date \
   test_unknown_times_and_keyless test_timed_fold_is_incremental \
   test_invalid_settings test_timed_cursor_retirement test_watcher_loop \

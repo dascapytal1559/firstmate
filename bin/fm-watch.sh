@@ -2958,18 +2958,28 @@ task_captain_call_open() {  # <task>
   return 0
 }
 
-# 0 while a relayed captain hold stays exempt: undated (`-`), or before 00:00
-# UTC on its well-formed [until=] date. A malformed (`?`) or unreadable date
+captain_hold_local_date() {  # <now-epoch>
+  date -d "@$1" +%Y-%m-%d 2>/dev/null || date -r "$1" +%Y-%m-%d 2>/dev/null
+}
+
+# The one check of whether a captain hold's `--until` date has arrived: it does
+# at the date's local midnight, when tasks-axi itself ends the hold and the fleet
+# snapshot shows it again. <today> comes from captain_hold_local_date.
+# Returns 0 arrived, 1 still ahead, 2 not a date.
+captain_hold_date_arrived() {  # <until-date> <today>
+  [[ $1 =~ ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$ ]] || return 2
+  [[ ! "$1" > "$2" ]]
+}
+
+# 0 while a relayed captain hold stays exempt: undated (`-`), or before local
+# midnight on its well-formed [until=] date. A malformed (`?`) or unreadable date
 # re-arms the key, so a bad field never silences it.
 open_decision_hold_deferred() {  # <until-column> <now-epoch>
-  local until=$1 now=$2 rearm
-  case "$until" in
-    -) return 0 ;;
-    [0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]) ;;
-    *) return 1 ;;
-  esac
-  rearm=$(fm_utc_iso_to_epoch "${until}T00:00:00Z") || return 1
-  [ "$now" -lt "$rearm" ]
+  local until=$1 now=$2 today rc=0
+  [ "$until" != - ] || return 0
+  today=$(captain_hold_local_date "$now") || return 1
+  captain_hold_date_arrived "$until" "$today" || rc=$?
+  [ "$rc" -eq 1 ]
 }
 
 # Opt-in durable decision-age backstop. The shared fold owns all transitions;
@@ -2986,7 +2996,7 @@ open_decision_hold_deferred() {  # <until-column> <now-epoch>
 # A `captain-hold-` key is a child home's captain hold relayed on its parent
 # channel (bin/fm-captain-hold.sh), already in the captain's hands, so it is
 # exempt by that key prefix alone. Its optional structured [until=YYYY-MM-DD]
-# field (`hold --until`) re-arms it from 00:00 UTC on that date; a malformed
+# field (`hold --until`) re-arms it from local midnight on that date; a malformed
 # field re-arms it at once rather than silencing it. Note text is never read
 # for either decision.
 # FM_OPEN_DECISION_OVERDUE_SECS defaults to 1800; repeats start at that delay,
@@ -3070,12 +3080,10 @@ EOF
 
 # Opt-in wake for a main-home captain hold whose `hold --until` date has
 # arrived (bin/fm-captain-hold.sh). The date is read from the backlog's
-# structured hold_until field only, never from note text, and counts from the
-# date's local midnight, when tasks-axi itself ends the hold and the fleet
-# snapshot shows it again (unlike the relayed-key re-arm above, which counts
-# from 00:00 UTC). A hold past its date is no longer held to tasks-axi, so the
-# read lists every row and keeps captain-kind rows with a well-formed date on or
-# before today's local date. Each (task, date) fires once;
+# structured hold_until field only, never from note text, and arrives at local
+# midnight, as the relayed key's does (captain_hold_date_arrived). A hold past
+# its date is no longer held to tasks-axi, so the read lists every row and keeps
+# captain-kind rows whose date has arrived. Each (task, date) fires once;
 # STATE/.captain-hold-due keeps those pairs across watcher restarts and drops a
 # pair once its row no longer qualifies, so a hold re-dated or answered starts
 # clean. An undated hold never fires, and an unreadable backlog changes
@@ -3097,7 +3105,7 @@ captain_hold_due_tick() {  # [now-epoch], for deterministic clock callers
   if [ "$last" -ne 0 ] && [ "$now" -ge "$last" ] && [ "$((now - last))" -lt "$CAPTAIN_HOLD_DUE_READ_SECS" ]; then
     return 0
   fi
-  today=$(date -d "@$now" +%Y-%m-%d 2>/dev/null || date -r "$now" +%Y-%m-%d 2>/dev/null) || return 0
+  today=$(captain_hold_local_date "$now") || return 0
   ledger="$STATE/.captain-hold-due"
   if [ -e "$ledger" ] || [ -L "$ledger" ]; then
     [ -f "$ledger" ] && [ -r "$ledger" ] && [ ! -L "$ledger" ] || return 1
@@ -3107,16 +3115,16 @@ captain_hold_due_tick() {  # [now-epoch], for deterministic clock callers
   out=$(fm_run_timed "$CAPTAIN_HOLD_DUE_READ_TIMEOUT_SECS" env FM_HOME="$FM_HOME" \
     "$SCRIPT_DIR/fm-tasks-axi.sh" list --fields hold_kind,hold_until,held 2>/dev/null) || return 0
   while IFS=$'\t' read -r id until; do
-    [ -n "$id" ] || continue
+    captain_hold_date_arrived "$until" "$today" || continue
     kept="$kept$id"$'\t'"$until"$'\n'
     case $'\n'"$old"$'\n' in *$'\n'"$id"$'\t'"$until"$'\n'*) continue ;; esac
     due="$due$id"$'\t'"$until"$'\n'
   done <<EOF
-$(printf '%s\n' "$out" | awk -F, -v today="$today" '
+$(printf '%s\n' "$out" | awk -F, '
   /^  [A-Za-z0-9._-]+,/ {
     id = $1; sub(/^ +/, "", id)
     kind = $(NF - 2); until = $(NF - 1)
-    if ($2 != "done" && kind == "captain" && until ~ /^[0-9][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]$/ && until <= today)
+    if ($2 != "done" && kind == "captain")
       printf "%s\t%s\n", id, until
   }')
 EOF

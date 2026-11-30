@@ -1132,11 +1132,11 @@ print_status_presentation() {  # [<deduped-raw-rows>]
 # running this drain was about (bin/fm-t3-usage-claim.sh wake owns the claim
 # and its best-effort contract). The candidates, in presentation order, are
 # the task each row names - a status line's or stale worker's task, an
-# inactive outcome's child, a merge's, an open decision's, a usage limit's,
-# a relayed supervision outcome's - or the origin an inbox note recorded (the
-# phone for a voice journal's note, request_id=voice-journal-*, and incident
-# work for a production alert's note from the incident intake,
-# request_id=incident-*), or the origin a fired condition->action follow-up
+# inactive outcome's child, a merge's, an open decision's, an arrived
+# captain hold's, a usage limit's, a relayed supervision outcome's - or the
+# origin an inbox note recorded (the phone for a voice journal's note,
+# request_id=voice-journal-*, and incident work for a production alert's note
+# from the incident intake, request_id=incident-*), or the origin a fired condition->action follow-up
 # was armed under, then the tasks BRANCH OUTCOMES presented. The first
 # candidate T3 binds wins, so a drain presenting an alert's note beside
 # other wakes counts as whichever of them was presented first. A note or
@@ -1160,7 +1160,7 @@ claim_wake_usage() {
         case "$key" in
           inactive-*) task=$(printf '%s\n' "$payload" | sed -n 's/.* child=\([^ ]*\).*/\1/p' | head -n 1) ;;
           merged-*) task=$(printf '%s\n' "$payload" | sed -n 's/^check: merge landed: \([^ ]*\) .*/\1/p') ;;
-          open-decision:*|usage-limit:*) task=${key#*:}; task=${task%%:*} ;;
+          open-decision:*|captain-hold-due:*|usage-limit:*) task=${key#*:}; task=${task%%:*} ;;
           supervision-host-return:*) task=$(printf '%s\n' "$payload" | sed -n 's/^check: supervision-host outcome [0-9]* for \([^ ]*\) \[.*/\1/p') ;;
           procevent:when-*:*)
             # A condition->action follow-up's result: where its arming turn
