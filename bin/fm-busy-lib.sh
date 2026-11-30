@@ -107,7 +107,7 @@
 # a real busy verdict once any hook has posted, and it defers to whatever
 # harness-specific trust pre-registration already exists (fm-claude-trust.sh,
 # GEMINI_CLI_TRUST_WORKSPACE) to stop the dialog from appearing at all.
-# Apart from the launch-prompt backstop above, Grok, Rovo, and AGY are the only
+# Apart from the launch-prompt and launch-auth checks above, Grok, Rovo, and AGY are the only
 # harnesses whose rendered text is their SOLE classification, because none of
 # their structured lifecycles was credited-live-verified
 # in the approved audit (Rovo's clean ACP stopReason lives outside the TUI
@@ -1135,8 +1135,8 @@ fm_busy_launch_prompt_parked() {  # <harness>
 # process state. <tail40> is optional pre-captured plain output: the grok,
 # rovo, and agy arms capture it themselves through fm_backend_capture when it
 # is absent (or report unknown capture-failed if that is unavailable too),
-# while the launch-prompt backstop below has no capture fallback of its own -
-# without a supplied tail40 it is skipped entirely and a record still pinned
+# while the launch-prompt and launch-auth checks below have no capture fallback -
+# without a supplied tail40 both are skipped entirely and a record still pinned
 # at the fm-spawn seed keeps reading busy fm-spawn, unchanged.
 fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40]
   local backend=$1 target=$2 harness=$3 id=$4 state=$5 tail40=${6-}
@@ -1330,7 +1330,8 @@ fm_busy_classify_live() {  # <backend> <target> <harness> <id> <state-dir> [expe
 # consumer resolves backend, target, and harness the same way instead of
 # re-deriving them. Requires fm-backend.sh to be sourced. <tail40> is
 # optional pre-captured plain output reused by the contract's rendered-text
-# checks: the Grok/Rovo/AGY busy fallbacks and the launch-prompt backstop.
+# checks: the Grok/Rovo/AGY busy fallbacks and the launch-prompt and
+# launch-auth checks.
 fm_busy_classify_meta() {  # <meta-file> <id> <state-dir> [tail40]
   local meta=$1 id=$2 state=$3 tail40=${4-} backend target harness
   [ -f "$meta" ] || { printf 'unknown missing'; return 0; }

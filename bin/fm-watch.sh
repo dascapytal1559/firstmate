@@ -542,8 +542,8 @@ hash_pane() {
 # treated as not-provably-working and surfaces rather than being absorbed.
 # <tail40> is the same bounded capture already read for hashing and is passed
 # into the contract's harness-scoped rendered-text checks: the Grok/Rovo/AGY
-# busy fallbacks and the launch-prompt backstop that keeps a launch pinned at
-# its fm-spawn seed from reading as provably working.
+# busy fallbacks and the launch-prompt and launch-auth checks that keep a launch
+# pinned at its fm-spawn seed from reading as provably working.
 window_is_busy() {  # <window> <tail40>
   local w=$1 tail40=$2 task meta verdict
   task=$(window_to_task "$w" "$STATE")

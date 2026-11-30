@@ -1303,7 +1303,7 @@ Both settings must be canonical positive integers of at most nine digits, with t
 Invalid settings stop the watcher with an error when the flag is present.
 Pass them in the watcher's environment, or export them in `config/watch.env` for watchers started through `bin/fm-watch-arm.sh`.
 The flag is home-local and is not inherited by secondmate homes.
-`bin/fm-watch.sh`'s `open_decision_reminder_tick` owns the per-key schedule, which persists across watcher restarts.
+`bin/fm-watch.sh`'s `open_decision_reminder_tick` owns the per-key schedule, which persists across watcher restarts, and `captain_hold_due_tick` owns the captain-hold wake.
 
 ## Validating-run deferral (config/wedge-defer-validating)
 
