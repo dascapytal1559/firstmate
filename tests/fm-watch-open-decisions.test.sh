@@ -15,6 +15,9 @@ mkdir -p "$FM_STATE_OVERRIDE" "$FM_CONFIG_OVERRIDE"
 
 FM_OPEN_DECISION_OVERDUE_SECS=100
 FM_OPEN_DECISION_BACKOFF_MAX_SECS=400
+# Captain-hold dates count from local midnight; pin the zone so the fixed
+# epochs below name the same local date on every runner.
+export TZ=UTC
 
 reset_case() {
   rm -f -- "$STATE"/* "$STATE"/.[!.]* "$CONFIG"/*
@@ -376,6 +379,22 @@ test_captain_hold_due_wakes_once() {
   pass "an arrived captain-hold date wakes once per task and date, undated and other kinds stay quiet"
 }
 
+test_captain_hold_due_counts_local_midnight() {
+  command -v tasks-axi >/dev/null 2>&1 || { pass "skipped: tasks-axi not found"; return; }
+  reset_case
+  touch "$CONFIG/open-decision-reminders"
+  seed_hold_backlog '- [ ] due-a - Due (since 2026-11-01) (hold: pick) (hold-kind: captain) (hold-until: 2026-11-14)'
+  # 2026-11-13T13:30:00Z is 00:30 on 2026-11-14 in Melbourne (UTC+11).
+  captain_hold_due_tick 1794576600
+  [ "$(count_wakes)" = 0 ] || fail "the hold fired before its date in UTC"
+  rm -f -- "$STATE/.captain-hold-due-checked"
+  TZ=Australia/Melbourne captain_hold_due_tick 1794576600
+  [ "$(count_wakes)" = 1 ] || fail "the hold did not fire at local midnight east of UTC"
+  [ "$CAPTAIN_HOLD_DUE_REMINDER" = 'check: captain hold due-a recheck due 2026-11-14' ] \
+    || fail "unexpected local-midnight reason: $CAPTAIN_HOLD_DUE_REMINDER"
+  pass "a captain-hold date arrives at the local midnight, not UTC's"
+}
+
 test_captain_hold_done_row_stays_quiet() {
   command -v tasks-axi >/dev/null 2>&1 || { pass "skipped: tasks-axi not found"; return; }
   reset_case
@@ -443,5 +462,5 @@ fm_test_run test_disabled test_oldest_and_backoff test_numeric_keys_are_distinct
   test_resolved_same_text_reopen_starts_fresh test_republish_updates_until_date \
   test_unknown_times_and_keyless test_timed_fold_is_incremental \
   test_invalid_settings test_timed_cursor_retirement test_watcher_loop \
-  test_captain_hold_due_wakes_once test_captain_hold_done_row_stays_quiet test_captain_hold_redate_fires_again \
+  test_captain_hold_due_wakes_once test_captain_hold_due_counts_local_midnight test_captain_hold_done_row_stays_quiet test_captain_hold_redate_fires_again \
   test_captain_hold_failed_read_is_throttled test_captain_hold_hung_read_is_bounded

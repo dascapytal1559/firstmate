@@ -129,9 +129,10 @@
 #                          open_decision_reminder_tick owns its bounded repeats
 #   check: captain hold <task> recheck due <YYYY-MM-DD>
 #                          opt-in config/open-decision-reminders: a captain
-#                          hold's --until date has arrived; fires once per task
-#                          and date, kept across watcher restarts, and never for
-#                          an undated or Done hold (captain_hold_due_tick)
+#                          hold's --until date has arrived (local midnight);
+#                          fires once per task and date, kept across watcher
+#                          restarts, and never for an undated or Done hold
+#                          (captain_hold_due_tick)
 #   check: process-event result captured: <keys>
 #                          a durably captured process-to-event result is queued
 #                          and has not been surfaced yet; reported once per
@@ -3069,10 +3070,12 @@ EOF
 
 # Opt-in wake for a main-home captain hold whose `hold --until` date has
 # arrived (bin/fm-captain-hold.sh). The date is read from the backlog's
-# structured hold_until field only, never from note text, and counts from 00:00
-# UTC like the relayed-key re-arm above. A hold past its date is no longer held
-# to tasks-axi, so the read lists every row and keeps captain-kind rows with a
-# well-formed date on or before today. Each (task, date) fires once;
+# structured hold_until field only, never from note text, and counts from the
+# date's local midnight, when tasks-axi itself ends the hold and the fleet
+# snapshot shows it again (unlike the relayed-key re-arm above, which counts
+# from 00:00 UTC). A hold past its date is no longer held to tasks-axi, so the
+# read lists every row and keeps captain-kind rows with a well-formed date on or
+# before today's local date. Each (task, date) fires once;
 # STATE/.captain-hold-due keeps those pairs across watcher restarts and drops a
 # pair once its row no longer qualifies, so a hold re-dated or answered starts
 # clean. An undated hold never fires, and an unreadable backlog changes
@@ -3094,7 +3097,7 @@ captain_hold_due_tick() {  # [now-epoch], for deterministic clock callers
   if [ "$last" -ne 0 ] && [ "$now" -ge "$last" ] && [ "$((now - last))" -lt "$CAPTAIN_HOLD_DUE_READ_SECS" ]; then
     return 0
   fi
-  today=$(date -u -d "@$now" +%Y-%m-%d 2>/dev/null || date -u -r "$now" +%Y-%m-%d 2>/dev/null) || return 0
+  today=$(date -d "@$now" +%Y-%m-%d 2>/dev/null || date -r "$now" +%Y-%m-%d 2>/dev/null) || return 0
   ledger="$STATE/.captain-hold-due"
   if [ -e "$ledger" ] || [ -L "$ledger" ]; then
     [ -f "$ledger" ] && [ -r "$ledger" ] && [ ! -L "$ledger" ] || return 1

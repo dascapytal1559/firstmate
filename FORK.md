@@ -462,7 +462,8 @@ Upstream: none.
 A decision put off to a date comes back in Captain's Call at the start of that date where the captain is, not at UTC's midnight.
 Upstream compares the date with the UTC date, so east of UTC the decision came back hours into the day.
 The backlog tool itself treats a hold as over from the date's local midnight, so the fork makes the fleet snapshot agree with it.
-Details: [`fm-fleet-snapshot.sh`](bin/fm-fleet-snapshot.sh).
+Upstream's opt-in wake for a hold whose date has arrived (`config/open-decision-reminders`) fires at that same local midnight here.
+Details: [`fm-fleet-snapshot.sh`](bin/fm-fleet-snapshot.sh) and [open-decision reminders](docs/configuration.md#open-decision-reminders-configopen-decision-reminders).
 
 Upstream: none.
 
