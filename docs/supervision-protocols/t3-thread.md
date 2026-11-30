@@ -13,7 +13,7 @@ Bring the records in line with it:
   If the worker is still working, or its PR or branch still waits on him, tell him and leave it running.
 - `unsettled`: he wants it back.
   Reopen the item with `bin/fm-tasks-axi.sh reopen <id>` only when its `Settled in T3` note shows a settle closed it; otherwise take no action.
-- `snoozed`: park the item as when he says "snooze" in chat, with `bin/fm-tasks-axi.sh hold <id> --kind parked --reason "Snoozed in T3"`, adding `--until` the UTC date of its time when it has one.
+- `snoozed`: park the item as when he says "snooze" in chat, with `bin/fm-tasks-axi.sh hold <id> --kind parked --reason "Snoozed in T3"`, adding `--until` the local date of its time when it has one.
   An item held for an open captain call keeps that hold and takes the date through `bin/fm-captain-hold.sh hold <id> --reason <its reason> --until <date>` instead.
 - `unsnoozed`: lift that park with `bin/fm-tasks-axi.sh unhold <id>`, or re-hold a captain call without a date.
 - A thread action whose thread no task records, where the reader exits 1, is acknowledged without action.
