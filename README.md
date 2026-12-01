@@ -46,6 +46,7 @@ Outside T3 Code:
 - [Fable quota floor](FORK.md#fable-quota-floor): a Fable worker never starts on a Claude account nearly out of its allowance.
 - [Sized worker starts](FORK.md#sized-worker-starts): each Claude worker is sized against every account's quota and starts where it fits, or waits for the soonest reset.
 - [Supply-chain checks](FORK.md#supply-chain-checks): a new library gets a first look, dependencies are scanned nightly for advisories and malware, remote MCP servers are watched for changes, and every finding goes in one security log.
+- [Overnight starts](FORK.md#overnight-starts): the away worker limit counts only working workers and is a fixed number per home, a start it refuses runs by itself once a worker stops, and nightly upstream merges land overnight.
 
 Details and pictures: [FORK.md](FORK.md). The rest of this README is upstream's.
 

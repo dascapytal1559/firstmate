@@ -2362,3 +2362,30 @@ The choices made:
 - Removing the computer-use server from worker sessions was left as a separate choice; it would also save each worker the context its tool list costs.
 
 The evidence is a read-only pass over the live fleet, where the old checks named the computer-use server of a Claude worker and of two finished Codex workers and the new ones name none of them while still naming a background command, plus new cleanup and fleet-idle tests for both shapes that fail on the old scripts and pass on the new ones.
+
+## 87. Bedtime work starts while he sleeps (1 December 2026)
+
+On the night of 1 December five bedtime reviews never started.
+The away worker limit was nine, the number of task records standing at bedtime, and by 04:34 every one of those workers had finished or was waiting on him, so the limit read full until he came back at 13:31 with nothing running.
+Nothing would have started them anyway: a start the limit refused left no record behind, and the overnight supervisor was not allowed to start work his goodnight did not name.
+
+> it's interesting that the worker count is set to nine overnight. I assume that's too like that's like a threshold limit to prevent catastrophic failure of like some sort of doom loop or something. ... if we're setting a limit like that, then we do need to ... ensure that that limit is catching useful things such as like you should only count working workers instead of the waiting ones ... I'm also um interested in doubling that work account And yeah, let's build the fix.
+
+And on letting the nightly upstream merges land overnight: "yes".
+
+What was built:
+
+- **Only working workers count.** A worker that has finished, failed, or is waiting on an answer, a blocker, or him frees its slot; a paused worker keeps it, because it carries on by itself.
+- **A fixed limit.** The limit is now a number set per home, 18 on his, instead of whatever was running at bedtime.
+- **A start that waits is recorded.** The refused start is kept with its exact command, a check wakes the overnight supervisor once a worker stops, and the supervisor runs it as it was decided. A nightly review that has not started by 07:00 is dropped and named in the morning's return brief, keeping the rule that reviews run only at night.
+- **Nightly upstream merges land overnight.** A FirstMate or T3 Code upstream merge marked as one when it starts is landed by the overnight supervisor once its worker reports it ready, so the review behind it can follow. Every other local-only landing still waits for him.
+
+The choices made:
+
+- The count reads each worker's own status record, the same reading the rest of FirstMate uses, rather than asking every worker's window, which would cost a call per worker every five minutes all night.
+- A home without the new setting gets a limit of 4, upstream's own floor, so on any other home the most workers working at once never goes above upstream's limit.
+- A recorded start waits while its backlog item is still behind other work, so a review queued behind its upstream merge starts once the merge is done, not before.
+- A recorded start that fails for any reason other than the limit is dropped and reported once, rather than retried every few minutes all night.
+- The overnight supervisor lands an upstream merge only while the worker's ready report is its newest word; a question or more work after it sends the merge back to him.
+
+The evidence is a regression test of the 1 December shape (nine records, six finished, two waiting on him: one counted), tests for the recorded start, its retry check, its 07:00 drop and the return brief line, and tests that the marked merge lands while he is away and that every other local-only landing is still refused.

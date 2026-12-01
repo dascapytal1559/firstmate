@@ -52,10 +52,8 @@
 #   expected_return: <UTC ISO 8601> | -
 #   reach_channels: none
 #   reach_announced: <the one-sentence reach announcement>
-#   spend_max_concurrent_workers: <n>   without --spend, the ordinary worker
-#                                  records this home already holds at entry,
-#                                  and never fewer than the default
-#                                  (SPEND CAP below)
+#   spend_max_concurrent_workers: <n>   without --spend, the home's fixed away
+#                                  worker limit (SPEND CAP below)
 #   confirmed: <UTC ISO 8601>       when this mandate was recorded; /afk itself
 #   confirmed_epoch: <seconds>        is the go, so no later human step stamps it
 #   mode: quiet                    only on a quiet entry (FM_AFK_MODE=quiet); absent
@@ -103,16 +101,20 @@
 #   fm-afk-contract.sh words [--path <record>]
 #   fm-afk-contract.sh validate [--path <record>]  exit 0 when the record is readable and complete
 #   fm-afk-contract.sh live-workers
-#     Print the ordinary worker count this home holds right now (SPEND CAP
-#     below). Reads no record, so it answers before an entry as well as during
-#     one.
+#     Print how many ordinary workers this home has working right now (SPEND
+#     CAP below). Reads no record, so it answers before an entry as well as
+#     during one.
+#   fm-afk-contract.sh limit
+#     Print the cap an entry without --spend records (SPEND CAP below); exit 2
+#     naming the file when config/away-worker-limit is malformed.
 #   fm-afk-contract.sh archive              move the record aside; print its path
 #   fm-afk-contract.sh archived <entered_epoch>   print that archived record's path
 #
 # CROSS-SUBSYSTEM LOCK (state/.afk-contract.lock; this script is its one owner).
 # This record is authority another subsystem reads and then ACTS on outside this
 # script: bin/fm-pr-merge.sh reads an away record as away merge authority
-# and afterwards hands a merge to the forge. A publication, replacement, or
+# and afterwards hands a merge to the forge, and bin/fm-merge-local.sh lands a
+# nightly upstream merge under it. A publication, replacement, or
 # archive landing between that read and the forge handoff would land a merge on
 # authority that no longer holds, so the two subsystems share one lock instead of
 # each locking its own records: the record-mutating subcommands (enter,
@@ -128,30 +130,39 @@
 #
 # SPEND CAP (spend_max_concurrent_workers; this script is its one owner, for
 # both the number written at entry and the counting rule behind it).
-# The cap bounds how many ordinary workers this home runs concurrently while an
-# away record stands; bin/fm-spawn.sh enforces it by refusing a fresh ordinary
-# spawn once the home already holds that many. An ordinary worker record is
-# every state/*.meta whose kind is not secondmate, counted by
-# fm_afk_contract_live_ordinary_workers and exposed as `live-workers`, which is
-# the one implementation both the entry default and that refusal read, so the
-# two can never count differently.
-# Without --spend, entry records the count standing at that moment, so away mode
-# never narrows work already under way; it never records less than
-# FM_AFK_CONTRACT_SPEND_DEFAULT, so an idle home still enters with the ordinary
-# room to work, and never 0. An explicit --spend is the captain's number and is
-# recorded unchanged.
-#
+# The cap bounds how many ordinary workers this home has working at once while
+# an away record stands; bin/fm-spawn.sh enforces it by refusing a fresh
+# ordinary spawn once that many are working, and records the refused start so
+# it runs by itself when one stops (bin/fm-deferred-start.sh).
+# A working worker is a state/*.meta whose kind is not secondmate and whose
+# worker has not stopped on a declaration only someone else ends - finished
+# (`done`), `failed`, its own open `needs-decision` or `blocked`, or held for
+# the captain (bin/fm-classify-lib.sh status_worker_stopped_verb owns that
+# reading); a `paused` worker still counts, because it resumes on its own.
+# fm_afk_contract_live_ordinary_workers counts them and `live-workers` exposes
+# it: the one implementation the spawn refusal and the deferred-start check
+# read, so they can never count differently.
+# Without --spend, entry records the home's fixed away worker limit: the first
+# line of config/away-worker-limit that is not blank or a `#` comment, one
+# positive integer, else FM_AFK_CONTRACT_SPEND_DEFAULT. A malformed file
+# refuses the entry with exit 2 naming the file, never guessed around
+# (docs/configuration.md "Away worker limit"). An explicit --spend is the
+# captain's number and is recorded unchanged. The cap only refuses fresh
+# starts, so a limit below the count already working stops nothing.
+
 # Sourceable: with the BASH_SOURCE guard, other scripts get the path, presence,
 # posture, spend-cap, and lock helpers (fm_afk_contract_path,
 # fm_afk_contract_present, fm_afk_contract_mode, fm_afk_contract_away_present,
 # fm_afk_contract_archive_dir, fm_afk_contract_live_ordinary_workers,
-# fm_afk_contract_lock_hold, fm_afk_contract_lock_release) without running main.
+# fm_afk_contract_configured_limit, fm_afk_contract_lock_hold,
+# fm_afk_contract_lock_release) without running main.
 set -u
 
 FM_AFK_CONTRACT_DIR="$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$FM_AFK_CONTRACT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 FM_AFK_CONTRACT_STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
+FM_AFK_CONTRACT_CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 
 # shellcheck source=bin/fm-classify-lib.sh
 . "$FM_AFK_CONTRACT_DIR/fm-classify-lib.sh"
@@ -185,27 +196,42 @@ fm_afk_contract_present() {  # [state-dir]
   [ -f "$(fm_afk_contract_path "${1:-$FM_AFK_CONTRACT_STATE}")" ]
 }
 
-# The ordinary worker records this home holds right now (the header's SPEND
-# CAP): every state/*.meta whose kind is not secondmate, because a secondmate is
-# a persistent home rather than spend. This is the one implementation of that
-# count, read by the entry default here and by bin/fm-spawn.sh's refusal.
+# The ordinary workers this home has working right now (the header's SPEND
+# CAP): every state/*.meta whose kind is not secondmate and whose worker has not
+# stopped on a declaration only someone else ends. This is the one
+# implementation of that count, read by bin/fm-spawn.sh's refusal and by
+# bin/fm-deferred-start.sh's check.
 fm_afk_contract_live_ordinary_workers() {  # [state-dir]
   local state=${1:-$FM_AFK_CONTRACT_STATE} meta live=0
   for meta in "$state"/*.meta; do
     [ -f "$meta" ] || continue
     [ "$(grep '^kind=' "$meta" 2>/dev/null | tail -1 | cut -d= -f2-)" != secondmate ] || continue
+    ! status_worker_stopped_verb "${meta%.meta}.status" >/dev/null || continue
     live=$((live + 1))
   done
   printf '%s\n' "$live"
 }
 
-# The cap to record when the captain gave no --spend: the count standing at
-# entry, never below the default and so never 0.
-fm_afk_contract_entry_spend_default() {  # [state-dir]
-  local live
-  live=$(fm_afk_contract_live_ordinary_workers "${1:-$FM_AFK_CONTRACT_STATE}")
-  [ "$live" -gt "$FM_AFK_CONTRACT_SPEND_DEFAULT" ] || live=$FM_AFK_CONTRACT_SPEND_DEFAULT
-  printf '%s\n' "$live"
+# The cap to record when the captain gave no --spend (the header's SPEND CAP):
+# config/away-worker-limit's number, else the default; 2 with a reason on stderr
+# when the file holds anything else.
+fm_afk_contract_configured_limit() {  # [config-dir]
+  local file=${1:-$FM_AFK_CONTRACT_CONFIG}/away-worker-limit value
+  if [ ! -e "$file" ] && [ ! -L "$file" ]; then
+    printf '%s\n' "$FM_AFK_CONTRACT_SPEND_DEFAULT"
+    return 0
+  fi
+  if [ ! -f "$file" ] || [ ! -r "$file" ]; then
+    fm_afk_contract_log "$file is not a readable file; it holds the away worker limit, one positive integer (docs/configuration.md \"Away worker limit\")"
+    return 2
+  fi
+  value=$(sed -e 's/#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$file" | grep -v '^$' | head -1)
+  case "$value" in
+    ''|*[!0-9]*|0*)
+      fm_afk_contract_log "$file must hold one positive integer, the away worker limit, got '${value:-nothing}' (docs/configuration.md \"Away worker limit\"); pass --spend <n> to enter now"
+      return 2 ;;
+  esac
+  printf '%s\n' "$value"
 }
 
 # The posture a record at <path> is (the header's AWAY OR QUIET): quiet only
@@ -524,7 +550,7 @@ fm_afk_contract_parse_inputs() {  # <args...>; sets WORDS, EXPECTED_RETURN, SPEN
     WORDS=$(cat "$words_file"; rc=$?; printf x; exit "$rc") || return 1
     WORDS=${WORDS%x}
   fi
-  [ "$spend_given" -eq 1 ] || SPEND=$(fm_afk_contract_entry_spend_default) || return 1
+  [ "$spend_given" -eq 1 ] || SPEND=$(fm_afk_contract_configured_limit) || return 2
   return 0
 }
 
@@ -689,6 +715,9 @@ fm_afk_contract_main() {
     live-workers)
       [ "$#" -eq 0 ] || { fm_afk_contract_usage >&2; return 2; }
       fm_afk_contract_live_ordinary_workers ;;
+    limit)
+      [ "$#" -eq 0 ] || { fm_afk_contract_usage >&2; return 2; }
+      fm_afk_contract_configured_limit ;;
     clauses|flags|refused|grants)
       fm_afk_contract_log "'$cmd' was retired with the clause and merge-grant apparatus: the record is the captain's words (read them with 'words' or 'readback')"
       return 2 ;;

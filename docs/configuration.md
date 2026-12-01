@@ -11,7 +11,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | Task windows and worker tools | [Runtime backend](#runtime-backend-configbackend--fm_backend) and [harness support](#harness-support) |
 | Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [several Codex accounts](#several-codex-accounts-configcodex-accounts), [Fable quota floor](#fable-quota-floor-configfable-quota-floor), [worker sizing](#worker-sizing-configworker-sizingjson), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
 | Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
-| Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), and [Calm preference](#calm-preference-configcalm) |
+| Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [away worker limit](#away-worker-limit-configaway-worker-limit), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), and [Calm preference](#calm-preference-configcalm) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
 | Review bots on owned GitHub pull requests | [Contribution review bots](#contribution-review-bots-configcontribution-review-bots) |
 | Stopping idle workers while a PR awaits review, and cleanup on merge | [Park on review](#park-on-review) |
@@ -1034,6 +1034,19 @@ It never starts a daemon and never changes how runs are launched or driven, acco
 An explicit non-empty `NM_HOME` always wins and the resolver is not called.
 With the file absent, a first line that is not an absolute executable path, or a resolver that fails, times out, or prints anything else, every read uses the ambient home exactly as without the file.
 The file is a home-local site choice and is not inherited by secondmate homes; `bin/fm-nm-run-lib.sh` owns the exact resolution.
+
+## Away worker limit (config/away-worker-limit)
+
+The optional local, gitignored `config/away-worker-limit` file sets how many workers this home keeps working at once while the captain is away.
+Away entry records it as the away record's spend cap unless `/afk` passed its own `--spend` number; with the file absent the cap is 4.
+The file holds one positive integer on its first line that is not blank or a `#` comment, for example `18`.
+Anything else refuses the away entry and names the file, because the limit is never guessed; pass `--spend <n>` to enter anyway.
+
+While the away record stands, a fresh ship or scout start waits once that many workers are working.
+A worker counts until it stops on something only someone else can end: a finished report, a failure, its own open question or blocker, or a hold for the captain; a paused worker still counts, because it resumes on its own.
+A start that waits is recorded with its exact arguments and runs by itself once a worker stops, or is dropped at its `--start-by` time and listed in the return brief (`bin/fm-deferred-start.sh`).
+The limit only holds back new starts, so a limit below the number already working stops nothing.
+The file is a per-machine choice and is not inherited by secondmate homes; `bin/fm-afk-contract.sh` "SPEND CAP" owns the counting rule.
 
 ## Lane capacity (config/lane-capacity)
 

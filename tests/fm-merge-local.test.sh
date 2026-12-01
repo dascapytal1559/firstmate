@@ -690,6 +690,80 @@ SH
   pass 'two reported tasks with the same tree cannot roll back a successful landing'
 }
 
+# While the captain is away the supervision branch may land exactly one kind of
+# local-only task: a nightly upstream merge marked at spawn (upstream_sync=1),
+# once its ready report is the worker's newest event. Every other local-only landing still refuses the branch, away or not.
+away_land() {  # <land arguments>
+  FM_SUPERVISION_ACTOR=branch land "$@"
+}
+
+go_away() {
+  FM_HOME="$HOME_DIR" FM_STATE_OVERRIDE="$HOME_DIR/state" "$ROOT/bin/fm-afk-contract.sh" enter \
+    --words 'Okay, I am going to bed.' >/dev/null 2>&1 || fail 'away entry failed'
+}
+
+test_a_nightly_upstream_merge_lands_while_away() {
+  local out rc
+  make_case upstream-away off
+  printf 'upstream_sync=1\n' >> "$META"
+  say 'working: merging upstream main'
+  report
+
+  # Attended, the branch is refused even for the marked task.
+  rc=0
+  out=$(away_land --expected-head "$X" 2>&1) || rc=$?
+  [ "$rc" -eq 6 ] || fail "an attended branch landing exited $rc, not 6: $out"
+  assert_contains "$out" 'local-only landing (fm-merge-local) refused' 'the attended refusal'
+  [ "$(main_head)" = "$BASE" ] || fail 'an attended branch landing moved main'
+
+  go_away
+  out=$(away_land --expected-head "$X" 2>&1) || fail "the away landing of a nightly upstream merge refused: $out"
+  assert_contains "$out" 'of nightly upstream merge local-task proceeds for the supervision branch' 'the away landing did not say why it proceeds'
+  [ "$(main_head)" = "$X" ] || fail "the away landing did not land the reported commit: $out"
+  pass 'the supervision branch lands a nightly upstream merge marked at spawn while the captain is away, and never while attended'
+}
+
+test_away_landing_needs_passed_checks() {
+  local out rc
+  make_case upstream-checks off
+  printf 'upstream_sync=1\n' >> "$META"
+  report
+  say 'paused: one more check running'
+  go_away
+  rc=0
+  out=$(away_land --expected-head "$X" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "a ready report followed by more work landed while away: $out"
+  assert_contains "$out" 'its newest status is not its ready report' 'the refusal did not name the unfinished checks'
+  [ "$(main_head)" = "$BASE" ] || fail 'a refused away landing moved main'
+
+  report
+  say 'needs-decision [key=security]: upstream adds a telemetry call'
+  rc=0
+  out=$(away_land --expected-head "$X" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "a ready report followed by a question landed while away: $out"
+  assert_contains "$out" 'its newest status is not its ready report' 'the refusal did not name the question'
+  [ "$(main_head)" = "$BASE" ] || fail 'a refused away landing moved main'
+  pass 'a nightly upstream merge lands while away only while its ready report is its newest event'
+}
+
+test_an_ordinary_landing_still_waits_while_away() {
+  local out rc
+  make_case ordinary-away off
+  report
+  go_away
+  rc=0
+  out=$(away_land --expected-head "$X" 2>&1) || rc=$?
+  [ "$rc" -eq 6 ] || fail "an ordinary away landing by the branch exited $rc, not 6: $out"
+  assert_contains "$out" 'local-only landing (fm-merge-local) refused' 'the ordinary refusal lost its wording'
+  [ "$(main_head)" = "$BASE" ] || fail 'an ordinary away landing moved main'
+  # A mark with any other value is no mark.
+  printf 'upstream_sync=yes\n' >> "$META"
+  rc=0
+  out=$(away_land --expected-head "$X" 2>&1) || rc=$?
+  [ "$rc" -eq 6 ] || fail "a malformed mark let the branch land (exit $rc): $out"
+  pass 'every other local-only landing still refuses the supervision branch while the captain is away'
+}
+
 fm_test_run test_two_tasks_cannot_undo_a_same_tree_landing \
   test_unreported_commits_after_a_landing_do_not_land \
   test_a_caller_built_done_line_cannot_attach_unreported_commits \
@@ -703,4 +777,6 @@ fm_test_run test_two_tasks_cannot_undo_a_same_tree_landing \
   test_approved_work_changed_by_a_rebase_refuses test_accepting_a_report_writes_nothing \
   test_a_long_lived_owner_lands_every_stage test_help_and_bad_requests \
   test_change_after_hold_check_refuses test_diverged_default_refuses \
-  test_change_during_approval_check_refuses
+  test_change_during_approval_check_refuses \
+  test_a_nightly_upstream_merge_lands_while_away test_away_landing_needs_passed_checks \
+  test_an_ordinary_landing_still_waits_while_away

@@ -622,52 +622,102 @@ test_away_entry_over_quiet_mode_becomes_away_and_quiet_never_masks_away() {
   pass "an away entry over quiet mode records away, and a quiet entry never masks a standing away record"
 }
 
-# The spend cap entry records without --spend is the parallelism already
-# standing in this home, counted exactly the way the later refusal counts it, so
-# away mode never narrows work that is already under way. The earlier default
-# stays a floor, and a secondmate is a persistent home rather than spend.
-test_entry_without_spend_records_the_live_worker_count_never_below_the_floor() {
-  local home out i
-  home=$(make_home spend-live-above)
+# The spend cap entry records without --spend is the home's fixed away worker
+# limit (config/away-worker-limit), else the default of 4, whatever is running
+# at entry; a malformed file refuses the entry rather than being guessed, and
+# an explicit --spend is the captain's number.
+test_entry_without_spend_records_the_home_limit() {
+  local home out rc i
+  home=$(make_home spend-default)
   for i in 1 2 3 4 5 6; do
     fm_write_meta "$home/state/task-$i.meta" "window=fm-task-$i" "kind=ship"
   done
-  fm_write_meta "$home/state/mate-1.meta" "window=remote:mate-1" "kind=secondmate"
-  [ "$(contract "$home" live-workers)" = 6 ] \
-    || fail "live-workers counted the secondmate or miscounted: $(contract "$home" live-workers)"
   out=$(contract "$home" enter --words 'keep the lane busy' 2>&1) || fail "entry failed: $out"
-  [ "$(contract "$home" field spend_max_concurrent_workers)" = 6 ] \
-    || fail "entry did not take the live count as the cap: $(contract "$home" field spend_max_concurrent_workers)"
-  assert_contains "$out" 'Spend cap: 6 concurrent workers.' 'the announcement carries the live count'
-  assert_contains "$out" '  spend cap: 6 concurrent workers' 'the read-back carries the live count'
-
-  home=$(make_home spend-live-below)
-  fm_write_meta "$home/state/task-1.meta" "window=fm-task-1" "kind=ship"
-  fm_write_meta "$home/state/mate-1.meta" "window=remote:mate-1" "kind=secondmate"
-  out=$(contract "$home" enter --words 'quiet lane' 2>&1) || fail "entry failed: $out"
   [ "$(contract "$home" field spend_max_concurrent_workers)" = 4 ] \
-    || fail "a home below the floor did not keep the default cap: $(contract "$home" field spend_max_concurrent_workers)"
+    || fail "an entry with no limit file did not record the default 4: $(contract "$home" field spend_max_concurrent_workers)"
+  assert_contains "$out" 'Spend cap: 4 concurrent workers.' 'the announcement carries the default'
 
-  home=$(make_home spend-live-empty)
-  out=$(contract "$home" enter --words 'nothing running' 2>&1) || fail "entry failed: $out"
-  [ "$(contract "$home" live-workers)" = 0 ] || fail "an empty home did not count zero workers"
-  [ "$(contract "$home" field spend_max_concurrent_workers)" = 4 ] \
-    || fail "an empty home recorded a cap other than the default floor"
+  home=$(make_home spend-configured)
+  mkdir -p "$home/config"
+  printf '# doubled for overnight reviews\n\n18\n' > "$home/config/away-worker-limit"
+  [ "$(contract "$home" limit)" = 18 ] || fail "limit did not read the configured number: $(contract "$home" limit 2>&1)"
+  out=$(contract "$home" enter --words 'night' 2>&1) || fail "entry failed: $out"
+  [ "$(contract "$home" field spend_max_concurrent_workers)" = 18 ] \
+    || fail "entry did not record the configured limit: $(contract "$home" field spend_max_concurrent_workers)"
+  assert_contains "$out" '  spend cap: 18 concurrent workers' 'the read-back carries the configured limit'
 
-  home=$(make_home spend-live-explicit)
-  for i in 1 2 3 4 5 6; do
-    fm_write_meta "$home/state/task-$i.meta" "window=fm-task-$i" "kind=ship"
-  done
+  home=$(make_home spend-explicit)
+  mkdir -p "$home/config"
+  printf '18\n' > "$home/config/away-worker-limit"
   contract "$home" enter --words 'hold it down' --spend 2 >/dev/null 2>&1 || fail "explicit entry failed"
   [ "$(contract "$home" field spend_max_concurrent_workers)" = 2 ] \
-    || fail "an explicit --spend lost to the live count"
-  pass "entry without --spend records the live worker count, never below the default floor, and an explicit --spend still wins"
+    || fail "an explicit --spend lost to the configured limit"
+
+  for bad in 'lots' '0' '-3' '12 workers'; do
+    home=$(make_home "spend-bad-$(printf '%s' "$bad" | tr -c 'a-z0-9' x)")
+    mkdir -p "$home/config"
+    printf '%s\n' "$bad" > "$home/config/away-worker-limit"
+    rc=0
+    out=$(contract "$home" enter --words 'night' 2>&1) || rc=$?
+    [ "$rc" -eq 2 ] || fail "a malformed limit '$bad' did not refuse the entry with 2 (rc=$rc): $out"
+    assert_contains "$out" 'away-worker-limit must hold one positive integer' "the refusal for '$bad' did not name the file"
+    [ ! -e "$home/state/.afk-contract" ] || fail "a malformed limit '$bad' still wrote a record"
+  done
+  pass "entry without --spend records config/away-worker-limit, else 4; a malformed file refuses; --spend still wins"
+}
+
+# The 1 Dec stall: nine task records held all nine slots overnight while none
+# was working. The count is working workers only: a worker stopped on a finished
+# report, a failure, its own open question or blocker, or a captain hold does
+# not count; a paused or working one does, and so does a stopped one a later
+# acknowledged steer has set going again.
+test_live_workers_counts_only_working_workers() {
+  local home i
+  home=$(make_home live-working)
+  for i in 1 2 3 4 5 6; do
+    fm_write_meta "$home/state/done-$i.meta" "window=fm-done-$i" "kind=ship"
+    printf 'working [at=1]: started\ndone [at=2]: ready in branch fm/done-%s at %040d\n' "$i" "$i" > "$home/state/done-$i.status"
+  done
+  fm_write_meta "$home/state/paused.meta" "window=fm-paused" "kind=scout"
+  printf 'paused [at=1]: waiting a week for the module repos\n' > "$home/state/paused.status"
+  fm_write_meta "$home/state/asks.meta" "window=fm-asks" "kind=ship"
+  printf 'needs-decision [key=who-review] [at=1]: which rules\n' > "$home/state/asks.status"
+  fm_write_meta "$home/state/board.meta" "window=fm-board" "kind=ship"
+  printf 'needs-decision [key=board-review] [at=1]: round 4 applied\n' > "$home/state/board.status"
+  fm_write_meta "$home/state/mate-1.meta" "window=remote:mate-1" "kind=secondmate"
+  [ "$(contract "$home" live-workers)" = 1 ] \
+    || fail "nine records with six finished and two asking should count only the paused worker: $(contract "$home" live-workers)"
+
+  fm_write_meta "$home/state/busy.meta" "window=fm-busy" "kind=ship"
+  printf 'working [at=1]: implementing\n' > "$home/state/busy.status"
+  fm_write_meta "$home/state/fresh.meta" "window=fm-fresh" "kind=ship"
+  fm_write_meta "$home/state/answered.meta" "window=fm-answered" "kind=ship"
+  printf 'needs-decision [key=q] [at=1]: which\nresolved [key=q] [at=2]: answered\n' > "$home/state/answered.status"
+  [ "$(contract "$home" live-workers)" = 4 ] \
+    || fail "a working, a just-spawned, and an answered worker should count: $(contract "$home" live-workers)"
+
+  fm_write_meta "$home/state/failed.meta" "window=fm-failed" "kind=ship"
+  printf 'failed [at=1]: tests broke\n' > "$home/state/failed.status"
+  fm_write_meta "$home/state/stuck.meta" "window=fm-stuck" "kind=ship"
+  printf 'blocked [at=1]: launched in primary checkout\n' > "$home/state/stuck.status"
+  fm_write_meta "$home/state/held.meta" "window=fm-held" "kind=scout"
+  printf 'needs-decision [key=pick] [at=1]: pick one\ncaptain-held [key=pick] [at=2]: tracked by pick-call\n' > "$home/state/held.status"
+  [ "$(contract "$home" live-workers)" = 4 ] \
+    || fail "failed, blocked, and captain-held workers should not count: $(contract "$home" live-workers)"
+
+  # A steer the finished worker acknowledged after its report sets it going.
+  mkdir -p "$home/state/done-1.inbox/handled"
+  touch -t 203001010000 "$home/state/done-1.inbox/handled/001.msg"
+  [ "$(contract "$home" live-workers)" = 5 ] \
+    || fail "a finished worker that acknowledged a later steer should count again: $(contract "$home" live-workers)"
+  pass "live-workers counts working workers only: finished, failed, asking, blocked, and captain-held workers free their slot; paused ones keep it"
 }
 
 test_readback_renders_words_verbatim_with_the_record_scalars
 test_words_preserve_final_newline_shape
 test_enter_writes_a_v2_record_in_one_step_and_announces_hold_for_return
-test_entry_without_spend_records_the_live_worker_count_never_below_the_floor
+test_entry_without_spend_records_the_home_limit
+test_live_workers_counts_only_working_workers
 test_retired_two_step_entry_is_refused_by_name
 test_enter_removes_a_legacy_proposal_without_promoting_it
 test_same_turn_entry_pre_authorizes_nothing_on_the_never_set

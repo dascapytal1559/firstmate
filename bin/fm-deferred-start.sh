@@ -1,0 +1,387 @@
+#!/usr/bin/env bash
+# fm-deferred-start.sh - a start the away worker limit refused, recorded so it
+# runs by itself once a worker stops, or is dropped at its start-by time.
+#
+# Usage:
+#   fm-deferred-start.sh record <task> --cwd <dir> [--start-by <epoch>] [--reason <text>] -- <fm-spawn args...>
+#   fm-deferred-start.sh run <task>
+#   fm-deferred-start.sh due
+#   fm-deferred-start.sh list
+#   fm-deferred-start.sh expired [--since <epoch>]
+#   fm-deferred-start.sh forget <task>
+#   fm-deferred-start.sh start-by <HH:MM | YYYY-MM-DDTHH:MMZ>
+#
+# bin/fm-spawn.sh refuses a fresh ordinary start while an away record stands
+# and the home already has its limit of workers working (bin/fm-afk-contract.sh
+# SPEND CAP owns the limit and the count). It then runs `record` with its own
+# arguments, prints one `deferred:` line, and exits 75 with nothing leased or
+# launched, so the backlog item stays queued and this entry is the one copy of
+# the start main decided on.
+#
+# record writes state/deferred-starts/queue/<task>: queued=, start_by=, cwd=,
+#   reason=, fired=, and one arg= line per fm-spawn argument (an argument
+#   holding a newline is refused). Recording a start that is already recorded
+#   keeps its first queued and start_by times and clears fired, so a deadline
+#   never moves later and a refused retry is due again. It writes
+#   state/deferred-start.check.sh and registers it with the watcher while any
+#   entry exists, exactly as bin/fm-size.sh's queue does.
+# due (the check, every watcher check sweep): drops each entry whose start-by
+#   time has passed into state/deferred-starts/expired/<task> (with expired=),
+#   printing a line for it only when no away record stands, because the return
+#   brief (bin/fm-afk-return.sh) reports an away window's expiries. It then
+#   prints one `deferred start <task>: ...` line, oldest entry first, for each
+#   entry there is room for: with an away record, the limit minus the workers
+#   working minus the entries already fired within the last
+#   FM_DEFERRED_START_REFIRE_SECONDS (default 1800); without one, every entry.
+#   An entry whose backlog item the backlog reads as not dispatchable yet (not
+#   queued, held, or blocked by an item it depends on) waits without taking
+#   room, so main may also record a start it has decided but that must follow
+#   other work, such as a nightly review behind its upstream merge, and it runs
+#   once that work is done; a home without the backlog gate leaves that to
+#   fm-spawn.
+#   A printed entry is stamped fired= so it is not printed again until that
+#   window passes. It retires the check once no entry is left and prunes
+#   expired records older than 14 days.
+# run executes the recorded fm-spawn arguments exactly, from the recorded
+#   directory, after stamping fired=. A start that launched leaves no entry
+#   (fm-spawn forgets it). A start the limit refused again is recorded anew and
+#   exits 75. Any other refusal drops the entry and exits with fm-spawn's
+#   status, so a broken start is reported once rather than retried all night.
+#   An entry past its start-by time is dropped as in due and exits 1.
+# list prints each entry on one line; expired prints `<task>\t<expired>\t
+#   <start_by>\t<queued>` rows, with --since only those that expired then or
+#   later; forget removes an entry (fm-spawn runs it after every fresh launch).
+# start-by prints the epoch of a start-by time: HH:MM is its next local
+#   occurrence after now, and a UTC ISO time must be in the future; anything
+#   else exits 2.
+#
+# Every entry write holds state/deferred-starts/lock. Output on stdout; errors
+# on stderr. Exit 0 on success, 2 on a usage error.
+set -u
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
+STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
+DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
+CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
+DIR="$STATE/deferred-starts"
+QUEUE_DIR="$DIR/queue"
+EXPIRED_DIR="$DIR/expired"
+LOCK="$DIR/lock"
+CHECK_ID=deferred-start
+CHECK_SCRIPT="$STATE/$CHECK_ID.check.sh"
+DEFER_EXIT=75
+REFIRE=${FM_DEFERRED_START_REFIRE_SECONDS:-1800}
+EXPIRED_KEEP=$((14 * 86400))
+
+# shellcheck source=bin/fm-classify-lib.sh
+. "$SCRIPT_DIR/fm-classify-lib.sh"
+# shellcheck source=bin/fm-wake-lib.sh
+. "$SCRIPT_DIR/fm-wake-lib.sh"
+
+die() { printf 'error: %s\n' "$1" >&2; exit 2; }
+usage() {
+  awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "${BASH_SOURCE[0]}"
+}
+now() { printf '%s' "${FM_DEFERRED_START_NOW:-$(date +%s)}"; }
+entry_get() {  # <file> <key>: the last <key>= value
+  [ -f "$1" ] || return 0
+  awk -v k="$2=" 'index($0, k) == 1 { v = substr($0, length(k) + 1) } END { printf "%s", v }' "$1"
+}
+local_time() {  # <epoch>
+  date -r "$1" '+%Y-%m-%d %H:%M' 2>/dev/null || date -d "@$1" '+%Y-%m-%d %H:%M' 2>/dev/null || printf '%s' "$1"
+}
+valid_task() {
+  case "$1" in ''|.*|*/*|*[!A-Za-z0-9._-]*) return 1 ;; esac
+}
+
+lock_take() {
+  mkdir -p "$DIR" || return 1
+  fm_lock_acquire_wait_max "$LOCK" 20
+}
+lock_drop() { fm_lock_release "$LOCK" || true; }
+
+# Write <file> from stdin by rename, so a reader never sees half an entry.
+write_file() {  # <file>
+  local tmp
+  mkdir -p "$(dirname "$1")" || return 1
+  tmp=$(mktemp "$(dirname "$1")/.entry.XXXXXX") || return 1
+  if ! cat > "$tmp" || ! mv -f "$tmp" "$1"; then
+    rm -f "$tmp"
+    return 1
+  fi
+}
+
+set_fired() {  # <entry> <epoch|empty>
+  { grep -v '^fired=' "$1"; printf 'fired=%s\n' "$2"; } | write_file "$1"
+}
+
+ensure_check_script() {
+  local tmp
+  tmp=$(umask 077; mktemp "$STATE/.fm-deferred-start-check.XXXXXX") || return 1
+  if ! {
+    printf '#!/usr/bin/env bash\n'
+    printf '# Written by bin/fm-deferred-start.sh: wakes the supervisor when a recorded start has room.\n'
+    printf 'FM_HOME=%q FM_STATE_OVERRIDE=%q exec %q due\n' "$FM_HOME" "$STATE" "$SCRIPT_DIR/fm-deferred-start.sh"
+  } > "$tmp" || ! chmod 0700 "$tmp" || ! mv -f -- "$tmp" "$CHECK_SCRIPT"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-check-register.sh" "$CHECK_ID" >/dev/null
+}
+
+retire_check_if_idle() {  # caller holds the lock
+  [ -e "$CHECK_SCRIPT" ] || return 0
+  [ -z "$(ls -A "$QUEUE_DIR" 2>/dev/null)" ] || return 0
+  FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-check-unregister.sh" "$CHECK_ID" >/dev/null \
+    || echo "warning: could not retire $CHECK_SCRIPT" >&2
+}
+
+# Move <task>'s entry to the expired records; caller holds the lock.
+expire_entry() {  # <task> <now>
+  local f="$QUEUE_DIR/$1"
+  { cat "$f"; printf 'expired=%s\n' "$2"; } | write_file "$EXPIRED_DIR/$1" || return 1
+  rm -f "$f"
+}
+
+expired_line() {  # <task> <entry-file>
+  printf 'deferred start %s: its start-by time %s passed before a worker slot opened, so it was dropped; its backlog item stays queued\n' \
+    "$1" "$(local_time "$(entry_get "$2" start_by)")"
+}
+
+# 0 unless the backlog reads <task>'s item as not dispatchable yet; any
+# reading it cannot make is left to fm-spawn's own gate.
+entry_dispatchable() {  # <task>
+  local applies=0
+  if ! command -v fm_backlog_row_probe >/dev/null 2>&1; then
+    # shellcheck source=bin/fm-tasks-axi-lib.sh
+    . "$SCRIPT_DIR/fm-tasks-axi-lib.sh" || return 0
+    # shellcheck source=bin/fm-backlog-transition-lib.sh
+    . "$SCRIPT_DIR/fm-backlog-transition-lib.sh" || return 0
+  fi
+  fm_backlog_transition_applies "$CONFIG" "$DATA" ship || applies=$?
+  [ "$applies" -eq 0 ] || return 0
+  fm_backlog_row_probe "$DATA" "$1" || return 0
+  [ "$FM_BACKLOG_ROW_STATE" = "queued no no" ]
+}
+
+# The away limit and the workers working, as "<cap> <live>", or nothing when
+# no away record stands (no limit applies).
+away_room() {
+  local contract="$SCRIPT_DIR/fm-afk-contract.sh" cap live
+  [ -f "$STATE/.afk-contract" ] || return 0
+  FM_STATE_OVERRIDE="$STATE" "$contract" validate >/dev/null 2>&1 || return 0
+  [ "$(FM_STATE_OVERRIDE="$STATE" "$contract" mode 2>/dev/null)" = away ] || return 0
+  cap=$(FM_STATE_OVERRIDE="$STATE" "$contract" field spend_max_concurrent_workers 2>/dev/null)
+  live=$(FM_STATE_OVERRIDE="$STATE" "$contract" live-workers 2>/dev/null)
+  case "$cap:$live" in *[!0-9:]*|:*|*:) return 0 ;; esac
+  printf '%s %s' "$cap" "$live"
+}
+
+# --- subcommands -----------------------------------------------------------------
+
+cmd_start_by() {
+  local value=${1:-} t day epoch
+  [ "$#" -eq 1 ] || die "start-by takes one time"
+  t=$(now)
+  case "$value" in
+    [0-2][0-9]:[0-5][0-9])
+      [ "${value%%:*}" -le 23 ] || die "--start-by $value is not a time of day"
+      day=$(date -r "$t" +%Y-%m-%d 2>/dev/null || date -d "@$t" +%Y-%m-%d)
+      epoch=$(date -j -f '%Y-%m-%d %H:%M:%S' "$day $value:00" +%s 2>/dev/null || date -d "$day $value:00" +%s 2>/dev/null) \
+        || die "cannot read --start-by $value"
+      if [ "$epoch" -le "$t" ]; then
+        day=$(date -r "$((t + 86400))" +%Y-%m-%d 2>/dev/null || date -d "@$((t + 86400))" +%Y-%m-%d)
+        epoch=$(date -j -f '%Y-%m-%d %H:%M:%S' "$day $value:00" +%s 2>/dev/null || date -d "$day $value:00" +%s 2>/dev/null) \
+          || die "cannot read --start-by $value"
+      fi ;;
+    *)
+      epoch=$(fm_utc_iso_to_epoch "$value") || die "--start-by takes HH:MM (local) or YYYY-MM-DDTHH:MMZ (UTC), got '$value'"
+      [ "$epoch" -gt "$t" ] || die "--start-by $value has already passed" ;;
+  esac
+  printf '%s\n' "$epoch"
+}
+
+cmd_record() {
+  local task=${1:-} cwd='' start_by='' reason='' f queued arg
+  valid_task "$task" || die "record needs a task id"
+  shift
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --cwd) [ "$#" -ge 2 ] || die "--cwd needs a directory"; cwd=$2; shift 2 ;;
+      --start-by) [ "$#" -ge 2 ] || die "--start-by needs an epoch"; start_by=$2; shift 2 ;;
+      --reason) [ "$#" -ge 2 ] || die "--reason needs text"; reason=$2; shift 2 ;;
+      --) shift; break ;;
+      *) die "unexpected argument: $1" ;;
+    esac
+  done
+  [ -d "$cwd" ] || die "record needs --cwd naming a directory"
+  case "$start_by" in ''|[0-9]*) ;; *) die "--start-by must be an epoch" ;; esac
+  case "$start_by" in *[!0-9]*) die "--start-by must be an epoch" ;; esac
+  [ "$#" -gt 0 ] || die "record needs the fm-spawn arguments after --"
+  for arg in "$@" "$cwd" "$reason"; do
+    case "$arg" in *$'\n'*) die "a recorded start cannot hold a newline" ;; esac
+  done
+  lock_take || { echo "error: could not take $LOCK" >&2; return 1; }
+  f="$QUEUE_DIR/$task"
+  queued=$(entry_get "$f" queued)
+  [ -n "$queued" ] || queued=$(now)
+  if [ -f "$f" ] && [ -n "$(entry_get "$f" start_by)" ]; then
+    start_by=$(entry_get "$f" start_by)
+  fi
+  {
+    printf 'queued=%s\nstart_by=%s\ncwd=%s\nreason=%s\nfired=\n' "$queued" "$start_by" "$cwd" "$reason"
+    for arg in "$@"; do printf 'arg=%s\n' "$arg"; done
+  } | write_file "$f" || { lock_drop; echo "error: could not write $f" >&2; return 1; }
+  ensure_check_script || echo "warning: could not write or register $CHECK_SCRIPT; run bin/fm-deferred-start.sh run $task by hand once a worker stops" >&2
+  lock_drop
+}
+
+cmd_due() {
+  local t room_info cap='' live='' limited=0 room=0 f task start_by fired out='' candidates=''
+  t=$(now)
+  [ -d "$QUEUE_DIR" ] || [ -e "$CHECK_SCRIPT" ] || return 0
+  lock_take || return 0
+  room_info=$(away_room)
+  if [ -n "$room_info" ]; then
+    limited=1
+    cap=${room_info% *}
+    live=${room_info#* }
+    room=$((cap - live))
+  fi
+  # Oldest first: queued time, then task id.
+  while IFS=' ' read -r _ task; do
+    [ -n "$task" ] || continue
+    f="$QUEUE_DIR/$task"
+    [ -f "$f" ] || continue
+    start_by=$(entry_get "$f" start_by)
+    if [ -n "$start_by" ] && [ "$t" -ge "$start_by" ]; then
+      [ -n "$room_info" ] || out="$out$(expired_line "$task" "$f")"$'\n'
+      expire_entry "$task" "$t" || echo "warning: could not drop the expired start of $task" >&2
+      continue
+    fi
+    fired=$(entry_get "$f" fired)
+    if [ -n "$fired" ] && [ $((t - fired)) -lt "$REFIRE" ]; then
+      room=$((room - 1))
+      continue
+    fi
+    candidates="$candidates $task"
+  done <<EOF
+$(for f in "$QUEUE_DIR"/*; do [ -f "$f" ] && printf '%s %s\n' "$(entry_get "$f" queued)" "${f##*/}"; done | sort -n -k1,1 -k2,2)
+EOF
+  # shellcheck disable=SC2086  # task ids carry no blanks (valid_task)
+  for task in $candidates; do
+    [ "$limited" -eq 0 ] || [ "$room" -gt 0 ] || break
+    entry_dispatchable "$task" || continue
+    if [ "$limited" -eq 1 ]; then
+      room=$((room - 1))
+      out="${out}deferred start $task: $live of $cap workers are working while away, so there is room to start it now; run bin/fm-deferred-start.sh run $task"$'\n'
+    else
+      out="${out}deferred start $task: no away worker limit applies now; run bin/fm-deferred-start.sh run $task"$'\n'
+    fi
+    set_fired "$QUEUE_DIR/$task" "$t" || echo "warning: could not stamp the start of $task as announced" >&2
+  done
+  for f in "$EXPIRED_DIR"/*; do
+    [ -f "$f" ] || continue
+    fired=$(entry_get "$f" expired)
+    case "$fired" in ''|*[!0-9]*) continue ;; esac
+    [ $((t - fired)) -lt "$EXPIRED_KEEP" ] || rm -f "$f"
+  done
+  retire_check_if_idle
+  lock_drop
+  printf '%s' "$out"
+}
+
+cmd_run() {
+  local task=${1:-} f cwd args=() rc=0
+  valid_task "$task" || die "run needs a task id"
+  f="$QUEUE_DIR/$task"
+  lock_take || { echo "error: could not take $LOCK" >&2; return 1; }
+  if [ ! -f "$f" ]; then
+    lock_drop
+    echo "error: no recorded start for $task (it launched, was dropped, or was never recorded); see bin/fm-deferred-start.sh list" >&2
+    return 1
+  fi
+  if [ -n "$(entry_get "$f" start_by)" ] && [ "$(now)" -ge "$(entry_get "$f" start_by)" ]; then
+    expired_line "$task" "$f"
+    expire_entry "$task" "$(now)" || echo "warning: could not drop the expired start of $task" >&2
+    retire_check_if_idle
+    lock_drop
+    return 1
+  fi
+  cwd=$(entry_get "$f" cwd)
+  while IFS= read -r line; do args+=("$line"); done <<EOF
+$(sed -n 's/^arg=//p' "$f")
+EOF
+  set_fired "$f" "$(now)" || { lock_drop; echo "error: could not stamp $f" >&2; return 1; }
+  lock_drop
+  ( cd "$cwd" && "$SCRIPT_DIR/fm-spawn.sh" "${args[@]}" ) || rc=$?
+  [ "$rc" -ne 0 ] || return 0
+  lock_take || { echo "error: could not take $LOCK" >&2; return "$rc"; }
+  if [ -f "$f" ] && [ -z "$(entry_get "$f" fired)" ]; then
+    lock_drop
+    echo "deferred start $task: the away worker limit refused it again; it stays recorded and runs when a worker stops"
+    return "$DEFER_EXIT"
+  fi
+  rm -f "$f"
+  retire_check_if_idle
+  lock_drop
+  echo "deferred start $task: the recorded start did not launch (exit $rc), so its entry is dropped; its backlog item stays queued" >&2
+  return "$rc"
+}
+
+cmd_list() {
+  local f fired start_by
+  for f in "$QUEUE_DIR"/*; do
+    [ -f "$f" ] || continue
+    start_by=$(entry_get "$f" start_by)
+    fired=$(entry_get "$f" fired)
+    printf '%s: recorded %s, start by %s, %s: fm-spawn.sh' "${f##*/}" \
+      "$(local_time "$(entry_get "$f" queued)")" \
+      "$( [ -n "$start_by" ] && local_time "$start_by" || printf 'any time')" \
+      "$( [ -n "$fired" ] && printf 'announced %s' "$(local_time "$fired")" || printf 'waiting for room')"
+    sed -n 's/^arg=//p' "$f" | while IFS= read -r line; do printf ' %q' "$line"; done
+    printf '\n'
+  done
+}
+
+cmd_expired() {
+  local since=0 f at
+  if [ "${1:-}" = --since ]; then
+    [ "$#" -eq 2 ] || die "--since needs an epoch"
+    since=$2
+    case "$since" in ''|*[!0-9]*) die "--since needs an epoch" ;; esac
+  elif [ "$#" -gt 0 ]; then
+    die "unexpected argument: $1"
+  fi
+  for f in "$EXPIRED_DIR"/*; do
+    [ -f "$f" ] || continue
+    at=$(entry_get "$f" expired)
+    case "$at" in ''|*[!0-9]*) continue ;; esac
+    [ "$at" -ge "$since" ] || continue
+    printf '%s\t%s\t%s\t%s\n' "${f##*/}" "$at" "$(entry_get "$f" start_by)" "$(entry_get "$f" queued)"
+  done
+}
+
+cmd_forget() {
+  local task=${1:-}
+  valid_task "$task" || die "forget needs a task id"
+  [ -f "$QUEUE_DIR/$task" ] || return 0
+  lock_take || { echo "error: could not take $LOCK" >&2; return 1; }
+  rm -f "$QUEUE_DIR/$task"
+  retire_check_if_idle
+  lock_drop
+}
+
+case "${1-}" in
+  record) shift; cmd_record "$@" ;;
+  run) shift; cmd_run "$@" ;;
+  due) shift; cmd_due ;;
+  list) shift; cmd_list ;;
+  expired) shift; cmd_expired "$@" ;;
+  forget) shift; cmd_forget "$@" ;;
+  start-by) shift; cmd_start_by "$@" ;;
+  -h|--help|help) usage ;;
+  *) die "usage: fm-deferred-start.sh record|run|due|list|expired|forget|start-by (see --help)" ;;
+esac

@@ -22,7 +22,9 @@
 # marker the branch prompt in bin/fm-branch-prompt.sh requires), then what is
 # waiting on the captain,
 # then what was tried and failed or could not be fixed (a supervision-host
-# latch or engine errors inside the window lead it), then landed work whose
+# latch or engine errors inside the window lead it, and a start the spend cap
+# deferred that bin/fm-deferred-start.sh dropped at its start-by time inside
+# the window closes it), then landed work whose
 # task record is still live (the recorded PR carries the
 # merge-notification marker bin/fm-pr-lib.sh owns, read from durable records
 # only, never the forge - finished work that owes an ordinary teardown, which
@@ -651,6 +653,16 @@ EOF
     count=$((count + 1))
     printf '  - %s: %s\n' "$task" "$(printf '%s' "$last" | clean_field)"
   done
+  # A start the spend cap deferred that never found room before its start-by
+  # time (bin/fm-deferred-start.sh drops it silently while away).
+  while IFS="$(printf '\t')" read -r task stamp start_by _; do
+    [ -n "$task" ] || continue
+    count=$((count + 1))
+    printf '  - %s: its start waited for a free worker slot and was dropped at its start-by time %s; its backlog item stays queued\n' \
+      "$task" "$(epoch_to_iso "${start_by:-$stamp}")"
+  done <<EOF
+$([ -z "$since" ] || FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-deferred-start.sh" expired --since "$since" 2>/dev/null)
+EOF
   [ "$count" -gt 0 ] || printf '  (nothing)\n'
 
   # 5. landed, cleanup due: finished work whose task record is still live.

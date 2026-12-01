@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Spawn a direct report: a crewmate in a treehouse or Orca worktree, or a
 # secondmate in its isolated firstmate home.
-# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--branch-prefix <prefix>] [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--fable-floor-override <reason>] [--hermes-profile <name>] [--account <entry>] [--t3-instance <id>] [--backend <name>] [--herdr-resume-lock-wait] [--upkeep|--journal|--incident]
-#        fm-spawn.sh <task-id> <project-dir> --scout [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--fable-floor-override <reason>] [--hermes-profile <name>] [--account <entry>] [--t3-instance <id>] [--backend <name>] [--herdr-resume-lock-wait] [--upkeep|--journal|--incident]
+# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--branch-prefix <prefix>] [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--fable-floor-override <reason>] [--hermes-profile <name>] [--account <entry>] [--t3-instance <id>] [--backend <name>] [--herdr-resume-lock-wait] [--upkeep|--journal|--incident] [--start-by <HH:MM|UTC ISO>] [--upstream-sync]
+#        fm-spawn.sh <task-id> <project-dir> --scout [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--fable-floor-override <reason>] [--hermes-profile <name>] [--account <entry>] [--t3-instance <id>] [--backend <name>] [--herdr-resume-lock-wait] [--upkeep|--journal|--incident] [--start-by <HH:MM|UTC ISO>]
 #        fm-spawn.sh <task-id> [<firstmate-home>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] --secondmate
 #   --mode and --yolo are this task's delivery contract, REQUIRED for every ship
 #   spawn and refused on --scout and --secondmate spawns. Firstmate resolves both
@@ -821,6 +821,17 @@
 #   exactly, saying incident on the launch and the queued origin, and is
 #   refused beside either other label. A fix proposed to the captain that he
 #   approves or does himself is direct work and takes no label.
+#   --start-by <HH:MM | YYYY-MM-DDTHH:MMZ> is the latest time this start may
+#   still run if the away worker limit defers it (below): HH:MM is the next
+#   local occurrence, so a nightly review passes 07:00. It changes nothing
+#   for a start that launches at once, and is refused on --secondmate and on
+#   a relaunch.
+#   --upstream-sync marks a local-only ship as one of the nightly upstream
+#   merges (FirstMate's and T3 Code's own upstream syncs), recorded as
+#   upstream_sync=1. That record is the one thing bin/fm-merge-local.sh accepts
+#   to let the supervision branch land the task while the captain is away; it
+#   requires --upkeep and --mode local-only, and every other local-only task
+#   keeps waiting for the captain.
 set -eu
 
 # Template replacements must stay literal on Bash 5.2+ and stock macOS Bash.
@@ -1109,6 +1120,13 @@ RELAUNCH=0
 # Opt-in only: exact-resume presentation-order lock waits instead of refusing.
 # Absent/unset keeps upstream refuse-on-contention. See header.
 HERDR_RESUME_LOCK_WAIT=0
+# The away worker limit's deferral records this start's own arguments, exactly
+# as given, so bin/fm-deferred-start.sh can run it again unchanged.
+SPAWN_ARGV=("$@")
+START_BY_ARG=
+START_BY_SET=0
+START_BY_EPOCH=
+UPSTREAM_SYNC=0
 POS=()
 want_value=
 for a in "$@"; do
@@ -1176,6 +1194,10 @@ for a in "$@"; do
     t3-instance)
       T3_INSTANCE_ARG=$a
       T3_INSTANCE_SET=1
+      ;;
+    start-by)
+      START_BY_ARG=$a
+      START_BY_SET=1
       ;;
     *)
       echo "error: internal parser state for --$want_value" >&2
@@ -1266,6 +1288,12 @@ for a in "$@"; do
     T3_INSTANCE_ARG=${a#--t3-instance=}
     T3_INSTANCE_SET=1
     ;;
+  --start-by) want_value="start-by" ;;
+  --start-by=*)
+    START_BY_ARG=${a#--start-by=}
+    START_BY_SET=1
+    ;;
+  --upstream-sync) UPSTREAM_SYNC=1 ;;
   *) POS+=("$a") ;;
   esac
 done
@@ -1366,6 +1394,21 @@ esac
   echo "error: --$SPAWN_LABEL applies to a fresh ship or scout start; a secondmate's own work is not $SPAWN_LABEL work, and a relaunch keeps its thread's birth" >&2
   exit 1
 }
+# A start-by time bounds a deferred fresh ship or scout start (header).
+if [ "$START_BY_SET" -eq 1 ]; then
+  { [ "$KIND" != secondmate ] && [ "$RELAUNCH" -eq 0 ]; } || {
+    echo "error: --start-by applies to a fresh ship or scout start; a secondmate is never deferred, and a relaunch is never held by the away worker limit" >&2
+    exit 1
+  }
+  START_BY_EPOCH=$("$SCRIPT_DIR/fm-deferred-start.sh" start-by "$START_BY_ARG") || exit 1
+fi
+# A nightly upstream merge is the routine's own local-only ship (header).
+if [ "$UPSTREAM_SYNC" -eq 1 ]; then
+  { [ "$KIND" = ship ] && [ "$RELAUNCH" -eq 0 ] && [ "$MODE" = local-only ] && [ "$SPAWN_LABEL" = upkeep ]; } || {
+    echo "error: --upstream-sync marks a fresh local-only ship started by the nightly routine; it needs --mode local-only and --upkeep, and a relaunch keeps the task's own record" >&2
+    exit 1
+  }
+fi
 # A parent-delivered carrier replaces this home's own resolution, so it is
 # refused unless it is a secondmate spawn carrying a strictly valid W3C value.
 # Nothing else may reach the pane's TRACEPARENT export.
@@ -2324,6 +2367,8 @@ if [ "${#POS[@]}" -gt 0 ] && [ "${POS[0]}" != "$idpart" ] && case "$idpart" in *
   [ -z "$SPAWN_LABEL" ] || shared_args+=("--$SPAWN_LABEL")
   [ "$ACCOUNT_SET" -eq 0 ] || shared_args+=(--account "$ACCOUNT_ARG")
   [ "$T3_INSTANCE_SET" -eq 0 ] || shared_args+=(--t3-instance "$T3_INSTANCE_ARG")
+  [ "$START_BY_SET" -eq 0 ] || shared_args+=(--start-by "$START_BY_ARG")
+  [ "$UPSTREAM_SYNC" -eq 0 ] || shared_args+=(--upstream-sync)
   for pair in "${POS[@]}"; do
     case "$pair" in
     *=*) : ;;
@@ -2343,7 +2388,7 @@ if [ "${#POS[@]}" -gt 0 ] && [ "${POS[0]}" != "$idpart" ] && case "$idpart" in *
     pair_rc=0
     FM_SPAWN_NO_GUARD=1 "$FM_ROOT/bin/fm-spawn.sh" "${pair_args[@]}" || pair_rc=$?
     if [ "$pair_rc" -eq "$FM_PROJECT_CAPACITY_DEFER_EXIT" ]; then
-      echo "batch: DEFERRED ${pair%%=*} (${pair#*=}) - its project or this machine's lanes are at capacity, so it stays queued" >&2
+      echo "batch: DEFERRED ${pair%%=*} (${pair#*=}) - its project, this machine's lanes, or the away worker limit is at capacity, so it stays queued" >&2
       [ "$rc" -ne 0 ] || rc=$FM_PROJECT_CAPACITY_DEFER_EXIT
     elif [ "$pair_rc" -eq "$SPAWN_SIZING_QUEUED_EXIT" ]; then
       echo "batch: QUEUED ${pair%%=*} (${pair#*=}) - no Claude account has room for it now; its start is retried at the time named above" >&2
@@ -2425,25 +2470,33 @@ spawn_refuse_if_away_spend_cap() {
   live=$(FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-afk-contract.sh" live-workers 2>/dev/null || true)
   case "$live" in
   '' | *[!0-9]*)
-    echo "error: spawn refused - the away-posture record caps concurrent workers at $cap and this home's live ordinary task count could not be read; task $ID stays queued (spend cap: bin/fm-afk-contract.sh)" >&2
+    echo "error: spawn refused - the away-posture record caps working workers at $cap and this home's working worker count could not be read; task $ID stays queued (spend cap: bin/fm-afk-contract.sh)" >&2
     exit 1
     ;;
   esac
   if [ "$live" -ge "$cap" ]; then
-    echo "error: spawn refused - the away-posture record caps concurrent workers at $cap and $live ordinary task(s) are live in this home; task $ID stays queued for the captain's return or for a worker to finish (spend cap: bin/fm-afk-contract.sh)" >&2
-    exit 1
+    if ! FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-deferred-start.sh" record "$ID" --cwd "$PWD" \
+      ${START_BY_EPOCH:+--start-by "$START_BY_EPOCH"} --reason "away worker limit $cap, $live working" \
+      -- "${SPAWN_ARGV[@]}"; then
+      echo "error: spawn refused - the away-posture record caps working workers at $cap and $live are working in this home, and the start could not be recorded to run later; task $ID stays queued for the captain's return (spend cap: bin/fm-afk-contract.sh)" >&2
+      exit 1
+    fi
+    echo "deferred: the away-posture record caps working workers at $cap and $live are working in this home; task $ID was not launched, its backlog item stays queued, and its start is recorded to run when a worker stops${START_BY_EPOCH:+ or to be dropped at its start-by time} (bin/fm-deferred-start.sh)" >&2
+    spawn_defer 75
   fi
 }
 # Spend cap (bin/fm-afk-contract.sh's spend_max_concurrent_workers): while an
 # away record exists (never a quiet-mode one, whose captain is present and
 # spends as attended: bin/fm-afk-contract.sh mode), a fresh ordinary spawn
-# refuses for BOTH actors once this home already holds that many ordinary task
-# records, counted by that script's own `live-workers`, which is also the count
-# its entry records as the cap. A relaunch replaces a worker that already
-# counts, and a secondmate is a persistent home rather than spend, so both are
-# exempt. Checked before any endpoint, worktree, or record
-# exists, so a refusal costs nothing to unwind; rechecked after the task-set
-# lock so two fresh spawns cannot both publish from a stale count.
+# defers for BOTH actors once this home already has that many ordinary workers
+# working, counted by that script's own `live-workers`: it records its own
+# arguments with bin/fm-deferred-start.sh, whose check wakes the supervisor
+# when a worker stops, prints `deferred:`, and exits 75 with the item still
+# queued. A relaunch replaces a worker that already counts, and a secondmate is
+# a persistent home rather than spend, so both are exempt. Checked before any
+# endpoint, worktree, or record exists, so a deferral costs nothing to unwind;
+# rechecked after the task-set lock so two fresh spawns cannot both publish
+# from a stale count.
 spawn_refuse_if_away_spend_cap
 spawn_require_relocated_queued_work() {
   local actor
@@ -7685,6 +7738,10 @@ preserve_relaunch_meta() {
   echo "tasktmp=$TASK_TMP"
   [ -z "$BASE_BRANCH" ] || echo "base_branch=$BASE_BRANCH"
   [ -z "$UPSTREAM_CONSENT" ] || echo "upstream_consent=$UPSTREAM_CONSENT"
+  # A nightly upstream merge (--upstream-sync), read by bin/fm-merge-local.sh's
+  # away landing; absent on every other task. Not an owned key, so a relaunch
+  # carries it forward unchanged.
+  [ "$UPSTREAM_SYNC" -eq 0 ] || echo "upstream_sync=1"
   # Read by bin/fm-dod-lib.sh's ready-report gate; absent on every other forge.
   [ "$EXTERNAL_REVIEW" = 0 ] || echo "forge=external"
   [ -z "$EXTERNAL_BACKUP_REMOTE" ] || echo "backup_remote=$EXTERNAL_BACKUP_REMOTE"
@@ -8605,6 +8662,9 @@ fm_lock_release "$SPAWN_META_LOCK"
 SPAWN_META_LOCK_HELD=0
 # The thread now carries its birth, so the queued item's record is done.
 fm_t3_origin_queue_forget "$STATE" "$ID"
+# A start the away worker limit had deferred has now launched.
+[ "$RELAUNCH" -eq 1 ] || FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-deferred-start.sh" forget "$ID" \
+  || echo "warning: task $ID launched but its recorded deferred start could not be removed; run bin/fm-deferred-start.sh forget $ID" >&2
 
 if [ "$T3CODE_LAUNCH_UNCONFIRMED" = 1 ]; then
   echo "error: the launch brief for $ID may already have been delivered to T3 thread $T: its outcome is unproven (a lost reply or a T3 error that can follow a commit). The task record is kept; inspect the thread in T3 Code, and if the brief is absent resend only the identical brief text, which reuses its request id within the hour" >&2

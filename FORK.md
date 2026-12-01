@@ -555,3 +555,20 @@ The sources are free and public (the npm registry, PyPI, deps.dev, pypistats.org
 Approved by the captain on 2026-12-01.
 
 Upstream: none.
+
+### Overnight starts
+
+Queued work starts by itself overnight once a worker stops, finished workers no longer hold a slot, and a nightly upstream merge lands without waiting for the captain, so the bedtime reviews run while he sleeps.
+On 1 December five bedtime reviews never started: the away worker limit had been set to the nine task records standing at bedtime, every one of those workers had finished or was waiting on the captain by 04:34, and nothing retried a start the limit had refused.
+Upstream behaves the same way in every one of these places: the limit counts task records, defaults to the records standing at entry (at least 4), refuses a start with nothing recorded, and keeps every local-only landing for the captain.
+This fork changes four things:
+
+- **Working workers only.** A worker stops counting once it has finished, failed, or is waiting on an answer, a blocker, or the captain; a paused worker still counts, because it resumes on its own.
+- **A fixed limit.** The limit is a number set per home in `config/away-worker-limit` (18 on the captain's), not a snapshot of whatever was running at bedtime; a home without the file gets 4, upstream's own floor, so the most workers it lets work at once is never higher than upstream's limit would be.
+- **A recorded start.** A start the limit refuses is recorded with its exact arguments, the overnight supervisor runs it once a worker stops, and one still waiting at its start-by time (07:00 for nightly reviews) is dropped and named in the return brief.
+- **Nightly upstream merges land.** A FirstMate or T3 Code upstream merge started with `--upstream-sync` is landed by the overnight supervisor once its worker reports it ready; every other local-only landing still waits for the captain.
+
+Approved by the captain on 2026-12-01.
+Details: [Away worker limit](docs/configuration.md#away-worker-limit-configaway-worker-limit) and [Postures](docs/pi-supervision-branch.md#postures).
+
+Upstream: none.

@@ -39,6 +39,10 @@ install_runner() {  # <case-dir>
   cp "$ROOT/bin/fm-backlog-transition-lib.sh" "$dir/bin/"
   # The merge-notification marker reader behind the brief's landed section.
   cp "$ROOT/bin/fm-pr-lib.sh" "$dir/bin/"
+  # The recorded-start owner behind the brief's dropped-start lines, with the
+  # watcher-check registration it keeps while a start is recorded.
+  cp "$ROOT/bin/fm-deferred-start.sh" "$ROOT/bin/fm-check-register.sh" "$ROOT/bin/fm-check-unregister.sh" \
+    "$ROOT/bin/fm-check-lib.sh" "$dir/bin/"
   fm_test_tasks_toml "$dir/home/.tasks.toml"
   printf '## In flight\n\n## Queued\n\n## Done\n' > "$dir/home/data/backlog.md"
   # The fake stop mirrors the real one's ordering: the away flag goes, then the
@@ -647,6 +651,28 @@ test_return_brief_lists_landed_work_awaiting_cleanup() {
   assert_not_contains "$out" 'example/child/pull/7' "a secondmate's recorded PR surfaced in the brief"
   assert_contains "$out" 'catch-up clear' "landed work must not hold the gate"
   pass "the return brief lists landed work whose worker is still up, from the durable merge marker only, without gating on it and never offering a secondmate for teardown"
+}
+
+# A start the away worker limit deferred that never found a free slot before
+# its start-by time is dropped silently while away (bin/fm-deferred-start.sh),
+# so the return brief is where the captain hears of it.
+test_return_brief_lists_a_start_dropped_at_its_start_by_time() {
+  local dir out section now
+  dir="$TMP_ROOT/brief-dropped-start"
+  install_runner "$dir"
+  contract_in "$dir" enter --words 'Okay, I am going to bed.' >/dev/null 2>&1 || fail "could not confirm the away-posture record"
+  now=$(( $(date +%s) + 5 ))
+  FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" FM_DEFERRED_START_NOW=$now \
+    "$dir/bin/fm-deferred-start.sh" record la-nightly --cwd "$dir" --start-by $((now + 60)) -- la-nightly --mode local-only --yolo off \
+    || fail "could not record the start"
+  [ -z "$(FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" FM_DEFERRED_START_NOW=$((now + 60)) "$dir/bin/fm-deferred-start.sh" due)" ] \
+    || fail "an expiry while away woke the supervisor"
+  touch "$dir/home/state/.last-watcher-beat"
+  : > "$dir/home/state/.fake-drain"
+  out=$(run_return "$dir" begin) || fail "a return with only a dropped start should clear: $out"
+  section=$(printf '%s\n' "$out" | sed -n '/^Tried and failed, or could not be fixed:$/,/^Landed, cleanup due:$/p')
+  assert_contains "$section" "  - la-nightly: its start waited for a free worker slot and was dropped at its start-by time" "the dropped start was not reported"
+  pass "the return brief reports a start the away worker limit dropped at its start-by time"
 }
 
 test_return_brief_keeps_refresh_history() {
@@ -1363,7 +1389,8 @@ test_check_retries_recorded_terminal_teardown
 test_unreadable_superseded_archive_keeps_return_gated
 test_missing_final_archive_keeps_retained_contract_gated
 test_return_brief_composes_from_record_store_and_held_set
-test_return_brief_lists_landed_work_awaiting_cleanup
+test_return_brief_lists_landed_work_awaiting_cleanup \
+  test_return_brief_lists_a_start_dropped_at_its_start_by_time
 test_return_brief_points_at_the_drain_on_a_host_home_only
 test_return_brief_all_silent_window_does_not_point_at_drain
 test_return_keeps_catchup_gated_when_the_drain_cannot_record_outcomes

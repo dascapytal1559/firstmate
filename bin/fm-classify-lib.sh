@@ -1168,6 +1168,33 @@ status_worker_wait_verb() {  # <status-file>
   printf '%s' "$verb"
 }
 
+# 0, printing the verb, when the task's worker has stopped on a declaration only
+# someone else ends, so it spends nothing until then: its own open
+# `blocked` or `needs-decision` (status_worker_wait_verb), or a newest event of
+# `done`, `failed`, or the captain-held transfer that no steering-inbox record
+# the worker acknowledged has followed (the same answered-steer rule). A
+# `paused` worker resumes on its own and is not stopped, and neither is any
+# other line, an absent log included. bin/fm-afk-contract.sh's away worker
+# count reads this, so a finished worker never holds a slot it is not using.
+status_worker_stopped_verb() {  # <status-file>
+  local f=$1 last verb rec
+  if verb=$(status_worker_wait_verb "$f"); then
+    printf '%s' "$verb"
+    return 0
+  fi
+  last=$(last_status_line "$f")
+  [ -n "$last" ] || return 1
+  status_line_verb "$last" verb
+  case "$verb" in
+    done|failed|"${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}") ;;
+    *) return 1 ;;
+  esac
+  for rec in "${f%.status}.inbox/handled"/*.msg; do
+    [ "$rec" -nt "$f" ] && return 1
+  done
+  printf '%s' "$verb"
+}
+
 # 0 when <key> has a record in a folded "<key>\t<verb>\t<note>" open set.
 _fm_open_set_has() {  # <open-set> <key>
   case "$1" in
