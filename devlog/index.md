@@ -2342,3 +2342,23 @@ The choices made:
 - A known finding is not logged twice; a new advisory for the same package version adds a row with just the new one.
 
 The evidence is a test suite for each piece, run against fixture registries, a fixture scanner and a fixture MCP server with no network, plus live runs against the real registries, OSV and one remote MCP server.
+
+## 86. An agent's own MCP servers stop holding cleanup (1 December 2026)
+
+On 1 December every finished Claude worker's cleanup stopped on the same process, the computer-use MCP server every session starts, and each one had to be cleared by hand.
+The same processes made finished Codex workers count as busy, so a "wait until the fleet is quiet" watch never fired.
+
+> The CUA helper running with every claw worker is a repeating issue now, so let's fix it properly.
+
+What was built:
+
+- **An agent's MCP servers are part of the agent.** Cleanup and the fleet-idle check now leave out a process that a worker's agent started as one of the MCP servers its own configuration declares, whatever the server is called. Cleanup still stops any such server left running, and names it with the worker's own processes.
+- **Codex's shared agent is covered too.** Codex runs one app-server outside every worker's copy and starts each worker's MCP servers in that worker's copy; those count as that agent's servers as well.
+
+The choices made:
+
+- The test is the agent's own configuration, read from the agent process itself: its environment, working directory and command line pick the Claude or Codex configuration it loaded. Being a direct child of the agent is not enough on its own, because a shell runs a lone background command by replacing itself with it, so `bash -lc "sleep 300"` from a shell tool also looks like a direct child of the agent, and that command must keep holding cleanup.
+- Anything not proven keeps counting as before: a harness whose configuration is not read, a server started through a wrapper such as npx that rewrites its command line, and any process an MCP server starts itself.
+- Removing the computer-use server from worker sessions was left as a separate choice; it would also save each worker the context its tool list costs.
+
+The evidence is a read-only pass over the live fleet, where the old checks named the computer-use server of a Claude worker and of two finished Codex workers and the new ones name none of them while still naming a background command, plus new cleanup and fleet-idle tests for both shapes that fail on the old scripts and pass on the new ones.

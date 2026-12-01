@@ -83,6 +83,7 @@ A setting T3 Code cannot honour, such as a narrower permission mode or a tool ex
 Cleanup uses T3 Code's own Stop, which also stops any tasks the worker started itself, instead of leaving them running after the worker is gone.
 Full access and refusing settings T3 Code cannot honour are upstream's; the clean stop is this fork's, since upstream refuses to stop a T3 Code worker.
 Upstream stops any process left in a worker's copy as leaked, and [#7606](https://github.com/kunchenguid/firstmate/issues/7606) reports that killing a running end-to-end test and calling the run passed; this fork refuses instead, naming each process, because landed code proves the merge and not that the worker's last command finished, and the main session can confirm those processes and what they started as leftovers so stray ones still get stopped.
+An MCP server the worker's own agent started from its configuration is part of that agent, so it holds neither cleanup nor the fleet-idle check, and cleanup stops it by name with the worker's own processes; only that configuration tells it apart from a background command the agent started, which still holds.
 Details: [task lifecycle](docs/t3code-backend.md#current-lifecycle-and-safety).
 
 Upstream: partly ([#7518](https://github.com/kunchenguid/firstmate/pull/7518) for full access, [#8223](https://github.com/kunchenguid/firstmate/pull/8223) for the tool exclusion refusal).
