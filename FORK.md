@@ -143,16 +143,16 @@ T3 Code fork half: [Crew in the sidebar](https://github.com/dascapytal1559/t3cod
 
 ### Reply on a worker's thread
 
-When the captain replies on a worker's thread, or settles or snoozes it, FirstMate gets that as the captain's input on that worker's task.
+When the captain replies on a worker's thread, or snoozes it, FirstMate gets that as the captain's input on that worker's task.
 The T3 Code fork has no message box that types into a worker; a box on a worker's thread forwards the captain's words to FirstMate's chat instead, so the captain can reply while reading a worker's exploration.
 FirstMate reads which worker's task the message belongs to and treats the captain's words as input on that task.
 Upstream T3 Code sends anything typed in a thread to that thread's agent, which is right for threads the captain talks to directly.
 The fork departs for FirstMate's workers because a message typed into one cuts across FirstMate's steering, and FirstMate is the one who records the captain's answers.
-Settling, un-settling, snoozing, or un-snoozing a worker's thread sends FirstMate the same kind of message, so FirstMate closes, reopens, parks, or un-parks the matching backlog item and the records stay in sync with what the captain sees.
+Snoozing or un-snoozing a worker's thread sends FirstMate the same kind of message, so FirstMate parks or un-parks the matching backlog item and the records stay in sync with what the captain sees.
 Details: [replies from a worker's thread](docs/t3code-backend.md#replies-from-a-workers-thread) and [`fm-t3-worker-reply.sh`](bin/fm-t3-worker-reply.sh).
 
 Upstream: none.
-T3 Code fork halves: [Reply box goes to FirstMate](https://github.com/dascapytal1559/t3code/blob/main/fork/README.md#reply-box-goes-to-firstmate) and [Settle, never archive](https://github.com/dascapytal1559/t3code/blob/main/fork/README.md#settle-never-archive).
+T3 Code fork half: [Reply box goes to FirstMate](https://github.com/dascapytal1559/t3code/blob/main/fork/README.md#reply-box-goes-to-firstmate).
 
 ### Restart recovery
 

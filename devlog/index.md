@@ -2457,3 +2457,23 @@ The choices made:
 - A worker's instructions put the shared preferences before the home's own lines, which win, and both give way to the task itself.
 
 The evidence is new tests for what session start prints and in what order, for what a worker's instructions carry and what a second mate's do not, and for a change to the preferences asking a running FirstMate to read again.
+
+## 90. Settle goes away (2 December 2026)
+
+![A thread action T3 sends to FirstMate: settled, unsettled, snoozed and unsnoozed before; snoozed and unsnoozed after](media/settle-removed.svg)
+
+> lets remove settled from t3code. this means ios too
+
+Asked what should replace it, he chose nothing: threads stay in the list until he archives a finished worker's, and he gives up his own way to put a thread away.
+
+What was built, on FirstMate's side of the change:
+
+- **Settle and un-settle are no longer thread actions.** The reader that names the task behind a message from a worker's thread knows only snoozed and unsnoozed now.
+- **A settled line is an unknown action.** It is refused with the same error as any other action the reader does not know, and a test pins it.
+- **The supervision instruction and the backend notes lose the settle rules.** FirstMate no longer closes or reopens a backlog item on a settle, and no longer writes a "Settled in T3" note.
+
+The choices made:
+
+- No compatibility path: a message from an older T3 that still sends a settle is refused, not quietly handled.
+- Snooze and un-snooze behave exactly as before.
+- The T3 Code fork's own removal of the menu items and the Settled section is a separate piece of work.

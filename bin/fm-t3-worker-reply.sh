@@ -12,15 +12,16 @@
 #     needs-me-task: <task-id>     the task itself
 #   A leading `>` or spaces before the marker are ignored, so a quoted message
 #   still reads.
-#   A message T3 sends when the captain settles, un-settles, snoozes, or
-#   un-snoozes a worker's thread also carries one action line:
-#     thread-action: settled | unsettled | unsnoozed
+#   A message T3 sends when the captain snoozes or un-snoozes a worker's
+#   thread also carries one action line:
+#     thread-action: unsnoozed
 #     thread-action: snoozed [until <ISO 8601 UTC time>]
 #   and the reader prints it, normalized, on a second line after the task id,
 #   for example `thread-action: snoozed until 2026-11-20T09:00:00.000Z`. The
 #   time is `YYYY-MM-DDTHH:MM[:SS[.fraction]]Z`; `until` belongs only to a
 #   snooze, and a snooze without it is indefinite. A message without the line
-#   prints only the task id.
+#   prints only the task id. Any other action, `settled` included, is unknown
+#   and refused like a malformed one.
 #
 # Exit: 0 with the task id; 1 when the message names no worker, or a thread no
 # task records; 2 when it names more than one, both forms at once, a malformed
@@ -75,7 +76,7 @@ thread_action() {
   rest=${lines#"$action"}
   rest=$(printf '%s' "$rest" | sed 's/^[[:space:]]*//')
   case "$action" in
-    settled|unsettled|unsnoozed)
+    unsnoozed)
       [ -z "$rest" ] || { echo "the $action action takes no argument: $lines" >&2; return 2; }
       printf 'thread-action: %s\n' "$action" ;;
     snoozed)

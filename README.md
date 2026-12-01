@@ -13,7 +13,7 @@ Upstream can run workers in T3 Code as an experimental backend; with the T3 Code
 - [Approvals at once](FORK.md#approvals-at-once): a question or approval reaches FirstMate at once, and FirstMate can answer the approval itself.
 - [Routing table on the Bridge](FORK.md#routing-table-on-the-bridge): T3's Bridge tab shows which model FirstMate picks for each kind of task.
 - [Card status](FORK.md#card-status): a worker's card says who moves next.
-- [Reply on a worker's thread](FORK.md#reply-on-a-workers-thread): a reply, settle, or snooze on a worker's thread reaches FirstMate as the captain's input on that task.
+- [Reply on a worker's thread](FORK.md#reply-on-a-workers-thread): a reply or snooze on a worker's thread reaches FirstMate as the captain's input on that task.
 - [Restart recovery](FORK.md#restart-recovery): FirstMate's own session runs in T3 Code, and it and its workers recover after a T3 restart.
 - [A usage limit never stops the work](FORK.md#a-usage-limit-never-stops-the-work): a worker stopped by an account's usage limit moves to another account at once, same conversation.
 - [Clean T3 restarts](FORK.md#clean-t3-restarts): a new T3 build installs only once every running turn has finished.
