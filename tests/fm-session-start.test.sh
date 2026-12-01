@@ -2774,7 +2774,16 @@ FIXTURE
 
   assert_contains "$reemit" "LOCK" "the re-emit dropped the lock result"
   assert_contains "$reemit" "done: queued before the re-emit" "the re-emit dropped the queued wake"
-  assert_contains "$reemit" "WAKE_ACK_REQUIRED:" "the re-emit dropped the wake acknowledgement instruction"
+  # The fork's session start previews the queue (docs/watcher-continuity.md
+  # "Session start"): the inline instruction is the waiting verdict, and the
+  # acknowledgement comes from the turn's own drain, never from this digest.
+  # The five orphan done: logs also count, as uncovered task outcomes.
+  assert_contains "$(wake_queue_verdict "$reemit")" "waiting (1 queued wake, " \
+    "the re-emit's waiting verdict did not count the queued wake"
+  assert_contains "$(wake_queue_verdict "$reemit")" "run bin/fm-wake-drain.sh now" \
+    "the re-emit dropped the wake queue's instruction to drain"
+  assert_not_contains "$(wake_queue_section "$reemit")" "WAKE_ACK_REQUIRED" \
+    "the re-emit's preview printed an acknowledgement it must leave to the turn's drain"
   for i in $(seq -w 1 20); do
     assert_contains "$reemit" "--- task-0$i ---" "the re-emit dropped the work-under-way identity task-0$i"
   done
