@@ -103,6 +103,10 @@ unset REX_SESSION REX_BLOCK
 # note in a fixture would otherwise name that real thread
 # (bin/fm-t3-origin-lib.sh); a case that verifies origins sets these itself.
 unset T3CODE_THREAD_ID FM_T3_FROM_THREAD
+# Clear the contributions reply-age override an operator shell exports; a
+# positive value adds a read to the contributions poll and changes the poll
+# cases' results. tests/fm-contributions.test.sh sets it in the cases that need it.
+unset FM_CONTRIBUTIONS_REPLY_AGE
 
 # Write the tracked default backlog configuration into a fixture home. Never copy
 # "$ROOT/.tasks.toml": an operator's primary checkout keeps a gitignored override

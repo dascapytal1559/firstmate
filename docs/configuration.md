@@ -973,6 +973,9 @@ The optional local, gitignored `config/park-on-review` presence flag opts this h
 `config/auto-land` opts into merge-time cleanup of unparked ship lanes.
 Either flag also lets `bin/fm-teardown.sh` accept a merged GitLab merge request, including a squash or merge-train merge, as landed work when the merge request's head contains the lane's work; with neither flag, teardown does not read GitLab merge requests.
 Both flags are home-local and not inherited by secondmate homes.
+Parking never stops a worker whose newest declared wait is `paused [wait=job]` (the tag counts before the first colon or at the start of the note), the tag the generated instructions tell a worker to put on a wait for its own background job; a `paused:` line without the tag, and a `done: PR <url>` line, stay parkable.
+A worker started with instructions from before the tag writes no tag, so its own-job wait can still park.
+While a park record is still pending, the watcher applies the usual declared-wait rechecks to the lane; a confirmed park stays quiet.
 The full behavior contract and command details are owned by [`bin/fm-park.sh`](../bin/fm-park.sh); the watcher calls its `tick` command on each check sweep.
 
 ## PR registration scan (config/pr-register-scan)
@@ -2657,7 +2660,7 @@ Lavish is a presentation-only dependency for visual decisions and reports; nonvi
 **Backend requirements**
 
 The per-backend delta is required only for the backend resolved from `FM_BACKEND`, then `config/backend`, then runtime auto-detection, then default `tmux`, so a home is never told to install a tool an inactive backend or feature would need.
-`fm_backend_required_tools` in `bin/fm-backend.sh` owns the backend additions:
+The `required-tools` answers in `bin/fm-backend.sh`'s `fm_backend_capability` table, read through `fm_backend_required_tools`, own the backend additions:
 
 | Resolved backend | Additional tools |
 | --- | --- |
@@ -3826,6 +3829,8 @@ The two read files use different parsing rules:
 ## Environment variables
 
 Runtime tuning via environment variables (defaults shown):
+
+The [SSH transport header](../bin/fm-on.sh) owns the defaults and accepted values for `FM_SSH_CONNECT_TIMEOUT`, `FM_SSH_ALIVE_INTERVAL`, and `FM_SSH_ALIVE_COUNT_MAX`.
 
 Pi worker model-stream observation is optional.
 Set `FM_STREAM_SILENT_MAX_SECS=300` before launching workers and their watcher to inspect a foreground request that stops producing substantive content for five minutes.

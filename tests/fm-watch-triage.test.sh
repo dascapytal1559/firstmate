@@ -797,7 +797,7 @@ test_signal_paths_checkpoint_between_workers() {
     : > "$state/a.turn-ended"; : > "$state/b.turn-ended"
     printf '%s' '00000000000000000000000000000000' > "$state/.hash-$(window_key sb:fm-a)"
     printf '%s' '11111111111111111111111111111111' > "$state/.hash-$(window_key sb:fm-b)"
-    # shellcheck disable=SC2034,SC2329 # Runtime override called by the sourced watcher.
+    # shellcheck disable=SC2034,SC2329 # Runtime override called by the sourced watcher, which reads WATCHER_CAPTURE.
     watcher_capture() { WATCHER_CAPTURE='new pane'; }
     # shellcheck disable=SC2329 # Runtime override called by the sourced watcher.
     wedge_episode_end() { return 0; }
