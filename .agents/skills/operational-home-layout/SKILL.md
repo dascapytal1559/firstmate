@@ -98,6 +98,8 @@ data/                personal fleet records; LOCAL, gitignored as a whole
   <id>/status.log <id>/status.<N>.log <id>/children/<child>/...  optional teardown archives; see docs/architecture.md "Task status archives"
   pipeline-spend.jsonl  optional per-task no-mistakes pipeline spend, written only when config/pipeline-spend is present; bin/fm-pipeline-spend.sh owns the schema
   pr-follows.json    the captain's explicit PR follow requests and each one's last forge observation, kept across restarts and present only after a follow is added; bin/fm-pr-follow.sh owns the format
+  security/log.md    one row per security event (advisories, malware, first-look red flags, MCP changes, reviews, tripwires); appended by the supply-chain checks, read weekly; bin/fm-security-log-lib.sh owns the format
+  security/mcp/<name>.json  a remote MCP server's tool list as last reviewed, compared nightly with the live one; bin/fm-mcp-tools.sh owns it
 projects/            cloned repos; gitignored; read-only except under hard rule 1's concrete captain-approved project operation exception
 state/               runtime records and signals; gitignored
   <id>.status        append-only wake events, not current-state truth; bin/fm-classify-lib.sh owns their syntax

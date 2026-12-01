@@ -1,0 +1,225 @@
+#!/usr/bin/env bash
+# fm-osv-scan.sh - nightly OSV-Scanner pass over every registered project's
+# lockfiles. One step of bin/fm-nightly-checks.sh.
+#
+# Usage: fm-osv-scan.sh [--no-write]
+#
+# Projects are the entries of <data>/projects.md (the registry format
+# bin/fm-project-mode.sh documents), each scanned in its clone under
+# <FM_HOME>/projects/<name> (FM_PROJECTS_OVERRIDE moves that folder; <data> is
+# FM_DATA_OVERRIDE, else <FM_HOME>/data); an entry named like the home's own
+# folder, with no clone there, is the home's own repository. An entry whose
+# description starts with "RETIRED" is skipped. A registered project with no
+# clone is reported.
+#
+# What is scanned: the lockfiles the clone tracks in git - package-lock.json,
+# pnpm-lock.yaml, yarn.lock, bun.lock, uv.lock, poetry.lock, Pipfile.lock,
+# requirements*.txt, Cargo.lock, go.mod, Gemfile.lock, composer.lock and
+# Package.resolved - leaving out any under a folder whose name starts with a
+# dot, which holds vendored copies and tooling rather than the project's own
+# dependencies. Only the versions a file lists are checked (osv-scanner
+# --no-resolve), so an unpinned requirements line is never guessed at.
+# osv-scanner sends package names and versions to api.osv.dev, whose database
+# includes the OpenSSF malicious-packages list.
+#
+# What it writes, for each package version with findings not logged before:
+#   - one security-log row (bin/fm-security-log-lib.sh), kind "malware" when
+#     any finding is a MAL- entry and "advisory" otherwise, naming
+#     "<project>: <ecosystem> <name>@<version>" and the new ids. Ids already in
+#     a row for that same project and package version are not logged again, so
+#     a later advisory for it adds a row with just the new ids;
+#   - <data>/morning/<local date>.md, the morning briefing, under a
+#     "## Dependency scan" heading: one line counting the night's new rows
+#     (malware first, by project), and one line per project that could not be
+#     scanned, each written once per date.
+# A night with nothing new and nothing failed writes nothing and prints one
+# summary line. --no-write prints the rows and lines it would write instead.
+#
+# Requires osv-scanner (Homebrew), git and jq. No model is called.
+#
+# Exit status: 0 when every project was scanned, 1 when any could not be
+# (or osv-scanner is missing), 2 on a usage error.
+set -u
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+FM_HOME="${FM_HOME:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+export FM_HOME
+DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
+PROJECTS="${FM_PROJECTS_OVERRIDE:-$FM_HOME/projects}"
+# shellcheck source=bin/fm-security-log-lib.sh
+. "$SCRIPT_DIR/fm-security-log-lib.sh"
+
+write=1
+case "${1:-}" in
+  '') ;;
+  --no-write) write=0; [ $# -eq 1 ] || { echo "fm-osv-scan: takes at most --no-write" >&2; exit 2; } ;;
+  -h|--help) sed -n '2,/^set -u$/{/^set -u$/d;s/^# \{0,1\}//;p;}' "$0"; exit 0 ;;
+  *) echo "fm-osv-scan: unknown argument '$1'" >&2; exit 2 ;;
+esac
+
+today=$(date +%F)
+BRIEFING="$DATA/morning/$today.md"
+LOCKFILES='(^|/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lock|uv\.lock|poetry\.lock|Pipfile\.lock|requirements[^/]*\.txt|Cargo\.lock|go\.mod|Gemfile\.lock|composer\.lock|Package\.resolved)$'
+
+failures=()
+new_rows=()   # "<kind>\t<project>\t<what>\t<ids>"
+
+fail() { failures+=("$1: $2"); echo "fm-osv-scan: $1: $2" >&2; }
+
+# briefing_line <line>: append under the heading unless the line's label
+# (the text before ":**") is already in today's briefing.
+briefing_line() {
+  local text=$1 label existing=
+  label=${text%%:\*\**}
+  [ -f "$BRIEFING" ] && existing=$(cat "$BRIEFING")
+  case "$existing" in *"$label"*) return 0 ;; esac
+  mkdir -p "${BRIEFING%/*}" || return 1
+  {
+    if [ -n "$existing" ] && [ "${existing: -1}" != $'\n' ]; then printf '\n'; fi
+    case "$existing" in
+      *"## Dependency scan"*) ;;
+      '') printf '## Dependency scan\n\n' ;;
+      *) printf '\n## Dependency scan\n\n' ;;
+    esac
+    printf '%s\n' "$text"
+  } >> "$BRIEFING"
+}
+
+if [ ! -f "$DATA/projects.md" ]; then
+  echo "fm-osv-scan: no project registry at $DATA/projects.md; nothing to scan"
+  exit 0
+fi
+if ! command -v osv-scanner >/dev/null 2>&1; then
+  fail all "osv-scanner is not on PATH"
+fi
+command -v jq >/dev/null 2>&1 || fail all "jq is not on PATH"
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/fm-osv-scan.XXXXXX") || exit 1
+trap 'rm -rf "$WORK"' EXIT
+
+# Registry entries: "<name>\t<description>", names as fm-project-mode.sh reads them.
+awk '
+  /^- / {
+    rest = substr($0, 3)
+    b = index(rest, " ["); d = index(rest, " - ")
+    cut = (b && (!d || b < d)) ? b : d
+    if (!cut) next
+    name = substr(rest, 1, cut - 1)
+    desc = rest
+    if (cut == b) { e = index(rest, "] - "); desc = e ? substr(rest, e + 4) : "" }
+    else desc = substr(rest, d + 3)
+    print name "\t" desc
+  }' "$DATA/projects.md" > "$WORK/registry.tsv"
+
+scanned=0
+if [ ${#failures[@]} -eq 0 ]; then
+  while IFS=$'\t' read -r project desc; do
+    case "$desc" in RETIRED*) continue ;; esac
+    clone="$PROJECTS/$project"
+    if [ ! -d "$clone" ] && [ "$project" = "${FM_HOME##*/}" ] && [ -e "$FM_HOME/.git" ]; then
+      clone=$FM_HOME   # this home's own repository is registered under its folder name
+    fi
+    if [ ! -d "$clone" ]; then
+      fail "$project" "registered, but there is no clone at $clone"
+      continue
+    fi
+    if ! files=$(git -C "$clone" ls-files 2>/dev/null); then
+      fail "$project" "the clone is not a git repository"
+      continue
+    fi
+    args=()
+    while IFS= read -r f; do
+      [ -n "$f" ] && args+=(-L "$clone/$f")
+    done < <(printf '%s\n' "$files" | grep -E "$LOCKFILES" | grep -v -E '(^|/)\.')
+    [ ${#args[@]} -gt 0 ] || continue
+    out="$WORK/$project.json"
+    osv-scanner scan source --no-resolve --format json "${args[@]}" > "$out" 2> "$WORK/$project.err"
+    status=$?
+    case "$status" in
+      0|1) ;;
+      128) continue ;;   # the lockfiles list no packages
+      *)
+        fail "$project" "osv-scanner exited $status: $(grep -v -E '^(Starting|End status|Scanned)' "$WORK/$project.err" | tail -1)"
+        continue
+        ;;
+    esac
+    if ! jq -e '.results' "$out" >/dev/null 2>&1; then
+      fail "$project" "osv-scanner gave no readable report"
+      continue
+    fi
+    scanned=$((scanned + 1))
+    # One line per package version: ecosystem, name, version, findings. A
+    # finding is one group of aliases for the same issue, written "id/alias".
+    jq -r '[.results[]?.packages[]? | select((.groups // []) | length > 0)
+            | {e: .package.ecosystem, n: .package.name, v: .package.version,
+               ids: [.groups[].ids | sort | join("/")]}]
+           | group_by([.e, .n, .v])[]
+           | "\(.[0].e)\t\(.[0].n)\t\(.[0].v)\t\([.[].ids[]] | unique | join(" "))"' "$out" \
+      > "$WORK/$project.hits"
+    while IFS=$'\t' read -r eco pkg ver ids; do
+      [ -n "$pkg" ] || continue
+      what="$project: $eco $pkg@$ver"
+      # Ids end at "/", "," or " |" in a logged row; a finding is old when any
+      # of its aliases is already logged for this package version.
+      seen=$(fm_security_log_rows_containing "| $what |" | tr '/,|' '   ')
+      fresh=()
+      for finding in $ids; do
+        old=0
+        for id in ${finding//\// }; do
+          case " $seen " in *" $id "*) old=1 ;; esac
+        done
+        [ "$old" = 1 ] || fresh+=("$finding")
+      done
+      [ ${#fresh[@]} -gt 0 ] || continue
+      kind=advisory
+      case " ${fresh[*]}" in *" MAL-"*|*"/MAL-"*) kind=malware ;; esac
+      new_rows+=("$kind"$'\t'"$project"$'\t'"$what"$'\t'"${fresh[*]}")
+    done < "$WORK/$project.hits"
+  done < "$WORK/registry.tsv"
+fi
+
+status=0
+[ ${#failures[@]} -eq 0 ] || status=1
+
+if [ ${#new_rows[@]} -eq 0 ] && [ ${#failures[@]} -eq 0 ]; then
+  echo "fm-osv-scan: $scanned projects scanned, nothing new"
+  exit 0
+fi
+
+summary=
+if [ ${#new_rows[@]} -gt 0 ]; then
+  summary=$(printf '%s\n' "${new_rows[@]}" | awk -F'\t' '
+    { n[$1]++; p[$1 "\t" $2]++; if (!(($1 "\t" $2) in seen)) { seen[$1 "\t" $2] = 1; order[$1] = order[$1] (order[$1] == "" ? "" : ", ") $2 } }
+    END {
+      out = ""
+      if (n["malware"]) out = "MALWARE in " n["malware"] " package versions (" order["malware"] ")"
+      if (n["advisory"]) out = out (out == "" ? "" : "; ") n["advisory"] " package versions with new advisories (" order["advisory"] ")"
+      print out
+    }')
+  summary="- **Dependency scan:** $summary; rows in data/security/log.md."
+fi
+
+if [ "$write" = 0 ]; then
+  for row in "${new_rows[@]}"; do
+    IFS=$'\t' read -r kind _ what ids <<<"$row"
+    echo "would log: $kind | $what | nightly OSV scan: $ids"
+  done
+  [ -z "$summary" ] || echo "would brief: $summary"
+  for f in "${failures[@]}"; do echo "would brief: - **Dependency scan failed for ${f%%:*}:** ${f#*: }"; done
+  exit "$status"
+fi
+
+for row in "${new_rows[@]}"; do
+  IFS=$'\t' read -r kind _ what ids <<<"$row"
+  if ! fm_security_log_append "$kind" "$what" "nightly OSV scan: ${ids// /, }" open; then
+    fail log "could not write the security log ($(fm_security_log_path))"
+    status=1
+    break
+  fi
+done
+[ -z "$summary" ] || briefing_line "$summary" || status=1
+for f in "${failures[@]}"; do
+  briefing_line "- **Dependency scan failed for ${f%%:*}:** ${f#*: }" || status=1
+done
+echo "fm-osv-scan: $scanned projects scanned, ${#new_rows[@]} new rows, ${#failures[@]} failures"
+exit "$status"

@@ -7,7 +7,11 @@
 # Runs each step in order, each on its own, so one step failing never stops
 # the next; every step owns its contract in its own header:
 #   1. bin/fm-clear-watch.sh        every clear of FirstMate's main session;
-#   2. bin/fm-usage-labels-check.sh every T3 Code token of yesterday labelled.
+#   2. bin/fm-usage-labels-check.sh every T3 Code token of yesterday labelled;
+#   3. bin/fm-osv-scan.sh           every registered project's lockfiles
+#                                   against OSV's advisories and malware list;
+#   4. bin/fm-mcp-tools.sh          every reviewed remote MCP server's tools
+#                                   still as reviewed.
 # A step's diagnostics go to stderr as it wrote them. Exit status: 0 when
 # every step succeeded, else 1, after all steps have run.
 set -u
@@ -23,7 +27,7 @@ case "${1:-}" in
 esac
 
 status=0
-for step in fm-clear-watch.sh fm-usage-labels-check.sh; do
+for step in fm-clear-watch.sh fm-usage-labels-check.sh fm-osv-scan.sh fm-mcp-tools.sh; do
   if ! bash "$SCRIPT_DIR/$step"; then
     echo "fm-nightly-checks: $step failed" >&2
     status=1

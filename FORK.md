@@ -536,3 +536,21 @@ Approved by the captain on 2026-11-16.
 Details: [Worker sizing](docs/configuration.md#worker-sizing-configworker-sizingjson).
 
 Upstream: partly ([#8121](https://github.com/kunchenguid/firstmate/pull/8121), the multi-account list and measuring each account).
+
+### Supply-chain checks
+
+A new library gets a first look before a worker adds it, every project's dependencies are checked against known advisories and malware each night, a reviewed remote MCP server is watched for quiet changes, and every finding lands in one security log.
+Workers install packages and read outside text with full access to the computer, and the 2025 package attacks were live for hours, not days.
+So four model-free checks guard the doors where code and instructions come in:
+
+- **First look.** [`fm-pkg-check.sh`](bin/fm-pkg-check.sh) takes an npm or PyPI package and prints its age, publisher, source repository, weekly downloads, install script, OSV advisories and malware entries, and whether its name is one letter from a popular package's, ending in "ok" or "red flag" with the reasons.
+  It judges the version an install would pick under a 7-day age wait, and any lookup it could not make is a red flag, never an ok.
+- **Nightly dependency scan.** [`fm-osv-scan.sh`](bin/fm-osv-scan.sh) runs Google's OSV-Scanner over the lockfiles every registered project tracks, and puts each new advisory or malware entry in the security log and the morning briefing.
+- **Remote MCP watch.** [`fm-mcp-tools.sh`](bin/fm-mcp-tools.sh) keeps the tool list a remote MCP server had when it was reviewed, and each night says when its tools or instructions change, which is how a server that was safe when reviewed can turn hostile later.
+- **One security log.** Every check appends one row per event to `data/security/log.md` through [`fm-security-log-lib.sh`](bin/fm-security-log-lib.sh), which owns its format, so a weekly reading shows what got through and what caught it.
+
+The dependency scan and the MCP watch are steps of [`fm-nightly-checks.sh`](bin/fm-nightly-checks.sh).
+The sources are free and public (the npm registry, PyPI, deps.dev, pypistats.org and OSV); only package names and versions leave the computer.
+Approved by the captain on 2026-12-01.
+
+Upstream: none.

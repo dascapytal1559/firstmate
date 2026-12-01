@@ -2314,3 +2314,31 @@ The choices made:
   The fix removes the repeats after it, not that one; stopping it is a separate change to when the monitoring alarms.
 
 The evidence is a new watcher test, with a call held on a linked task that re-alarmed on every pane change before the fix and is bounded after it, a captain-hold test for the new check, and the watcher and captain-hold suites passing.
+
+## 85. A first look, a nightly scan and one security log (1 December 2026)
+
+Workers here install packages and read outside pages with full access to the computer, and nothing checked a library before it came in.
+On 30 November the captain wrote:
+
+> I think there definitely needs to be a security check on any of the libraries we are using at least on the first level. If not, find a way to thoroughly check like a library and all of its dependencies before we touch it.
+
+> we should at least have some protocol, and this protocol should be improving over time, like there should be a monitor on this process and that it improves over time.
+
+An investigation proposed a protocol: free, invisible defaults first; skills, MCP servers, hooks and copied prompts reviewed like a tool update; assume a page will one day steer a worker; and every miss in one log, read weekly. His answer was "ok".
+
+What was built:
+
+- **A first look before a new library.** One command prints a package's age, publisher, source repository, weekly downloads, install script, known advisories and malware entries, and whether its name is one letter from a popular package's, then "ok" or "red flag" with the reasons. A known typo-squat of a very popular package came back as both malware and a look-alike name; a misspelled name came back as not on the registry at all.
+- **A nightly dependency scan.** OSV-Scanner reads every registered project's lockfiles each night; a new advisory or malware entry goes in the log and the morning briefing.
+- **A watch on remote MCP servers.** The tool list a server had when it was reviewed is kept, and a nightly check says when its tools or instructions change.
+- **One security log.** Every check appends a row there, so the weekly rule review can see what got through and what caught it, and turn a repeated miss into a protocol change.
+
+The choices made:
+
+- The first look judges the version an install would actually pick under the new 7-day age wait, not simply the newest.
+- A lookup that fails is a red flag, never an ok, because a check that could not run says nothing about the package.
+- A look-alike name is only a red flag for a package with under 100,000 downloads a week. Among the thousand npm packages just below the 3,000 most popular, 23 sit one letter from a popular name (`ulid` and `uuid`, `cookies` and `cookie`), and all of them are in heavy use.
+- The nightly scan reads only the versions a lockfile lists, so an unpinned requirements line is never guessed at, and it skips lockfiles under dot folders, which hold vendored copies rather than the project's own dependencies.
+- A known finding is not logged twice; a new advisory for the same package version adds a row with just the new one.
+
+The evidence is a test suite for each piece, run against fixture registries, a fixture scanner and a fixture MCP server with no network, plus live runs against the real registries, OSV and one remote MCP server.
