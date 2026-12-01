@@ -120,17 +120,22 @@ T3 Code fork half: [Bridge](https://github.com/dascapytal1559/t3code/blob/main/f
 
 ![FirstMate's crew in the T3 Code sidebar: one worker's card reads Waiting for captain, another reads Testing, and a third shows only its age, each with a plain title](docs/media/fork/worker-card-status.png)
 
-Each worker's card in T3 Code's sidebar says who moves next: Waiting for captain, Testing, ☾︎ Scheduled, Queued, Waiting, or Failed.
-T3 Code knows when a worker's turn ended, but only FirstMate knows whether the worker now needs the captain, sits in a no-mistakes run, waits on something else, or is finished.
+Each worker's card in T3 Code's sidebar says whose move it is: Waiting for captain, Testing, Failed, Waiting, Scheduled, Snoozed, or Queued.
+T3 Code knows when a worker's turn ended, but only FirstMate knows whether the next move is the captain's, the worker's, FirstMate's, or nobody's until a set day.
 FirstMate says so in the status spot on the worker's card, and the title stays as it is.
-When the next move on a live worker is the captain's, because of a captain hold, an open review board, or a finished build whose landing needs approval, the card reads Waiting for captain.
+Each word means one thing.
+When the next move on a live worker is the captain's, because of a captain call that is due, an open review board, or a finished build whose landing needs approval, the card reads Waiting for captain.
 While a worker's no-mistakes run is active, the card reads Testing, and Waiting for captain wins when both apply.
-Between turns, work held for the captain's bedtime reads ☾︎ Scheduled; finished work, a blocker, or an open question FirstMate settles reads Queued; a pause on something external or a worker the captain snoozed reads Waiting; and a failure reads Failed.
+Waiting is only a wait that ends by itself: a job of the worker's own that is still running, or a pause whose stated end time is still ahead.
+Work FirstMate planned for later reads Scheduled, with a moon for the captain's bedtime or the day it starts, and work the captain put off reads Snoozed, with the day it comes back when it has one.
+A failure reads Failed, and everything else FirstMate can read is its own move and reads Queued: finished work, a blocker, an open question, or a pause that names no end.
 While the worker works, the card shows T3 Code's own Working, except that Testing stays.
 The words change when the worker's state does and go when the worker is cleaned up.
 FirstMate keeps no list of its own for this: every update works the label out again from the backlog's holds and each worker's current state, so a failed update, a T3 Code that was down, or a label a restart lost comes right within about a minute.
+What FirstMate itself reads out as waiting on the captain comes from the same rule, so the cards and FirstMate agree.
 Only T3 Code workers show this, and it needs a T3 Code with the crew card status; on an older one the card shows none of these words and nothing else changes.
-Upstream shows similar FirstMate-derived status on Herdr's project groups and reports worker status to terminals that understand it ([`fm-osc7501.sh`](bin/fm-osc7501.sh)), including a blocked state for a captain hold, but neither runs on T3 Code, so they do not meet; the T3 Code card, the Testing label, and working the label out from current state are this fork's.
+Upstream shows similar FirstMate-derived status on Herdr's project groups and reports worker status to terminals that understand it ([`fm-osc7501.sh`](bin/fm-osc7501.sh)), including a blocked state for a captain hold, but neither runs on T3 Code, so they do not meet; the T3 Code card, its words, and working the label out from current state are this fork's.
+Upstream counts a worker's pause as running, because a pause is a wait that ends by itself, and the card keeps that meaning for Waiting.
 Details: [crew card status](docs/t3code-backend.md#crew-card-status).
 
 Upstream: partly ([#7434](https://github.com/kunchenguid/firstmate/pull/7434) on Herdr, [#8011](https://github.com/kunchenguid/firstmate/pull/8011) in terminals; neither on T3 Code).

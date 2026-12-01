@@ -2389,3 +2389,47 @@ The choices made:
 - The overnight supervisor lands an upstream merge only while the worker's ready report is its newest word; a question or more work after it sends the merge back to him.
 
 The evidence is a regression test of the 1 December shape (nine records, six finished, two waiting on him: one counted), tests for the recorded start, its retry check, its 07:00 drop and the return brief line, and tests that the marked merge lands while he is away and that every other local-only landing is still refused.
+
+## 88. Card words that each mean one thing (1 December 2026)
+
+Five worker cards in his sidebar read "Waiting" and one read "Waiting for captain", and he could not tell what the gray ones meant.
+
+> What's the difference between waiting and waiting for captain?
+
+> Let's go with a deep investigator because it's it's a problem that we've tried many times, so certainly more than once. Let's deeply investigate and propose a very coherent system that's made from scratch that considers all of our needs.
+
+The five gray cards meant five different things: a call he had put off to the next morning, two hand-overs that were FirstMate's to pass on, a planned pause to the end of a pilot week, and a card he had snoozed.
+One of the hand-overs had sat for four hours.
+The investigation found the sync sound, with twelve of twelve live labels matching the rule, and the fault in the rule: "Waiting" was where everything that fitted no other rule ended up.
+It also found that the missed hand-over had been written with the word that means "this ends by itself", so every reader, FirstMate included, read it as nothing to do.
+
+To "Build it?" he said: "Yes, it's that's um that's the good that's a good direction."
+
+What was built:
+
+| The card reads | It means |
+| --- | --- |
+| Waiting for captain | his move |
+| Testing | the worker's review run is going |
+| Failed | something broke, and it is FirstMate's move |
+| Waiting, Waiting · 2 Dec | the worker waits on a job of its own or a stated end time, which ends by itself |
+| ☾︎ Scheduled, Scheduled · 2 Dec | nobody's move until bedtime or that day |
+| Snoozed, Snoozed · 2 Dec | he put it off, to that day when it has one |
+| Queued | FirstMate's move |
+
+- **Waiting is no longer the catch-all.** It shows only while a job of the worker's own is running or its stated end time is still ahead; a pause that names no end reads Queued.
+- **Snoozed and Scheduled say their day.** Both used to read Waiting with no date.
+- **One list of what waits on him.** The cards and FirstMate's own read-out now use one rule, so a review board or a finished build that turns a card orange is also in the list FirstMate reads out.
+- **A dated park comes back.** A park he gave a date used to stay parked after that date; now it is back with him on the day, as a dated call already was.
+- **A call behind unfinished work is not his yet.** It is listed apart, with the work it waits for, until that work is done.
+
+The choices made:
+
+- His words stay: Queued, Scheduled, the moon and the orange are the ones he picked on 23 November, and Snoozed is T3 Code's own word.
+- A worker's question no longer turns a card orange by its key alone; the open board or FirstMate's call does, so the card and the read-out cannot disagree about it.
+- A snooze given in chat does not move the card into T3 Code's Snoozed section, because nothing could then bring it back safely if the two records fell out of step; the card stays where it is and reads Snoozed with its day.
+- A worker that has declared nothing keeps no label, as before, rather than a guess.
+- Workers are now told to hand a step to FirstMate with the word that keeps it listed until answered, never with a pause.
+
+The evidence is the rule run against the live home without publishing: of sixteen live cards thirteen kept their label and three changed, each as intended, from Waiting to Snoozed · 2 Dec, to Snoozed, and to Waiting · 2 Dec.
+Forty test cases cover the cards, among them a hand-over written as a pause reading Queued, and one test checks that the read-out lists exactly the boards, landings and calls the cards show.

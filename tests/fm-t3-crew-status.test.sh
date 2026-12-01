@@ -554,7 +554,7 @@ test_declared_states_label_between_turns() {
   worker_meta w1 scout
   declares 'paused [at=1700000000]: waiting for the upstream release'
   cards sync || fail "the pass should pass"
-  assert_equals "Waiting" "$(card_of)" "a declared pause reads Waiting"
+  assert_equals "Queued" "$(card_of)" "a pause that names no end and has no job running is firstmate's move"
   declares 'blocked [at=1700000000]: the fixture repository is missing'
   cards sync || fail "the pass should pass"
   assert_equals "Queued" "$(card_of)" "a blocker reads Queued"
@@ -575,8 +575,59 @@ test_declared_states_label_between_turns() {
   assert_equals "Failed" "$(card_of)" "a failure reads Failed"
   declares 'working [at=1700000000]: reading the code'
   cards sync || fail "the pass should pass"
-  assert_equals "" "$(card_of)" "a worker between turns with nothing to wait on carries no label"
-  pass "fm-t3-crew-status: Waiting, Queued, and Failed follow the worker's state between turns"
+  assert_equals "Queued" "$(card_of)" "a worker that said working and then stopped is firstmate's move"
+  rm -f "$HOME_DIR/state/w1.status"
+  cards sync || fail "the pass should pass"
+  assert_equals "" "$(card_of)" "a worker that has declared nothing carries no label"
+  pass "fm-t3-crew-status: Queued and Failed follow the worker's state between turns"
+}
+
+# job_runs -> a detached job of w1's that is still running, started through
+# the real bin/fm-job.sh; stop_job ends it.
+job_runs() {
+  home_env "$ROOT/bin/fm-job.sh" start w1 --cwd "$HOME_DIR" -- sleep 300 >/dev/null || fail "could not start a job"
+}
+
+stop_job() {
+  home_env "$ROOT/bin/fm-job.sh" stop w1 1 >/dev/null 2>&1 || fail "could not stop the job"
+}
+
+test_waiting_is_a_wait_that_ends_by_itself() {
+  local tonight
+  make_home own-wait
+  worker_meta w1 scout
+  declares 'paused [at=1700000000]: the import is running until 2099-01-01T12:00Z'
+  cards sync || fail "the pass should pass"
+  assert_equals "Waiting · 1 Jan 2099" "$(card_of)" "a pause whose end time is on a later day reads Waiting with that day"
+  # The last minute of today, local time, so the end is ahead and still today.
+  tonight=$(perl -e 'use POSIX; my @t = localtime(time); print strftime("%Y-%m-%dT%H:%MZ", gmtime(mktime(0, 59, 23, $t[3], $t[4], $t[5])))')
+  if [ "$(date +%H%M)" -lt 2358 ]; then
+    declares "paused [at=1700000000]: the import is running until $tonight"
+    cards sync || fail "the pass should pass"
+    assert_equals "Waiting" "$(card_of)" "a pause that ends today reads Waiting with no date"
+  fi
+  declares 'paused [at=1700000000]: the import is running until 2000-01-01T00:00Z'
+  cards sync || fail "the pass should pass"
+  assert_equals "Queued" "$(card_of)" "once its end time has passed the pause is firstmate's move"
+  declares 'paused [at=1700000000]: round 1 judged'
+  cards sync || fail "the pass should pass"
+  assert_equals "Queued" "$(card_of)" "a hand-over written as a pause is firstmate's move"
+
+  job_runs
+  cards sync || fail "the pass should pass"
+  assert_equals "Waiting" "$(card_of)" "a running job of the worker's own reads Waiting, whatever its pause says"
+  declares 'done [at=1700000000]: report ready'
+  mkdir -p "$HOME_DIR/data/w1" && printf 'report\n' > "$HOME_DIR/data/w1/report.md"
+  cards sync || fail "the pass should pass"
+  assert_equals "Waiting" "$(card_of)" "the job still runs, so the card still waits on it"
+  captain hold w1-call --title "Call" --reason "pick the layout" --origin w1 --repo sample >/dev/null \
+    || fail "a captain hold should succeed"
+  assert_equals "$WAITING" "$(card_of)" "a call for the captain outranks a running job"
+  answer w1-call || fail "the answer should succeed"
+  stop_job
+  cards sync || fail "the pass should pass"
+  assert_equals "Queued" "$(card_of)" "the job's end leaves the finished work with firstmate"
+  pass "fm-t3-crew-status: Waiting shows only for a running job or a pause whose end time is ahead"
 }
 
 # hold_kind <id> <parked|future> -> an open hold of that kind on the row.
@@ -585,24 +636,16 @@ hold_kind() {
     || fail "could not hold $1 as $2"
 }
 
-test_board_review_is_the_captains_until_resolved_or_snoozed() {
+test_decision_key_alone_is_firstmates_move() {
   make_home board-review
   worker_meta w1 scout
   declares 'needs-decision [key=board-review] [at=1700000000]: pick a layout on the board'
   cards sync || fail "the pass should pass"
-  assert_equals "$WAITING" "$(card_of)" "an open review board waits on the captain"
-  turn_is running
-  cards sync || fail "the pass should pass"
-  assert_equals "" "$(card_of)" "a worker at work on the board shows T3's own Working"
-  turn_is settled
-  printf 'resolved [key=board-review] [at=1700000001]: the captain picked one\n' >> "$HOME_DIR/state/w1.status"
-  cards sync || fail "the pass should pass"
-  assert_equals "" "$(card_of)" "a resolved review board stops counting"
-  declares 'needs-decision [key=board-review] [at=1700000002]: pick a layout on the board'
+  assert_equals "Queued" "$(card_of)" "a review question with no listening board is firstmate's to put to the captain"
   hold_kind w1 parked
   cards sync || fail "the pass should pass"
-  assert_equals "Waiting" "$(card_of)" "a snoozed review board reads Waiting"
-  pass "fm-t3-crew-status: a review board waits on the captain until it is resolved or snoozed"
+  assert_equals "Snoozed" "$(card_of)" "the captain's snooze puts it off"
+  pass "fm-t3-crew-status: a worker's question key alone never makes it the captain's move"
 }
 
 # arm_board [task] -> a real task-owned Lavish registration, with no listener.
@@ -685,13 +728,13 @@ test_open_board_precedence() {
   arm_board
   hold_kind w1 parked
   cards sync || fail "the pass should pass"
-  assert_equals "Waiting" "$(card_of)" "a snoozed board reads Waiting"
+  assert_equals "Snoozed" "$(card_of)" "a snoozed board reads Snoozed"
 
   finished_scout board-dated
   arm_board
   captain hold w1 --reason "look after the trip" --until 2099-01-01 >/dev/null || fail "a dated hold should succeed"
   cards sync || fail "the pass should pass"
-  assert_equals "Waiting" "$(card_of)" "a board with a hold dated ahead reads Waiting"
+  assert_equals "Snoozed · 1 Jan 2099" "$(card_of)" "a board with a call dated ahead reads Snoozed with its date"
 
   finished_scout board-bedtime
   arm_board
@@ -703,7 +746,7 @@ test_open_board_precedence() {
   arm_board
   future_hold w1 "After the release: run the move"
   cards sync || fail "the pass should pass"
-  assert_equals "Queued" "$(card_of)" "a future hold outranks the board"
+  assert_equals "Scheduled" "$(card_of)" "a future hold outranks the board"
 
   finished_scout board-blocked
   arm_board
@@ -830,27 +873,39 @@ test_future_and_parked_holds() {
   make_home other-holds
   hold_kind w1 future
   cards sync || fail "the pass should pass"
-  assert_equals "Queued" "$(card_of)" "a future hold on the worker's task is firstmate's move"
+  assert_equals "Scheduled" "$(card_of)" "a future hold on the worker's task reads Scheduled"
   make_home future-origin
   captain hold w1-later --title "Bedtime" --reason "after bedtime" --origin w1 --repo sample >/dev/null \
     || fail "an origin hold should succeed"
   hold_kind w1-later future
   cards sync || fail "the pass should pass"
-  assert_equals "Queued" "$(card_of)" "a future hold raised for the worker is firstmate's move"
+  assert_equals "Scheduled" "$(card_of)" "a future hold raised for the worker reads Scheduled"
+  make_home future-dated
+  (cd "$HOME_DIR" && tasks-axi hold w1 --reason "after the pilot week" --kind future --until 2099-03-09) >/dev/null \
+    || fail "could not hold w1 for a date"
+  captain hold w1-later --title "Later" --reason "after the review" --origin w1 --repo sample >/dev/null \
+    || fail "an origin hold should succeed"
+  (cd "$HOME_DIR" && tasks-axi hold w1-later --reason "after the review" --kind future --until 2099-02-01) >/dev/null \
+    || fail "could not date the origin hold"
+  cards sync || fail "the pass should pass"
+  assert_equals "Scheduled · 1 Feb 2099" "$(card_of)" "a dated future hold shows the earliest date that counts"
   make_home snoozed
   hold_kind w1 parked
   cards sync || fail "the pass should pass"
-  assert_equals "Waiting" "$(card_of)" "a captain-snoozed worker reads Waiting"
+  assert_equals "Snoozed" "$(card_of)" "a captain-snoozed worker reads Snoozed"
   declares 'needs-decision [key=layout] [at=1700000000]: which layout'
   cards sync || fail "the pass should pass"
-  assert_equals "Queued" "$(card_of)" "a snoozed worker with another open decision is firstmate's move"
+  assert_equals "Snoozed" "$(card_of)" "a snoozed worker's open question stays put off with it"
+  declares 'blocked [at=1700000000]: the fixture repository is missing'
+  cards sync || fail "the pass should pass"
+  assert_equals "Queued" "$(card_of)" "a snoozed worker that is blocked is firstmate's move"
   declares 'failed [at=1700000000]: the reproduction does not hold'
   cards sync || fail "the pass should pass"
   assert_equals "Failed" "$(card_of)" "a snoozed worker that failed reads Failed"
   finished_unlanded_ship snoozed-ship
   hold_kind w1 parked
   cards sync || fail "the pass should pass"
-  assert_equals "Waiting" "$(card_of)" "a finished ship the captain snoozed reads Waiting"
+  assert_equals "Snoozed" "$(card_of)" "a finished ship the captain snoozed reads Snoozed"
   make_home failed-future
   hold_kind w1 future
   declares 'failed [at=1700000000]: the reproduction does not hold'
@@ -861,7 +916,53 @@ test_future_and_parked_holds() {
   declares 'failed [at=1700000000]: the reproduction does not hold'
   cards sync || fail "the pass should pass"
   assert_equals "Failed" "$(card_of)" "a failed worker with a hold dated ahead reads Failed"
-  pass "fm-t3-crew-status: future holds read Queued, a snoozed worker reads Waiting, and failure outranks both"
+  pass "fm-t3-crew-status: a future hold reads Scheduled, a snooze reads Snoozed, and trouble outranks both"
+}
+
+# park_until <id> <date> -> a parked hold on the row with a return date.
+park_until() {
+  (cd "$HOME_DIR" && tasks-axi hold "$1" --reason "parked for the test" --kind parked --until "$2") >/dev/null \
+    || fail "could not park $1 until $2"
+}
+
+test_a_dated_park_comes_back_on_its_date() {
+  make_home park-ahead
+  park_until w1 2099-01-01
+  cards sync || fail "the pass should pass"
+  assert_equals "Snoozed · 1 Jan 2099" "$(card_of)" "a park whose date is ahead reads Snoozed with its date"
+  make_home park-today
+  park_until w1 "$(date +%Y-%m-%d)"
+  cards sync || fail "the pass should pass"
+  assert_equals "$WAITING" "$(card_of)" "a park is back with the captain on its date"
+  make_home park-past
+  park_until w1 2000-01-01
+  cards sync || fail "the pass should pass"
+  assert_equals "$WAITING" "$(card_of)" "and stays back after it"
+  make_home park-this-year
+  park_until w1 "$(date +%Y)-12-31"
+  cards sync || fail "the pass should pass"
+  case "$(date +%m-%d)" in
+    12-31) assert_equals "$WAITING" "$(card_of)" "a park dated today is back" ;;
+    *) assert_equals "Snoozed · 31 Dec" "$(card_of)" "a date in this year shows no year" ;;
+  esac
+  pass "fm-t3-crew-status: a park with a date is a snooze until that date and the captain's move from it"
+}
+
+test_a_call_behind_unfinished_work_is_not_due() {
+  make_home behind
+  declares 'done [at=1700000000]: report ready'
+  mkdir -p "$HOME_DIR/data/w1" && printf 'report\n' > "$HOME_DIR/data/w1/report.md"
+  worker_meta w1 scout
+  (cd "$HOME_DIR" && tasks-axi add fix "the fix it waits for" --repo sample) >/dev/null || fail "could not add the blocker"
+  captain hold w1-call --title "Publish it" --reason "after the fix lands" --origin w1 --repo sample >/dev/null \
+    || fail "a captain hold should succeed"
+  (cd "$HOME_DIR" && tasks-axi block w1-call --by fix) >/dev/null || fail "could not block the call"
+  cards sync || fail "the pass should pass"
+  assert_equals "Queued" "$(card_of)" "a call waiting behind unfinished work is not the captain's move yet"
+  (cd "$HOME_DIR" && tasks-axi "done" fix) >/dev/null || fail "could not finish the blocker"
+  cards sync || fail "the pass should pass"
+  assert_equals "$WAITING" "$(card_of)" "once that work is done the call is due"
+  pass "fm-t3-crew-status: a captain call behind unfinished work is due only when that work is done"
 }
 
 # future_hold <id> <reason> -> an open future hold with that reason on the row.
@@ -898,7 +999,7 @@ test_bedtime_hold_reads_scheduled() {
   future_hold w1 "After the release: run the move"
   declares 'paused [at=1700000000]: waiting for the go'
   cards sync || fail "the pass should pass"
-  assert_equals "Queued" "$(card_of)" "a future hold with another reason still reads Queued"
+  assert_equals "Scheduled" "$(card_of)" "a future hold with another reason reads Scheduled with no moon"
 
   make_home bedtime-origin
   worker_meta w1 scout
@@ -948,10 +1049,10 @@ test_captain_hold_dated_ahead_is_snoozed() {
   make_home dated-ahead
   captain hold w1 --reason "pick the layout" --until 2099-01-01 >/dev/null || fail "a dated hold should succeed"
   cards sync || fail "the pass should pass"
-  assert_equals "Waiting" "$(card_of)" "a captain hold whose date has not arrived reads Waiting"
+  assert_equals "Snoozed · 1 Jan 2099" "$(card_of)" "a captain hold whose date has not arrived reads Snoozed with its date"
   declares 'needs-decision [key=layout] [at=1700000000]: which layout'
   cards sync || fail "the pass should pass"
-  assert_equals "Queued" "$(card_of)" "a snoozed worker with another open decision is firstmate's move"
+  assert_equals "Snoozed · 1 Jan 2099" "$(card_of)" "a snoozed worker's open question stays put off with it"
   make_home dated-today
   captain hold w1 --reason "pick the layout" --until "$today" >/dev/null || fail "a hold dated today should succeed"
   cards sync || fail "the pass should pass"
@@ -964,25 +1065,68 @@ test_captain_hold_dated_ahead_is_snoozed() {
   captain hold w1 --reason "pick the layout" >/dev/null || fail "an undated hold should succeed"
   cards sync || fail "the pass should pass"
   assert_equals "$WAITING" "$(card_of)" "a captain hold with no date is a live call"
-  make_home dated-board
-  declares 'needs-decision [key=board-review] [at=1700000000]: pick a layout on the board'
+  make_home dated-and-undated
   captain hold w1 --reason "pick the layout" --until 2099-01-01 >/dev/null || fail "a dated hold should succeed"
+  captain hold w1-other --title "Other" --reason "pick the colour" --origin w1 --repo sample >/dev/null \
+    || fail "an origin hold should succeed"
+  hold_kind w1-other parked
   cards sync || fail "the pass should pass"
-  assert_equals "Waiting" "$(card_of)" "a review board under a snooze date reads Waiting"
+  assert_equals "Snoozed" "$(card_of)" "with several snoozes, one with no date shows no date"
   finished_unlanded_ship dated-ship
   captain hold w1 --reason "look after the trip" --until 2099-01-01 >/dev/null || fail "a dated hold should succeed"
   cards sync || fail "the pass should pass"
-  assert_equals "Waiting" "$(card_of)" "a finished ship with a hold dated ahead reads Waiting"
+  assert_equals "Snoozed · 1 Jan 2099" "$(card_of)" "a finished ship with a hold dated ahead reads Snoozed"
   finished_unlanded_ship dated-today-ship
   captain hold w1 --reason "look after the trip" --until "$today" >/dev/null || fail "a hold dated today should succeed"
   cards sync || fail "the pass should pass"
   assert_equals "$WAITING" "$(card_of)" "a finished ship's approval is the captain's again once the date arrives"
-  pass "fm-t3-crew-status: a captain hold not yet due reads Waiting and a due or undated one waits on the captain"
+  pass "fm-t3-crew-status: a captain hold not yet due reads Snoozed and a due or undated one waits on the captain"
+}
+
+# read_out -> the WAITING FOR CAPTAIN lines of a real drain of this home.
+read_out() {
+  home_env "$ROOT/bin/fm-wake-drain.sh" 2>/dev/null | sed -n '/^WAITING FOR CAPTAIN/,/^OPEN DECISIONS (/p'
+}
+
+# What a card shows in orange is what firstmate is told waits on the captain,
+# from one rule: a board, a landing, and a call each appear once, and a snooze
+# takes the board and the landing off both.
+test_the_read_out_lists_what_the_cards_show() {
+  local out
+  finished_scout list-board
+  arm_board
+  cards sync || fail "the pass should pass"
+  assert_equals "$WAITING" "$(card_of)" "the open board is the captain's move on the card"
+  out=$(read_out)
+  assert_contains "$out" "w1: its review board is open to the captain (lavish-board)" "the read-out lists the same board"
+  captain hold w1-call --title "Which layout" --reason "pick one" --origin w1 --repo sample >/dev/null \
+    || fail "a captain hold should succeed"
+  out=$(read_out)
+  assert_contains "$out" "w1-call (for w1): Which layout" "the call is listed"
+  assert_not_contains "$out" "its review board is open" "a board is not listed beside a call already listed for its task"
+  answer w1-call || fail "the answer should succeed"
+  hold_kind w1 parked
+  cards sync || fail "the pass should pass"
+  assert_equals "Snoozed" "$(card_of)" "the captain's snooze takes the board off the card"
+  out=$(read_out)
+  assert_not_contains "$out" "its review board is open" "and off the read-out"
+
+  finished_unlanded_ship list-landing
+  cards sync || fail "the pass should pass"
+  assert_equals "$WAITING" "$(card_of)" "the landing needs the captain's word on the card"
+  out=$(read_out)
+  assert_contains "$out" "w1: finished, and landing it needs the captain's word" "the read-out lists the same landing"
+  worker_meta w1 ship t3code "project=$HOME_DIR/copy" mode=local-only yolo=on
+  cards sync || fail "the pass should pass"
+  assert_equals "Queued" "$(card_of)" "with yolo on the landing is firstmate's"
+  out=$(read_out)
+  assert_not_contains "$out" "landing it needs" "and the read-out no longer lists it"
+  pass "fm-wake-drain.sh: the read-out lists the boards, landings, and calls the cards show as the captain's move"
 }
 
 test_unreadable_status_log_leaves_the_card() {
-  make_home unreadable-log
-  declares 'needs-decision [key=board-review] [at=1700000000]: pick one'
+  finished_scout unreadable-log
+  arm_board
   cards sync || fail "the pass should pass"
   assert_equals "$WAITING" "$(card_of)" "the review board shows first"
   FM_T3_ID=$THREAD t3_fake_set 'w.threads[process.env.FM_T3_ID].statusLabel = "Unchanged"'
@@ -1115,15 +1259,19 @@ test_a_pass_that_finds_another_running_is_owed
 test_waiting_outranks_testing
 test_a_scout_never_shows_testing
 test_declared_states_label_between_turns
-test_board_review_is_the_captains_until_resolved_or_snoozed
+test_waiting_is_a_wait_that_ends_by_itself
+test_decision_key_alone_is_firstmates_move
 test_finished_ship_follows_its_merge_posture
 test_merged_pr_no_longer_waits_for_the_captain
 test_merged_direct_pr_no_longer_waits_for_the_captain
 test_future_and_parked_holds
+test_a_dated_park_comes_back_on_its_date
+test_a_call_behind_unfinished_work_is_not_due
 test_bedtime_hold_reads_scheduled
 test_open_board_is_the_captains_move
 test_open_board_precedence
 test_captain_hold_dated_ahead_is_snoozed
+test_the_read_out_lists_what_the_cards_show
 test_unreadable_status_log_leaves_the_card
 test_unreadable_turn_leaves_the_card
 test_older_t3_breaks_nothing

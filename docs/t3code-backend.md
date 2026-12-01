@@ -267,29 +267,32 @@ The T3 project of a torn-down secondmate home stays in T3 Code pointing at the r
 A live worker's card carries T3's status label where Working, Done, or the age would be, and the thread title stays plain.
 T3 still shows Approval, Input, Request, Limited, Failed, and Woke over it.
 
-The label says what only Firstmate knows about a live T3 ship or scout, including who moves next between turns, first match winning:
+The label says whose move it is on a live T3 ship or scout between turns, first match winning:
 
-| Label | When |
-| --- | --- |
-| `Waiting for captain` | Between turns, the captain moves next: a captain hold that is due is open on the worker's own task or was raised for it with `--origin`, an open `board-review` decision has no snooze, a worker that reads done, parked, or paused holds an open Lavish board with no snooze or `future` hold, or a finished ship with no snooze has not landed and its recorded yolo is not `on`, so landing it needs the captain's approval. |
-| `Testing` | A ship's no-mistakes run is active: [`bin/fm-crew-state.sh`](../bin/fm-crew-state.sh) reads it working or parked at a gate. It also shows while the worker works. |
-| `Failed` | Between turns, the worker or its run failed, whatever `future`, `parked`, or dated hold counts for it, so a broken worker never looks calm. |
-| `☾︎ Scheduled` | Between turns, a `future` hold whose reason starts `At bedtime` counts for a worker that reads done, parked, or paused. A blocked worker keeps its own label. |
-| `Waiting` | Between turns, the captain snoozed the worker (a `parked` hold, or a captain hold whose `--until` date has not yet arrived), no `future` hold counts for it, and it either reads done, parked, or paused with an open board, or reads done with no other open decision. |
-| `Queued` | Between turns, firstmate moves next: the work is finished, the worker is blocked, it is parked on an open decision other than a review board, or a `future` hold counts for it. |
-| `Waiting` | Between turns, any other declared wait, such as a pause on something external or a snoozed worker no row above claimed. |
-| none | Otherwise, and while the worker works, so T3 shows its own Working. |
+| Label | Whose move | When |
+| --- | --- | --- |
+| `Waiting for captain` | the captain | A captain call that is due counts for the worker, or a park the captain dated has reached its date. Or, when the captain has not put the worker off: it holds an open Lavish board, no `future` hold counts, and it reads done, parked, paused, or working; or it is a finished ship that has not landed and whose recorded yolo is not `on`, so landing it needs the captain's word. |
+| `Testing` | the worker | A ship's no-mistakes run is active: [`bin/fm-crew-state.sh`](../bin/fm-crew-state.sh) reads it working or parked at a gate. It also shows while the worker works. |
+| `Failed` | firstmate | The worker or its run failed, whatever snooze or schedule counts for it, so a broken worker never looks calm. |
+| `Waiting`, `Waiting · 2 Dec` | the worker | The worker waits on something that ends by itself: a detached job of its own ([`bin/fm-job.sh`](../bin/fm-job.sh)) is running, it is parked on review, or its current status line is a `paused:` whose `until` time is still ahead. The date is the local day that time falls on, shown when it is a later day than today. |
+| `☾︎ Scheduled`, `Scheduled · 2 Dec`, `Scheduled` | nobody until then | A `future` hold counts for a worker that is not blocked. The moon is a hold whose reason starts `At bedtime`; otherwise the label carries the earliest date a `future` hold has, or no date. |
+| `Snoozed · 2 Dec`, `Snoozed` | the captain, who put it off | A snooze counts for a worker that is not blocked: a `parked` hold with no date or a date still ahead, or a captain hold whose `--until` date has not yet arrived. The date is the one the snooze runs to. |
+| `Queued` | firstmate | Any other state `bin/fm-crew-state.sh` can read: the work is finished, the worker is blocked, it has an open question, its last word was `working` while its thread sits idle, or it declared a pause that names no end and has no job running. |
+| none | the worker | While the worker works, so T3 shows its own Working, and when the worker's state reads unknown with no schedule or snooze counting. |
 
+A date reads as the day and month, with the year when it is not this year.
 The worker works while T3 reads its thread busy or while its steering inbox holds an unhandled message, as when the captain's reply has just arrived.
-A worker's `needs-decision` line alone reads `Queued`, because firstmate settles most of those itself; the exception is an open `board-review` decision, a review board only the captain can answer, which reads `Waiting for captain` until it is resolved or the captain snoozes it.
-A worker holds an open board while its task-owned registration in [`bin/fm-procevent.sh`](../bin/fm-procevent.sh) exists and no captured round of that board is unacknowledged, so the card needs no `board-review` line.
+`Waiting` is only ever a wait that ends by itself, so a worker that hands a step to firstmate writes `blocked:`, which reads `Queued`, and a `paused:` line with no `until` time and no running job reads `Queued` too.
+A worker's `needs-decision` line alone reads `Queued`, whatever its key, because firstmate settles most of those itself and puts the rest to the captain with a hold.
+A worker holds an open board while its task-owned registration in [`bin/fm-procevent.sh`](../bin/fm-procevent.sh) exists and no captured round of that board is unacknowledged, so the card needs no status line for it.
 A round the captain sent or a session the captain ended is the worker's to handle, a concluded or retired board has no registration, and a registry that cannot be read counts no board.
-A captain hold with an `--until` date still ahead counts as snoozed by the backlog's own date rule; on the date, the same hold reads `Waiting for captain` again with no other action, within a minute of the date arriving.
+A snooze ends on its date: the same captain hold reads `Waiting for captain` again, and a dated park is back with the captain, with no other action, within a minute of the date arriving.
+A captain call with an unresolved blocker is not due until that work is done, and until then it does not make the card the captain's.
 A hold on a task with no live T3 ship or scout has no card and changes nothing, and the hold itself stays open until firstmate records the captain's answer.
-Which holds count for a worker, and which of them are its snooze, is [`bin/fm-hold-count-lib.sh`](../bin/fm-hold-count-lib.sh)'s one rule, which `bin/fm-wake-drain.sh` also uses to list the captain calls waiting on the captain and to mark a snoozed task's open decisions, so firstmate and the cards agree on what is waiting.
-A run left only watching a PR with green checks reads as done, so the card then reads `Queued`, or `Waiting for captain` when landing needs the captain's approval.
+What counts for a worker, and as what, is [`bin/fm-hold-count-lib.sh`](../bin/fm-hold-count-lib.sh)'s one rule, which `bin/fm-wake-drain.sh` also uses, through [`bin/fm-hold-count.sh`](../bin/fm-hold-count.sh), to list what waits on the captain and to mark a snoozed task's open decisions, so firstmate and the cards agree on what is waiting.
+A run left only watching a PR with green checks reads as done, so the card then reads `Queued`, or `Waiting for captain` when landing needs the captain's word.
 
-The label is a projection with no record of its own: [`bin/fm-t3-crew-status.sh`](../bin/fm-t3-crew-status.sh) computes every live card's label afresh from the backlog's holds, each worker's current state, open decisions, open boards, recorded merge posture, and steering inbox, and its live thread, then changes only the cards whose live label differs, in one T3 session.
+The label is a projection with no record of its own: [`bin/fm-t3-crew-status.sh`](../bin/fm-t3-crew-status.sh) computes every live card's label afresh from the backlog's holds, each worker's current state, running jobs, open boards, recorded merge posture, and steering inbox, and its live thread, then changes only the cards whose live label differs, in one T3 session.
 It runs after every hold, answer, reconcile close, and PR settlement, at once when a message is delivered to a T3 worker's steering inbox or a T3 run ends, and from the watcher about once a minute as the backstop, so a label that failed, a T3 that was down, or a label T3 lost is repaired by the next pass.
 The watcher sees a run end from its own wait on T3, at once where that wait holds the watcher's cycle and within one poll interval in a home that also has a Herdr or Rex worker; a no-mistakes run starting or ending is seen by the minute pass.
 A hold, run, status log, or turn that cannot be read leaves the card as it is.
@@ -301,7 +304,8 @@ A T3 without the status label shows none of these, and holds and cleanup carry o
 What T3 can rely on, for any live ship or scout card in a home with the T3 credential:
 
 - Working is T3's own fact: Firstmate clears its label while the worker works, except `Testing`, which stays.
-- A card between turns with no Firstmate label has nothing Firstmate knows it waits on, so an unlabelled finished turn may read as finished; every wait Firstmate knows of carries `Waiting for captain`, `Testing`, `☾︎ Scheduled`, `Queued`, or `Waiting`, and finished work carries `☾︎ Scheduled`, `Queued`, or `Waiting for captain`.
+- A card between turns with no Firstmate label is a worker that has declared nothing Firstmate can read, so an unlabelled finished turn may read as finished; every state Firstmate can read carries a label, and finished work carries `Queued`, `Waiting for captain`, a `Scheduled` label, or a `Snoozed` label.
+- `Waiting` and `Testing` are the only labels that mean the work will move again with nobody acting, and a `Scheduled` or `Snoozed` label that carries a date names the day it comes back.
 - A label changes only when its meaning does, so T3's `statusLabelSince` is the time that state began; a pass re-sends nothing.
 - A label is current within seconds of a hold, answer, steer, or turn end, and within about a minute of a no-mistakes run starting or ending.
 - A label T3 lost, as a restart could, is set again within about a minute, and cleanup clears the label before the thread is archived.
