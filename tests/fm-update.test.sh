@@ -120,7 +120,8 @@ add_sm() {
 
 # Advance origin by one commit. mode=instr changes the whole instruction surface
 # (AGENTS.md, bin, .agents/skills) plus README; mode=bin changes only bin/, which
-# a running agent re-executes rather than holding; mode=readme changes only README.
+# a running agent re-executes rather than holding; mode=preferences changes only the
+# shared preferences a session start prints; mode=readme changes only README.
 bump_origin() {
   local w=$1 mode=$2
   git -C "$w/seed" pull -q origin main >/dev/null 2>&1 || true
@@ -132,6 +133,10 @@ bump_origin() {
   fi
   if [ "$mode" = bin ]; then
     printf 'echo b-%s\n' "$RANDOM" > "$w/seed/bin/tool.sh"
+  fi
+  if [ "$mode" = preferences ]; then
+    mkdir -p "$w/seed/preferences"
+    printf -- '- line %s\n' "$RANDOM" > "$w/seed/preferences/crew.md"
   fi
   git -C "$w/seed" add -A
   git -C "$w/seed" commit -qm "bump-$mode"
@@ -198,6 +203,18 @@ test_reread_gate_is_instruction_only() {
     "a live mate on the new tip must restart even when no instruction file moved"
   assert_contains "$out" "nudge-secondmates: none" "a restarted secondmate must not also be nudged"
   pass "T3 a non-instruction advance still restarts the live secondmate"
+}
+
+# --- T3a: a preferences/-only advance is an instruction change --------------
+test_preferences_only_advance_rereads() {
+  local w out
+  w=$(new_world t3a)
+  bump_origin "$w" preferences
+
+  out=$(run_update "$w")
+
+  assert_contains "$out" "reread-firstmate: yes" "a preferences/ change must reach a running firstmate"
+  pass "T3a a preferences/-only advance asks for a reread"
 }
 
 # --- T3b: a bin/-only advance restarts too ---------------------------------
@@ -693,6 +710,7 @@ test_self_update_source_rewrite_is_skipped() {
 
 test_updates_main_and_secondmate
 test_reread_gate_is_instruction_only
+test_preferences_only_advance_rereads
 test_bin_only_advance_restarts
 test_unprovable_runtime_gets_fallback_nudge
 test_dead_secondmate_gets_no_action

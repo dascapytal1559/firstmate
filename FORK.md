@@ -561,6 +561,36 @@ Approved by the captain on 2026-12-01.
 
 Upstream: none.
 
+### Shared preferences
+
+How the captain likes work done travels with the fork: anyone who clones it gets the same preferences, read by FirstMate and every worker, and later refinements arrive with an update.
+Three short files in `preferences/` hold them: [`crew.md`](preferences/crew.md) for FirstMate and every worker, [`firstmate.md`](preferences/firstmate.md) for FirstMate alone, and [`workers-howto.md`](preferences/workers-howto.md), the workers' step-by-step sheet.
+Session start prints the first two just before `data/captain.md`, with the home's own `config/brief-include.md`, and every ship and scout brief carries `crew.md` and the how-to sheet just before the home's own additions.
+The test for what lives there is whether a line is tied to the captain's projects, people, machines, or accounts: if it is, it stays private in the home, and the private files win where the two conflict.
+A copy without the folder reads as it did before.
+Upstream keeps every captain preference private to one home ([VISION.md](VISION.md#scope): "everything personal - preferences, projects, records, credentials - stays private to the home that owns it"), and its route for a shareable default is a starter file under `docs/examples/`, which is copied once and never refined.
+The fork departs because it is published as one captain's way of working for others to take, so this stays in the fork and never goes upstream.
+Approved by the captain on 2026-11-29 (the loader) and 2026-12-01 (the texts and the move).
+Details: [Shared preferences](docs/configuration.md#shared-preferences-preferences).
+
+Upstream: none; it keeps preferences private by design.
+
+### Rules changed from upstream
+
+Six of upstream's standing rules read differently here, each changed where upstream wrote it so FirstMate never meets two versions.
+Everything else in those rules stands, the limits on force, discarding work, destructive steps, and red merges included.
+
+- **Routine steps** ([AGENTS.md](AGENTS.md) section 9): FirstMate does the routine steps of work already asked for without asking, and tells the captain; upstream also needs no approval but keeps such steps out of sight, because it reports outcomes, not mechanics.
+- **Account limits** ([AGENTS.md](AGENTS.md) section 4 and the `quota-array-dispatch` skill): work a limit has stopped moves at once to another subscription with room, other running workers stay where they started, and new work starts on the account whose allowance expires soonest; upstream ranks a subscription's accounts by `spendPriority`, keeps the one chosen at the start, and reports a tight choice rather than moving on.
+- **New projects** (the `project-management` skill): a new project is registered to land its own finished, green work unless the captain says otherwise; upstream leaves that off until the captain turns it on, because autonomy "exists only as an explicit grant, never as a default".
+- **The captain's own copy** ([AGENTS.md](AGENTS.md) sections 1 and 8): after every landing FirstMate also fast-forwards the captain's own copy of the project, and stops and says so if that copy is off its default branch, dirty in the way, or diverged; upstream refreshes only FirstMate's clone, because FirstMate reads projects and never changes them.
+- **Signed-in sites** ([AGENTS.md](AGENTS.md) section 9): a worker drives the captain's signed-in browsers on whitelisted sites with no approval per sign-in, and only the password vault and checks only the captain can pass reach them; upstream sends every credential or login to the captain.
+- **Tools upstream prescribes** (the `session-start-recovery` and `bootstrap-diagnostics` skills): a missing tool FirstMate's or T3 Code's upstream prescribes is installed without asking; upstream installs nothing until the captain approves it in the session, because bootstrap never assumes consent.
+
+Approved by the captain on 2026-11-29 (changed where upstream's rule lives, each listed here) and 2026-12-01 (the texts).
+
+Upstream: none.
+
 ### Overnight starts
 
 Queued work starts by itself overnight once a worker stops, finished workers no longer hold a slot, and a nightly upstream merge lands without waiting for the captain, so the bedtime reviews run while he sleeps.

@@ -863,6 +863,36 @@ EOF
   pass "context digest distinguishes ABSENT, empty-but-present, and populated files"
 }
 
+# The code root's shared preferences and the home's brief include print just
+# before data/captain.md when they exist, and add nothing when they do not.
+test_context_digest_prints_shared_preferences() {
+  local rec root home fakebin out bare order
+  rec=$(new_world context-preferences)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  printf '%s\n' '- private line' > "$home/data/captain.md"
+
+  bare=$(run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_not_contains "$bare" "preferences/crew.md (shared" "a copy without preferences/ gained a section"
+  assert_not_contains "$bare" "config/brief-include.md (also" "a home without a brief include gained a section"
+
+  mkdir -p "$root/preferences"
+  printf '%s\n' '- crew line' > "$root/preferences/crew.md"
+  printf '%s\n' '- firstmate line' > "$root/preferences/firstmate.md"
+  printf '%s\n' '- how-to line' > "$root/preferences/workers-howto.md"
+  printf '%s\n' '- include line' > "$home/config/brief-include.md"
+  out=$(run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  order=$(printf '%s\n' "$out" | grep -E -x -- '- (crew|firstmate|how-to|include|private) line')
+  [ "$order" = $'- crew line\n- firstmate line\n- include line\n- private line' ] \
+    || fail "shared preferences did not print just before captain.md (got: $order)"
+  assert_contains "$out" "preferences/crew.md (shared; data/captain.md and config/brief-include.md win where they conflict)" \
+    "the digest did not say which preferences win"
+  pass "context digest prints the shared preferences and brief include before captain.md"
+}
+
 # A fresh session's digest points at the previous session's saved dialog
 # instead of carrying it, after the network checks and before curated memory,
 # and carries nothing when no earlier session was recorded or after a compaction.
@@ -3673,6 +3703,7 @@ EOF
 
 test_pr_follow_guidance_is_opt_in
 test_context_digest_absent_empty_present
+test_context_digest_prints_shared_preferences
 test_previous_dialog_points_at_the_saved_dialog
 test_lock_refusal_read_only_path
 test_lock_write_failure_read_only_path

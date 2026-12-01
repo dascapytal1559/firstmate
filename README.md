@@ -46,6 +46,8 @@ Outside T3 Code:
 - [Fable quota floor](FORK.md#fable-quota-floor): a Fable worker never starts on a Claude account nearly out of its allowance.
 - [Sized worker starts](FORK.md#sized-worker-starts): each Claude worker is sized against every account's quota and starts where it fits, or waits for the soonest reset.
 - [Supply-chain checks](FORK.md#supply-chain-checks): a new library gets a first look, dependencies are scanned nightly for advisories and malware, remote MCP servers are watched for changes, and every finding goes in one security log.
+- [Shared preferences](FORK.md#shared-preferences): the captain's way of working travels with the fork, read by FirstMate and every worker.
+- [Rules changed from upstream](FORK.md#rules-changed-from-upstream): six of upstream's standing rules read differently here.
 - [Overnight starts](FORK.md#overnight-starts): the away worker limit counts only working workers and is a fixed number per home, a start it refuses runs by itself once a worker stops, and nightly upstream merges land overnight.
 
 Details and pictures: [FORK.md](FORK.md). The rest of this README is upstream's.
@@ -186,7 +188,7 @@ Pi's `/supervision-model` command pins a cheaper model and a shallower reasoning
 ```sh
 > ahoy! look at my github project xyz, then fix the flaky login test and add dark mode
 
-# firstmate checks its toolchain (asking your consent before installing or upgrading anything),
+# firstmate checks its toolchain (installing what it needs, and asking your consent before upgrading anything),
 # clones the project under projects/ and spawns two isolated workers in the active backend.
 # Minutes later:
 

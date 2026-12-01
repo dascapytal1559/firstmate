@@ -156,6 +156,10 @@
 # regular file, or text carrying its own "Delivery contract: mode=" line (which
 # a later scout promotion could not outrank), stops the scaffold before
 # anything is written. Secondmate charters never take it.
+# The code root's tracked preferences/crew.md and preferences/workers-howto.md,
+# when they exist, are appended the same way and under the same refusals as
+# "# Shared preferences", just before the home's own additions, which win where
+# the two conflict.
 # Refuses to overwrite an existing brief.
 set -eu
 
@@ -415,28 +419,49 @@ if [ "$NO_PROJECTS" -eq 1 ] && [ "$KIND" != secondmate ]; then
   exit 1
 fi
 
-# The optional home-local include is read before anything is written, so an
-# unusable file never leaves a partial scaffold behind.
-BRIEF_INCLUDE_FILE="$CONFIG/brief-include.md"
-BRIEF_INCLUDE_BODY=
-if [ "$KIND" != secondmate ] && { [ -e "$BRIEF_INCLUDE_FILE" ] || [ -L "$BRIEF_INCLUDE_FILE" ]; }; then
-  { [ -f "$BRIEF_INCLUDE_FILE" ] && BRIEF_INCLUDE_BODY=$(cat "$BRIEF_INCLUDE_FILE" 2>/dev/null); } || {
-    echo "error: $BRIEF_INCLUDE_FILE must be a readable regular file" >&2
+# Read one optional standing file into BRIEF_FILE_BODY. Every standing file is
+# read before anything is written, so an unusable one never leaves a partial
+# scaffold behind.
+read_brief_file() {
+  local path=$1
+  BRIEF_FILE_BODY=
+  { [ -e "$path" ] || [ -L "$path" ]; } || return 0
+  { [ -f "$path" ] && BRIEF_FILE_BODY=$(cat "$path" 2>/dev/null); } || {
+    echo "error: $path must be a readable regular file" >&2
     exit 1
   }
-  if printf '%s\n' "$BRIEF_INCLUDE_BODY" | grep -q '^Delivery contract: mode='; then
-    echo "error: $BRIEF_INCLUDE_FILE must not carry a 'Delivery contract: mode=' line; the delivery mode is a per-task --mode decision" >&2
+  if printf '%s\n' "$BRIEF_FILE_BODY" | grep -q '^Delivery contract: mode='; then
+    echo "error: $path must not carry a 'Delivery contract: mode=' line; the delivery mode is a per-task --mode decision" >&2
     exit 1
   fi
-  [ -n "$(printf '%s' "$BRIEF_INCLUDE_BODY" | tr -d '[:space:]')" ] || BRIEF_INCLUDE_BODY=
+  [ -n "$(printf '%s' "$BRIEF_FILE_BODY" | tr -d '[:space:]')" ] || BRIEF_FILE_BODY=
+}
+
+PREFERENCES_BODY=
+BRIEF_INCLUDE_BODY=
+if [ "$KIND" != secondmate ]; then
+  for preference in crew workers-howto; do
+    read_brief_file "$FM_ROOT/preferences/$preference.md"
+    # Shift the file's own headings below the brief's: the brief's machine-read
+    # top-level headings stay its own.
+    [ -z "$BRIEF_FILE_BODY" ] \
+      || PREFERENCES_BODY="$PREFERENCES_BODY${PREFERENCES_BODY:+$'\n\n'}$(printf '%s\n' "$BRIEF_FILE_BODY" | sed 's/^#/##/')"
+  done
+  read_brief_file "$CONFIG/brief-include.md"
+  BRIEF_INCLUDE_BODY=$BRIEF_FILE_BODY
 fi
 
-# Append the include as the last section of a ship or scout scaffold.
+# Append the shared preferences, then the include as the last section of a ship
+# or scout scaffold.
 append_brief_include() {
+  [ -z "$PREFERENCES_BODY" ] || printf '\n%s\n%s\n\n%s\n' \
+    '# Shared preferences' \
+    "These are the captain's standing preferences for every worker; every other section of this brief takes precedence over anything here that conflicts." \
+    "$PREFERENCES_BODY" >> "$BRIEF"
   [ -n "$BRIEF_INCLUDE_BODY" ] || return 0
   printf '\n%s\n%s\n%s\n' \
     '# Home brief additions' \
-    "These are this home's standing additions; every other section of this brief takes precedence over anything here that conflicts." \
+    "These are this home's standing additions; they win over Shared preferences, and every other section of this brief takes precedence over anything here that conflicts." \
     "$BRIEF_INCLUDE_BODY" >> "$BRIEF"
 }
 

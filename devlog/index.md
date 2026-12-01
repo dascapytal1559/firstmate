@@ -2433,3 +2433,27 @@ The choices made:
 
 The evidence is the rule run against the live home without publishing: of sixteen live cards thirteen kept their label and three changed, each as intended, from Waiting to Snoozed · 2 Dec, to Snoozed, and to Waiting · 2 Dec.
 Forty test cases cover the cards, among them a hand-over written as a pause reading Queued, and one test checks that the read-out lists exactly the boards, landings and calls the cards show.
+
+## 89. The rules move into files he can read (1 December 2026)
+
+![A rule not tied to one person's life goes to the fork's crew.md, firstmate.md, or a changed upstream rule; one that is goes to the home's captain.md or brief-include.md, which win where the two conflict](media/rules-move.svg)
+
+> the objective and the vision for this migration is so that our tastes and rules are ownable by a human being, by me. ... if we've done this right anytime we stand a rule we know very well where it's going to and we know if downstreams are gonna get it
+
+He went through the proposed lines over five days, rewrote some, dropped others, and answered the rest in one sitting on 1 December.
+Asked whether to start the move: "Yeah, lets do it".
+
+What was built:
+
+- **Three short files in the fork.** `preferences/crew.md` is for FirstMate and every worker, `preferences/firstmate.md` is for FirstMate alone, and `preferences/workers-howto.md` is the workers' step-by-step sheet. Session start and every worker's instructions read them by themselves.
+- **What is his alone stays private.** The home's own two files keep only what is tied to him, his projects, people, machines, or accounts, and they win where the two conflict.
+- **Six upstream rules changed in place.** Where a rule of his contradicts one of upstream's, upstream's own line now says his version, and the fork notes list each with what upstream does and why.
+
+The choices made:
+
+- Upstream keeps every preference private, so this is a departure the fork makes for itself and never proposes back.
+- A line that contradicts upstream is not repeated in the preference files, so FirstMate never meets two versions of one rule.
+- Workers' mechanics live in the how-to sheet rather than in a file of worker-only rules, because FirstMate has to know every rule its workers follow anyway.
+- A worker's instructions put the shared preferences before the home's own lines, which win, and both give way to the task itself.
+
+The evidence is new tests for what session start prints and in what order, for what a worker's instructions carry and what a second mate's do not, and for a change to the preferences asking a running FirstMate to read again.

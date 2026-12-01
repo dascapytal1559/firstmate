@@ -74,9 +74,14 @@
 #                       session (that command owns when there is one), and
 #                       absent after a compaction, whose summary carries its
 #                       own.
-#   8. context digest - data/projects.md, data/secondmates.md, data/captain.md,
-#                       data/captain-shared.md, data/learnings.md: read-only,
-#                       always safe, always runs. With config/pr-follow
+#   8. context digest - data/projects.md, data/secondmates.md, the code root's
+#                       shared preferences (preferences/crew.md and
+#                       preferences/firstmate.md) and this home's
+#                       config/brief-include.md when they exist,
+#                       data/captain.md, data/captain-shared.md,
+#                       data/learnings.md: read-only, always safe, always runs.
+#                       The private files win over the shared preferences.
+#                       With config/pr-follow
 #                       present, one line then points to the follow rules
 #                       in docs/configuration.md.
 #   9. closing reminder - prints the context-specific watcher next step; this
@@ -748,7 +753,8 @@ if [ "$REEMIT" -eq 1 ]; then
   # CONTEXT prints last, so this cue is the part that must survive the spill.
   printf 'RE-EMIT CUE: if this output ends with "Output too large ... Full output saved to <path>",\n'
   printf 'read that whole file now, before acting. Otherwise read data/captain.md, data/captain-shared.md,\n'
-  printf 'and data/learnings.md under %s now if any of them is missing below.\n' "$DATA"
+  printf 'and data/learnings.md under %s, and preferences/crew.md and preferences/firstmate.md under %s,\n' "$DATA" "$FM_ROOT"
+  printf 'now if any of them is missing below.\n'
   section "SESSION START (CONTEXT RE-EMIT) - $FM_HOME"
   printf 'This session already took the helm at its own startup and has only lost its\n'
   printf 'context. Lock ownership is re-verified and the durable records below are\n'
@@ -1061,7 +1067,8 @@ cat <<'EOF'
 Everything below is printed in full for this session start: every state/*.meta,
 a compact data/backlog.md listing, a bounded tail of every state/*.status,
 a pointer to the previous session's saved dialog when one was recorded,
-data/projects.md, data/secondmates.md, data/captain.md, data/captain-shared.md, and
+data/projects.md, data/secondmates.md, the shared preferences and
+config/brief-include.md when present, data/captain.md, data/captain-shared.md, and
 data/learnings.md.
 Do NOT re-read any of them after reading this digest, and do NOT bulk-read
 data/backlog.md or state/*.status: re-reading everything defeats the entire
@@ -1243,6 +1250,14 @@ stage context
 section "CONTEXT"
 print_file_or_absent "$DATA/projects.md" "data/projects.md"
 print_file_or_absent "$DATA/secondmates.md" "data/secondmates.md"
+# Optional, so absence prints nothing: a copy without preferences/ reads exactly
+# as it did before the folder existed.
+for preference in crew firstmate; do
+  [ ! -f "$FM_ROOT/preferences/$preference.md" ] \
+    || print_file_or_absent "$FM_ROOT/preferences/$preference.md" "preferences/$preference.md (shared; data/captain.md and config/brief-include.md win where they conflict)"
+done
+[ ! -f "$CONFIG/brief-include.md" ] \
+  || print_file_or_absent "$CONFIG/brief-include.md" "config/brief-include.md (also in every worker's instructions)"
 print_file_or_absent "$DATA/captain.md" "data/captain.md"
 print_file_or_absent "$DATA/captain-shared.md" "data/captain-shared.md (shared, main-authoritative, read-only in secondmate homes)"
 print_file_or_absent "$DATA/learnings.md" "data/learnings.md"

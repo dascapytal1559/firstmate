@@ -48,7 +48,7 @@ Existing registry entries keep the meaning they already have and are never migra
 Registering a conditional policy is a one-time choice and never requires classifying any change; the per-task surface classification happens at each task's intake, and internal-only is never inferred from file location or project name.
 
 The optional `+yolo` posture changes merge authority only and does not change the delivery mode.
-Default it off for every project and every posture, and enable it only on the captain's explicit instruction.
+New projects land finished, green work themselves and report the outcome: register every newly added or created project with `+yolo` unless the captain says otherwise or its forge rules it out (below), name it while confirming the posture, and change an existing project's `+yolo` only on the captain's explicit instruction.
 `AGENTS.md` section 7 owns the merge-authority contract.
 
 The optional `forge=` token records which forge the project's remote actually is; its values are `forge=gerrit`, `forge=forgejo`, and `forge=external`.

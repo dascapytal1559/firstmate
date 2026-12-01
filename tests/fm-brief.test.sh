@@ -1434,6 +1434,57 @@ test_home_brief_include_is_appended_last() {
   pass "fm-brief.sh: the home brief include lands last on ship and scout, verbatim, and fails closed"
 }
 
+# The code root's preferences/crew.md and preferences/workers-howto.md reach every
+# ship and scout brief just before the home's own additions, with their headings
+# below the brief's own; a charter and a copy without the folder get nothing.
+test_shared_preferences_reach_every_worker_brief() {
+  local home root kind brief headings out rc
+  home="$TMP_ROOT/preferences-home"
+  root="$TMP_ROOT/preferences-root"
+  mkdir -p "$home/config" "$root"
+  printf '%s\n' 'Home line.' > "$home/config/brief-include.md"
+
+  FM_HOME="$home" FM_ROOT_OVERRIDE="$root" "$ROOT/bin/fm-brief.sh" pref-absent some-proj --scout >/dev/null \
+    || fail "scout scaffold failed without preferences"
+  assert_no_grep '# Shared preferences' "$home/data/pref-absent/brief.md" "an absent preferences folder still added a section"
+
+  mkdir -p "$root/preferences"
+  # shellcheck disable=SC2016 # Literal text that must never expand at scaffold time.
+  printf '%s\n' '# Task' '## How we talk' '- Crew line `$(id)`.' > "$root/preferences/crew.md"
+  printf '%s\n' '# Workers how-to' '- How-to line.' > "$root/preferences/workers-howto.md"
+  printf '%s\n' '- Firstmate-only line.' > "$root/preferences/firstmate.md"
+  for kind in ship scout; do
+    if [ "$kind" = scout ]; then
+      set -- --scout
+    else
+      set -- --mode local-only
+    fi
+    FM_HOME="$home" FM_ROOT_OVERRIDE="$root" "$ROOT/bin/fm-brief.sh" "pref-$kind" some-proj "$@" >/dev/null \
+      || fail "$kind scaffold failed with preferences"
+    brief="$home/data/pref-$kind/brief.md"
+    # shellcheck disable=SC2016 # Literal text.
+    assert_grep '- Crew line `$(id)`.' "$brief" "$kind brief did not carry crew.md verbatim"
+    assert_grep '- How-to line.' "$brief" "$kind brief did not carry the workers how-to"
+    assert_no_grep 'Firstmate-only line' "$brief" "$kind brief carried firstmate's own preferences"
+    headings=$(grep '^# ' "$brief" | tail -n 2)
+    [ "$headings" = $'# Shared preferences\n# Home brief additions' ] \
+      || fail "$kind preferences did not land just before the home's additions (got: $headings)"
+    [ "$(grep -c -x '# Task' "$brief")" = 1 ] || fail "$kind preferences added a top-level heading of their own"
+    assert_grep 'they win over Shared preferences' "$brief" "$kind home additions do not outrank the shared preferences"
+  done
+
+  FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_SECONDMATE_CHARTER='Supervise assigned work.' \
+    "$ROOT/bin/fm-brief.sh" pref-mate --secondmate --no-projects >/dev/null || fail "secondmate scaffold failed with preferences"
+  assert_no_grep '# Shared preferences' "$home/data/pref-mate/brief.md" "a secondmate charter took the worker preferences"
+
+  printf '%s\n' 'Delivery contract: mode=local-only' > "$root/preferences/crew.md"
+  out=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" "$ROOT/bin/fm-brief.sh" pref-contract some-proj --scout 2>&1); rc=$?
+  expect_code 1 "$rc" "preferences carrying a delivery contract line must stop the scaffold"
+  assert_contains "$out" "preferences/crew.md must not carry" "the refusal did not name the preferences file"
+  assert_absent "$home/data/pref-contract" "a refused preferences file left a partial scaffold behind"
+  pass "fm-brief.sh: shared preferences reach ship and scout briefs, below the home's additions"
+}
+
 # --base-branch names the branch a task starts from and a ship's PR targets. It is
 # recorded as a Base branch line under # Setup, which fm-spawn reads back, and is
 # refused where no pull request carries the work.
@@ -1765,6 +1816,7 @@ test_workers_wait_without_spending_turns
 test_wait_no_turns_absent_keeps_the_previous_brief
 test_inbox_guidance_explains_marked_body_terminator
 test_home_brief_include_is_appended_last
+test_shared_preferences_reach_every_worker_brief
 test_base_branch_is_rendered_and_bounded
 test_ship_branch_prefix_defaults_to_legacy_fm
 test_ship_branch_prefix_override_is_consistent_across_modes
