@@ -547,7 +547,7 @@ So four model-free checks guard the doors where code and instructions come in:
   It judges the version an install would pick under a 7-day age wait, and any lookup it could not make is a red flag, never an ok.
 - **Nightly dependency scan.** [`fm-osv-scan.sh`](bin/fm-osv-scan.sh) runs Google's OSV-Scanner over the lockfiles every registered project tracks, and puts each new advisory or malware entry in the security log and the morning briefing.
 - **Remote MCP watch.** [`fm-mcp-tools.sh`](bin/fm-mcp-tools.sh) keeps the tool list a remote MCP server had when it was reviewed, and each night says when its tools or instructions change, which is how a server that was safe when reviewed can turn hostile later.
-- **One security log.** Every check appends one row per event to `data/security/log.md` through [`fm-security-log-lib.sh`](bin/fm-security-log-lib.sh), which owns its format, so a weekly reading shows what got through and what caught it.
+- **One security log.** Every check appends one row per event to `data/security/log.md` through [`fm-security-log-lib.sh`](bin/fm-security-log-lib.sh), which owns its format, and workers and FirstMate add their own rows (a page that tried to steer a worker, a review, a tripwire alert) with [`fm-security-log.sh`](bin/fm-security-log.sh), so a weekly reading shows what got through and what caught it.
 
 The dependency scan and the MCP watch are steps of [`fm-nightly-checks.sh`](bin/fm-nightly-checks.sh).
 The sources are free and public (the npm registry, PyPI, deps.dev, pypistats.org and OSV); only package names and versions leave the computer.

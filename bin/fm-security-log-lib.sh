@@ -8,7 +8,8 @@
 #
 #   | date | kind | what and where | caught by | done |
 #
-#   date            the local date the row was written, YYYY-MM-DD.
+#   date            the local date of the event, YYYY-MM-DD; a script writes
+#                   the day it found it.
 #   kind            one of the kinds below.
 #   what and where  the package, skill, server, page or credential, and the
 #                   project, task or session it touched.
@@ -28,17 +29,18 @@
 #   incident      an outside incident, and whether it would have hit us.
 #   drill         a planted-injection drill and its result.
 #
-# Writers append through fm_security_log_append, which creates the file with
-# its heading when it does not exist yet. People may edit a row's "done" cell
-# by hand; scripts only ever append.
+# Writers append through fm_security_log_append (from a script) or
+# bin/fm-security-log.sh (from a worker or firstmate), which create the file
+# with its heading when it does not exist yet. People may edit a row's "done"
+# cell by hand; writers only ever append.
 #
 # Functions:
 #   fm_security_log_path
 #       print the log's path.
-#   fm_security_log_append <kind> <what> <caught> <done>
-#       append one row dated today; a "|" in a cell is escaped and a newline
-#       becomes a space. Returns 2 for an unknown kind or an empty cell, 1 when
-#       the file cannot be written.
+#   fm_security_log_append <kind> <what> <caught> <done> [<date>]
+#       append one row, dated <date> (YYYY-MM-DD) or today; a "|" in a cell is
+#       escaped and a newline becomes a space. Returns 2 for an unknown kind,
+#       an empty cell or a malformed date, 1 when the file cannot be written.
 #   fm_security_log_rows_containing <text>
 #       print every row whose text contains <text> (a fixed string), nothing
 #       when the log does not exist.
@@ -58,13 +60,19 @@ fm_security_log_cell() {
 }
 
 fm_security_log_append() {
-  local kind=$1 what=${2:-} caught=${3:-} done=${4:-} log dir tmp
+  local kind=$1 what=${2:-} caught=${3:-} done=${4:-} day=${5:-} log dir tmp
   case "$kind" in
     advisory|malware|first-look|install-block|review|mcp-change|tripwire|injection|credential|incident|drill) ;;
     *) echo "fm-security-log: unknown kind '$kind'" >&2; return 2 ;;
   esac
   if [ -z "$what" ] || [ -z "$caught" ] || [ -z "$done" ]; then
     echo "fm-security-log: every cell needs text" >&2
+    return 2
+  fi
+  if [ -z "$day" ]; then
+    day=$(date +%F)
+  elif ! [[ "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+    echo "fm-security-log: the date must be YYYY-MM-DD, not '$day'" >&2
     return 2
   fi
   log=$(fm_security_log_path) || return 1
@@ -88,7 +96,7 @@ HEAD
     ln "$tmp" "$log" 2>/dev/null || true
     rm -f "$tmp"
   fi
-  printf '| %s | %s | %s | %s | %s |\n' "$(date +%F)" "$kind" \
+  printf '| %s | %s | %s | %s | %s |\n' "$day" "$kind" \
     "$(fm_security_log_cell "$what")" "$(fm_security_log_cell "$caught")" \
     "$(fm_security_log_cell "$done")" >> "$log" || return 1
 }

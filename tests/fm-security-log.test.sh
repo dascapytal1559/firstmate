@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# tests/fm-security-log-lib.test.sh - bin/fm-security-log-lib.sh, the owner of
-# the security log's place and row format, through its sourced functions.
+# tests/fm-security-log.test.sh - bin/fm-security-log-lib.sh, the owner of the
+# security log's place and row format, through its sourced functions, and
+# bin/fm-security-log.sh, the command workers and firstmate append rows with.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -8,7 +9,7 @@ set -u
 # shellcheck source=bin/fm-security-log-lib.sh
 . "$ROOT/bin/fm-security-log-lib.sh"
 
-TMP_ROOT=$(fm_test_tmproot fm-security-log-lib-tests)
+TMP_ROOT=$(fm_test_tmproot fm-security-log-tests)
 trap fm_test_cleanup EXIT
 unset FM_DATA_OVERRIDE
 export FM_HOME="$TMP_ROOT/home"
@@ -39,6 +40,22 @@ test_bad_rows_are_refused() {
   pass "fm-security-log-lib: unknown kinds and empty cells are refused"
 }
 
+test_the_command_appends_a_dated_row() {
+  rm -rf "$FM_HOME"
+  "$ROOT/bin/fm-security-log.sh" --date 2026-11-03 injection "a fetched page (task t)" "the worker stopped" "source dropped"
+  expect_code 0 "$?" "a row is written"
+  assert_equals "| 2026-11-03 | injection | a fetched page (task t) | the worker stopped | source dropped |" "$(tail -1 "$LOG")" "the given date is used"
+  "$ROOT/bin/fm-security-log.sh" --date 3-11-2026 injection a b c 2>/dev/null
+  expect_code 2 "$?" "a malformed date"
+  "$ROOT/bin/fm-security-log.sh" injection only-two 2>/dev/null
+  expect_code 2 "$?" "too few cells"
+  "$ROOT/bin/fm-security-log.sh" rumour a b c 2>/dev/null
+  expect_code 2 "$?" "an unknown kind"
+  assert_equals 1 "$(grep -c '^| 20' "$LOG")" "refused rows add nothing"
+  pass "fm-security-log: the command appends a dated row and refuses bad ones"
+}
+
 fm_test_run \
   test_rows_append_under_one_heading \
-  test_bad_rows_are_refused
+  test_bad_rows_are_refused \
+  test_the_command_appends_a_dated_row
