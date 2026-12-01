@@ -17,7 +17,8 @@
 # from its status log or a no-mistakes run - so the check stays cheap enough
 # to run on every worker event:
 #   - ship and scout: the endpoint is probed first where the backend can
-#     answer that (tmux, herdr, rex, t3code); a missing or dead endpoint has
+#     answer that (its state-verified answer in bin/fm-backend.sh's
+#     fm_backend_capability); a missing or dead endpoint has
 #     no session. Otherwise the semantic busy verdict from bin/fm-busy-lib.sh
 #     decides: busy counts, and unknown or unreadable counts as active, so a
 #     worker whose state cannot be read never lets the fleet read as idle.
@@ -94,20 +95,18 @@ task_verdict() {
     printf 'active no endpoint recorded'
     return 0
   fi
-  case "$backend" in
-    tmux|herdr|rex|t3code)
-      agent=$(fm_backend_agent_state "$backend" "$target" 2>/dev/null) || agent=unreadable
-      case "$agent" in
-        missing|dead) printf 'idle endpoint %s' "$agent"; return 0 ;;
-        alive) ;;
-        *)
-          [ "$kind" = secondmate ] && { printf 'idle secondmate endpoint %s' "${agent:-unreadable}"; return 0; }
-          printf 'active endpoint %s' "${agent:-unreadable}"
-          return 0
-          ;;
-      esac
-      ;;
-  esac
+  if fm_backend_capable "$backend" state-verified 2>/dev/null; then
+    agent=$(fm_backend_agent_state "$backend" "$target" 2>/dev/null) || agent=unreadable
+    case "$agent" in
+      missing|dead) printf 'idle endpoint %s' "$agent"; return 0 ;;
+      alive) ;;
+      *)
+        [ "$kind" = secondmate ] && { printf 'idle secondmate endpoint %s' "${agent:-unreadable}"; return 0; }
+        printf 'active endpoint %s' "${agent:-unreadable}"
+        return 0
+        ;;
+    esac
+  fi
   tail40=$(fm_backend_capture "$backend" "$target" 40 "fm-$id" 2>/dev/null) || tail40=''
   verdict=$(fm_busy_classify "$backend" "$target" "$harness" "$id" "$STATE" "$tail40" 2>/dev/null) \
     || verdict='unknown classify-failed'
