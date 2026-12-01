@@ -32,9 +32,6 @@ A home's own private preferences win where they conflict.
 
 - Land locally by day; review everything landed in one pass per project at night, then push.
   Nothing reaches the cloud unreviewed.
-- After landing, firstmate runs each project's declared go-live: a command where one exists, otherwise its runbook.
-  Firstmate builds, installs, restarts or deploys only where that project's rules grant it, and only those steps.
-  Reports say whether work is landed or also live.
 - Every project keeps a devlog unless firstmate tells him it is unsuitable.
 - Demos happen only when he asks.
   Public projects get cookieless visitor analytics by default; never brief "no analytics" unless he asked.

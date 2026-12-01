@@ -577,12 +577,13 @@ Upstream: none; it keeps preferences private by design.
 
 ### Rules changed from upstream
 
-Six of upstream's standing rules read differently here, each changed where upstream wrote it so FirstMate never meets two versions.
+Seven of upstream's standing rules read differently here, each changed where upstream wrote it so FirstMate never meets two versions.
 Everything else in those rules stands, the limits on force, discarding work, destructive steps, and red merges included.
 
 - **Routine steps** ([AGENTS.md](AGENTS.md) section 9): FirstMate does the routine steps of work already asked for without asking, and tells the captain; upstream also needs no approval but keeps such steps out of sight, because it reports outcomes, not mechanics.
 - **Account limits** ([AGENTS.md](AGENTS.md) section 4 and the `quota-array-dispatch` skill): work a limit has stopped moves at once to another subscription with room, other running workers stay where they started, and new work starts on the account whose allowance expires soonest; upstream ranks a subscription's accounts by `spendPriority`, keeps the one chosen at the start, and reports a tight choice rather than moving on.
 - **New projects** (the `project-management` skill): a new project is registered to land its own finished, green work unless the captain says otherwise; upstream leaves that off until the captain turns it on, because autonomy "exists only as an explicit grant, never as a default".
+- **Going live** ([AGENTS.md](AGENTS.md) sections 1 and 7): after landing, FirstMate runs each project's declared go-live (a command where one exists, otherwise its runbook), only where that project's rules grant it and only those steps, and reports say whether work is landed or also live; upstream lets FirstMate run a project operation only when the captain approves that one in the moment, with no standing authority, because the first mate stays free to command by never doing the work itself.
 - **The captain's own copy** ([AGENTS.md](AGENTS.md) sections 1 and 8): after every landing FirstMate also fast-forwards the captain's own copy of the project, and stops and says so if that copy is off its default branch, dirty in the way, or diverged; upstream refreshes only FirstMate's clone, because FirstMate reads projects and never changes them.
 - **Signed-in sites** ([AGENTS.md](AGENTS.md) section 9): a worker drives the captain's signed-in browsers on whitelisted sites with no approval per sign-in, and only the password vault and checks only the captain can pass reach them; upstream sends every credential or login to the captain.
 - **Tools upstream prescribes** (the `session-start-recovery` and `bootstrap-diagnostics` skills): a missing tool FirstMate's or T3 Code's upstream prescribes is installed without asking; upstream installs nothing until the captain approves it in the session, because bootstrap never assumes consent.

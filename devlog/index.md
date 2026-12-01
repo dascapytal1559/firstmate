@@ -2447,7 +2447,7 @@ What was built:
 
 - **Three short files in the fork.** `preferences/crew.md` is for FirstMate and every worker, `preferences/firstmate.md` is for FirstMate alone, and `preferences/workers-howto.md` is the workers' step-by-step sheet. Session start and every worker's instructions read them by themselves.
 - **What is his alone stays private.** The home's own two files keep only what is tied to him, his projects, people, machines, or accounts, and they win where the two conflict.
-- **Six upstream rules changed in place.** Where a rule of his contradicts one of upstream's, upstream's own line now says his version, and the fork notes list each with what upstream does and why.
+- **Seven upstream rules changed in place.** Where a rule of his contradicts one of upstream's, upstream's own line now says his version, and the fork notes list each with what upstream does and why.
 
 The choices made:
 
