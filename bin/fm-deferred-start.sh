@@ -38,6 +38,9 @@
 #   entry there is room for: with an away record, the limit minus the workers
 #   working minus the entries already fired within the last
 #   FM_DEFERRED_START_REFIRE_SECONDS (default 1800); without one, every entry.
+#   An entry stamped redeferred= (fm-spawn deferred it again with nothing
+#   launched) takes no room and is announced only after every entry not so
+#   stamped, so a start that can launch is never held back by one that cannot.
 #   An entry whose backlog item the backlog reads as not dispatchable yet (not
 #   queued, held, or blocked by an item it depends on) waits without taking
 #   room, so main may also record a start it has decided but that must follow
@@ -54,8 +57,10 @@
 #   (fm-spawn forgets it). A start fm-spawn defers again with nothing launched
 #   (exit 75: the away limit, which records it anew, project or lane capacity,
 #   or another operation holding the task set; exit 76: no account has room)
-#   keeps its entry and exits 75; an entry still stamped fired= is announced
-#   again after the refire window. Any other refusal moves the entry to the
+#   keeps its entry and exits 75; an entry still stamped fired= (any reason but
+#   the away limit) is also stamped redeferred= and is announced again after
+#   the refire window. The stamp goes when the start launches or is recorded
+#   anew. Any other refusal moves the entry to the
 #   expired records with why, as in due, and exits with fm-spawn's status, so
 #   a broken start is reported once rather than retried all night. Exit 75
 #   always means the entry is still recorded. An entry past its start-by time
@@ -295,7 +300,7 @@ cmd_record() {
 }
 
 cmd_due() {
-  local t room_info cap='' live='' limited=0 room=0 f task start_by fired out='' candidates='' warn='' announced=''
+  local t room_info cap='' live='' limited=0 room=0 f task start_by fired redeferred out='' candidates='' later='' warn='' announced=''
   t=$(now)
   [ -d "$QUEUE_DIR" ] || [ -e "$CHECK_SCRIPT" ] || return 0
   lock_take || return 0
@@ -320,16 +325,21 @@ cmd_due() {
       warn="$warn $task"
     fi
     fired=$(entry_get "$f" fired)
+    redeferred=$(entry_get "$f" redeferred)
     if [ -n "$fired" ] && [ $((t - fired)) -lt "$REFIRE" ]; then
-      room=$((room - 1))
+      [ -n "$redeferred" ] || room=$((room - 1))
       continue
     fi
-    candidates="$candidates $task"
+    if [ -n "$redeferred" ]; then
+      later="$later $task"
+    else
+      candidates="$candidates $task"
+    fi
   done <<EOF
 $(for f in "$QUEUE_DIR"/*; do [ -f "$f" ] && printf '%s %s\n' "$(entry_get "$f" queued)" "${f##*/}"; done | sort -n -k1,1 -k2,2)
 EOF
   # shellcheck disable=SC2086  # task ids carry no blanks (valid_task)
-  for task in $candidates; do
+  for task in $candidates $later; do
     [ "$limited" -eq 0 ] || [ "$room" -gt 0 ] || break
     entry_dispatchable "$task" || continue
     if [ "$limited" -eq 1 ]; then
@@ -409,6 +419,9 @@ EOF
   fi
   case "$rc" in
     "$DEFER_EXIT"|"$SIZING_EXIT")
+      if [ -n "$(entry_get "$f" fired)" ]; then
+        set_key "$f" redeferred "$(now)" || echo "warning: could not mark the start of $task as deferred again" >&2
+      fi
       lock_drop
       echo "deferred start $task: fm-spawn deferred it again (exit $rc) with nothing launched; it stays recorded and is announced again when there is room"
       return "$DEFER_EXIT" ;;

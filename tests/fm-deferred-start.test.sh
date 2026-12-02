@@ -298,6 +298,42 @@ test_a_start_deferred_otherwise_stays_recorded() {
   pass "a start fm-spawn defers for another reason stays recorded, exits 75, and is announced again after the refire window"
 }
 
+# A start fm-spawn defers again for its own project's capacity does not hold
+# back a younger start that can launch: with a limit of 2 and one worker
+# working, B (older, its project full) is run and deferred again, and C, for
+# another project, is announced at the next sweep and launches.
+test_a_redeferred_start_does_not_starve_one_that_can_launch() {
+  local bin out rc
+  make_home starve
+  bin=$(standin_bin starve)
+  DS_TOOL="$bin/fm-deferred-start.sh"
+  working task-a
+  away 2
+  CLOCK=$NOW ds record task-b --cwd "$SPAWN_ROOT" -- task-b --mode local-only --yolo off || fail "record failed"
+  CLOCK=$((NOW + 1)) ds record task-c --cwd "$SPAWN_ROOT" -- task-c --mode local-only --yolo off || fail "record failed"
+  out=$(CLOCK=$((NOW + 2)) ds due) || fail "due failed"
+  assert_contains "$out" "deferred start task-b: 1 of 2 workers are working" "the older start was not announced first"
+  assert_not_contains "$out" "deferred start task-c:" "two starts were announced for one free slot"
+  rc=0
+  out=$(STANDIN_RC=75 CLOCK=$((NOW + 3)) ds run task-b 2>&1) || rc=$?
+  [ "$rc" -eq 75 ] || fail "a start its project's capacity deferred exited $rc, not 75: $out"
+  out=$(CLOCK=$((NOW + 60)) ds due) || fail "due failed"
+  assert_contains "$out" "deferred start task-c: 1 of 2 workers are working" "a start that can launch waited behind one deferred again"
+  assert_not_contains "$out" "deferred start task-b:" "the start deferred again was announced inside its refire window"
+  out=$(CLOCK=$((NOW + 61)) ds run task-c 2>&1) || fail "the younger start did not launch: $out"
+  assert_absent "$(entry task-c)" "the launched start kept its entry"
+  working task-c
+  out=$(CLOCK=$((NOW + 2000)) ds due) || fail "due failed"
+  assert_not_contains "$out" "deferred start task-b:" "the start deferred again was announced with no free slot"
+  rm -f "$HOME_DIR/state/task-c.meta" "$HOME_DIR/state/task-c.status"
+  out=$(CLOCK=$((NOW + 2001)) ds due) || fail "due failed"
+  assert_contains "$out" "deferred start task-b: 1 of 2 workers are working" "the start deferred again was not announced once a slot freed"
+  out=$(CLOCK=$((NOW + 2002)) ds run task-b 2>&1) || fail "the start deferred again did not launch: $out"
+  assert_absent "$(entry task-b)" "the launched start kept its entry"
+  DS_TOOL=
+  pass "a start deferred again for its own project's capacity takes no slot and goes after a start that can launch"
+}
+
 # Two runs of one recorded start that overlap launch it once: the second
 # refuses while the first is still inside fm-spawn, and leaves the entry alone.
 test_overlapping_runs_launch_once() {
@@ -400,6 +436,7 @@ fm_test_run \
   test_an_expired_start_is_dropped_and_reported \
   test_run_executes_the_recorded_start \
   test_a_start_deferred_otherwise_stays_recorded \
+  test_a_redeferred_start_does_not_starve_one_that_can_launch \
   test_overlapping_runs_launch_once \
   test_the_supervisor_runs_a_recorded_start \
   test_start_by_and_spawn_flags_are_validated
