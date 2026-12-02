@@ -43,7 +43,9 @@
 #   window passes. It retires the check once no entry is left and prunes
 #   expired records older than 14 days.
 # run executes the recorded fm-spawn arguments exactly, from the recorded
-#   directory, after stamping fired=. A start that launched leaves no entry
+#   directory, after stamping fired=. Only one run of a task proceeds at a
+#   time (state/deferred-starts/run-<task>.lock, held until fm-spawn returns);
+#   a second run meanwhile exits 1 without touching the entry. A start that launched leaves no entry
 #   (fm-spawn forgets it). A start the limit refused again is recorded anew and
 #   exits 75. Any other refusal drops the entry and exits with fm-spawn's
 #   status, so a broken start is reported once rather than retried all night.
@@ -294,9 +296,25 @@ EOF
 }
 
 cmd_run() {
-  local task=${1:-} f cwd args=() rc=0
+  local task=${1:-} f cwd args=() rc=0 running
   valid_task "$task" || die "run needs a task id"
   f="$QUEUE_DIR/$task"
+  # One run of a task at a time: held until fm-spawn returns, so a second run
+  # cannot launch the same start while the first is still launching it.
+  running="$DIR/run-$task.lock"
+  mkdir -p "$DIR" || { echo "error: could not create $DIR" >&2; return 1; }
+  if ! fm_lock_try_acquire "$running"; then
+    echo "error: a run of the recorded start of $task is already under way" >&2
+    return 1
+  fi
+  cmd_run_claimed "$task" "$f"
+  rc=$?
+  fm_lock_release "$running" || true
+  return "$rc"
+}
+
+cmd_run_claimed() {  # <task> <entry>; caller holds the task's run lock
+  local task=$1 f=$2 cwd args=() rc=0
   lock_take || { echo "error: could not take $LOCK" >&2; return 1; }
   if [ ! -f "$f" ]; then
     lock_drop

@@ -53,7 +53,9 @@ finish() {  # <id>
 entry() { printf '%s' "$HOME_DIR/state/deferred-starts/queue/$1"; }
 
 # A bin whose fm-spawn.sh only records its arguments and directory, then exits
-# with STANDIN_RC (forgetting the entry on 0, as the real spawn does).
+# with STANDIN_RC (forgetting the entry on 0, as the real spawn does). With
+# STANDIN_GATE naming a folder holding the FIFOs "started" and "release", it
+# opens "started" once it is running, then waits on "release" before exiting.
 standin_bin() {
   local bin="$TMP_ROOT/$1/bin" f
   mkdir -p "$bin"
@@ -62,6 +64,11 @@ standin_bin() {
   cat > "$bin/fm-spawn.sh" <<SH
 #!/usr/bin/env bash
 { pwd; printf '%s\n' "\$@"; } > '$TMP_ROOT/$1/spawn-args'
+printf 'spawn\n' >> '$TMP_ROOT/$1/spawn-calls'
+if [ -n "\${STANDIN_GATE:-}" ]; then
+  printf 'started\n' > "\$STANDIN_GATE/started"
+  read -r _ < "\$STANDIN_GATE/release"
+fi
 rc=\${STANDIN_RC:-0}
 [ "\$rc" -ne 0 ] || "\$(dirname "\$0")/fm-deferred-start.sh" forget "\$1"
 exit "\$rc"
@@ -233,6 +240,38 @@ test_run_executes_the_recorded_start() {
   pass "run executes exactly the recorded start, keeps one the limit refuses again, and drops one that fails otherwise"
 }
 
+# Two runs of one recorded start that overlap launch it once: the second
+# refuses while the first is still inside fm-spawn, and leaves the entry alone.
+test_overlapping_runs_launch_once() {
+  local bin gate out rc first
+  make_home overlap
+  bin=$(standin_bin overlap)
+  DS_TOOL="$bin/fm-deferred-start.sh"
+  gate="$TMP_ROOT/overlap/gate"
+  mkdir -p "$gate" || fail "could not make the gate folder"
+  mkfifo "$gate/started" "$gate/release" || fail "could not make the gate FIFOs"
+  CLOCK=$NOW ds record task-once --cwd "$SPAWN_ROOT" -- task-once "$SPAWN_ROOT" --mode local-only --yolo off \
+    || fail "record failed"
+  STANDIN_GATE=$gate ds run task-once >/dev/null 2>&1 &
+  first=$!
+  read -r _ < "$gate/started"
+  rc=0
+  out=$(ds run task-once 2>&1) || rc=$?
+  printf 'go\n' > "$gate/release"
+  wait "$first" || fail "the first run failed"
+  DS_TOOL=
+  [ "$rc" -eq 1 ] || fail "an overlapping run exited $rc, not 1: $out"
+  assert_contains "$out" "already under way" "the overlapping run did not say a run is under way"
+  [ "$(wc -l < "$TMP_ROOT/overlap/spawn-calls" | tr -d ' ')" = 1 ] \
+    || fail "the recorded start launched $(wc -l < "$TMP_ROOT/overlap/spawn-calls" | tr -d ' ') times"
+  assert_absent "$(entry task-once)" "the launched start kept its entry"
+  rc=0
+  out=$(ds run task-once 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "a run after the launch exited $rc, not 1: $out"
+  assert_contains "$out" "no recorded start for task-once" "a run after the launch did not say the start is gone"
+  pass "overlapping runs of one recorded start launch it once"
+}
+
 # The overnight supervisor may run a recorded start: under the away record the
 # branch passes the spawn's role partition and meets its ordinary gates.
 test_the_supervisor_runs_a_recorded_start() {
@@ -280,5 +319,6 @@ fm_test_run \
   test_a_start_behind_other_work_waits_for_its_item \
   test_an_expired_start_is_dropped_and_reported \
   test_run_executes_the_recorded_start \
+  test_overlapping_runs_launch_once \
   test_the_supervisor_runs_a_recorded_start \
   test_start_by_and_spawn_flags_are_validated
