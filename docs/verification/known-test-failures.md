@@ -62,16 +62,3 @@ not ok - land-recovery: starting tick printed: <checkout>/bin/fm-park.sh: child 
 
 Seen once on 2026-12-02 at `73dba0a8`; it passed on the code before that merge and again on a rerun of the same code.
 A rerun is the check: a failure that repeats is not this entry.
-
-## Environment
-
-### `tests/fm-session-start.test.sh` with `FM_SESSION_START_QUEUED_LIMIT` set
-
-A shell that exports `FM_SESSION_START_QUEUED_LIMIT` (some worker environments set 10) fails one check that expects the default of 20:
-
-```text
-not ok - compatible tasks-axi backend did not render the compact backlog listing (missing: 'compact backlog listing (tasks-axi; done rows omitted; ...
-```
-
-Run the suite as `env -u FM_SESSION_START_QUEUED_LIMIT bash tests/fm-session-start.test.sh`.
-Confirmed on 2026-12-02 at `70854328` (fails with the variable set) and at `c3051fb5` (passes with it unset).
