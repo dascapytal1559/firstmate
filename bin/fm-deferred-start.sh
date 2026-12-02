@@ -21,14 +21,19 @@
 # record writes state/deferred-starts/queue/<task>: queued=, start_by=, cwd=,
 #   reason=, fired=, and one arg= line per fm-spawn argument (an argument
 #   holding a newline is refused). Recording a start that is already recorded
-#   keeps its first queued and start_by times and clears fired, so a deadline
-#   never moves later and a refused retry is due again. It writes
+#   keeps its first queued and start_by times and clears fired and warned, so a
+#   deadline never moves later and a refused retry is due again. It writes
 #   state/deferred-start.check.sh and registers it with the watcher while any
 #   entry exists, exactly as bin/fm-size.sh's queue does.
 # due (the check, every watcher check sweep): drops each entry whose start-by
-#   time has passed into state/deferred-starts/expired/<task> (with expired=),
-#   printing a line for it only when no away record stands, because the return
-#   brief (bin/fm-afk-return.sh) reports an away window's expiries. It then
+#   time has passed into state/deferred-starts/expired/<task> (with expired=
+#   and why=, the reason it never started), printing one line for it in every
+#   posture, so a dropped start is never silent: away, the supervisor reports
+#   it, and the return brief (bin/fm-afk-return.sh) leads with it. An entry
+#   still not started FM_DEFERRED_START_WARN_SECONDS (default 1800) before its
+#   start-by time gets one warning line naming why (the unfinished item its
+#   backlog item is blocked by, a hold, an announcement nothing acted on, or no
+#   free slot), stamped warned= so it is said once. It then
 #   prints one `deferred start <task>: ...` line, oldest entry first, for each
 #   entry there is room for: with an away record, the limit minus the workers
 #   working minus the entries already fired within the last
@@ -49,8 +54,9 @@
 #   status, so a broken start is reported once rather than retried all night.
 #   An entry past its start-by time is dropped as in due and exits 1.
 # list prints each entry on one line; expired prints `<task>\t<expired>\t
-#   <start_by>\t<queued>` rows, with --since only those that expired then or
-#   later; forget removes an entry (fm-spawn runs it after every fresh launch).
+#   <start_by>\t<queued>\t<why>` rows, with --since only those that expired
+#   then or later; forget removes an entry (fm-spawn runs it after every fresh
+#   launch).
 # start-by prints the epoch of a start-by time: HH:MM is its next local
 #   occurrence after now, and a UTC ISO time must be in the future; anything
 #   else exits 2.
@@ -73,6 +79,7 @@ CHECK_ID=deferred-start
 CHECK_SCRIPT="$STATE/$CHECK_ID.check.sh"
 DEFER_EXIT=75
 REFIRE=${FM_DEFERRED_START_REFIRE_SECONDS:-1800}
+WARN=${FM_DEFERRED_START_WARN_SECONDS:-1800}
 EXPIRED_KEEP=$((14 * 86400))
 
 # shellcheck source=bin/fm-classify-lib.sh
@@ -113,9 +120,10 @@ write_file() {  # <file>
   fi
 }
 
-set_fired() {  # <entry> <epoch|empty>
-  { grep -v '^fired=' "$1"; printf 'fired=%s\n' "$2"; } | write_file "$1"
+set_key() {  # <entry> <key> <value>
+  { grep -v "^$2=" "$1"; printf '%s=%s\n' "$2" "$3"; } | write_file "$1"
 }
+set_fired() { set_key "$1" fired "$2"; }  # <entry> <epoch|empty>
 
 ensure_check_script() {
   local tmp
@@ -138,16 +146,17 @@ retire_check_if_idle() {  # caller holds the lock
     || echo "warning: could not retire $CHECK_SCRIPT" >&2
 }
 
-# Move <task>'s entry to the expired records; caller holds the lock.
-expire_entry() {  # <task> <now>
+# Move <task>'s entry to the expired records with why it never started, and
+# print its one line; caller holds the lock.
+expire_entry() {  # <task> <now> <why>
   local f="$QUEUE_DIR/$1"
-  { cat "$f"; printf 'expired=%s\n' "$2"; } | write_file "$EXPIRED_DIR/$1" || return 1
+  printf 'deferred start %s: dropped at its start-by time %s, because %s; its backlog item stays queued\n' \
+    "$1" "$(local_time "$(entry_get "$f" start_by)")" "$3"
+  { cat "$f"; printf 'expired=%s\nwhy=%s\n' "$2" "$3"; } | write_file "$EXPIRED_DIR/$1" || {
+    echo "warning: could not drop the expired start of $1" >&2
+    return 1
+  }
   rm -f "$f"
-}
-
-expired_line() {  # <task> <entry-file>
-  printf 'deferred start %s: its start-by time %s passed before a worker slot opened, so it was dropped; its backlog item stays queued\n' \
-    "$1" "$(local_time "$(entry_get "$2" start_by)")"
 }
 
 # 0 unless the backlog reads <task>'s item as not dispatchable yet; any
@@ -164,6 +173,44 @@ entry_dispatchable() {  # <task>
   [ "$applies" -eq 0 ] || return 0
   fm_backlog_row_probe "$DATA" "$1" || return 0
   [ "$FM_BACKLOG_ROW_STATE" = "queued no no" ]
+}
+
+# Why <task>'s recorded start has not run, as one phrase: what its backlog item
+# still waits on, else an announcement nothing acted on, else a full away limit.
+wait_reason() {  # <task> <entry-file> <away-limit-full 0|1>
+  local state held blocked fired
+  FM_BACKLOG_ROW_RESULT=
+  if ! entry_dispatchable "$1"; then
+    read -r state held blocked <<EOF
+$FM_BACKLOG_ROW_STATE
+EOF
+    if [ "$blocked" = yes ]; then
+      printf 'its backlog item is still blocked by %s' "${FM_BACKLOG_ROW_BLOCKED_BY:-unfinished work}"
+    elif [ "$held" = yes ]; then
+      printf 'its backlog item is held'
+    else
+      printf 'its backlog item is %s, not queued' "$state"
+    fi
+    return 0
+  fi
+  fired=$(entry_get "$2" fired)
+  if [ -n "$fired" ]; then
+    printf 'it was announced at %s but nothing started it' "$(local_time "$fired")"
+  elif [ "$3" -eq 1 ]; then
+    printf 'no worker slot opened under the away limit'
+  else
+    printf 'nothing started it'
+  fi
+}
+
+# 1 when an away limit applies and has no free slot, else 0.
+slots_full() {  # <limited 0|1> <room>
+  if [ "$1" -eq 1 ] && [ "$2" -le 0 ]; then echo 1; else echo 0; fi
+}
+away_room_full() {
+  local info
+  info=$(away_room)
+  if [ -n "$info" ]; then slots_full 1 $(( ${info% *} - ${info#* } )); else echo 0; fi
 }
 
 # The away limit and the workers working, as "<cap> <live>", or nothing when
@@ -239,7 +286,7 @@ cmd_record() {
 }
 
 cmd_due() {
-  local t room_info cap='' live='' limited=0 room=0 f task start_by fired out='' candidates=''
+  local t room_info cap='' live='' limited=0 room=0 f task start_by fired out='' candidates='' warn='' announced=''
   t=$(now)
   [ -d "$QUEUE_DIR" ] || [ -e "$CHECK_SCRIPT" ] || return 0
   lock_take || return 0
@@ -257,9 +304,11 @@ cmd_due() {
     [ -f "$f" ] || continue
     start_by=$(entry_get "$f" start_by)
     if [ -n "$start_by" ] && [ "$t" -ge "$start_by" ]; then
-      [ -n "$room_info" ] || out="$out$(expired_line "$task" "$f")"$'\n'
-      expire_entry "$task" "$t" || echo "warning: could not drop the expired start of $task" >&2
+      out="$out$(expire_entry "$task" "$t" "$(wait_reason "$task" "$f" "$(slots_full "$limited" "$room")")")"$'\n'
       continue
+    fi
+    if [ -n "$start_by" ] && [ "$t" -ge $((start_by - WARN)) ] && [ -z "$(entry_get "$f" warned)" ]; then
+      warn="$warn $task"
     fi
     fired=$(entry_get "$f" fired)
     if [ -n "$fired" ] && [ $((t - fired)) -lt "$REFIRE" ]; then
@@ -281,6 +330,15 @@ EOF
       out="${out}deferred start $task: no away worker limit applies now; run bin/fm-deferred-start.sh run $task"$'\n'
     fi
     set_fired "$QUEUE_DIR/$task" "$t" || echo "warning: could not stamp the start of $task as announced" >&2
+    announced="$announced $task "
+  done
+  # shellcheck disable=SC2086  # task ids carry no blanks (valid_task)
+  for task in $warn; do
+    case "$announced" in *" $task "*) continue ;; esac
+    f="$QUEUE_DIR/$task"
+    start_by=$(entry_get "$f" start_by)
+    out="${out}deferred start $task: still not started $(( (start_by - t + 59) / 60 )) min before its start-by time $(local_time "$start_by"), because $(wait_reason "$task" "$f" "$(slots_full "$limited" "$room")"); it is dropped then unless it starts first"$'\n'
+    set_key "$f" warned "$t" || echo "warning: could not stamp the warning for $task" >&2
   done
   for f in "$EXPIRED_DIR"/*; do
     [ -f "$f" ] || continue
@@ -304,8 +362,7 @@ cmd_run() {
     return 1
   fi
   if [ -n "$(entry_get "$f" start_by)" ] && [ "$(now)" -ge "$(entry_get "$f" start_by)" ]; then
-    expired_line "$task" "$f"
-    expire_entry "$task" "$(now)" || echo "warning: could not drop the expired start of $task" >&2
+    expire_entry "$task" "$(now)" "$(wait_reason "$task" "$f" "$(away_room_full)")"
     retire_check_if_idle
     lock_drop
     return 1
@@ -360,7 +417,7 @@ cmd_expired() {
     at=$(entry_get "$f" expired)
     case "$at" in ''|*[!0-9]*) continue ;; esac
     [ "$at" -ge "$since" ] || continue
-    printf '%s\t%s\t%s\t%s\n' "${f##*/}" "$at" "$(entry_get "$f" start_by)" "$(entry_get "$f" queued)"
+    printf '%s\t%s\t%s\t%s\t%s\n' "${f##*/}" "$at" "$(entry_get "$f" start_by)" "$(entry_get "$f" queued)" "$(entry_get "$f" why)"
   done
 }
 

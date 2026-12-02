@@ -1047,7 +1047,8 @@ Anything else refuses the away entry and names the file, because the limit is ne
 
 While the away record stands, a fresh ship or scout start waits once that many workers are working.
 A worker counts until it stops on something only someone else can end: a finished report, a failure, its own open question or blocker, or a hold for the captain; a paused worker still counts, because it resumes on its own.
-A start that waits is recorded with its exact arguments and runs by itself once a worker stops, or is dropped at its `--start-by` time and listed in the return brief (`bin/fm-deferred-start.sh`).
+A start that waits is recorded with its exact arguments and runs by itself once a worker stops, or is dropped at its `--start-by` time (`bin/fm-deferred-start.sh`).
+A drop is never silent: the check names it and why the start never ran (the item it waited on, a hold, or no free slot) in every posture, warns once half an hour before the start-by while the start is still waiting, and the return brief leads with it.
 The limit only holds back new starts, so a limit below the number already working stops nothing.
 The file is a per-machine choice and is not inherited by secondmate homes; `bin/fm-afk-contract.sh` "SPEND CAP" owns the counting rule.
 
