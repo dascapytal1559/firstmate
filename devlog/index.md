@@ -2477,3 +2477,30 @@ The choices made:
 - No compatibility path: a message from an older T3 that still sends a settle is refused, not quietly handled.
 - Snooze and un-snooze behave exactly as before.
 - The T3 Code fork's own removal of the menu items and the Settled section is a separate piece of work.
+
+## 91. The night nothing started (2 December 2026)
+
+![The night of 1-2 December on a timeline: the journal held overnight, a restart that read nothing waiting, the review dropped at 07:04 without a word, and what now speaks up at each point](media/night-of-2-dec.svg)
+
+> We have a pretty serious breakdown of our processes last night where reviews werent run, journal items didnt get executed and we ended account1 on 32% which is a massive fail. Gotta look into what happened there and prevent this from happening again
+
+A scout read the night's records and found three separate causes behind one weakness: the bedtime routine plans everything in one turn, and nothing reliably acted on what happened after that turn ended.
+
+- **The review.** FirstMate's nightly review was recorded to start once the upstream merge landed, with a 07:00 deadline. The merge ran until 08:13, and the start was dropped at 07:04 with nothing said, because a drop while away was left for the return brief.
+- **The journal.** A voice journal recorded just before bed reached FirstMate twelve minutes after the bedtime turn ended. The overnight supervisor judged filing it to be the main session's work, held it for the morning, and acknowledged its notification; the main session restarted at 05:38 to a summary that said nothing was waiting.
+- **The account.** The night's plan held only the routine work, which used about 3% of a week that had 35% left before its reset. The checking runs went to a different account from the one sizing assumed.
+
+What was built, the four fixes that change no standing rule:
+
+- **Inbox notes stay in view.** Every queue read and session start lists each inbox note nobody has acknowledged, oldest first, with how long it has waited, and session start counts them as waiting work.
+- **No silent drops.** A recorded start still waiting half an hour before its deadline is named once with what it waits on, its drop is named with the same reason in every posture, and the return brief leads with it.
+- **Sizing follows the pipeline.** The account a checking run is sized on is read from the pipeline's own launcher setting, so the two can no longer disagree.
+- **Known failures, written down.** A dated list of the suites that already fail on main, which a worker checks before re-running a failure on the old code, and upstream merges run only the suites for the files they change.
+
+The choices made:
+
+- Everything that would change one of his standing rules or how away mode works is held for his word: waiting for the journal before planning, handing the main session's work back to it while he is away, decoupling reviews from merges or relaxing the 07:00 deadline, and the "I got tokens to burn" skill.
+- The retired sizing setting is refused with its replacement named, rather than read alongside the new one.
+- A test for the return brief's dropped-start line had never run, passed by a stray line continuation as an argument to the test before it; it runs now.
+
+The evidence is new tests for the inbox list and its count at session start, for the warning and the named drop with the item a start waits on, for the return brief leading with a drop, and for the sizing account following the pipeline's launcher.

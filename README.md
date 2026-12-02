@@ -48,7 +48,8 @@ Outside T3 Code:
 - [Supply-chain checks](FORK.md#supply-chain-checks): a new library gets a first look, dependencies are scanned nightly for advisories and malware, remote MCP servers are watched for changes, and every finding goes in one security log.
 - [Shared preferences](FORK.md#shared-preferences): the captain's way of working travels with the fork, read by FirstMate and every worker.
 - [Rules changed from upstream](FORK.md#rules-changed-from-upstream): seven of upstream's standing rules read differently here.
-- [Overnight starts](FORK.md#overnight-starts): the away worker limit counts only working workers and is a fixed number per home, a start it refuses runs by itself once a worker stops, and nightly upstream merges land overnight.
+- [Overnight starts](FORK.md#overnight-starts): the away worker limit counts only working workers and is a fixed number per home, a start it refuses runs by itself once a worker stops, and nightly upstream merges land overnight; a start dropped at its deadline is named, with why.
+- [Inbox notes stay in view](FORK.md#inbox-notes-stay-in-view): an inbox note nobody has acknowledged is listed with its age at every queue read and session start.
 
 Details and pictures: [FORK.md](FORK.md). The rest of this README is upstream's.
 

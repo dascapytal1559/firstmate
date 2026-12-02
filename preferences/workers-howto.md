@@ -44,3 +44,5 @@ Step by step for what `crew.md` asks of a worker.
 ## Changes to FirstMate itself
 
 - If your task changes the firstmate repository, run only the test suites for the scripts and files you touch (as a detached job), never the whole suite, and say which you ran; the full suite runs in the nightly review.
+- A FirstMate suite that fails: look it up in [docs/verification/known-test-failures.md](../docs/verification/known-test-failures.md) before re-running it on the old code; a listed suite failing with its listed line is known, so say so and move on.
+- Merging upstream: the suites to run are those for the files the merge changes, upstream's changed tests included, not those for the fork's code beside them.

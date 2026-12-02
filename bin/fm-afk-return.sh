@@ -15,16 +15,17 @@
 # (bin/fm-afk-contract.sh), the supervision outcome store
 # (bin/fm-branch-outcome.sh), the held set in the backlog (tasks-axi), and the
 # status logs. Its order is fixed: supervisor health across the away window
-# first, then the captain's away instructions - their words verbatim, including
+# first, then any recorded start bin/fm-deferred-start.sh dropped at its
+# start-by time inside the window, with why it never started (work the captain
+# expected overnight that never began leads the brief), then the captain's away
+# instructions - their words verbatim, including
 # superseded in-session mandates - followed by the away session's account of
 # every visible action it took under them (each non-silent outcome-store row
 # from the window whose summary opens with the "per your away instructions:"
 # marker the branch prompt in bin/fm-branch-prompt.sh requires), then what is
 # waiting on the captain,
 # then what was tried and failed or could not be fixed (a supervision-host
-# latch or engine errors inside the window lead it, and a start the spend cap
-# deferred that bin/fm-deferred-start.sh dropped at its start-by time inside
-# the window closes it), then landed work whose
+# latch or engine errors inside the window lead it), then landed work whose
 # task record is still live (the recorded PR carries the
 # merge-notification marker bin/fm-pr-lib.sh owns, read from durable records
 # only, never the forge - finished work that owes an ordinary teardown, which
@@ -535,7 +536,7 @@ scan_landed_awaiting_cleanup() {  # -> <task>\t<url> rows
 }
 
 render_return_brief() {  # <evidence-file> <blockers-file> <since-epoch> <drain-ok>
-  local evidence=$1 blockers=$2 since=$3 drain_ok=$4 now record superseded superseded_at archive_dir stamp
+  local evidence=$1 blockers=$2 since=$3 drain_ok=$4 now record superseded superseded_at archive_dir stamp dropped start_by why
   local tag task key summary count routine routine_visible captain visible_outcomes live held_err last verb rows status url drained=0 pointer
   now=$(date +%s)
   # Where main processes outcomes through the drain's BRANCH OUTCOMES section
@@ -562,6 +563,20 @@ render_return_brief() {  # <evidence-file> <blockers-file> <since-epoch> <drain-
   # 1. health, first, always.
   printf 'Supervisor health:\n'
   awk -F '\t' '$1 == "evidence" && ($2 == "health" || ($2 == "lifecycle" && ($3 ~ /^outcome store unreadable/ || $3 ~ /^status file unreadable:/ || $3 ~ /^away-posture record (unreadable|missing):/ || $3 ~ /^archived away-posture record/ || $3 ~ /^superseded away-posture record/))) { print "  - " $3 }' "$evidence"
+
+  # 1b. work that was meant to start overnight and never did, first after
+  # health: a recorded start dropped at its start-by time, with why.
+  dropped=$([ -z "$since" ] || FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-deferred-start.sh" expired --since "$since" 2>/dev/null)
+  if [ -n "$dropped" ]; then
+    printf 'Never started:\n'
+    while IFS="$(printf '\t')" read -r task stamp start_by _ why; do
+      [ -n "$task" ] || continue
+      printf '  - %s: dropped at its start-by time %s, because %s; its backlog item stays queued\n' \
+        "$task" "$(epoch_to_iso "${start_by:-$stamp}")" "${why:-the reason was not recorded}"
+    done <<EOF
+$dropped
+EOF
+  fi
 
   # 2. the captain's instructions, verbatim, then the session's account.
   printf 'Your instructions:\n'
@@ -653,16 +668,6 @@ EOF
     count=$((count + 1))
     printf '  - %s: %s\n' "$task" "$(printf '%s' "$last" | clean_field)"
   done
-  # A start the spend cap deferred that never found room before its start-by
-  # time (bin/fm-deferred-start.sh drops it silently while away).
-  while IFS="$(printf '\t')" read -r task stamp start_by _; do
-    [ -n "$task" ] || continue
-    count=$((count + 1))
-    printf '  - %s: its start waited for a free worker slot and was dropped at its start-by time %s; its backlog item stays queued\n' \
-      "$task" "$(epoch_to_iso "${start_by:-$stamp}")"
-  done <<EOF
-$([ -z "$since" ] || FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-deferred-start.sh" expired --since "$since" 2>/dev/null)
-EOF
   [ "$count" -gt 0 ] || printf '  (nothing)\n'
 
   # 5. landed, cleanup due: finished work whose task record is still live.

@@ -177,9 +177,37 @@ test_a_start_behind_other_work_waits_for_its_item() {
   pass "a start behind other work waits for its backlog item and is announced once that work is done"
 }
 
-# Past its start-by time an entry is dropped: silently while away (the return
-# brief reports it: tests/fm-afk-return.test.sh), with a line when attended,
-# and run refuses it.
+# The 2 Dec stall: a nightly review recorded behind its upstream merge, with a
+# 07:00 start-by, while the merge ran past it. Away, the check warns once half
+# an hour before the start-by naming the merge it waits on, then names the drop.
+test_a_blocked_start_is_warned_then_dropped_out_loud() {
+  local out since
+  make_home blocked-drop
+  command -v tasks-axi >/dev/null 2>&1 || { pass "a blocked start is warned, then dropped out loud (skipped: tasks-axi not installed)"; return 0; }
+  tasks-axi add merge-2 'upstream merge' --kind ship --file "$HOME_DIR/data/backlog.md" >/dev/null || fail "could not add the merge item"
+  tasks-axi add review-2 'nightly review' --kind ship --blocked-by merge-2 --file "$HOME_DIR/data/backlog.md" >/dev/null \
+    || fail "could not add the review item behind the merge"
+  away 18
+  since=$(FM_HOME="$HOME_DIR" "$CONTRACT" field entered_epoch)
+  CLOCK=$NOW ds record review-2 --cwd "$SPAWN_ROOT" --start-by $((NOW + 7200)) -- review-2 --mode local-only --yolo off || fail "record failed"
+  out=$(CLOCK=$((NOW + 5000)) ds due) || fail "due failed"
+  [ -z "$out" ] || fail "a start more than half an hour from its start-by was warned about: $out"
+  out=$(CLOCK=$((NOW + 5500)) ds due) || fail "due failed"
+  assert_contains "$out" "deferred start review-2: still not started 29 min before its start-by time" "the start was not warned about half an hour before its start-by"
+  assert_contains "$out" "because its backlog item is still blocked by merge-2; it is dropped then unless it starts first" "the warning did not name what the start waits on"
+  out=$(CLOCK=$((NOW + 6000)) ds due) || fail "due failed"
+  [ -z "$out" ] || fail "the warning was repeated: $out"
+  out=$(CLOCK=$((NOW + 7200)) ds due) || fail "due failed"
+  assert_contains "$out" "deferred start review-2: dropped at its start-by time" "a drop while away was silent"
+  assert_contains "$out" "because its backlog item is still blocked by merge-2; its backlog item stays queued" "the drop did not name what the start waited on"
+  out=$(ds expired --since "$since")
+  assert_contains "$out" $'\t'"its backlog item is still blocked by merge-2" "the expired record did not keep why the start never ran"
+  pass "a start blocked past its start-by is warned once half an hour before, then dropped with what it waited on named, while away"
+}
+
+# Past its start-by time an entry is dropped with one line naming why, away
+# (the return brief leads with it too: tests/fm-afk-return.test.sh) and
+# attended alike, and run refuses it.
 test_an_expired_start_is_dropped_and_reported() {
   local out rc=0 since
   make_home expired
@@ -188,10 +216,11 @@ test_an_expired_start_is_dropped_and_reported() {
   since=$(FM_HOME="$HOME_DIR" "$CONTRACT" field entered_epoch)
   CLOCK=$NOW ds record review --cwd "$SPAWN_ROOT" --start-by $((NOW + 3600)) -- review --mode no-mistakes --yolo off || fail "record failed"
   out=$(CLOCK=$((NOW + 3600)) ds due) || fail "due failed"
-  [ -z "$out" ] || fail "an expiry while away woke the supervisor: $out"
+  assert_contains "$out" "deferred start review: dropped at its start-by time" "an expiry while away was silent"
+  assert_contains "$out" "because no worker slot opened under the away limit" "the expiry did not say why the start never ran"
   assert_absent "$(entry review)" "the expired start was not dropped"
   out=$(ds expired --since "$since")
-  assert_contains "$out" "review"$'\t'"$((NOW + 3600))"$'\t'"$((NOW + 3600))"$'\t'"$NOW" "the expired start was not listed"
+  assert_contains "$out" "review"$'\t'"$((NOW + 3600))"$'\t'"$((NOW + 3600))"$'\t'"$NOW"$'\t'"no worker slot opened under the away limit" "the expired start was not listed with why"
   assert_absent "$HOME_DIR/state/deferred-start.check.sh" "the check outlived its last entry"
 
   # Attended, an expiry says so; run refuses an expired entry.
@@ -200,10 +229,10 @@ test_an_expired_start_is_dropped_and_reported() {
   CLOCK=$NOW ds record later --cwd "$SPAWN_ROOT" --start-by $((NOW + 60)) -- later --mode no-mistakes --yolo off || fail "record failed"
   out=$(CLOCK=$((NOW + 61)) ds run later 2>&1) || rc=$?
   [ "$rc" -eq 1 ] || fail "run of an expired start exited $rc, not 1: $out"
-  assert_contains "$out" "deferred start later: its start-by time" "run did not say the start expired"
+  assert_contains "$out" "deferred start later: dropped at its start-by time" "run did not say the start expired"
   out=$(CLOCK=$((NOW + 61)) ds due) || fail "due failed"
-  assert_contains "$out" "deferred start late: its start-by time" "an attended expiry was not announced"
-  pass "a start past its start-by time is dropped and listed while away, announced when attended, and refused by run"
+  assert_contains "$out" "deferred start late: dropped at its start-by time" "an attended expiry was not announced"
+  pass "a start past its start-by time is dropped with why, away and attended alike, listed, and refused by run"
 }
 
 # run executes exactly the recorded start: a launch leaves no entry, a start the
@@ -317,6 +346,7 @@ fm_test_run \
   test_a_capped_spawn_records_its_start_and_exits_75 \
   test_the_check_fires_when_room_opens_and_stays_quiet_otherwise \
   test_a_start_behind_other_work_waits_for_its_item \
+  test_a_blocked_start_is_warned_then_dropped_out_loud \
   test_an_expired_start_is_dropped_and_reported \
   test_run_executes_the_recorded_start \
   test_overlapping_runs_launch_once \

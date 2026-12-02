@@ -176,7 +176,7 @@
 #     fork's session note rely on that line's two meanings.
 #   - acknowledges the open recovery episode itself (--ack-through 0) only when
 #     the preview read every section and found no queued wake, unusable queue
-#     row, unread status line, backstop line, or unprocessed captain outcome,
+#     row, unread status line, backstop line, unprocessed captain outcome, or unacknowledged inbox note,
 #     and neither an away record nor the daemon flag exists. With nothing
 #     queued, that acknowledgement can remove no row, and it retires the
 #     episode only while the queue is still empty. An unusable row is left for
@@ -942,6 +942,7 @@ else
   WAKE_UNREAD=$(wake_summary_value "$WAKE_SUMMARY" unread)
   WAKE_BACKSTOP=$(wake_summary_value "$WAKE_SUMMARY" backstop)
   WAKE_CAPTAIN=$(wake_summary_value "$WAKE_SUMMARY" captain)
+  WAKE_INBOX=$(wake_summary_value "$WAKE_SUMMARY" inbox)
   WAKE_COMPLETE=$(wake_summary_value "$WAKE_SUMMARY" complete)
   WAKE_RECOVERY=$(wake_summary_value "$WAKE_SUMMARY" recovery)
   WAKE_GENERATION=$(wake_summary_value "$WAKE_SUMMARY" generation)
@@ -949,9 +950,9 @@ else
   WAKE_DOWNTIME_NOTE=
   [ -z "$WAKE_DEAD_WATCHER" ] \
     || WAKE_DOWNTIME_NOTE=" The previous watcher (pid $WAKE_DEAD_WATCHER) had died without releasing its lock; session start took the lock over."
-  case "$WAKE_ROWS:$WAKE_UNUSABLE:$WAKE_UNREAD:$WAKE_BACKSTOP:$WAKE_CAPTAIN" in
+  case "$WAKE_ROWS:$WAKE_UNUSABLE:$WAKE_UNREAD:$WAKE_BACKSTOP:$WAKE_CAPTAIN:$WAKE_INBOX" in
     *[!0-9:]*|:*|*::*|*:) WAKE_WAITING= ;;
-    *) WAKE_WAITING=$((WAKE_ROWS + WAKE_UNUSABLE + WAKE_UNREAD + WAKE_BACKSTOP + WAKE_CAPTAIN)) ;;
+    *) WAKE_WAITING=$((WAKE_ROWS + WAKE_UNUSABLE + WAKE_UNREAD + WAKE_BACKSTOP + WAKE_CAPTAIN + WAKE_INBOX)) ;;
   esac
   if [ -z "$WAKE_WAITING" ] || [ "$WAKE_COMPLETE" != 1 ]; then
     printf 'The wake queue could not be checked completely: run bin/fm-wake-drain.sh now, handle what it presents, then run the acknowledgement it prints.%s\n' \
@@ -963,6 +964,7 @@ else
     [ "$WAKE_UNREAD" -eq 0 ] || WAKE_PARTS="$WAKE_PARTS, $(wake_count_words "$WAKE_UNREAD" 'unread status line' 'unread status lines')"
     [ "$WAKE_BACKSTOP" -eq 0 ] || WAKE_PARTS="$WAKE_PARTS, $(wake_count_words "$WAKE_BACKSTOP" 'uncovered task outcome' 'uncovered task outcomes')"
     [ "$WAKE_CAPTAIN" -eq 0 ] || WAKE_PARTS="$WAKE_PARTS, $(wake_count_words "$WAKE_CAPTAIN" 'task with captain outcomes' 'tasks with captain outcomes')"
+    [ "$WAKE_INBOX" -eq 0 ] || WAKE_PARTS="$WAKE_PARTS, $(wake_count_words "$WAKE_INBOX" 'unacknowledged inbox note' 'unacknowledged inbox notes')"
     printf '%s waiting (%s): run bin/fm-wake-drain.sh now, handle them, then run the acknowledgement it prints. The lines below are a preview that marks nothing as presented.%s\n' \
       "$WAKE_WAITING" "${WAKE_PARTS#, }" "$WAKE_DOWNTIME_NOTE"
   else

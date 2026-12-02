@@ -604,10 +604,23 @@ This fork changes four things:
 
 - **Working workers only.** A worker stops counting once it has finished, failed, or is waiting on an answer, a blocker, or the captain; a paused worker still counts, because it resumes on its own.
 - **A fixed limit.** The limit is a number set per home in `config/away-worker-limit` (18 on the captain's), not a snapshot of whatever was running at bedtime; a home without the file gets 4, upstream's own floor, so the most workers it lets work at once is never higher than upstream's limit would be.
-- **A recorded start.** A start the limit refuses is recorded with its exact arguments, the overnight supervisor runs it once a worker stops, and one still waiting at its start-by time (07:00 for nightly reviews) is dropped and named in the return brief.
+- **A recorded start.** A start the limit refuses is recorded with its exact arguments, the overnight supervisor runs it once a worker stops, and one still waiting at its start-by time (07:00 for nightly reviews) is dropped.
+  The drop is never silent: half an hour before the start-by a waiting start is named once with what it waits on, its drop is named with the same reason while the captain is away too, and the return brief leads with it, because on 2 December the FirstMate review waited behind an upstream merge that ran past 07:00 and was dropped with no word until the captain asked.
 - **Nightly upstream merges land.** A FirstMate or T3 Code upstream merge started with `--upstream-sync` is landed by the overnight supervisor once its worker reports it ready; every other local-only landing still waits for the captain.
 
-Approved by the captain on 2026-12-01.
+Approved by the captain on 2026-12-01; the warning and the named drop follow his 2 December ask to stop that night's breakdown happening again.
 Details: [Away worker limit](docs/configuration.md#away-worker-limit-configaway-worker-limit) and [Postures](docs/pi-supervision-branch.md#postures).
+
+Upstream: none.
+
+### Inbox notes stay in view
+
+A note in the captain's inbox that nobody has acknowledged is listed, with how long it has waited, on every queue read and at every session start, until someone handles and acknowledges it.
+A note's own notification is presented once, and whoever reads it can acknowledge that notification without acting on the note.
+On 2 December the overnight supervisor read the note for a voice journal recorded just before bed, judged filing it to be the main session's work, and acknowledged the notification; the main session then restarted to a summary that said nothing was waiting, and the journal's requests waited until the captain asked about them.
+Here every drain and session start's preview print an INBOX WAITING list of each unacknowledged note, oldest first, and session start counts those notes as waiting work.
+Upstream presents a note through its notification alone, so an acknowledged notification leaves the note out of view.
+Asked for by the captain on 2026-12-02, to stop that night's breakdown happening again.
+Details: [`bin/fm-wake-drain.sh`](bin/fm-wake-drain.sh) and [`bin/fm-inbox.sh`](bin/fm-inbox.sh).
 
 Upstream: none.

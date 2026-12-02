@@ -1047,7 +1047,8 @@ Anything else refuses the away entry and names the file, because the limit is ne
 
 While the away record stands, a fresh ship or scout start waits once that many workers are working.
 A worker counts until it stops on something only someone else can end: a finished report, a failure, its own open question or blocker, or a hold for the captain; a paused worker still counts, because it resumes on its own.
-A start that waits is recorded with its exact arguments and runs by itself once a worker stops, or is dropped at its `--start-by` time and listed in the return brief (`bin/fm-deferred-start.sh`).
+A start that waits is recorded with its exact arguments and runs by itself once a worker stops, or is dropped at its `--start-by` time (`bin/fm-deferred-start.sh`).
+A drop is never silent: the check names it and why the start never ran (the item it waited on, a hold, or no free slot) in every posture, warns once half an hour before the start-by while the start is still waiting, and the return brief leads with it.
 The limit only holds back new starts, so a limit below the number already working stops nothing.
 The file is a per-machine choice and is not inherited by secondmate homes; `bin/fm-afk-contract.sh` "SPEND CAP" owns the counting rule.
 
@@ -2002,8 +2003,10 @@ The file is local, gitignored, and not inherited into secondmate homes.
 
 ```json
 {
-  "accounts": [{"id": "claudeThird", "plan": "max5"}, {"id": "claudeAgent", "plan": "max"}],
-  "pipeline_account": "claudeAgent",
+  "accounts": [
+    {"id": "claudeThird", "plan": "max5", "pipeline_launcher": "~/.local/bin/claude-account3"},
+    {"id": "claudeAgent", "plan": "max", "pipeline_launcher": "~/.local/bin/claude-account1"}
+  ],
   "reserve": {"five_hour": 10, "weekly": 2},
   "plans": {
     "max5": {"five_hour": {"fable": 2.106, "other": 0.785}, "weekly": {"fable": 0.274, "other": 0.102}},
@@ -2016,17 +2019,20 @@ The file is local, gitignored, and not inherited into secondmate homes.
 
 | Key | Meaning |
 | --- | --- |
-| `accounts` | every Claude login a start may use: a T3 provider instance id under `backend=t3code`, else a `config/claude-accounts` entry; each names a plan |
+| `accounts` | every Claude login a start may use: a T3 provider instance id under `backend=t3code`, else a `config/claude-accounts` entry; each names a plan, and may name the no-mistakes claude launcher that runs on it as `pipeline_launcher` |
 | `plans` | per plan, the percent of each limit one weight unit uses, by model family (`fable`, `opus`, `sonnet`) or `other`: `weekly` (required, with at least an `other` rate), `five_hour` (an account whose plan has none leaves its 5-hour window unsized), `fable_weekly` (the Fable allowance; without it the weekly rate is used) |
 | `classes` | per kind (`ship`, `scout`, `pipeline`), model family and effort: the 75th and 90th percentile cost in weight units (list-price dollars of everything but cache reads) and the 90th percentile busy minutes |
 | `fallback` | the class used when neither the exact class nor the same model and effort exists; default ship opus high, which must be listed |
 | `reserve` | points kept free on the 5-hour window (default 10) and the week and Fable allowance (default 2) |
-| `pipeline_account` | the account no-mistakes runs use; without it pipeline runs are not counted |
 | `max_age_seconds`, `read_seconds` | how old a reused quota reading may be (default 120) and how long one read may take (default 20) |
 | `queue_notice_minutes`, `pending_minutes` | the wait after which the captain hears of a queued start (default 60), and how long a just-picked start is counted before its task record exists (default 15) |
 | `default_model`, `default_effort`, `prices`, `t3_home` | the family and effort a `default` model or effort is sized as (opus, high), per-family list prices per million input and output tokens, and T3's data folder as for the [Fable quota floor](#fable-quota-floor-configfable-quota-floor) |
 
-A malformed file, an undefined plan, or a missing weekly rate refuses the start and names the problem.
+A malformed file, an undefined plan, a missing weekly rate, or the retired `pipeline_account` key refuses the start and names the problem.
+
+No-mistakes runs are held on the account no-mistakes itself runs claude on: the launcher its own config names as `agent_path_override.claude` (in `${NM_HOME:-~/.no-mistakes}/config.yaml`), matched to the account whose `pipeline_launcher` is that path.
+Moving the pipeline to another account is then one edit, to the no-mistakes config, and sizing follows it.
+Without any `pipeline_launcher`, pipeline runs are not counted; a run executing while the launcher matches no account is not counted either, and a `sizing:` line says why.
 
 For each account, read once with quota-axi's cache, the new job is sized at its class's 90th percentile, its 5-hour share scaled by the minutes left to that window's reset over the class's busy minutes.
 Every live Claude worker on the account, every no-mistakes run executing for one of them, and every start picked moments ago is held at its class's 75th percentile less what its transcripts show it has spent.

@@ -653,10 +653,10 @@ test_return_brief_lists_landed_work_awaiting_cleanup() {
   pass "the return brief lists landed work whose worker is still up, from the durable merge marker only, without gating on it and never offering a secondmate for teardown"
 }
 
-# A start the away worker limit deferred that never found a free slot before
-# its start-by time is dropped silently while away (bin/fm-deferred-start.sh),
-# so the return brief is where the captain hears of it.
-test_return_brief_lists_a_start_dropped_at_its_start_by_time() {
+# A recorded start that never started before its start-by time is named when
+# it is dropped (bin/fm-deferred-start.sh), and the return brief leads with it,
+# right after supervisor health, saying why it never started.
+test_return_brief_leads_with_a_start_dropped_at_its_start_by_time() {
   local dir out section now
   dir="$TMP_ROOT/brief-dropped-start"
   install_runner "$dir"
@@ -665,14 +665,19 @@ test_return_brief_lists_a_start_dropped_at_its_start_by_time() {
   FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" FM_DEFERRED_START_NOW=$now \
     "$dir/bin/fm-deferred-start.sh" record la-nightly --cwd "$dir" --start-by $((now + 60)) -- la-nightly --mode local-only --yolo off \
     || fail "could not record the start"
-  [ -z "$(FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" FM_DEFERRED_START_NOW=$((now + 60)) "$dir/bin/fm-deferred-start.sh" due)" ] \
-    || fail "an expiry while away woke the supervisor"
+  out=$(FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" FM_DEFERRED_START_NOW=$((now + 60)) "$dir/bin/fm-deferred-start.sh" due)
+  assert_contains "$out" "deferred start la-nightly: dropped at its start-by time" "an expiry while away was silent"
   touch "$dir/home/state/.last-watcher-beat"
   : > "$dir/home/state/.fake-drain"
   out=$(run_return "$dir" begin) || fail "a return with only a dropped start should clear: $out"
+  section=$(printf '%s\n' "$out" | sed -n '/^Never started:$/,/^Your instructions:$/p')
+  assert_contains "$section" "  - la-nightly: dropped at its start-by time" "the dropped start did not lead the brief"
+  assert_contains "$section" ", because nothing started it; its backlog item stays queued" "the brief did not say why the start never ran"
+  [ "$(printf '%s\n' "$out" | grep -n '^Never started:$' | cut -d: -f1)" -lt "$(printf '%s\n' "$out" | grep -n '^Your instructions:$' | cut -d: -f1)" ] \
+    || fail "the dropped start does not come before the instructions: $out"
   section=$(printf '%s\n' "$out" | sed -n '/^Tried and failed, or could not be fixed:$/,/^Landed, cleanup due:$/p')
-  assert_contains "$section" "  - la-nightly: its start waited for a free worker slot and was dropped at its start-by time" "the dropped start was not reported"
-  pass "the return brief reports a start the away worker limit dropped at its start-by time"
+  assert_not_contains "$section" "la-nightly" "the dropped start was listed twice"
+  pass "the return brief leads with a recorded start dropped at its start-by time and says why it never started"
 }
 
 test_return_brief_keeps_refresh_history() {
@@ -1389,8 +1394,8 @@ test_check_retries_recorded_terminal_teardown
 test_unreadable_superseded_archive_keeps_return_gated
 test_missing_final_archive_keeps_retained_contract_gated
 test_return_brief_composes_from_record_store_and_held_set
-test_return_brief_lists_landed_work_awaiting_cleanup \
-  test_return_brief_lists_a_start_dropped_at_its_start_by_time
+test_return_brief_lists_landed_work_awaiting_cleanup
+test_return_brief_leads_with_a_start_dropped_at_its_start_by_time
 test_return_brief_points_at_the_drain_on_a_host_home_only
 test_return_brief_all_silent_window_does_not_point_at_drain
 test_return_keeps_catchup_gated_when_the_drain_cannot_record_outcomes
