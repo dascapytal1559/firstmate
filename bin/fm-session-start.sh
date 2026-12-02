@@ -1289,7 +1289,7 @@ print_file_or_absent "$DATA/secondmates.md" "data/secondmates.md"
 # as it did before the folder existed.
 for preference in crew firstmate; do
   [ ! -f "$FM_ROOT/preferences/$preference.md" ] \
-    || print_file_or_absent "$FM_ROOT/preferences/$preference.md" "preferences/$preference.md (shared; data/captain.md and config/brief-include.md win where they conflict)"
+    || print_file_or_absent "$FM_ROOT/preferences/$preference.md" "preferences/$preference.md (shared; this home's private preference files win where they conflict)"
 done
 [ ! -f "$CONFIG/brief-include.md" ] \
   || print_file_or_absent "$CONFIG/brief-include.md" "config/brief-include.md (also in every worker's instructions)"

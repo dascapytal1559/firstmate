@@ -118,8 +118,8 @@ add_sm() {
   printf '%s\n' "$id" > "$w/$id/.fm-secondmate-home"
 }
 
-# Advance origin by one commit. mode=instr changes the whole instruction surface
-# (AGENTS.md, bin, .agents/skills) plus README; mode=bin changes only bin/, which
+# Advance origin by one commit. mode=instr changes AGENTS.md, bin and
+# .agents/skills (the instruction surface apart from preferences/) plus README; mode=bin changes only bin/, which
 # a running agent re-executes rather than holding; mode=preferences changes only the
 # shared preferences a session start prints; mode=readme changes only README.
 bump_origin() {

@@ -568,6 +568,8 @@ How the captain likes work done travels with the fork: anyone who clones it gets
 Three short files in `preferences/` hold them: [`crew.md`](preferences/crew.md) for FirstMate and every worker, [`firstmate.md`](preferences/firstmate.md) for FirstMate alone, and [`workers-howto.md`](preferences/workers-howto.md), the workers' step-by-step sheet.
 Session start prints the first two just before `data/captain.md`, with the home's own `config/brief-include.md`, and every ship and scout brief carries `crew.md` and the how-to sheet just before the home's own additions.
 The test for what lives there is whether a line is tied to the captain's projects, people, machines, or accounts: if it is, it stays private in the home, and the private files win where the two conflict.
+`AGENTS.md` section 6 routes a new preference by that same test.
+A change under `preferences/` counts as an instruction change, so the re-read notice a second mate gets after an update names the folder beside `AGENTS.md` (`bin/fm-secondmate-nudge-lib.sh`).
 A copy without the folder reads as it did before.
 Upstream keeps every captain preference private to one home ([VISION.md](VISION.md#scope): "everything personal - preferences, projects, records, credentials - stays private to the home that owns it"), and its route for a shareable default is a starter file under `docs/examples/`, which is copied once and never refined.
 The fork departs because it is published as one captain's way of working for others to take, so this stays in the fork and never goes upstream.

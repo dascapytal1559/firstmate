@@ -888,7 +888,7 @@ EOF
   order=$(printf '%s\n' "$out" | grep -E -x -- '- (crew|firstmate|how-to|include|private) line')
   [ "$order" = $'- crew line\n- firstmate line\n- include line\n- private line' ] \
     || fail "shared preferences did not print just before captain.md (got: $order)"
-  assert_contains "$out" "preferences/crew.md (shared; data/captain.md and config/brief-include.md win where they conflict)" \
+  assert_contains "$out" "preferences/crew.md (shared; this home's private preference files win where they conflict)" \
     "the digest did not say which preferences win"
   pass "context digest prints the shared preferences and brief include before captain.md"
 }
