@@ -34,8 +34,9 @@
 #   it, and the return brief (bin/fm-afk-return.sh) leads with it. An entry
 #   still not started FM_DEFERRED_START_WARN_SECONDS (default 1800) before its
 #   start-by time gets one warning line naming why (the unfinished item its
-#   backlog item is blocked by, a hold, an announcement nothing acted on, or no
-#   free slot), stamped warned= so it is said once. It then
+#   backlog item is blocked by, a hold, fm-spawn deferring it again, an
+#   announcement nothing acted on, or no free slot), stamped warned= so it is
+#   said once. It then
 #   prints one `deferred start <task>: ...` line, oldest entry first, for each
 #   entry there is room for: with an away record, the limit minus the workers
 #   working minus the entries already fired within the last

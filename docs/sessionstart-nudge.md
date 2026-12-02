@@ -244,7 +244,7 @@ The wrapper reads `source` from the hook payload.
 Native stdout context injection is supported.
 Claude caps one hook output string at 10,000 characters.
 Above the cap the model receives a preview of the first 2,000 characters plus the path of a saved file, and is not asked to read that file.
-A context re-emit therefore prints each bulky section as a pointer to its file, so it stays under the cap, and its short `RE-EMIT CUE` says to read a pointed file only when the turn needs it.
+A context re-emit therefore prints each bulky section as a pointer to its file and cuts the wake queue preview to a byte budget, so it stays under the cap, and its short `RE-EMIT CUE` says to read a pointed file only when the turn needs it.
 For the same reason the digest's read of the wake queue takes no receipt and leads with its verdict ([watcher-continuity.md](watcher-continuity.md#session-start)).
 
 ### Codex exec

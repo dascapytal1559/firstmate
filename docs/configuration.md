@@ -973,7 +973,7 @@ The optional local, gitignored `config/park-on-review` presence flag opts this h
 `config/auto-land` opts into merge-time cleanup of unparked ship lanes.
 Either flag also lets `bin/fm-teardown.sh` accept a merged GitLab merge request, including a squash or merge-train merge, as landed work when the merge request's head contains the lane's work; with neither flag, teardown does not read GitLab merge requests.
 Both flags are home-local and not inherited by secondmate homes.
-Parking never stops a worker whose newest declared wait is `paused [wait=job]` (the tag counts before the first colon or at the start of the note), the tag the generated instructions tell a worker to put on a wait for its own background job; a `paused:` line without the tag, and a `done: PR <url>` line, stay parkable.
+Parking never stops a worker whose newest declared wait is `paused [wait=job]` (the tag counts before the first colon or at the start of the note), the tag the generated instructions tell a worker to put on a wait for its own background job; a `paused:` line without the tag, a tagged wait from before a T3 server restart the worker has not yet answered, and a `done: PR <url>` line, stay parkable.
 A worker started with instructions from before the tag writes no tag, so its own-job wait can still park.
 While a park record is still pending, the watcher applies the usual declared-wait rechecks to the lane; a confirmed park stays quiet.
 The full behavior contract and command details are owned by [`bin/fm-park.sh`](../bin/fm-park.sh); the watcher calls its `tick` command on each check sweep.
@@ -1047,8 +1047,8 @@ Anything else refuses the away entry and names the file, because the limit is ne
 
 While the away record stands, a fresh ship or scout start waits once that many workers are working.
 A worker counts until it stops on something only someone else can end: a finished report, a failure, its own open question or blocker, or a hold for the captain; a paused worker still counts, because it resumes on its own.
-A start that waits is recorded with its exact arguments and runs by itself once a worker stops, or is dropped at its `--start-by` time (`bin/fm-deferred-start.sh`).
-A drop is never silent: the check names it and why the start never ran (the item it waited on, a hold, or no free slot) in every posture, warns once half an hour before the start-by while the start is still waiting, and the return brief leads with it.
+A start that waits is recorded with its exact arguments and runs by itself once a worker stops, or is dropped at its `--start-by` time, once its backlog item is done, or when the start itself fails (`bin/fm-deferred-start.sh`).
+A drop is never silent: the check names it and why the start never ran (the item it waited on, a hold, a start deferred again, or no free slot) in every posture, warns once half an hour before the start-by while the start is still waiting, and the return brief leads with it.
 The limit only holds back new starts, so a limit below the number already working stops nothing.
 The file is a per-machine choice and is not inherited by secondmate homes; `bin/fm-afk-contract.sh` "SPEND CAP" owns the counting rule.
 

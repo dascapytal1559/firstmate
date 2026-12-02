@@ -52,7 +52,8 @@
 # (state/<id>.check.sh); its backend can prove a stop and launch a replacement;
 # its local copy is clean with HEAD equal to the forge
 # head; bin/fm-crew-state.sh reads done or paused and the declared wait is not a
-# paused [wait=job] line (the worker's own running job); the agent is idle; the
+# paused [wait=job] line (the worker's own running job) that no unanswered T3
+# server restart has voided; the agent is idle; the
 # steering inbox holds no unhandled message; and the gate is clean. It then
 # durably leases a Treehouse slot to the task (treehouse lease, state-only, so a
 # later get never hands the copy out and prune never removes it even if the
