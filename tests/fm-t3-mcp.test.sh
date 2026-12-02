@@ -1284,7 +1284,7 @@ test_resolve_selection_adapter_rows() {
   mcp harness --harness grok
   expect_code 0 "$RC" "harness reads the table without a server call: $ERR"
   assert_equals acpRegistry "$(field "$OUT" driverKind)" "the grok row runs on the ACP registry driver, not T3's retired grok driver"
-  assert_equals cursor "$(field "$OUT" agentId)" "the grok row runs the registry's cursor agent, Grok Build's own CLI"
+  assert_equals grok-build "$(field "$OUT" agentId)" "the grok row runs the registry's grok-build agent, xAI's Grok CLI"
   assert_equals "" "$(field "$OUT" effortOption)" "the grok row takes effort from the model's catalog"
   mcp harness --harness cursor
   assert_equals acpRegistry "$(field "$OUT" driverKind)" "the cursor row runs on the ACP registry driver"
@@ -1294,10 +1294,10 @@ test_resolve_selection_adapter_rows() {
   assert_equals harness_unsupported "$(field "$OUT" error.code)" "the refusal code names the unsupported harness"
   mcp project-ensure --root "$TMP_ROOT/proj"
   project=$(field "$OUT" projectId)
-  mcp resolve-selection --harness grok --model cursor-grok-4.5-high-fast --effort default --project "$project"
-  expect_code 0 "$RC" "grok resolves on the registry's cursor agent: $ERR"
-  assert_equals '{"instanceId":"acpRegistry_cursor","model":"cursor-grok-4.5-high-fast"}' "$(field "$OUT" selection)" \
-    "grok runs Grok Build's CLI on the registry instance, never the retired grok instance"
+  mcp resolve-selection --harness grok --model grok-4.7 --effort high --project "$project"
+  expect_code 0 "$RC" "grok resolves on the registry's grok-build agent: $ERR"
+  assert_equals '{"instanceId":"acpRegistry_grok_build","model":"grok-4.7","options":[{"id":"reasoning_effort","value":"high"}]}' "$(field "$OUT" selection)" \
+    "grok runs xAI's Grok CLI on the registry instance, its effort on the catalog's reasoning_effort option, never the retired grok instance"
   mcp resolve-selection --harness grok --instance grok --model grok-4.7 --effort default --project "$project"
   expect_code 4 "$RC" "a grok harness mapped onto the retired grok instance is refused"
   assert_equals driver_mismatch "$(field "$OUT" error.code)" "the refusal names the driver mismatch"

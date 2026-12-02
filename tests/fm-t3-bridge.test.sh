@@ -204,8 +204,7 @@ write_routing() {
     { "when": "Browsing.", "use": { "harness": "codex", "model": "gpt-9-sol", "effort": "high" } },
     { "when": "Odd jobs.", "use": { "harness": "local", "model": "big|model" } },
     { "when": "Quick drafts.", "use": { "harness": "claude", "model": "claude-fable-9", "effort": "high" } },
-    { "when": "X search.", "use": { "harness": "grok", "model": "cursor-grok-9-high" } },
-    { "when": "Old search.", "use": { "harness": "grok", "model": "grok-9", "effort": "high" } }
+    { "when": "X search.", "use": { "harness": "grok", "model": "grok-9", "effort": "high" } }
   ],
   "default": { "harness": "claude", "model": "claude-opus-9" }
 }
@@ -254,14 +253,12 @@ test_routing_payload_shape() {
 
 #### Grok
 
-- `grok · cursor-grok-9-high`\
-  X search.
 - `grok · grok-9 · high`\
-  Old search.
+  X search.
 EOF
 )
-  assert_equals "$want" "$(printf '%s' "$out" | jq -r '.markdown')" "grouped by family, the default first, one entry per model with its Whens joined, Grok Build's cursor-grok ids under Grok"
-  assert_equals "10 0" "$(printf '%s' "$out" | jq -r '"\(.rows) \(.shortened)"')" "ten routes, none shortened"
+  assert_equals "$want" "$(printf '%s' "$out" | jq -r '.markdown')" "grouped by family, the default first, one entry per model with its Whens joined"
+  assert_equals "9 0" "$(printf '%s' "$out" | jq -r '"\(.rows) \(.shortened)"')" "nine routes, none shortened"
   assert_not_contains "$(printf '%s' "$out" | jq -r '.markdown')" "Strongest reasoning" "the Why is not shown"
   assert_not_contains "$(printf '%s' "$out" | jq -r '.markdown')" "Anthropic" "no provider heading"
   jq -n '{rules: [{when: "- not a list", use: {harness: "a`b"}}, {when: "2. not a list", use: {harness: "c"}}]}' > "$f"

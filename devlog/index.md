@@ -2526,3 +2526,27 @@ The choices made:
 - Grok's earlier live check inside T3 Code was on the retired driver; the new route is covered by the test suites until it is checked live after sign-in.
 
 The evidence is the updated adapter-table, model-selection, spawn and routing-list tests, run against a fake T3 Code catalog in today's shape.
+
+## 93. Grok workers run xAI's Grok CLI through Grok Build (2 December 2026)
+
+![Where a Grok worker runs inside T3 Code: earlier today on the ACP registry's cursor agent, Grok Build's Cursor-based CLI that needs a sign-in; now on its grok-build agent, xAI's Grok CLI, already signed in, with grok-4.7 and native X search](media/grok-cli-route.svg)
+
+The choice put after entry 92: use Grok Build's Cursor-based tool, which needs a sign-in and might search X, or xAI's own Grok tool through the same Grok Build connection, which needs no sign-in, searches X, and still follows upstream.
+The answer:
+
+> Yep sure
+
+What was built:
+
+- A Grok worker inside T3 Code now runs xAI's Grok CLI through the ACP registry's `grok-build` agent instead of its `cursor` agent.
+  Upstream T3 Code's Grok Build provider claims both agents, so this stays on upstream's own path.
+- The Grok CLI offers `grok-4.7` with an effort setting of low, medium, high, or extra high, so a Grok route keeps its model and effort, the X-search route included.
+- The routing list on the Bridge no longer has a separate grouping for Grok Build's `cursor-grok` model names.
+
+The choices made:
+
+- T3 Code runs the Grok CLI already installed and signed in on the Mac, through its own executable override for a registry agent.
+  Letting T3 Code install the registry's copy failed: the Mac's npm only accepts packages at least seven days old, and xAI publishes a new Grok CLI almost daily.
+- The earlier `cursor` instance was removed from T3 Code's settings, since nothing uses it now.
+
+The evidence is T3 Code listing `grok-4.7` on the new instance, FirstMate choosing it at high effort against the live T3 Code, one short T3 Code thread on it answering a question through its X search tool, and the updated adapter-table, model-selection, spawn and routing-list tests.

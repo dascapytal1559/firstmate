@@ -288,9 +288,9 @@ test_model_selection_table() {
   out=$(t3_selection codex gpt-5.6-sol xhigh)
   [ "$out" = '{"instanceId":"codex","model":"gpt-5.6-sol","options":[{"id":"reasoningEffort","value":"xhigh"}]}' ] \
     || fail "codex effort should ride options id reasoningEffort, got '$out'"
-  out=$(t3_selection grok cursor-grok-4.5-high-fast default)
-  [ "$out" = '{"instanceId":"acpRegistry_cursor","model":"cursor-grok-4.5-high-fast"}' ] \
-    || fail "grok should run Grok Build's CLI on the registry's cursor agent, never the retired grok instance, got '$out'"
+  out=$(t3_selection grok grok-4.7-build-fast low)
+  [ "$out" = '{"instanceId":"acpRegistry_grok_build","model":"grok-4.7-build-fast","options":[{"id":"reasoning_effort","value":"low"}]}' ] \
+    || fail "grok should run xAI's Grok CLI on the registry's grok-build agent, its effort on reasoning_effort, never the retired grok instance, got '$out'"
   out=$(t3_selection claude claude-sonnet-5 default)
   [ "$out" = '{"instanceId":"claudeAgent","model":"claude-sonnet-5"}' ] || fail "effort default must omit options, got '$out'"
   out=$(t3_selection claude default max)
@@ -298,8 +298,8 @@ test_model_selection_table() {
     || fail "model default should take the project default and still apply effort, got '$out'"
   out=$(t3_selection codex gpt-5.6-sol max 2>&1) && fail "codex max must be refused"
   assert_contains "$out" "cannot pass effort 'max' to harness 'codex'" "the codex max refusal must name the harness and value"
-  out=$(t3_selection grok cursor-grok-4.5-high high 2>&1) && fail "a grok effort must be refused: Grok Build's model ids carry the effort"
-  assert_contains "$out" "offers no effort option for harness 'grok'" "the grok effort refusal must say the model has no effort option"
+  out=$(t3_selection grok grok-4.7 max 2>&1) && fail "grok max must be refused: its catalog lists no max"
+  assert_contains "$out" "xhigh, high, medium, low" "the grok max refusal must list the catalog's values"
   out=$(t3_run 'fm_backend_t3code_resolve claude claude-sonnet-5 default "$1"' "$REPO")
   [ "$out" = '{"instanceId":"claudeAgent","model":"claude-sonnet-5"}'$'\t''thread'$'\t''thread' ] \
     || fail "an instance that advertises threadEnvironment and threadInstructions resolves to thread/thread, got '$out'"
@@ -1402,11 +1402,11 @@ test_spawn_grok_worker_rides_thread_channels() {
   t3_worker_setup "$id"
   home="$CASE_DIR/grok-user-home"
   mkdir -p "$home"
-  out=$(SPAWN_HOME=$home t3_worker_spawn "$id" grok --model cursor-grok-4.5-high-fast); rc=$?
+  out=$(SPAWN_HOME=$home t3_worker_spawn "$id" grok --model grok-4.7-build-fast --effort low); rc=$?
   expect_code 0 "$rc" "a grok scout on a T3 with per-thread facts should spawn"$'\n'"$out"
   assert_contains "$out" "spawned $id harness=grok kind=scout" "the spawn summary names the grok harness"
   [ "$(t3_dispatch_types)" = "t3_thread_launch t3_thread_send" ] || fail "spawn must launch then send the brief, got '$(t3_dispatch_types)'"
-  [ "$(t3_launch_field 'a.modelSelection')" = '{"instanceId":"acpRegistry_cursor","model":"cursor-grok-4.5-high-fast"}' ] \
+  [ "$(t3_launch_field 'a.modelSelection')" = '{"instanceId":"acpRegistry_grok_build","model":"grok-4.7-build-fast","options":[{"id":"reasoning_effort","value":"low"}]}' ] \
     || fail "the launch must carry the grok selection, got '$(t3_launch_field 'a.modelSelection')'"
   [ "$(t3_launch_field 'a.environment.FM_TASK_ID')" = "$id" ] || fail "the thread environment must carry FM_TASK_ID"
   [ "$(t3_launch_field 'a.environment.FM_TASK_INBOX')" = "$CASE_DIR/state/$id.inbox" ] || fail "the thread environment must carry the steering inbox"
@@ -1503,21 +1503,21 @@ test_spawn_refuses_harness_without_a_channel_or_full_access() {
   t3_case spawn-grok-upstream
   t3_world_set 'delete w.threadFacts'
   t3_worker_setup "$id"
-  out=$(t3_worker_spawn "$id" grok --model cursor-grok-4.5-high); rc=$?
+  out=$(t3_worker_spawn "$id" grok --model grok-4.7); rc=$?
   expect_code 1 "$rc" "a grok worker on a T3 without per-thread environment must refuse"$'\n'"$out"
   assert_contains "$out" "does not advertise threadEnvironment" "the refusal names the missing capability"
   [ -z "$(t3_dispatch_types)" ] || fail "the refusal must come before any T3 mutation, got '$(t3_dispatch_types)'"
   [ "$(t3_log_line_of 'r.tool === "treehouse"')" -eq 0 ] || fail "the refusal must come before the slot is leased"
-  t3_world_set 'w.providers = [{ providerInstanceId: "acpRegistry_cursor", driverKind: "acpRegistry", agentId: "cursor", constraints: [], runtimeModes: ["approval-required", "auto"], models: [{ id: "cursor-grok-4.5-high", options: [] }] }]'
+  t3_world_set 'w.providers = [{ providerInstanceId: "acpRegistry_grok_build", driverKind: "acpRegistry", agentId: "grok-build", constraints: [], runtimeModes: ["approval-required", "auto"], models: [{ id: "grok-4.7", options: [] }] }]'
   : > "$LOG"
-  out=$(t3_worker_spawn "$id" grok --model cursor-grok-4.5-high); rc=$?
+  out=$(t3_worker_spawn "$id" grok --model grok-4.7); rc=$?
   expect_code 1 "$rc" "a grok worker on an instance without full-access must refuse"$'\n'"$out"
   assert_contains "$out" "not full-access" "the refusal names the missing full-access mode"
   [ -z "$(t3_dispatch_types)" ] || fail "the full-access refusal must come before any T3 mutation, got '$(t3_dispatch_types)'"
   [ "$(t3_log_line_of 'r.tool === "treehouse"')" -eq 0 ] || fail "the full-access refusal must come before the slot is leased"
-  t3_world_set 'w.providers = [{ providerInstanceId: "acpRegistry_cursor", driverKind: "acpRegistry", agentId: "cursor", constraints: [], threadEnvironment: true, threadInstructions: false, models: [{ id: "cursor-grok-4.5-high", options: [] }] }]'
+  t3_world_set 'w.providers = [{ providerInstanceId: "acpRegistry_grok_build", driverKind: "acpRegistry", agentId: "grok-build", constraints: [], threadEnvironment: true, threadInstructions: false, models: [{ id: "grok-4.7", options: [] }] }]'
   : > "$LOG"
-  out=$(t3_worker_spawn "$id" grok --model cursor-grok-4.5-high); rc=$?
+  out=$(t3_worker_spawn "$id" grok --model grok-4.7); rc=$?
   expect_code 1 "$rc" "a grok worker with an environment but no instructions channel must refuse"$'\n'"$out"
   assert_contains "$out" "does not advertise threadInstructions" "the refusal names the missing instructions channel"
   [ -z "$(t3_dispatch_types)" ] || fail "the instructions refusal must come before any T3 mutation, got '$(t3_dispatch_types)'"
@@ -1533,7 +1533,7 @@ test_spawn_effective_downgrade_returns_lease() {
   t3_case spawn-downgrade
   t3_world_set 'w.bindEffectiveRuntimeMode = "approval-required"'
   t3_worker_setup "$id"
-  out=$(t3_worker_spawn "$id" grok --model cursor-grok-4.5-high); rc=$?
+  out=$(t3_worker_spawn "$id" grok --model grok-4.7); rc=$?
   expect_code 1 "$rc" "a thread T3 runs below full access must abort spawn"$'\n'"$out"
   assert_contains "$out" "effectiveRuntimeMode approval-required" "the abort names the effective mode"
   [ "$(t3_dispatch_types)" = "t3_thread_launch t3_thread_organize" ] || fail "the downgraded thread must be archived, got '$(t3_dispatch_types)'"

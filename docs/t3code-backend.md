@@ -74,25 +74,27 @@ The `HARNESSES` table in `bin/fm-t3-mcp.mjs` is the one harness adapter table: f
 | `muse` | `muse` | `muse` | `reasoningEffort` |
 | `opencode` | `opencode` | `opencode` | `variant` |
 | `agy` | `antigravity` | `antigravity` | the model's one effort option in the catalog |
-| `grok`, `cursor` | `acpRegistry` | the one instance whose `agentId` is `cursor` | the model's one effort option in the catalog |
-| `gemini`, `kimi`, `devin` | `acpRegistry` | the one instance whose `agentId` is the harness name | the model's one effort option in the catalog |
+| `grok` | `acpRegistry` | the one instance whose `agentId` is `grok-build` | the model's one effort option in the catalog (`reasoning_effort`) |
+| `cursor`, `gemini`, `kimi`, `devin` | `acpRegistry` | the one instance whose `agentId` is the harness name | the model's one effort option in the catalog |
 
 An ACP registry harness runs on whichever instance reports its registry agent, whatever T3 named it (T3 names a new one after the agent's label, such as `acpRegistry_gemini_cli`); spawn refuses when no instance runs that agent, and when several do.
-`grok` and `cursor` both run as the registry's `cursor` agent (`cursor-agent acp`, Grok Build's own CLI), one process per thread.
-T3's own `cursor` driver, labelled Grok Build since it replaced T3's Grok CLI driver, hosts the SDK inside the T3 server, which gives a thread no environment of its own; the retired `grok` instance cannot run threads at all.
-Grok Build's model ids carry their effort (such as `cursor-grok-4.5-high`), so a `grok` or `cursor` task passes `--effort default` unless the catalog lists an effort option for that model.
-T3 hides the `cursor` agent from its Add provider search because Grok Build claims it, so its instance is added by hand under `providerInstances` in T3's `settings.json` (`~/.t3-fork/userdata/settings.json` for the T3 Code fork), which T3 reloads on change:
+`grok` runs as the registry's `grok-build` agent, xAI's Grok CLI (`grok agent stdio`), and `cursor` as its `cursor` agent (`cursor-agent acp`), each one process per thread.
+T3's own `cursor` driver, labelled Grok Build since it replaced T3's Grok CLI driver, hosts Cursor's SDK inside the T3 server, which gives a thread no environment of its own; the retired `grok` instance cannot run threads in a T3 build without that driver.
+The Grok CLI lists `grok-4.7`, `grok-4.7-build-fast`, `grok-4.6`, and `grok-4.5`, each with a `reasoning_effort` option of `xhigh`, `high`, `medium`, and `low`, and it searches X natively.
+T3 hides both agents from its Add provider search because its Grok Build provider claims them, so their instances are added by hand under `providerInstances` in T3's `settings.json` (`~/.t3-fork/userdata/settings.json` for the T3 Code fork), which T3 reloads on change.
+The `grok-build` instance, in the shape T3 itself writes for a registry agent:
 
 ```json
-"acpRegistry_cursor": {
+"acpRegistry_grok_build": {
   "driver": "acpRegistry",
-  "displayName": "Grok Build CLI",
+  "displayName": "Grok Build",
   "enabled": true,
-  "config": { "source": "registry", "agentId": "cursor", "distribution": "auto" }
+  "config": { "source": "registry", "agentId": "grok-build", "distribution": "auto", "commandPath": "~/.local/bin/grok" }
 }
 ```
 
-T3 then downloads the CLI from the ACP registry; sign it in with `cursor-agent login` or set `CURSOR_API_KEY` in that instance's environment.
+`commandPath` is T3's executable override for a registry agent: T3 runs the Grok CLI already installed and signed in on the machine with the registry's arguments, instead of installing the registry's pinned `@xai-official/grok` version with npm.
+Leave it out to let T3 install the package; that install fails while npm's `min-release-age` holds back a version newer than its limit, and T3 then reports the npm error on the instance.
 Keep the retired `grok` entry: T3 reads terminal Grok CLI usage into its Usage page only while that entry stays enabled with usage access allowed.
 A `gemini` thread's environment also carries `GEMINI_CLI_TRUST_WORKSPACE=true`, as the pane launch does.
 `config/t3code-instances` names the instance a harness runs on instead, one `harness=instanceId` line each, which also settles a registry agent with several instances.
@@ -570,7 +572,7 @@ If a task's thread no longer reads back, release the task by hand:
 ## Active limits
 
 - T3 Code remains experimental; its harnesses are the [adapter table](#provider-instances-and-models), and every harness needs a T3 with per-thread environment and instructions ([thread channels required](#thread-channels-required)).
-  `claude`, `codex`, and `pi` have dated live evidence on this backend, and `grok` had it on T3's retired Grok CLI driver, not yet on Grok Build ([`verification/runtime-backends.md`](verification/runtime-backends.md#t3-code)); the other rows are covered by the portable suites only.
+  `claude`, `codex`, and `pi` have dated live evidence of a FirstMate spawn on this backend, and `grok` of its catalog selection and one T3 thread on the `grok-build` instance ([`verification/runtime-backends.md`](verification/runtime-backends.md#t3-code)); the other rows are covered by the portable suites only.
 - T3 starts every agent at `full-access` with its provider instance's account and environment, so a spawn refuses any posture setting that asks for less (`config/claude-permission-mode` other than `bypass`, `config/codex-approval-mode=approve-for-me`, or `config/codex-permission-mode=restricted`), `config/launch-env-allowlist`, `config/crew-exclude-tools`, a worker account pin, and a raw launch command; select the account through `config/t3code-instances` instead.
 - T3 owns the Claude provider command, so Firstmate cannot add its command-line prompt-suggestion, feedback-draft, or attribution controls; configure equivalent provider-instance settings in T3 when those policies are required.
   Unless `config/keep-ai-trailers` is present, the thread's environment selects Firstmate's Git commit hook to strip known AI trailers, including on T3 workers.

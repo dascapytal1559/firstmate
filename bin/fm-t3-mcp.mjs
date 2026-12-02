@@ -363,8 +363,8 @@
 //     config/crew-dispatch.json. Markdown grouped under a "####" heading per
 //     model family, always. The family comes from the model name, for display
 //     only: claude-<family> gives <Family>, gpt-<version>-<name> <Name>,
-//     grok-* and Grok Build's cursor-grok-* Grok, any other model its own
-//     name, and no model "Other". Groups and entries keep the order
+//     grok-* Grok, any other model its own name, and no model "Other".
+//     Groups and entries keep the order
 //     each first appears, reading the default profiles first and then each
 //     rule in order. One bullet item per distinct "harness · model · effort"
 //     (a missing part left out) as inline code, a hard line break, then the
@@ -492,16 +492,16 @@ const READ_LIMIT_MAX = 100;
 // the single option the model's catalog offers among EFFORT_OPTION_IDS), and
 // either the provider instance it uses or, for the ACP registry driver, the
 // registry agent its instance must report, whatever T3 named that instance
-// (harnessInstance). config/t3code-instances names another instance. Cursor
-// and Grok both run as the registry's `cursor` agent (`cursor-agent acp`, Grok
-// Build's own CLI), one process per thread, because T3's own cursor driver
-// (labelled Grok Build, which replaced T3's Grok CLI driver) hosts the SDK
-// inside the T3 server, which gives a thread no environment of its own. Every
-// other harness is refused.
+// (harnessInstance). config/t3code-instances names another instance. Grok runs
+// as the registry's `grok-build` agent (xAI's Grok CLI, `grok agent stdio`) and
+// Cursor as its `cursor` agent (`cursor-agent acp`), each one process per
+// thread, because T3's own cursor driver (labelled Grok Build) hosts Cursor's
+// SDK inside the T3 server, which gives a thread no environment of its own.
+// Every other harness is refused.
 export const HARNESSES = {
   claude: { driverKind: "claudeAgent", instanceId: "claudeAgent", effortOption: "effort" },
   codex: { driverKind: "codex", instanceId: "codex", effortOption: "reasoningEffort" },
-  grok: { driverKind: "acpRegistry", effortOption: null, agentId: "cursor" },
+  grok: { driverKind: "acpRegistry", effortOption: null, agentId: "grok-build" },
   pi: { driverKind: "pi", instanceId: "pi", effortOption: "thinking" },
   muse: { driverKind: "muse", instanceId: "muse", effortOption: "reasoningEffort" },
   opencode: { driverKind: "opencode", instanceId: "opencode", effortOption: "variant" },
@@ -517,7 +517,7 @@ export const HARNESSES = {
 const EFFORT_WORDS = ["low", "medium", "high", "xhigh", "max", "ultra"];
 // The option ids a catalog names its reasoning level by, for a driver whose
 // option is dynamic.
-const EFFORT_OPTION_IDS = ["reasoningEffort", "effort", "thought_level", "thinking", "reasoning", "variant"];
+const EFFORT_OPTION_IDS = ["reasoningEffort", "reasoning_effort", "effort", "thought_level", "thinking", "reasoning", "variant"];
 // A name a thread environment may set; T3 checks names and caps sizes again.
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const REPEATABLE = new Set(["option", "thread", "escalated"]);
@@ -2680,7 +2680,7 @@ export function modelFamily(model) {
   const parts = model.toLowerCase().split("-");
   if (parts[0] === "claude" && parts[1]) return capitalized(parts[1]);
   if (parts[0] === "gpt" && parts[2]) return capitalized(parts[2]);
-  if ((parts[0] === "grok" && parts[1]) || (parts[0] === "cursor" && parts[1] === "grok" && parts[2])) return "Grok";
+  if (parts[0] === "grok" && parts[1]) return "Grok";
   return model || "Other";
 }
 
