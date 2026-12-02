@@ -163,13 +163,20 @@ fm_agent_process_classify() {  # <name> <argv0> <args> [pid] -> agent|shell|othe
 #     `projects[<cwd>].mcpServers`, `.mcp.json` in the working directory or a
 #     parent, the managed managed-mcp.json, and every --mcp-config value (a
 #     file or inline JSON); --strict-mcp-config limits it to those values.
+#     A `.mcp.json` server counts only when Claude would start it: approved by
+#     `enableAllProjectMcpServers` or `enabledMcpjsonServers`, and named by no
+#     `disabledMcpjsonServers`, read from `projects[<cwd>]` in .claude.json,
+#     <config dir>/settings.json, and `.claude/settings.json` and
+#     `.claude/settings.local.json` in the working directory or a parent. A
+#     server named by `projects[<cwd>].disabledMcpServers` is never declared.
 #     `${VAR}` and `${VAR:-default}` expand from the agent's environment.
 #   - Codex: <CODEX_HOME or ~/.codex>/config.toml `[mcp_servers.<name>]`, with
 #     every `-c mcp_servers.<name>.<command|args|enabled>=<toml>` override from
 #     the command line applied; a disabled server is not declared.
 # A server matches when the process argv equals its command and arguments, with
 # the command compared by basename when the harness resolved it to a path, or
-# when an interpreter ran it as a script (one leading interpreter word).
+# when an interpreter (node, bun, deno, python*, ruby, perl, uv, uvx) ran it
+# as a script, as one leading word.
 # Needs python3 (with tomllib for Codex); without it nothing is recognized.
 
 # fm_agent_mcp_server_pids <pairs>: of "<child-pid> <agent-pid>" lines, print
@@ -283,10 +290,12 @@ def expand(value, env):
         return default if default is not None else m.group(0)
     return re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(:-([^}]*))?\}", sub, value)
 
-def stdio_servers(table, env, out):
+def stdio_servers(table, env, out, keep=lambda name: True):
     if not isinstance(table, dict):
         return
-    for spec in table.values():
+    for name, spec in table.items():
+        if not keep(name):
+            continue
         if not isinstance(spec, dict) or spec.get("type", "stdio") != "stdio":
             continue
         command, args = spec.get("command"), spec.get("args", [])
@@ -326,20 +335,57 @@ def claude_servers(argv, env, cwd):
             stdio_servers(data.get("mcpServers"), env, out)
     if strict:
         return out
-    root = env.get("CLAUDE_CONFIG_DIR") or env.get("HOME") or os.environ.get("HOME", "")
+    home = env.get("HOME") or os.environ.get("HOME", "")
+    config_dir = env.get("CLAUDE_CONFIG_DIR")
+    root = config_dir or home
     store = load_json(os.path.join(root, ".claude.json")) if root else None
+    # What decides whether a project .mcp.json server is started: approvals
+    # and disables from the project's local entry and every settings file.
+    approve_all, enabled, disabled, off = False, set(), set(), set()
+    def approvals(scope):
+        nonlocal approve_all
+        if not isinstance(scope, dict):
+            return
+        if scope.get("enableAllProjectMcpServers") is True:
+            approve_all = True
+        for key, names in (("enabledMcpjsonServers", enabled), ("disabledMcpjsonServers", disabled)):
+            value = scope.get(key)
+            if isinstance(value, list):
+                names.update(v for v in value if isinstance(v, str))
+    local = []
     if isinstance(store, dict):
-        stdio_servers(store.get("mcpServers"), env, out)
         projects = store.get("projects")
         if cwd and isinstance(projects, dict):
             for key in {cwd, os.path.realpath(cwd)}:
                 if isinstance(projects.get(key), dict):
-                    stdio_servers(projects[key].get("mcpServers"), env, out)
+                    local.append(projects[key])
+    for scope in local:
+        approvals(scope)
+        value = scope.get("disabledMcpServers")
+        if isinstance(value, list):
+            off.update(v for v in value if isinstance(v, str))
+    settings_dir = config_dir or (os.path.join(home, ".claude") if home else "")
+    if settings_dir:
+        approvals(load_json(os.path.join(settings_dir, "settings.json")))
+    d = cwd
+    while d:
+        for name in ("settings.json", "settings.local.json"):
+            approvals(load_json(os.path.join(d, ".claude", name)))
+        parent = os.path.dirname(d)
+        d = parent if parent != d else None
+    def keep(name):
+        return name not in off
+    if isinstance(store, dict):
+        stdio_servers(store.get("mcpServers"), env, out, keep)
+    for scope in local:
+        stdio_servers(scope.get("mcpServers"), env, out, keep)
+    def project_keep(name):
+        return keep(name) and name not in disabled and (approve_all or name in enabled)
     d = cwd
     while d:
         data = load_json(os.path.join(d, ".mcp.json"))
         if isinstance(data, dict):
-            stdio_servers(data.get("mcpServers"), env, out)
+            stdio_servers(data.get("mcpServers"), env, out, project_keep)
         parent = os.path.dirname(d)
         d = parent if parent != d else None
     for managed in ("/Library/Application Support/ClaudeCode/managed-mcp.json",
@@ -395,6 +441,8 @@ def codex_servers(argv, env):
             out.append([command] + args)
     return out
 
+INTERPRETERS = {"node", "bun", "deno", "ruby", "perl", "uv", "uvx"}
+
 def matches(argv, server):
     command, args = server[0], server[1:]
     base = os.path.basename(command)
@@ -402,7 +450,9 @@ def matches(argv, server):
         return word == command or os.path.basename(word) == base
     if len(argv) == len(server) and same(argv[0]) and argv[1:] == args:
         return True
-    return len(argv) == len(server) + 1 and same(argv[1]) and argv[2:] == args
+    runner = os.path.basename(argv[0]) if argv else ""
+    interpreter = runner in INTERPRETERS or re.match(r"^python[0-9.]*$", runner)
+    return bool(interpreter) and len(argv) == len(server) + 1 and same(argv[1]) and argv[2:] == args
 
 declared = {}
 for line in sys.argv[1].splitlines():

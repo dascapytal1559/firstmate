@@ -217,6 +217,19 @@ else
   idle_rc "$H"; rc=$?
   assert_rc "$rc" 1 "a server no loaded configuration declares still counts"
   assert_contains "$OUT" "(pid $SERVER_PID " "the undeclared server is named"
+  # A project .mcp.json server counts as the agent's own only when Claude
+  # would start it: approved, and disabled nowhere.
+  printf '{"mcpServers":{"fixture":{"command":"%s","args":["60"]}}}\n' "$MCP" > "$WT4/.mcp.json"
+  printf '{}\n' > "$TMP_ROOT/mcp-claude/.claude.json"
+  idle_rc "$H"; rc=$?
+  assert_rc "$rc" 1 "a project .mcp.json server nothing approved still counts"
+  jq -n --arg wt "$WT4" '{projects: {($wt): {enabledMcpjsonServers: ["fixture"]}}}' > "$TMP_ROOT/mcp-claude/.claude.json"
+  idle_rc "$H"; rc=$?
+  assert_rc "$rc" 0 "an approved project .mcp.json server is the agent's own"
+  jq -n --arg wt "$WT4" '{projects: {($wt): {enabledMcpjsonServers: ["fixture"], disabledMcpServers: ["fixture"]}}}' > "$TMP_ROOT/mcp-claude/.claude.json"
+  idle_rc "$H"; rc=$?
+  assert_rc "$rc" 1 "a disabled project .mcp.json server still counts"
+  rm -f "$WT4/.mcp.json"
   mv "$TMP_ROOT/mcp-claude/.claude.json.off" "$TMP_ROOT/mcp-claude/.claude.json"
   printf 'go\n' > "$TMP_ROOT/mcp-go"
   WORK_PID=$(child_with_args "$AGENT_PID" "sleep 61") || fail "the background command fixture never started"
