@@ -107,6 +107,12 @@ unset T3CODE_THREAD_ID FM_T3_FROM_THREAD
 # positive value adds a read to the contributions poll and changes the poll
 # cases' results. tests/fm-contributions.test.sh sets it in the cases that need it.
 unset FM_CONTRIBUTIONS_REPLY_AGE
+# Clear the session-start digest tunables an operator shell may export (this
+# fork's T3 agents inherit FM_SESSION_START_QUEUED_LIMIT=10); a fixture digest
+# would otherwise be shaped by the operator's value instead of the default its
+# case asserts. A case that verifies a tunable sets it itself.
+unset FM_SESSION_START_STATUS_TAIL FM_SESSION_START_QUEUED_LIMIT \
+  FM_SESSION_START_ENDPOINT_TIMEOUT FM_SESSION_START_TIMEOUT
 
 # Write the tracked default backlog configuration into a fixture home. Never copy
 # "$ROOT/.tasks.toml": an operator's primary checkout keeps a gitignored override
