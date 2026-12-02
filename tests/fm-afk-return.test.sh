@@ -700,13 +700,38 @@ test_return_brief_leads_with_a_start_dropped_at_its_start_by_time() {
   : > "$dir/home/state/.fake-drain"
   out=$(run_return "$dir" begin) || fail "a return with only a dropped start should clear: $out"
   section=$(printf '%s\n' "$out" | sed -n '/^Never started:$/,/^Your instructions:$/p')
-  assert_contains "$section" "  - la-nightly: dropped at its start-by time" "the dropped start did not lead the brief"
+  assert_contains "$section" "  - la-nightly: dropped at " "the dropped start did not lead the brief"
   assert_contains "$section" ", because nothing started it; its backlog item stays queued" "the brief did not say why the start never ran"
   [ "$(printf '%s\n' "$out" | grep -n '^Never started:$' | cut -d: -f1)" -lt "$(printf '%s\n' "$out" | grep -n '^Your instructions:$' | cut -d: -f1)" ] \
     || fail "the dropped start does not come before the instructions: $out"
   section=$(printf '%s\n' "$out" | sed -n '/^Tried and failed, or could not be fixed:$/,/^Landed, cleanup due:$/p')
   assert_not_contains "$section" "la-nightly" "the dropped start was listed twice"
   pass "the return brief leads with a recorded start dropped at its start-by time and says why it never started"
+}
+
+# A recorded start with no start-by that fm-spawn refused when it was run is
+# also named in the brief, with fm-spawn's refusal as the reason, not shifted
+# into another column by the empty start-by.
+test_return_brief_names_a_start_refused_when_it_was_run() {
+  local dir out section now
+  dir="$TMP_ROOT/brief-refused-start"
+  install_runner "$dir"
+  printf '#!/usr/bin/env bash\nexit 2\n' > "$dir/bin/fm-spawn.sh"
+  chmod +x "$dir/bin/fm-spawn.sh"
+  contract_in "$dir" enter --words 'Okay, I am going to bed.' >/dev/null 2>&1 || fail "could not confirm the away-posture record"
+  now=$(( $(date +%s) + 5 ))
+  FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" FM_DEFERRED_START_NOW=$now \
+    "$dir/bin/fm-deferred-start.sh" record la-refused --cwd "$dir" -- la-refused --mode local-only --yolo off \
+    || fail "could not record the start"
+  FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" FM_DEFERRED_START_NOW=$now \
+    "$dir/bin/fm-deferred-start.sh" run la-refused >/dev/null 2>&1 && fail "a refused start reported success"
+  touch "$dir/home/state/.last-watcher-beat"
+  : > "$dir/home/state/.fake-drain"
+  out=$(run_return "$dir" begin) || fail "a return with only a refused start should clear: $out"
+  section=$(printf '%s\n' "$out" | sed -n '/^Never started:$/,/^Your instructions:$/p')
+  assert_contains "$section" "  - la-refused: dropped at " "the refused start was not named"
+  assert_contains "$section" ", because fm-spawn refused it (exit 2); its backlog item stays queued" "the brief lost why the start never ran"
+  pass "the return brief names a recorded start fm-spawn refused when it was run, with fm-spawn's refusal as the reason"
 }
 
 test_return_brief_keeps_refresh_history() {
@@ -1425,6 +1450,7 @@ test_missing_final_archive_keeps_retained_contract_gated
 test_return_brief_composes_from_record_store_and_held_set
 test_return_brief_lists_landed_work_awaiting_cleanup
 test_return_brief_leads_with_a_start_dropped_at_its_start_by_time
+test_return_brief_names_a_start_refused_when_it_was_run
 test_return_brief_points_at_the_drain_on_a_host_home_only
 test_return_brief_all_silent_window_does_not_point_at_drain
 test_return_brief_lists_hand_backs_to_main

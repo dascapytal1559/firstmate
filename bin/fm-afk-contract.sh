@@ -138,7 +138,9 @@
 # worker has not stopped on a declaration only someone else ends - finished
 # (`done`), `failed`, its own open `needs-decision` or `blocked`, or held for
 # the captain (bin/fm-classify-lib.sh status_worker_stopped_verb owns that
-# reading); a `paused` worker still counts, because it resumes on its own.
+# reading); a `paused` worker still counts, because it resumes on its own, and
+# so does one whose newest line is the supervisor's overdue-pause alert
+# (`blocked [key=paused-overdue-<id>]`), which is not the worker's own word.
 # fm_afk_contract_live_ordinary_workers counts them and `live-workers` exposes
 # it: the one implementation the spawn refusal and the deferred-start check
 # read, so they can never count differently.
@@ -202,11 +204,15 @@ fm_afk_contract_present() {  # [state-dir]
 # implementation of that count, read by bin/fm-spawn.sh's refusal and by
 # bin/fm-deferred-start.sh's check.
 fm_afk_contract_live_ordinary_workers() {  # [state-dir]
-  local state=${1:-$FM_AFK_CONTRACT_STATE} meta live=0
+  local state=${1:-$FM_AFK_CONTRACT_STATE} meta id key live=0
   for meta in "$state"/*.meta; do
     [ -f "$meta" ] || continue
     [ "$(grep '^kind=' "$meta" 2>/dev/null | tail -1 | cut -d= -f2-)" != secondmate ] || continue
-    ! status_worker_stopped_verb "${meta%.meta}.status" >/dev/null || continue
+    if status_worker_stopped_verb "${meta%.meta}.status" >/dev/null; then
+      id=${meta##*/}
+      _fm_decision_key "$(last_status_line "${meta%.meta}.status")" "" key || key=
+      [ "$key" = "paused-overdue-${id%.meta}" ] || continue
+    fi
     live=$((live + 1))
   done
   printf '%s\n' "$live"

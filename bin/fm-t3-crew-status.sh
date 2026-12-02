@@ -25,15 +25,17 @@
 #   Failed               firstmate: crew-state reads the worker failed,
 #                        whatever snooze or schedule counts, so a broken worker
 #                        never looks calm.
-#   Waiting,             the worker, on a wait that ends by itself: a detached
-#   Waiting · 2 Dec      job of its own is running, it is parked on review, or
-#                        its current status line is a pause whose `until` time
-#                        is still ahead. The date is the local day that time
-#                        falls on, shown when it is a later day than today.
+#   Waiting,             the worker, on a wait that ends by itself: it is not
+#   Waiting · 2 Dec      blocked and holds no open needs-decision, and a
+#                        detached job of its own is running, it is parked on
+#                        review, or its current status line is a pause whose
+#                        `until` time is still ahead. The date is the local day
+#                        that time falls on, shown when it is a later day than
+#                        today.
 #   ☾︎ Scheduled,         nobody until then: a future hold counts and the worker
 #   Scheduled · 2 Dec,   is not blocked. The moon is a hold whose reason starts
 #   Scheduled            "At bedtime"; otherwise the earliest date a future
-#                        hold carries, or no date. The glyph is U+263E plus
+#                        hold carries that is not yet past, or no date. The glyph is U+263E plus
 #                        U+FE0E (text presentation), so T3 draws it in the
 #                        label's own colour, not an emoji.
 #   Snoozed · 2 Dec,     the captain put it off: a snooze counts and the worker
@@ -134,17 +136,20 @@ counts() {  # <kind> <worker>
   fm_hold_counted "$1" "$2" < "$WORK/holds"
 }
 
-# Whether the worker's own wait is still open: a detached job of its own is
-# running, it is parked on review, or its current status line is a pause whose
-# `until` time is still ahead. Sets WAIT_DAY to the local date that time falls
-# on when it is a later day than today, else to nothing.
+# Whether the worker's own wait is still open: it is not blocked and holds no
+# open needs-decision, and a detached job of its own is running, it is parked on
+# review, or its current status line is a pause whose `until` time is still
+# ahead. Sets WAIT_DAY to the local date that time falls on when it is a later
+# day than today, else to nothing.
 own_wait_open() {  # <worker> <state> <kind> <crew-state-line>
   local current until day
   WAIT_DAY=
+  [ "$2" != blocked ] || return 1
+  current=$(status_current_line "$STATE/$1.status" "$3")
+  [ "$(status_line_verb "$current")" != needs-decision ] || return 1
   ! grep -Fqx -- "$1" "$WORK/jobs" || return 0
   [ "$2" = paused ] || return 1
   case "$4" in 'state: paused · source: review-park'*) return 0 ;; esac
-  current=$(status_current_line "$STATE/$1.status" "$3")
   until=$(status_paused_until "$current") || return 1
   [ "$NOW" -lt "$until" ] || return 1
   day=$(perl -e 'my @t = localtime($ARGV[0]); printf("%04d-%02d-%02d", $t[5] + 1900, $t[4] + 1, $t[3])' "$until" 2>/dev/null) || day=
@@ -194,7 +199,7 @@ between_label() {  # <worker> <state> <run> <line>
     printf 'Failed'
   elif own_wait_open "$worker" "$state" "$kind" "$line"; then
     dated_label Waiting "$WAIT_DAY"
-  elif [ "$state" != blocked ] && when=$(fm_hold_scheduled "$worker" < "$WORK/holds"); then
+  elif [ "$state" != blocked ] && when=$(fm_hold_scheduled "$worker" "$TODAY" < "$WORK/holds"); then
     if [ "$when" = bedtime ]; then printf '☾︎ Scheduled'; else dated_label Scheduled "$when"; fi
   elif [ "$state" != blocked ] && [ "$put_off" = 1 ]; then
     dated_label Snoozed "$until"

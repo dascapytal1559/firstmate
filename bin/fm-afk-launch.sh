@@ -83,6 +83,9 @@
 #                              order given, a blank line, one line naming it,
 #                              and its bytes verbatim, all recorded by
 #                              bin/fm-afk-contract.sh as one words block.
+#                              While a record stands it needs the words too,
+#                              since words replace the mandate; a journal with
+#                              no words is refused with exit 2.
 #   fm-afk-launch.sh start     Capture the captain pane, then (unless the daemon
 #                              is already running) launch the daemon in a fresh
 #                              non-visible terminal for the detected backend and
@@ -418,6 +421,10 @@ fm_afk_launch_enter() {
     return
   fi
   [ "$words_given" -le 1 ] || { fm_afk_launch_log "pass the goodnight words once, with --words or --words-file"; return 2; }
+  if [ "$words_given" -eq 0 ] && fm_afk_contract_present "$FM_AFK_LAUNCH_STATE"; then
+    fm_afk_launch_log "an away record already stands, so a journal with no words would replace its mandate; pass the goodnight words with --words or --words-file along with each --journal-file"
+    return 2
+  fi
   # The goodnight words, then each journal verbatim, handed to the contract as
   # one --words-file.
   composed=$(mktemp "${TMPDIR:-/tmp}/fm-afk-words.XXXXXX") || return 1

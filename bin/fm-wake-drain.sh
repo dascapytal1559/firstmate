@@ -897,20 +897,26 @@ EOF
 # this standing list, on every drain and session start's preview until the
 # note is acknowledged with bin/fm-inbox.sh drain --ack, is what keeps an
 # unhandled note in view. bin/fm-inbox.sh receipts owns which notes are
-# pending. Bounded and silent like BOARD FEEDBACK, and a read failure never
-# changes the drain's exit status.
+# pending. Main's alone, like BRANCH OUTCOMES: the away branch may not act on
+# main's notes, so it is never told to acknowledge them. Bounded and silent
+# like BOARD FEEDBACK. A read failure prints one line saying so and returns 1,
+# which marks a preview incomplete but never changes a drain's exit status.
 print_inbox_waiting_section() {
   local pending id age body line shown=0 omitted=0
   local output='' used=0 bytes item_bytes=240 global_bytes=2000
-  command -v jq >/dev/null 2>&1 || return 0
-  pending=$(fm_run_timed 20 env FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-inbox.sh" receipts --all-pending 2>/dev/null) || return 0
-  pending=$(printf '%s' "$pending" | jq -r --argjson now "$(date +%s)" '
+  [ "$ACTOR" = main ] || return 0
+  if ! command -v jq >/dev/null 2>&1 \
+    || ! pending=$(fm_run_timed 20 env FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-inbox.sh" receipts --all-pending 2>/dev/null) \
+    || ! pending=$(printf '%s' "$pending" | jq -r --argjson now "$(date +%s)" '
     def ago: if . < 3600 then "\((. / 60) | floor) min"
       elif . < 172800 then "\((. / 3600) | floor) h"
       else "\((. / 86400) | floor) d" end;
     [.pending[]? | select(.acknowledged != true)] | sort_by(.at) | .[] |
     [.id, (($now - (.at | fromdateiso8601? // $now)) | if . < 0 then 0 else . end | ago),
-     ((.body // "") | gsub("[[:space:]]+"; " "))] | @tsv' 2>/dev/null) || return 0
+     ((.body // "") | gsub("[[:space:]]+"; " "))] | @tsv' 2>/dev/null); then
+    printf 'INBOX WAITING: the inbox could not be read; read it with bin/fm-inbox.sh list.\n'
+    return 1
+  fi
   [ -n "$pending" ] || return 0
   while IFS=$(printf '\t') read -r id age body; do
     [ -n "$id" ] || continue
@@ -1185,10 +1191,10 @@ print_status_sections() {
 
 print_status_presentation() {  # [<deduped-raw-rows>]
   local rows=${1:-} lock="$STATE/.status-presentation-lock" snapshot annotation_manifest fully_presented='' rc=0
-  local lock_rc holder_pid
+  local lock_rc holder_pid inbox_rc=0
   # Ahead of the status sections and outside their lock, so neither a busy lock
   # nor a home with no status logs hides a waiting note.
-  print_inbox_waiting_section || true
+  print_inbox_waiting_section || inbox_rc=1
   if fm_lock_acquire_wait_bounded "$lock" "$PRESENTATION_LOCK_TIMEOUT"; then
     :
   else
@@ -1215,6 +1221,7 @@ print_status_presentation() {  # [<deduped-raw-rows>]
   fi
   if [ "$rc" -eq 0 ] && [ -n "$snapshot" ]; then print_status_sections "$snapshot" "$fully_presented" || rc=1; fi
   fm_lock_release "$lock"
+  [ "$inbox_rc" -eq 0 ] || rc=1
   return "$rc"
 }
 

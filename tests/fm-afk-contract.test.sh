@@ -687,6 +687,9 @@ test_live_workers_counts_only_working_workers() {
   fm_write_meta "$home/state/mate-1.meta" "window=remote:mate-1" "kind=secondmate"
   [ "$(contract "$home" live-workers)" = 1 ] \
     || fail "nine records with six finished and two asking should count only the paused worker: $(contract "$home" live-workers)"
+  printf 'blocked [key=paused-overdue-paused]: paused 700000s, wait overdue - decide or release\n' >> "$home/state/paused.status"
+  [ "$(contract "$home" live-workers)" = 1 ] \
+    || fail "the supervisor's overdue-pause alert is not the worker's word, so the paused worker still counts: $(contract "$home" live-workers)"
 
   fm_write_meta "$home/state/busy.meta" "window=fm-busy" "kind=ship"
   printf 'working [at=1]: implementing\n' > "$home/state/busy.status"
@@ -710,7 +713,7 @@ test_live_workers_counts_only_working_workers() {
   touch -t 203001010000 "$home/state/done-1.inbox/handled/001.msg"
   [ "$(contract "$home" live-workers)" = 5 ] \
     || fail "a finished worker that acknowledged a later steer should count again: $(contract "$home" live-workers)"
-  pass "live-workers counts working workers only: finished, failed, asking, blocked, and captain-held workers free their slot; paused ones keep it"
+  pass "live-workers counts working workers only: finished, failed, asking, blocked, and captain-held workers free their slot; paused ones keep it, overdue or not"
 }
 
 test_readback_renders_words_verbatim_with_the_record_scalars

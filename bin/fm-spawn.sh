@@ -218,7 +218,8 @@
 #   even when they select different backends. A fresh spawn first takes the
 #   per-home task-set lock and refuses rather than waits when another operation
 #   owns it. The refusal names another spawn or forced teardown when the recorded
-#   holder role is known, otherwise another operation. --relaunch is exempt
+#   holder role is known, otherwise another operation, and exits 75 with nothing
+#   created, so the item stays queued for a later start. --relaunch is exempt
 #   because the existing task's control lock covers it.
 #   A fresh Treehouse-backed spawn also takes the project-identity lock in the local
 #   root Firstmate home's state directory before slot allocation and holds it through
@@ -837,8 +838,10 @@
 #   merges (FirstMate's and T3 Code's own upstream syncs), recorded as
 #   upstream_sync=1. That record is the one thing bin/fm-merge-local.sh accepts
 #   to let the supervision branch land the task while the captain is away; it
-#   requires --upkeep and --mode local-only, and every other local-only task
-#   keeps waiting for the captain.
+#   requires --upkeep and --mode local-only, and is refused unless the project
+#   is this FirstMate repository (bin/fm-role-lib.sh's lineage check) or the
+#   T3 Code fork (project t3code-fork). Every other local-only task keeps
+#   waiting for the captain.
 set -eu
 
 # Template replacements must stay literal on Bash 5.2+ and stock macOS Bash.
@@ -2418,7 +2421,7 @@ if [ "${#POS[@]}" -gt 0 ] && [ "${POS[0]}" != "$idpart" ] && case "$idpart" in *
     pair_rc=0
     FM_SPAWN_NO_GUARD=1 "$FM_ROOT/bin/fm-spawn.sh" "${pair_args[@]}" || pair_rc=$?
     if [ "$pair_rc" -eq "$FM_PROJECT_CAPACITY_DEFER_EXIT" ]; then
-      echo "batch: DEFERRED ${pair%%=*} (${pair#*=}) - its project, this machine's lanes, or the away worker limit is at capacity, so it stays queued" >&2
+      echo "batch: DEFERRED ${pair%%=*} (${pair#*=}) - its project, this machine's lanes, or the away worker limit is at capacity, or another operation holds this home's task set, so it stays queued" >&2
       [ "$rc" -ne 0 ] || rc=$FM_PROJECT_CAPACITY_DEFER_EXIT
     elif [ "$pair_rc" -eq "$SPAWN_SIZING_QUEUED_EXIT" ]; then
       echo "batch: QUEUED ${pair%%=*} (${pair#*=}) - no Claude account has room for it now; its start is retried at the time named above" >&2
@@ -2602,7 +2605,7 @@ if [ "$RELAUNCH" -eq 0 ]; then
         echo "error: this home's task set is locked by another operation; refusing to create task $ID rather than racing it" >&2
         ;;
     esac
-    exit 1
+    spawn_defer "$FM_PROJECT_CAPACITY_DEFER_EXIT"
   fi
   if ! fm_lock_set_role "$SPAWN_TASK_SET_LOCK" task-spawn; then
     fm_lock_release "$SPAWN_TASK_SET_LOCK" || true
@@ -4631,6 +4634,13 @@ if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] &&
   git -C "$PROJ_ABS" rev-parse --git-dir >/dev/null 2>&1 &&
   ! git -C "$PROJ_ABS" rev-parse --verify --quiet HEAD >/dev/null 2>&1; then
   echo "error: spawn refused: project $PROJ_ABS has no commit yet (unborn HEAD), so there is nothing to branch a worktree from; make one commit in the project, for example 'git -C $PROJ_ABS commit --allow-empty -m \"chore: initial commit\"', then spawn again" >&2
+  exit 1
+fi
+# Only FirstMate's and the T3 Code fork's own upstream merges carry the mark
+# (header).
+if [ "$UPSTREAM_SYNC" -eq 1 ] && [ "$(basename "$PROJ_ABS")" != t3code-fork ] &&
+  ! fm_role_self_repo "$PROJ_ABS" "$FM_ROOT"; then
+  echo "error: --upstream-sync marks FirstMate's or the T3 Code fork's own nightly upstream merge; project $PROJ_ABS is neither this FirstMate repository nor t3code-fork" >&2
   exit 1
 fi
 # Project capacity admission (bin/fm-project-capacity-lib.sh owns the

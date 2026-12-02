@@ -593,10 +593,12 @@ stop_job() {
 }
 
 test_waiting_is_a_wait_that_ends_by_itself() {
-  local tonight
+  local tonight noon
   make_home own-wait
   worker_meta w1 scout
-  declares 'paused [at=1700000000]: the import is running until 2099-01-01T12:00Z'
+  # Noon on 1 Jan 2099, local time, so the end falls on that local day in any zone.
+  noon=$(perl -e 'use POSIX; print strftime("%Y-%m-%dT%H:%MZ", gmtime(mktime(0, 0, 12, 1, 0, 199)))')
+  declares "paused [at=1700000000]: the import is running until $noon"
   cards sync || fail "the pass should pass"
   assert_equals "Waiting · 1 Jan 2099" "$(card_of)" "a pause whose end time is on a later day reads Waiting with that day"
   # The last minute of today, local time, so the end is ahead and still today.
@@ -628,6 +630,24 @@ test_waiting_is_a_wait_that_ends_by_itself() {
   cards sync || fail "the pass should pass"
   assert_equals "Queued" "$(card_of)" "the job's end leaves the finished work with firstmate"
   pass "fm-t3-crew-status: Waiting shows only for a running job or a pause whose end time is ahead"
+}
+
+test_trouble_outranks_a_running_job() {
+  make_home job-blocked
+  worker_meta w1 scout
+  job_runs
+  declares 'blocked [at=1700000000]: need the staging creds'
+  cards sync || fail "the pass should pass"
+  assert_equals "Queued" "$(card_of)" "a blocked worker is firstmate's move though its job still runs"
+  stop_job
+  make_home job-question
+  worker_meta w1 scout
+  job_runs
+  declares 'needs-decision [key=layout] [at=1700000000]: which layout'
+  cards sync || fail "the pass should pass"
+  assert_equals "Queued" "$(card_of)" "an open question is firstmate's move though the worker's job still runs"
+  stop_job
+  pass "fm-t3-crew-status: a blocked worker or an open question reads Queued while its own job runs"
 }
 
 # hold_kind <id> <parked|future> -> an open hold of that kind on the row.
@@ -889,6 +909,14 @@ test_future_and_parked_holds() {
     || fail "could not date the origin hold"
   cards sync || fail "the pass should pass"
   assert_equals "Scheduled · 1 Feb 2099" "$(card_of)" "a dated future hold shows the earliest date that counts"
+  (cd "$HOME_DIR" && tasks-axi hold w1-later --reason "after the review" --kind future --until 2000-01-01) >/dev/null \
+    || fail "could not date the origin hold in the past"
+  cards sync || fail "the pass should pass"
+  assert_equals "Scheduled · 9 Mar 2099" "$(card_of)" "a future hold whose date has passed never names that day"
+  (cd "$HOME_DIR" && tasks-axi hold w1 --reason "after the pilot week" --kind future --until 2000-02-01) >/dev/null \
+    || fail "could not date the hold in the past"
+  cards sync || fail "the pass should pass"
+  assert_equals "Scheduled" "$(card_of)" "future holds whose dates have all passed read Scheduled with no date"
   make_home snoozed
   hold_kind w1 parked
   cards sync || fail "the pass should pass"
@@ -1276,6 +1304,7 @@ test_waiting_outranks_testing
 test_a_scout_never_shows_testing
 test_declared_states_label_between_turns
 test_waiting_is_a_wait_that_ends_by_itself
+test_trouble_outranks_a_running_job
 test_decision_key_alone_is_firstmates_move
 test_finished_ship_follows_its_merge_posture
 test_merged_pr_no_longer_waits_for_the_captain

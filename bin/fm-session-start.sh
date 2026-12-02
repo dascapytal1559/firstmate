@@ -269,8 +269,9 @@
 #             already treats a lock owned through shared ancestry or a trusted
 #             same-session Claude id as its own, so the re-emit proceeds, while
 #             a lock another live session took meanwhile still produces the
-#             ordinary read-only path. A re-emit keeps the lock, wake queue,
-#             away posture, and network checks inline, and prints each bulky
+#             ordinary read-only path. A re-emit keeps the lock, wake queue
+#             (its preview up to a byte budget), away posture, and network
+#             checks inline, and prints each bulky
 #             section - the supervision block, backlog, task meta, status tails,
 #             and CONTEXT files - as a one-line pointer to its file or command,
 #             so it fits under a harness's hook output cap (Claude: 10,000
@@ -470,6 +471,24 @@ subsection() { printf '\n%s\n%s\n' "$1" "$SUBRULE"; }
 # in this file's header).
 print_reemit_pointer() {  # <path> <what to read it for>
   printf 'not reprinted in a context re-emit; read %s %s\n' "$1" "$2"
+}
+
+# The wake queue preview is the one section a re-emit keeps inline, and its
+# sections are capped one by one but not together, so a re-emit prints only
+# its first REEMIT_PREVIEW_BYTES bytes, whole lines only, and names how many
+# lines the turn's own drain presents beyond them. A session start prints it
+# whole.
+REEMIT_PREVIEW_BYTES=2500
+print_wake_preview() {  # <preview>
+  [ -n "$1" ] || return 0
+  if [ "$REEMIT" -eq 0 ]; then
+    printf '%s\n' "$1"
+    return 0
+  fi
+  printf '%s\n' "$1" | LC_ALL=C awk -v budget="$REEMIT_PREVIEW_BYTES" '
+    !cut && used + length($0) + 1 <= budget { print; used += length($0) + 1; next }
+    { cut++ }
+    END { if (cut) printf "WAKE QUEUE: %d more preview lines not reprinted in a context re-emit (byte cap); bin/fm-wake-drain.sh presents them all.\n", cut }'
 }
 
 # print_file_or_absent <path> <label>: full contents under a labeled
@@ -994,8 +1013,10 @@ else
       *) printf 'Nothing is waiting.%s\n' "$WAKE_DOWNTIME_NOTE" ;;
     esac
   fi
-  [ -z "$BRANCH_REPLAY_OUT" ] || printf '%s\n' "$BRANCH_REPLAY_OUT"
-  [ -z "$DRAIN_OUT" ] || printf '%s\n' "$DRAIN_OUT"
+  WAKE_PREVIEW_OUT=$BRANCH_REPLAY_OUT
+  [ -z "$DRAIN_OUT" ] || WAKE_PREVIEW_OUT="${WAKE_PREVIEW_OUT:+$WAKE_PREVIEW_OUT
+}$DRAIN_OUT"
+  print_wake_preview "$WAKE_PREVIEW_OUT"
   # A home signed in to T3 Code recovers the T3 workers a server restart ended
   # (bin/fm-t3-restart.sh owns detection and recovery); silent unless the
   # server restarted since this home last recorded it. Other homes run nothing.

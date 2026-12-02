@@ -13,7 +13,7 @@
 # Which version is judged: the one named, else the one an install would pick
 # under this Mac's 7-day age wait (npm min-release-age, uv exclude-newer): the
 # latest release when it is at least 7 days old, otherwise the highest earlier
-# release that is (npm: highest version up to latest; PyPI: newest upload).
+# release that is (npm: highest version up to latest; PyPI: highest version).
 # Pre-releases and yanked PyPI releases are never picked.
 #
 # It prints one "label: value" line per fact, then one verdict line:
@@ -129,6 +129,9 @@ post_json() {
 
 uri() { jq -rn --arg s "$1" '$s | @uri'; }
 
+# one_object <file>: the file holds exactly one JSON object.
+one_object() { jq -e -s 'length == 1 and (.[0] | type == "object")' "$1" >/dev/null 2>&1; }
+
 flags=()
 flag() { flags+=("$1"); }
 line() { printf '%-15s %s\n' "$1:" "$2"; }
@@ -160,7 +163,7 @@ fi
 if [ "$code" = 404 ]; then
   line package "$eco $name"
   flag "not on the registry (a misspelled or invented name?)"
-elif [ "$code" != 200 ] || ! jq -e 'type == "object"' "$meta" >/dev/null 2>&1; then
+elif [ "$code" != 200 ] || ! one_object "$meta"; then
   line package "$eco $name"
   flag "could not read the registry (HTTP $code)"
   failed_lookup=1
@@ -190,7 +193,12 @@ if [ ${#flags[@]} -eq 0 ] && [ "$eco" = npm ]; then
     picked_time=$(jq -r --arg v "$pick" '.time[$v] // empty' "$meta")
     # shellcheck disable=SC2016
     v=$(jq -c --arg v "$pick" '.versions[$v]' "$meta")
-    installs=$(printf '%s' "$v" | jq -r '[(.scripts // {} | to_entries[] | select(.key | test("^(preinstall|install|postinstall)$")) | "\(.key): \(.value)"),
+    # The script text is the package's own: control characters become spaces
+    # and each script is cut to 200 characters before it is shown or logged.
+    installs=$(printf '%s' "$v" | jq -r '[(.scripts // {} | to_entries[] | select(.key | test("^(preinstall|install|postinstall)$"))
+        | (.value | tostring | explode | map(if . < 32 or . == 127 then 32 else . end) | implode
+           | if length > 200 then .[:200] + "..." else . end) as $s
+        | "\(.key): \($s)"),
       (if .gypfile == true then "native build (binding.gyp)" else empty end)] | join("; ")')
     if [ -z "$installs" ] && [ "$(printf '%s' "$v" | jq -r '.hasInstallScript // false')" = true ]; then
       installs="install script declared"
@@ -214,11 +222,21 @@ elif [ ${#flags[@]} -eq 0 ]; then
     | def up($v): [$doc.releases[$v][]? | .upload_time_iso_8601 | sub("\\.[0-9]+"; "") | (try fromdateiso8601 catch null)] | min;
       def usable($v): ($doc.releases[$v] // []) as $f | ($f | length) > 0 and ($f | all(.yanked | not));
       def pre: test("(a|b|rc|dev)[0-9]*"; "i");
+      # PEP 440 order of a final or post release: epoch, release numbers
+      # without trailing zeros, post number (-1 for none); local labels ignored.
+      def key: ascii_downcase | split("+")[0]
+        | (if test("^[0-9]+!") then (split("!")[0] | tonumber) else 0 end) as $epoch
+        | sub("^[0-9]+!"; "") | sub("^v"; "")
+        | (capture("^(?<rel>[0-9]+(\\.[0-9]+)*)(?<rest>.*)$") // {rel: "0", rest: ""}) as $m
+        | ([$m.rest | capture("(post|rev|r|-)[._-]?(?<n>[0-9]*)") | .n] | first) as $post
+        | [$epoch,
+           ($m.rel | split(".") | map(tonumber) | until(length <= 1 or .[-1] != 0; .[:-1])),
+           (if $post == null then -1 elif $post == "" then 0 else ($post | tonumber) end)];
       if $want != "" then (if $doc.releases[$want] then $want else empty end)
       elif $latest != "" and usable($latest) and ((up($latest) // 9e18) <= $cutoff) then $latest
       else
-        [$doc.releases | keys[] | select((pre | not) and usable(.)) | {v: ., t: up(.)} | select(.t != null and .t <= $cutoff)]
-        | max_by(.t).v // empty
+        [$doc.releases | keys[] | select((pre | not) and usable(.)) | select((up(.) // 9e18) <= $cutoff)]
+        | max_by(key) // empty
       end' "$meta")
   created=$(jq -r '[.releases[][]?.upload_time_iso_8601] | min // empty' "$meta")
   if [ -z "$pick" ]; then
@@ -343,10 +361,11 @@ if [ -n "$pick" ]; then
   body_p=$(jq -cn --arg n "$name" --arg e "$osv_eco" '{package: {name: $n, ecosystem: $e}}')
   code_v=$(post_json https://api.osv.dev/v1/query "$body_v" "$ov")
   code_p=$(post_json https://api.osv.dev/v1/query "$body_p" "$op")
-  if [ "$code_v" = 200 ] && [ "$code_p" = 200 ] && jq -e 'type == "object"' "$ov" "$op" >/dev/null 2>&1; then
-    advisories=$(jq -r '[.vulns[]?.id | select(startswith("MAL-") | not)] | join(", ")' "$ov")
-    mal_here=$(jq -r '[.vulns[]?.id | select(startswith("MAL-"))] | join(", ")' "$ov")
-    mal_elsewhere=$(jq -r --slurpfile here "$ov" '[.vulns[]?.id | select(startswith("MAL-"))] - [$here[0].vulns[]?.id] | join(", ")' "$op")
+  # shellcheck disable=SC2016  # jq program.
+  if [ "$code_v" = 200 ] && [ "$code_p" = 200 ] && one_object "$ov" && one_object "$op" \
+    && advisories=$(jq -r '[.vulns[]?.id | select(startswith("MAL-") | not)] | join(", ")' "$ov" 2>/dev/null) \
+    && mal_here=$(jq -r '[.vulns[]?.id | select(startswith("MAL-"))] | join(", ")' "$ov" 2>/dev/null) \
+    && mal_elsewhere=$(jq -r --slurpfile here "$ov" '[.vulns[]?.id | select(startswith("MAL-"))] - [$here[0].vulns[]?.id] | join(", ")' "$op" 2>/dev/null); then
     if [ -n "$advisories" ]; then
       line advisories "$advisories"
       flag "known advisories for this version ($advisories)"

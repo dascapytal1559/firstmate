@@ -139,11 +139,15 @@ test_an_unreadable_server_is_a_failure() {
   fresh
   "$TOOL" record docs "$URL" >/dev/null
   world '{"down": true}'
+  mkdir -p "${BRIEFING%/*}"
+  printf '## MCP tool check\n\n- **MCP tool check failed for docs2:** earlier\n' > "$BRIEFING"
   local out
   out=$("$TOOL" 2>&1)
   expect_code 1 "$?" "a server that cannot be listed fails the step"
   assert_contains "$out" "docs: HTTP 503" "the reason is given"
-  assert_grep "- **MCP tool check failed for docs:** could not list its tools (HTTP 503)" "$BRIEFING" "the briefing says it is unknown"
+  assert_grep "- **MCP tool check failed for docs:** could not list its tools (HTTP 503)" "$BRIEFING" "the briefing says it is unknown, beside a longer name's line"
+  "$TOOL" >/dev/null 2>&1
+  assert_equals 1 "$(grep -c -F -- '- **MCP tool check failed for docs:**' "$BRIEFING")" "the same failure is briefed once"
   assert_absent "$LOG" "an unreadable server is not logged as a change"
   "$TOOL" record other "$URL" >/dev/null 2>&1
   expect_code 1 "$?" "a server that cannot be listed cannot be recorded"
@@ -165,15 +169,22 @@ test_the_bearer_token_is_sent_but_never_kept() {
   fi
   "$TOOL" >/dev/null
   expect_code 0 "$?" "the nightly check sends the token too"
+  rm -rf "$FM_HOME/data/security/mcp"
+  (cd "$TMP_ROOT" && "$TOOL" record docs "$URL" --bearer-file token >/dev/null)
+  expect_code 0 "$?" "a token server is recorded with a relative token path"
+  assert_equals "$TMP_ROOT/token" "$(jq -r .bearer_file "$RECORD")" "a relative token path is kept absolute"
+  (cd / && "$TOOL" >/dev/null)
+  expect_code 0 "$?" "the nightly check finds the token from another folder"
   pass "fm-mcp-tools: a bearer token is sent from its file and never stored or shown"
 }
 
-# A url whose path, query or user part holds a key is used to read the server
+# A url whose path, query or user part holds a key (even a password with an
+# "@" in it) is used to read the server
 # but never written to the security log or the briefing, and a record edited to
 # a non-https url is not read at all.
 test_a_url_key_never_reaches_the_log() {
   fresh
-  local secret_url='https://u:pw-sekret@mcp.example.invalid/api/s/path-sekret/mcp?key=query-sekret' out
+  local secret_url='https://u:pw-sekret@at-sekret@mcp.example.invalid/api/s/path-sekret/mcp?key=query-sekret' out
   "$TOOL" record docs "$secret_url" >/dev/null
   expect_code 0 "$?" "a server with a key in its url is recorded"
   world "$(jq -cn --argjson a "$(tool search 'Search, changed')" '{tools: [$a]}')"

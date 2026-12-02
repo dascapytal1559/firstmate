@@ -67,10 +67,10 @@ new_rows=()   # "<kind>\t<project>\t<what>\t<ids>"
 fail() { failures+=("$1: $2"); echo "fm-osv-scan: $1: $2" >&2; }
 
 # briefing_line <line>: append under the heading unless the line's label
-# (the text before ":**") is already in today's briefing.
+# (the text up to and including the first ":**") is already in today's briefing.
 briefing_line() {
   local text=$1 label existing=
-  label=${text%%:\*\**}
+  label="${text%%:\*\**}:**"
   [ -f "$BRIEFING" ] && existing=$(cat "$BRIEFING")
   case "$existing" in *"$label"*) return 0 ;; esac
   mkdir -p "${BRIEFING%/*}" || return 1
@@ -200,16 +200,16 @@ if [ ${#new_rows[@]} -gt 0 ]; then
 fi
 
 if [ "$write" = 0 ]; then
-  for row in "${new_rows[@]}"; do
+  for row in ${new_rows[@]+"${new_rows[@]}"}; do
     IFS=$'\t' read -r kind _ what ids <<<"$row"
     echo "would log: $kind | $what | nightly OSV scan: $ids"
   done
   [ -z "$summary" ] || echo "would brief: $summary"
-  for f in "${failures[@]}"; do echo "would brief: - **Dependency scan failed for ${f%%:*}:** ${f#*: }"; done
+  for f in ${failures[@]+"${failures[@]}"}; do echo "would brief: - **Dependency scan failed for ${f%%:*}:** ${f#*: }"; done
   exit "$status"
 fi
 
-for row in "${new_rows[@]}"; do
+for row in ${new_rows[@]+"${new_rows[@]}"}; do
   IFS=$'\t' read -r kind _ what ids <<<"$row"
   if ! fm_security_log_append "$kind" "$what" "nightly OSV scan: ${ids// /, }" open; then
     fail log "could not write the security log ($(fm_security_log_path))"
@@ -218,7 +218,7 @@ for row in "${new_rows[@]}"; do
   fi
 done
 [ -z "$summary" ] || briefing_line "$summary" || status=1
-for f in "${failures[@]}"; do
+for f in ${failures[@]+"${failures[@]}"}; do
   briefing_line "- **Dependency scan failed for ${f%%:*}:** ${f#*: }" || status=1
 done
 echo "fm-osv-scan: $scanned projects scanned, ${#new_rows[@]} new rows, ${#failures[@]} failures"

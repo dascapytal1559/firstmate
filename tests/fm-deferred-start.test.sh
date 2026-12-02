@@ -236,7 +236,8 @@ test_an_expired_start_is_dropped_and_reported() {
 }
 
 # run executes exactly the recorded start: a launch leaves no entry, a start the
-# limit refuses again stays recorded with 75, and any other refusal drops it.
+# limit refuses again stays recorded with 75, and any other refusal drops it
+# into the expired records with why.
 test_run_executes_the_recorded_start() {
   local bin out rc
   make_home run
@@ -253,8 +254,9 @@ test_run_executes_the_recorded_start() {
   rc=0
   out=$(STANDIN_RC=1 ds run broken 2>&1) || rc=$?
   [ "$rc" -eq 1 ] || fail "a failed start exited $rc, not fm-spawn's 1: $out"
-  assert_contains "$out" "did not launch (exit 1), so its entry is dropped" "the failed start was not named"
+  assert_contains "$out" "deferred start broken: dropped when it was run, because fm-spawn refused it (exit 1); its backlog item stays queued" "the failed start was not named"
   assert_absent "$(entry broken)" "a failed start kept its entry"
+  assert_contains "$(ds expired)" "broken"$'\t'"$NOW" "a failed start was not kept with the expired starts the return brief reads"
   DS_TOOL=
 
   # The real spawn refusing on the limit again keeps the entry.
@@ -264,9 +266,36 @@ test_run_executes_the_recorded_start() {
   rc=0
   out=$(FM_ROOT_OVERRIDE="$SPAWN_ROOT" ds run capped 2>&1) || rc=$?
   [ "$rc" -eq 75 ] || fail "a start the limit refused again exited $rc, not 75: $out"
-  assert_contains "$out" "refused it again; it stays recorded" "the re-deferral was not named"
+  assert_contains "$out" "deferred it again (exit 75) with nothing launched; it stays recorded" "the re-deferral was not named"
   assert_present "$(entry capped)" "a re-deferred start lost its entry"
   pass "run executes exactly the recorded start, keeps one the limit refuses again, and drops one that fails otherwise"
+}
+
+# A start fm-spawn defers for a reason other than the away limit (project or
+# lane capacity, the task set held, no account with room) records nothing
+# itself; run keeps the entry, exits 75, and the check announces it again
+# after the refire window rather than dropping it.
+test_a_start_deferred_otherwise_stays_recorded() {
+  local bin out rc code
+  make_home deferred-otherwise
+  bin=$(standin_bin deferred-otherwise)
+  DS_TOOL="$bin/fm-deferred-start.sh"
+  for code in 75 76; do
+    CLOCK=$NOW ds record "held-$code" --cwd "$SPAWN_ROOT" -- "held-$code" --mode local-only --yolo off || fail "record failed"
+    rc=0
+    out=$(STANDIN_RC=$code CLOCK=$NOW ds run "held-$code" 2>&1) || rc=$?
+    [ "$rc" -eq 75 ] || fail "a start fm-spawn deferred with exit $code exited $rc, not 75: $out"
+    assert_contains "$out" "deferred it again (exit $code) with nothing launched; it stays recorded" "the exit $code deferral was not named"
+    assert_present "$(entry "held-$code")" "a start fm-spawn deferred with exit $code lost its entry"
+    [ -z "$(ds expired)" ] || fail "a start fm-spawn deferred with exit $code was dropped: $(ds expired)"
+  done
+  out=$(CLOCK=$((NOW + 60)) ds due) || fail "due failed"
+  [ -z "$out" ] || fail "a start just run was announced again inside the refire window: $out"
+  out=$(CLOCK=$((NOW + 2000)) ds due) || fail "due failed"
+  assert_contains "$out" "deferred start held-75: no away worker limit applies now" "a start deferred with exit 75 was not announced again"
+  assert_contains "$out" "deferred start held-76: no away worker limit applies now" "a start deferred with exit 76 was not announced again"
+  DS_TOOL=
+  pass "a start fm-spawn defers for another reason stays recorded, exits 75, and is announced again after the refire window"
 }
 
 # Two runs of one recorded start that overlap launch it once: the second
@@ -320,10 +349,12 @@ test_the_supervisor_runs_a_recorded_start() {
 }
 
 test_start_by_and_spawn_flags_are_validated() {
-  local out rc
+  local out rc later iso other
   make_home flags
-  [ "$(FM_DEFERRED_START_NOW=$NOW "$TOOL" start-by 2026-12-30T20:00Z)" = "$(fm_utc_iso_to_epoch 2026-12-30T20:00Z)" ] \
-    || fail "a UTC start-by time was misread"
+  later=$((NOW + 86400))
+  iso=$(date -u -r "$later" +%Y-%m-%dT%H:%MZ 2>/dev/null || date -u -d "@$later" +%Y-%m-%dT%H:%MZ)
+  [ "$(FM_DEFERRED_START_NOW=$NOW "$TOOL" start-by "$iso")" = "$((later / 60 * 60))" ] \
+    || fail "the UTC start-by time $iso was misread"
   out=$(FM_DEFERRED_START_NOW=$NOW "$TOOL" start-by 07:00) || fail "HH:MM was refused"
   [ "$out" -gt "$NOW" ] && [ "$out" -le $((NOW + 86400)) ] || fail "07:00 is not the next local occurrence: $out"
   for bad in 7am 25:00 2020-01-01T00:00Z; do
@@ -335,6 +366,25 @@ test_start_by_and_spawn_flags_are_validated() {
   assert_contains "$out" "--upstream-sync marks a fresh local-only ship" "--upstream-sync without --upkeep"
   out=$(spawn task-x --mode no-mistakes --yolo off --upkeep --upstream-sync 2>&1) && fail "--upstream-sync on a no-mistakes ship was accepted"
   assert_contains "$out" "needs --mode local-only and --upkeep" "--upstream-sync on another mode"
+  # --upstream-sync belongs to FirstMate's and the T3 Code fork's own merges.
+  # An unreadable capacity declaration stops every admitted start at the very
+  # next gate, so no case here can launch a worker.
+  printf 'broken\n' > "$HOME_DIR/config/project-capacity"
+  for other in other-project t3code-fork; do
+    git init -q -b main "$TMP_ROOT/flags/$other"
+    git -C "$TMP_ROOT/flags/$other" commit -q --allow-empty -m "$other"
+  done
+  rc=0
+  out=$(FM_SPAWN_NO_GUARD=1 spawn task-x "$TMP_ROOT/flags/other-project" claude --mode local-only --yolo off --upkeep --upstream-sync 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "--upstream-sync on a project that is neither FirstMate nor t3code-fork exited $rc, not 1: $out"
+  assert_contains "$out" "is neither this FirstMate repository nor t3code-fork" "--upstream-sync on another project"
+  assert_absent "$HOME_DIR/state/task-x.meta" "a refused --upstream-sync start wrote a task record"
+  for other in "$TMP_ROOT/flags/t3code-fork" "$SPAWN_ROOT"; do
+    out=$(FM_SPAWN_NO_GUARD=1 spawn task-x "$other" claude --mode local-only --yolo off --upkeep --upstream-sync 2>&1) \
+      && fail "the fixture's unreadable capacity declaration did not stop the start on $other"
+    assert_not_contains "$out" "is neither this FirstMate repository" "--upstream-sync refused on $other"
+    assert_contains "$out" "project capacity declaration is unreadable" "the start on $other did not reach the next gate"
+  done
   out=$(spawn task-x --secondmate --start-by 07:00 2>&1) && fail "--start-by on a secondmate was accepted"
   assert_contains "$out" "--start-by applies to a fresh ship or scout start" "--start-by on a secondmate"
   pass "start-by times are read as the next local HH:MM or a future UTC time, and the new spawn flags are refused outside their use"
@@ -349,6 +399,7 @@ fm_test_run \
   test_a_blocked_start_is_warned_then_dropped_out_loud \
   test_an_expired_start_is_dropped_and_reported \
   test_run_executes_the_recorded_start \
+  test_a_start_deferred_otherwise_stays_recorded \
   test_overlapping_runs_launch_once \
   test_the_supervisor_runs_a_recorded_start \
   test_start_by_and_spawn_flags_are_validated

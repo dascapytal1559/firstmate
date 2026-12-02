@@ -21,7 +21,8 @@
 #          last step of a server's review, and again once a change is reviewed.
 #          <name> is lowercase letters, digits, ".", "_" and "-"; <url> must be
 #          https. --bearer-file names a file holding a bearer token; the record
-#          keeps the path, never the token.
+#          keeps the path, made absolute so the nightly check finds it from
+#          any folder, never the token.
 # check    (the default; a step of bin/fm-nightly-checks.sh) lists every
 #          recorded server again. When the instructions or tools differ from
 #          the record, it appends one security-log row (kind mcp-change,
@@ -144,8 +145,11 @@ list_server() {
 }
 
 # origin <url>: the url's scheme and host, without any user, path or query.
+# The user part ends at the authority's last "@", since a password may hold one.
 origin() {
-  printf '%s' "$1" | sed -E 's#^([A-Za-z][A-Za-z0-9+.-]*://)([^/?#@]*@)?([^/?#]*).*#\1\3#'
+  local authority=${1#*://}
+  authority=${authority%%[/?#]*}
+  printf '%s://%s' "${1%%://*}" "${authority##*@}"
 }
 
 fingerprint() {
@@ -158,7 +162,11 @@ if [ "$action" = record ]; then
   shift 2
   bearer=
   case "${1:-}" in
-    --bearer-file) [ $# -eq 2 ] || die_usage "--bearer-file needs one path"; bearer=$2 ;;
+    --bearer-file)
+      [ $# -eq 2 ] || die_usage "--bearer-file needs one path"
+      bearer=$2
+      case "$bearer" in /*) ;; *) bearer="$PWD/$bearer" ;; esac
+      ;;
     '') ;;
     *) die_usage "unknown argument '$1'" ;;
   esac
@@ -192,7 +200,7 @@ today=$(date +%F)
 BRIEFING="$DATA/morning/$today.md"
 briefing_line() {
   local text=$1 label existing=
-  label=${text%%:\*\**}
+  label="${text%%:\*\**}:**"
   [ -f "$BRIEFING" ] && existing=$(cat "$BRIEFING")
   case "$existing" in *"$label"*) return 0 ;; esac
   mkdir -p "${BRIEFING%/*}" || return 1

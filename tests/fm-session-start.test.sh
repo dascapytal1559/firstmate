@@ -2845,6 +2845,50 @@ EOF
   pass "--reemit reprints the digest without repeating startup's mutating sweeps and still previews queued wakes for the drain"
 }
 
+# Each preview section has its own cap, but nothing capped their sum, so a busy
+# home's re-emit spilled past the 10,000-character hook cap (#8554) again. The
+# re-emit prints the preview's head and names the lines its drain presents.
+test_reemit_bounds_a_large_wake_preview_under_the_hook_output_cap() {
+  local rec root home fakebin reemit normal i now body
+  if ! command -v jq >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
+    pass "--reemit bounds a large wake preview (skipped: jq or python3 missing)"
+    return 0
+  fi
+  rec=$(new_world reemit-preview-cap)
+  IFS='|' read -r root home fakebin <<FIXTURE
+$rec
+FIXTURE
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  body=$(awk 'BEGIN { for (i = 0; i < 30; i++) printf "padding " }')
+  now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  mkdir -p "$home/state/inbox"
+  for i in $(seq -w 1 20); do
+    printf 'kind=ship\nwindow=fm-task-0%s\n' "$i" > "$home/state/task-0$i.meta"
+    printf 'needs-decision: [key=pick-%s] choose the rendering strategy %s\n' "$i" "$body" > "$home/state/task-0$i.status"
+  done
+  for i in $(seq -w 1 30); do
+    printf 'id=note-0%s\nat=%s\nsource=text\nannounce_marker=1\n--\na waiting note %s\n' "$i" "$now" "$body" \
+      > "$home/state/inbox/note-0$i.note"
+    append_wake "$home/state" signal "queued-0$i" "blocked: queued wake $i $body" || fail "seed wake failed"
+  done
+
+  normal=$(FM_FAKE_HARNESS_PID=$$ run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  [ "$(wake_queue_section "$normal" | wc -c)" -gt 10000 ] \
+    || fail "the fixture did not make the wake preview alone exceed the hook output cap"
+
+  reemit=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_FAKE_HARNESS_PID=$$ PATH="$fakebin:$BASE_PATH" \
+    env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT \
+    "$SESSION_START" --reemit)
+  [ "${#reemit}" -lt 10000 ] || fail "the re-emit is ${#reemit} characters, over the 10000-character hook output cap"
+  assert_contains "$(wake_queue_verdict "$reemit")" "run bin/fm-wake-drain.sh now" \
+    "the re-emit dropped the wake queue's instruction to drain"
+  assert_contains "$(wake_queue_section "$reemit")" "more preview lines not reprinted in a context re-emit (byte cap); bin/fm-wake-drain.sh presents them all." \
+    "the re-emit cut the preview without saying the drain presents the rest"
+  assert_contains "$reemit" "NEXT STEP" "the re-emit lost the sections after the wake queue"
+  pass "--reemit bounds a large wake preview under the hook output cap and points to the drain for the rest"
+}
+
 test_reemit_supervision_command_runs_from_a_home_path_with_a_space() {
   local rec root home fakebin reemit cmd out
   rec=$(new_world "reemit spaced home")
@@ -3867,6 +3911,7 @@ test_runtime_bound_leaves_harness_ancestry_headroom
 test_codex_sessionstart_hook_chain_selects_the_codex_protocol
 test_reemit_skips_startup_sweeps_but_keeps_the_wake_drain
 test_reemit_fits_the_hook_output_cap_and_points_to_bulky_sections
+test_reemit_bounds_a_large_wake_preview_under_the_hook_output_cap
 test_reemit_supervision_command_runs_from_a_home_path_with_a_space
 test_agents_baseline_stays_at_true_start_and_reemits_on_every_drifted_pi_compact
 test_read_only_pi_compact_refreshes_against_its_own_session_identity

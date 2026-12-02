@@ -532,6 +532,55 @@ failed'
   pass "every drain and session start's preview list each unacknowledged inbox note with its age, oldest first, until it is acknowledged"
 }
 
+# The away branch may not act on main's notes, so its drain never lists them
+# or tells it to acknowledge one: on 2 Dec an actor that could not act on a note
+# acknowledged it, and main's restart read "Nothing is waiting".
+test_branch_drain_leaves_main_inbox_notes_to_main() {
+  local dir state
+  if ! command -v jq >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
+    pass "the branch's drain leaves main's inbox notes to main (skipped: jq or python3 missing)"
+    return 0
+  fi
+  dir=$(make_case inbox-branch)
+  state="$dir/state"
+  write_note "$state" "$(date +%s)-Main1" "$(date +%s)" 'a note that is main'"'"'s work'
+  printf '1\n' > "$state/.branch-eligible-rows"
+  FM_SUPERVISION_ACTOR=branch FM_STATE_OVERRIDE="$state" "$DRAIN" > "$dir/branch.out" 2>&1 \
+    || fail "the branch's drain failed: $(cat "$dir/branch.out")"
+  ! grep -F 'INBOX WAITING' "$dir/branch.out" >/dev/null \
+    || fail "the branch's drain listed main's inbox note: $(cat "$dir/branch.out")"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$dir/main.out" 2>&1 || fail "main's drain failed: $(cat "$dir/main.out")"
+  grep -F "a note that is main's work" "$dir/main.out" >/dev/null \
+    || fail "main's drain did not list its own waiting note: $(cat "$dir/main.out")"
+  pass "the away branch's drain leaves main's unacknowledged inbox notes to main"
+}
+
+# An inbox that cannot be read is not an empty inbox: session start's preview
+# must not count it as nothing waiting.
+test_unreadable_inbox_marks_the_preview_incomplete() {
+  local dir state summary
+  if ! command -v jq >/dev/null 2>&1; then
+    pass "an unreadable inbox marks the preview incomplete (skipped: jq missing)"
+    return 0
+  fi
+  dir=$(make_case inbox-unreadable)
+  state="$dir/state"
+  summary="$dir/summary"
+  write_note "$state" "$(date +%s)-Lost1" "$(date +%s)" 'a note the preview cannot read'
+  printf '#!/bin/sh\nexit 1\n' > "$dir/fakebin/python3"
+  chmod +x "$dir/fakebin/python3"
+  HOME="$dir" PATH="$dir/fakebin:$PATH" FM_STATE_OVERRIDE="$state" "$DRAIN" --preview "$summary" > "$dir/preview.out" 2>&1 \
+    || fail "the preview failed: $(cat "$dir/preview.out")"
+  grep -Fx 'INBOX WAITING: the inbox could not be read; read it with bin/fm-inbox.sh list.' "$dir/preview.out" >/dev/null \
+    || fail "the preview did not say the inbox could not be read: $(cat "$dir/preview.out")"
+  grep -qx 'complete=0' "$summary" || fail "an unreadable inbox left the preview complete: $(cat "$summary")"
+  HOME="$dir" PATH="$dir/fakebin:$PATH" FM_STATE_OVERRIDE="$state" "$DRAIN" > "$dir/drain.out" 2>&1 \
+    || fail "an unreadable inbox changed the drain's exit status: $(cat "$dir/drain.out")"
+  grep -F 'INBOX WAITING: the inbox could not be read' "$dir/drain.out" >/dev/null \
+    || fail "the drain did not say the inbox could not be read: $(cat "$dir/drain.out")"
+  pass "an inbox that cannot be read is named and marks session start's preview incomplete, never empty"
+}
+
 # A home with no cursor manifest reads each offset from the legacy per-task
 # cursor the OPEN DECISIONS fold advances. The preview runs that fold, so it
 # must pin the offsets first or the next drain would read the note as shown.
@@ -571,3 +620,5 @@ test_routine_working_and_covered_done_stay_silent_on_the_empty_queue
 test_preview_presents_an_unread_note_and_leaves_it_for_the_drain
 test_preview_keeps_a_note_unread_on_a_home_with_only_legacy_cursors
 test_unacknowledged_inbox_notes_stay_listed_with_their_age
+test_branch_drain_leaves_main_inbox_notes_to_main
+test_unreadable_inbox_marks_the_preview_incomplete

@@ -25,6 +25,8 @@ test_rows_append_under_one_heading() {
   assert_equals "| date | kind | what and where | caught by | done |" "$(grep -m1 '^| date' "$LOG")" "the table heading is there"
   assert_equals "| $(date +%F) | injection | a page \\| with a pipe and a newline | worker stopped | open |" "$(tail -1 "$LOG")" "a pipe is escaped and a newline is a space"
   assert_equals 1 "$(fm_security_log_rows_containing 'skill x' | wc -l | tr -d ' ')" "rows are found by their text"
+  fm_security_log_append first-look $'pkg\033[2K\tname\r\001x' "check" open || fail "a row with control characters is written"
+  assert_equals "| $(date +%F) | first-look | pkg [2K name  x | check | open |" "$(tail -1 "$LOG")" "every control character in a cell is a space"
   pass "fm-security-log-lib: rows append under one heading, escaped"
 }
 

@@ -43,7 +43,7 @@
 #       print the log's path.
 #   fm_security_log_append <kind> <what> <caught> <done> [<date>]
 #       append one row, dated <date> (YYYY-MM-DD) or today; a "|" in a cell is
-#       escaped and a newline becomes a space. Returns 2 for an unknown kind,
+#       escaped and a newline or other control character becomes a space. Returns 2 for an unknown kind,
 #       an empty cell or a malformed date, 1 when the file cannot be written.
 #   fm_security_log_rows_containing <text>
 #       print every row whose text contains <text> (a fixed string), nothing
@@ -57,8 +57,7 @@ fm_security_log_path() {
 
 fm_security_log_cell() {
   local text=$1
-  text=${text//$'\r'/ }
-  text=${text//$'\n'/ }
+  text=${text//[[:cntrl:]]/ }
   text=${text//|/\\|}
   printf '%s' "$text"
 }

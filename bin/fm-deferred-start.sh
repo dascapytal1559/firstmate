@@ -51,10 +51,15 @@
 #   directory, after stamping fired=. Only one run of a task proceeds at a
 #   time (state/deferred-starts/run-<task>.lock, held until fm-spawn returns);
 #   a second run meanwhile exits 1 without touching the entry. A start that launched leaves no entry
-#   (fm-spawn forgets it). A start the limit refused again is recorded anew and
-#   exits 75. Any other refusal drops the entry and exits with fm-spawn's
-#   status, so a broken start is reported once rather than retried all night.
-#   An entry past its start-by time is dropped as in due and exits 1.
+#   (fm-spawn forgets it). A start fm-spawn defers again with nothing launched
+#   (exit 75: the away limit, which records it anew, project or lane capacity,
+#   or another operation holding the task set; exit 76: no account has room)
+#   keeps its entry and exits 75; an entry still stamped fired= is announced
+#   again after the refire window. Any other refusal moves the entry to the
+#   expired records with why, as in due, and exits with fm-spawn's status, so
+#   a broken start is reported once rather than retried all night. Exit 75
+#   always means the entry is still recorded. An entry past its start-by time
+#   is dropped as in due and exits 1.
 # list prints each entry on one line; expired prints `<task>\t<expired>\t
 #   <start_by>\t<queued>\t<why>` rows, with --since only those that expired
 #   then or later; forget removes an entry (fm-spawn runs it after every fresh
@@ -80,6 +85,7 @@ LOCK="$DIR/lock"
 CHECK_ID=deferred-start
 CHECK_SCRIPT="$STATE/$CHECK_ID.check.sh"
 DEFER_EXIT=75
+SIZING_EXIT=76
 REFIRE=${FM_DEFERRED_START_REFIRE_SECONDS:-1800}
 WARN=${FM_DEFERRED_START_WARN_SECONDS:-1800}
 EXPIRED_KEEP=$((14 * 86400))
@@ -149,13 +155,14 @@ retire_check_if_idle() {  # caller holds the lock
 }
 
 # Move <task>'s entry to the expired records with why it never started, and
-# print its one line; caller holds the lock.
-expire_entry() {  # <task> <now> <why>
-  local f="$QUEUE_DIR/$1"
-  printf 'deferred start %s: dropped at its start-by time %s, because %s; its backlog item stays queued\n' \
-    "$1" "$(local_time "$(entry_get "$f" start_by)")" "$3"
+# print its one line; caller holds the lock. <when> is when it was dropped,
+# and defaults to its start-by time.
+expire_entry() {  # <task> <now> <why> [<when>]
+  local f="$QUEUE_DIR/$1" when=${4:-}
+  [ -n "$when" ] || when="at its start-by time $(local_time "$(entry_get "$f" start_by)")"
+  printf 'deferred start %s: dropped %s, because %s; its backlog item stays queued\n' "$1" "$when" "$3"
   { cat "$f"; printf 'expired=%s\nwhy=%s\n' "$2" "$3"; } | write_file "$EXPIRED_DIR/$1" || {
-    echo "warning: could not drop the expired start of $1" >&2
+    echo "warning: could not drop the start of $1" >&2
     return 1
   }
   rm -f "$f"
@@ -393,16 +400,22 @@ EOF
   lock_drop
   ( cd "$cwd" && "$SCRIPT_DIR/fm-spawn.sh" "${args[@]}" ) || rc=$?
   [ "$rc" -ne 0 ] || return 0
-  lock_take || { echo "error: could not take $LOCK" >&2; return "$rc"; }
-  if [ -f "$f" ] && [ -z "$(entry_get "$f" fired)" ]; then
+  lock_take || { echo "error: could not take $LOCK; the recorded start of $task did not launch (exit $rc) and its entry is left as it was" >&2; return 1; }
+  if [ ! -f "$f" ]; then
+    retire_check_if_idle
     lock_drop
-    echo "deferred start $task: the away worker limit refused it again; it stays recorded and runs when a worker stops"
-    return "$DEFER_EXIT"
+    echo "deferred start $task: the recorded start did not launch (exit $rc), and its entry is already gone; its backlog item stays queued" >&2
+    return 1
   fi
-  rm -f "$f"
+  case "$rc" in
+    "$DEFER_EXIT"|"$SIZING_EXIT")
+      lock_drop
+      echo "deferred start $task: fm-spawn deferred it again (exit $rc) with nothing launched; it stays recorded and is announced again when there is room"
+      return "$DEFER_EXIT" ;;
+  esac
+  expire_entry "$task" "$(now)" "fm-spawn refused it (exit $rc)" "when it was run"
   retire_check_if_idle
   lock_drop
-  echo "deferred start $task: the recorded start did not launch (exit $rc), so its entry is dropped; its backlog item stays queued" >&2
   return "$rc"
 }
 

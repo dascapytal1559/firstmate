@@ -103,16 +103,20 @@ fm_hold_snoozed() {  # <task>
     }'
 }
 
-# fm_hold_scheduled <task>: read fm_hold_counts lines on stdin; exit 0 when
-# firstmate planned the task for later and print "bedtime" when a bedtime hold
-# counts, else the earliest date a future hold carries, or nothing when none has
-# a date. Exit 1 when no future hold counts for the task.
-fm_hold_scheduled() {  # <task>
-  awk -F '\t' -v task="$1" '
+# fm_hold_scheduled <task> [<today>]: read fm_hold_counts lines on stdin; exit 0
+# when firstmate planned the task for later and print "bedtime" when a bedtime
+# hold counts, else the earliest date a future hold carries that is not before
+# <today>, or nothing when none has such a date, so a printed date never names a
+# day already gone. <today> is the local date as YYYY-MM-DD, by default the
+# clock's. Exit 1 when no future hold counts for the task.
+fm_hold_scheduled() {  # <task> [<today>]
+  local today=${2:-}
+  [ -n "$today" ] || today=$(date +%Y-%m-%d)
+  awk -F '\t' -v task="$1" -v today="$today" '
     $2 == task && $1 == "bedtime" { bedtime = 1 }
     $2 == task && $1 == "future" {
       found = 1
-      if ($5 != "-" && (earliest == "" || $5 < earliest)) earliest = $5
+      if ($5 != "-" && $5 >= today && (earliest == "" || $5 < earliest)) earliest = $5
     }
     END {
       if (!found) exit 1

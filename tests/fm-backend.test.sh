@@ -986,6 +986,19 @@ test_backend_capability_table_matches_prior_name_lists() {
   pass "fm_backend_capability: every built-in backend answers every capability exactly as the name lists it replaced did"
 }
 
+# The lookup answers in the calling shell, so a hot caller needs no subshell; a
+# refusal must not leave the previous answer behind for the next reader.
+test_backend_capability_lookup_sets_answer_in_caller() {
+  local rc=0
+  fm_backend_capability_lookup herdr required-tools || fail "the lookup refused herdr required-tools"
+  [ "$FM_BACKEND_CAPABILITY" = 'herdr jq treehouse' ] \
+    || fail "the lookup should set 'herdr jq treehouse', got '$FM_BACKEND_CAPABILITY'"
+  fm_backend_capability_lookup bogus push 2>/dev/null || rc=$?
+  expect_code 1 "$rc" "fm_backend_capability_lookup bogus push"
+  [ -z "$FM_BACKEND_CAPABILITY" ] || fail "a refused lookup left the answer '$FM_BACKEND_CAPABILITY'"
+  pass "fm_backend_capability_lookup: answers in the calling shell and clears the answer on a refusal"
+}
+
 test_backend_capability_refuses_unknown_names() {
   local out err rc name
   for name in bogus codex-app '' 'tmux herdr'; do
@@ -1871,6 +1884,7 @@ test_backend_dispatch_tables_include_tern
 test_backend_name_explicit_beats_detection
 test_backend_validate_refuses_unknown
 test_backend_capability_table_matches_prior_name_lists
+test_backend_capability_lookup_sets_answer_in_caller
 test_backend_capability_refuses_unknown_names
 test_backend_source_shell_portable
 test_backend_source_requires_missing_adapter_file

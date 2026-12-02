@@ -556,7 +556,17 @@ fm_backend_validate_spawn() {  # <name>
 # malformed answer are each refused: an error on stderr, nothing on stdout,
 # and return 1. There is no default answer.
 fm_backend_capability() {  # <backend> <cap>
+  fm_backend_capability_lookup "${1-}" "${2-}" || return 1
+  printf '%s' "$FM_BACKEND_CAPABILITY"
+}
+
+# fm_backend_capability_lookup: fm_backend_capability's answer, set in
+# FM_BACKEND_CAPABILITY instead of printed, so a caller pays no subshell.
+# A refusal clears it, prints the error on stderr, and returns 1.
+FM_BACKEND_CAPABILITY=''
+fm_backend_capability_lookup() {  # <backend> <cap>
   local backend=${1-} cap=${2-} kind answer
+  FM_BACKEND_CAPABILITY=''
   local cap_visible_capture cap_push cap_keys cap_state_verified cap_exit cap_relaunch
   local cap_secondmate cap_remote_secondmate cap_supervisor cap_required_tools
   case "$backend" in
@@ -645,7 +655,7 @@ fm_backend_capability() {  # <backend> <cap>
     echo "error: backend '$backend' has a missing or malformed '$cap' answer '$answer'; refusing rather than guessing" >&2
     return 1
   fi
-  printf '%s' "$answer"
+  FM_BACKEND_CAPABILITY=$answer
 }
 
 # A flag answer is exactly yes or no. A list answer is one or more words of
@@ -671,13 +681,12 @@ fm_backend_capability_answer_valid() {  # <flag|list> <answer>
 # cautious answer, a caller testing this with `if` or `||` takes its refusing
 # branch on a refusal as well.
 fm_backend_capable() {  # <backend> <cap> [word]
-  local answer
-  answer=$(fm_backend_capability "${1-}" "${2-}") || return 2
+  fm_backend_capability_lookup "${1-}" "${2-}" || return 2
   if [ "$#" -ge 3 ]; then
-    fm_backend_list_contains "$answer" "$3"
+    fm_backend_list_contains "$FM_BACKEND_CAPABILITY" "$3"
     return
   fi
-  case "$answer" in
+  case "$FM_BACKEND_CAPABILITY" in
     yes) return 0 ;;
     no) return 1 ;;
   esac
@@ -1139,6 +1148,16 @@ fm_meta_last_target_fields() {  # <meta-file>
   return 0
 }
 
+# fm_backend_backdate_stamp sets <file>'s mtime to one second before now.
+fm_backend_backdate_stamp() {  # <file>
+  local past stamp
+  past=$(( $(date +%s) - 1 ))
+  stamp=$(TZ=UTC0 date -d "@$past" +%Y%m%d%H%M.%S 2>/dev/null) \
+    || stamp=$(TZ=UTC0 date -r "$past" +%Y%m%d%H%M.%S 2>/dev/null) \
+    || return 1
+  TZ=UTC0 touch -t "$stamp" "$1"
+}
+
 # Each entry is "<target><TAB><meta>", in scan order, so the first entry naming
 # a target is the meta a scan would return. One short entry per comparison
 # keeps a lookup linear in entries; a glob over one long joined string measured
@@ -1146,9 +1165,12 @@ fm_meta_last_target_fields() {  # <meta-file>
 fm_backend_meta_index_build() {  # <state-dir>
   local state=$1 meta tab=$'\t'
   FM_BACKEND_META_INDEX=()
-  # The stamp predates the scan, so any meta written after it reads as newer.
+  # The stamp predates the scan by a whole second, so any meta written after it
+  # reads as newer even where -nt compares whole seconds (bash 3.2).
   [ -z "$FM_BACKEND_META_INDEX_STAMP" ] || rm -f "$FM_BACKEND_META_INDEX_STAMP"
   FM_BACKEND_META_INDEX_STAMP=$(mktemp "${TMPDIR:-/tmp}/fm-meta-index.XXXXXX" 2>/dev/null) || FM_BACKEND_META_INDEX_STAMP=''
+  [ -z "$FM_BACKEND_META_INDEX_STAMP" ] || fm_backend_backdate_stamp "$FM_BACKEND_META_INDEX_STAMP" \
+    || { rm -f "$FM_BACKEND_META_INDEX_STAMP"; FM_BACKEND_META_INDEX_STAMP=''; }
   for meta in "$state"/*.meta; do
     [ -e "$meta" ] || continue
     fm_meta_last_target_fields "$meta" || continue

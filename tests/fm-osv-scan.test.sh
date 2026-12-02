@@ -21,6 +21,11 @@ BRIEFING="$HOME_DIR/data/morning/$(date +%F).md"
 FAKEBIN=$(fm_fakebin "$TMP_ROOT")
 export FAKE_OSV_DIR="$TMP_ROOT/osv" FAKE_OSV_LOG="$TMP_ROOT/osv.log" FAKE_OSV_PROJECTS="$HOME_DIR/projects"
 export PATH="$FAKEBIN:$PATH"
+# The nightly step runs under whatever bash the scheduler finds, which on macOS
+# is /bin/bash 3.2, so every case runs the scan under /bin/bash when it exists.
+SCAN_SHELL=bash
+[ -x /bin/bash ] && SCAN_SHELL=/bin/bash
+scan() { "$SCAN_SHELL" "$SCAN" "$@"; }
 
 cat > "$FAKEBIN/osv-scanner" <<'SH'
 #!/usr/bin/env bash
@@ -94,14 +99,14 @@ test_new_findings_are_logged_and_briefed_once() {
   report shop npm left-pad 1.0.0 GHSA-aaaa-bbbb-cccc MAL-2099-7 > "$FAKE_OSV_DIR/shop.json"
   report tools Go golang.org/x/net 0.1.0 GO-2099-1/CVE-2099-1 > "$FAKE_OSV_DIR/tools.json"
   local out
-  out=$("$SCAN")
+  out=$(scan)
   expect_code 0 "$?" "a scan with findings succeeds"
   assert_contains "$out" "2 projects scanned, 2 new rows" "the summary counts the night"
   assert_grep "| malware | shop: npm left-pad@1.0.0 | nightly OSV scan: GHSA-aaaa-bbbb-cccc, MAL-2099-7 | open |" "$LOG" "a malware finding is logged as malware"
   assert_grep "| advisory | tools: Go golang.org/x/net@0.1.0 | nightly OSV scan: CVE-2099-1/GO-2099-1 | open |" "$LOG" "an advisory keeps its aliases together"
   assert_grep "## Dependency scan" "$BRIEFING" "the briefing gets the heading"
   assert_grep "- **Dependency scan:** MALWARE in 1 package versions (shop); 1 package versions with new advisories (tools); rows in data/security/log.md." "$BRIEFING" "malware leads the briefing line"
-  out=$("$SCAN")
+  out=$(scan)
   expect_code 0 "$?" "a second night succeeds"
   assert_contains "$out" "nothing new" "known findings are not news"
   assert_equals 2 "$(grep -c '^| 20' "$LOG")" "no row is repeated"
@@ -111,10 +116,10 @@ test_new_findings_are_logged_and_briefed_once() {
 test_only_new_ids_for_a_known_version_are_logged() {
   fresh
   report tools Go golang.org/x/net 0.1.0 GO-2099-1/CVE-2099-1 > "$FAKE_OSV_DIR/tools.json"
-  "$SCAN" >/dev/null
+  scan >/dev/null
   # The same issue under a new alias set, plus one new issue.
   report tools Go golang.org/x/net 0.1.0 GO-2099-1/CVE-2099-1/GHSA-xxxx-yyyy-zzzz GO-2099-2 > "$FAKE_OSV_DIR/tools.json"
-  "$SCAN" >/dev/null
+  scan >/dev/null
   assert_equals 2 "$(grep -c 'tools: Go golang.org/x/net@0.1.0' "$LOG")" "the second night adds one row"
   assert_grep "| advisory | tools: Go golang.org/x/net@0.1.0 | nightly OSV scan: GO-2099-2 | open |" "$LOG" "only the new issue is in it"
   pass "fm-osv-scan: a known package version logs only its new findings"
@@ -122,7 +127,7 @@ test_only_new_ids_for_a_known_version_are_logged() {
 
 test_lockfile_selection() {
   fresh
-  "$SCAN" >/dev/null
+  scan >/dev/null
   local shop tools
   shop=$(grep "/shop/" "$FAKE_OSV_LOG")
   tools=$(grep "/tools/" "$FAKE_OSV_LOG")
@@ -141,7 +146,7 @@ test_failures_are_reported_not_silent() {
   rm -rf "$HOME_DIR/projects/tools"
   printf '127\n' > "$FAKE_OSV_DIR/shop.exit"
   local out
-  out=$("$SCAN" 2>&1)
+  out=$(scan 2>&1)
   expect_code 1 "$?" "a project that cannot be scanned fails the step"
   assert_contains "$out" "tools: registered, but there is no clone" "a missing clone is named"
   assert_grep "- **Dependency scan failed for shop:** osv-scanner exited 127: fixture failure" "$BRIEFING" "a scanner error reaches the briefing"
@@ -150,19 +155,59 @@ test_failures_are_reported_not_silent() {
   pass "fm-osv-scan: a project that cannot be scanned is reported, never passed"
 }
 
+# A failure-only night and a findings-only night each leave one array empty;
+# both must still reach the briefing, and --no-write must print them.
+test_a_night_with_only_failures_or_only_findings_is_briefed() {
+  fresh
+  rm -rf "$HOME_DIR/projects/tools"
+  local out
+  out=$(scan --no-write 2>/dev/null)
+  expect_code 1 "$?" "a dry run with a failure fails"
+  assert_contains "$out" "would brief: - **Dependency scan failed for tools:**" "a dry run shows the failure"
+  scan >/dev/null 2>&1
+  expect_code 1 "$?" "a failure-only night fails the step"
+  assert_grep "- **Dependency scan failed for tools:** registered, but there is no clone" "$BRIEFING" "a failure-only night reaches the briefing"
+  fresh
+  report shop npm left-pad 1.0.0 GHSA-aaaa-bbbb-cccc > "$FAKE_OSV_DIR/shop.json"
+  out=$(scan --no-write)
+  expect_code 0 "$?" "a dry run with findings succeeds"
+  assert_contains "$out" "would log: advisory | shop: npm left-pad@1.0.0" "a dry run shows the row"
+  scan >/dev/null
+  expect_code 0 "$?" "a findings-only night succeeds"
+  assert_grep "| advisory | shop: npm left-pad@1.0.0 | nightly OSV scan: GHSA-aaaa-bbbb-cccc | open |" "$LOG" "a findings-only night logs its row"
+  assert_grep "- **Dependency scan:** 1 package versions with new advisories (shop)" "$BRIEFING" "a findings-only night reaches the briefing"
+  pass "fm-osv-scan: a night with only failures or only findings is still briefed"
+}
+
+# A briefing line is skipped only when the same label is already there, not
+# when an earlier line's label merely starts with it.
+test_a_briefing_line_is_not_hidden_by_a_longer_label() {
+  fresh
+  mkdir -p "${BRIEFING%/*}"
+  printf '## Dependency scan\n\n- **Dependency scan failed for tools2:** earlier\n' > "$BRIEFING"
+  rm -rf "$HOME_DIR/projects/tools"
+  report shop npm left-pad 1.0.0 MAL-2099-9 > "$FAKE_OSV_DIR/shop.json"
+  scan >/dev/null 2>&1
+  assert_grep "- **Dependency scan failed for tools:** registered, but there is no clone" "$BRIEFING" "a project's failure is briefed beside a longer name's"
+  assert_grep "- **Dependency scan:** MALWARE in 1 package versions (shop)" "$BRIEFING" "the night's summary is briefed after an earlier failure line"
+  scan >/dev/null 2>&1
+  assert_equals 1 "$(grep -c -F -- '- **Dependency scan failed for tools:**' "$BRIEFING")" "the same failure is briefed once"
+  pass "fm-osv-scan: a briefing line is matched by its whole label"
+}
+
 test_no_write_and_missing_scanner() {
   fresh
   report shop npm left-pad 1.0.0 GHSA-aaaa-bbbb-cccc > "$FAKE_OSV_DIR/shop.json"
   local out
-  out=$("$SCAN" --no-write)
+  out=$(scan --no-write)
   expect_code 0 "$?" "a dry run succeeds"
   assert_contains "$out" "would log: advisory | shop: npm left-pad@1.0.0 | nightly OSV scan: GHSA-aaaa-bbbb-cccc" "the row is shown"
   assert_absent "$LOG" "a dry run writes no log"
   assert_absent "$BRIEFING" "a dry run writes no briefing"
-  out=$(PATH="$(fm_test_base_path_sans "$PATH" osv-scanner)" "$SCAN" 2>&1)
+  out=$(PATH="$(fm_test_base_path_sans "$PATH" osv-scanner)" scan 2>&1)
   expect_code 1 "$?" "a missing scanner fails the step"
   assert_contains "$out" "osv-scanner is not on PATH" "the missing scanner is named"
-  "$SCAN" --bogus >/dev/null 2>&1
+  scan --bogus >/dev/null 2>&1
   expect_code 2 "$?" "an unknown argument is a usage error"
   pass "fm-osv-scan: --no-write writes nothing, and a missing scanner is a failure"
 }
@@ -174,7 +219,7 @@ test_the_homes_own_repository_is_scanned() {
   printf '{}\n' > "$HOME_DIR/package-lock.json"
   git -C "$HOME_DIR" add package-lock.json
   report HOME npm self-dep 2.0.0 GHSA-1111-2222-3333 > "$FAKE_OSV_DIR/HOME.json"
-  "$SCAN" >/dev/null
+  scan >/dev/null
   assert_grep "| advisory | fleet: npm self-dep@2.0.0 |" "$LOG" "the home's own lockfile is scanned under its registry name"
   pass "fm-osv-scan: a project named like the home is the home's own repository"
 }
@@ -184,5 +229,7 @@ fm_test_run \
   test_only_new_ids_for_a_known_version_are_logged \
   test_lockfile_selection \
   test_failures_are_reported_not_silent \
+  test_a_night_with_only_failures_or_only_findings_is_briefed \
+  test_a_briefing_line_is_not_hidden_by_a_longer_label \
   test_no_write_and_missing_scanner \
   test_the_homes_own_repository_is_scanned

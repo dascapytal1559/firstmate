@@ -15,8 +15,8 @@
 # (bin/fm-afk-contract.sh), the supervision outcome store
 # (bin/fm-branch-outcome.sh), the held set in the backlog (tasks-axi), and the
 # status logs. Its order is fixed: supervisor health across the away window
-# first, then any recorded start bin/fm-deferred-start.sh dropped at its
-# start-by time inside the window, with why it never started (work the captain
+# first, then any recorded start bin/fm-deferred-start.sh dropped inside the
+# window, when it was dropped and why it never started (work the captain
 # expected overnight that never began leads the brief), then the captain's away
 # instructions - their words verbatim, including
 # superseded in-session mandates - followed by the away session's account of
@@ -536,7 +536,7 @@ scan_landed_awaiting_cleanup() {  # -> <task>\t<url> rows
 }
 
 render_return_brief() {  # <evidence-file> <blockers-file> <since-epoch> <drain-ok>
-  local evidence=$1 blockers=$2 since=$3 drain_ok=$4 now record superseded superseded_at archive_dir stamp dropped start_by why
+  local evidence=$1 blockers=$2 since=$3 drain_ok=$4 now record superseded superseded_at archive_dir stamp dropped why
   local tag task key summary count routine routine_visible captain handed handed_part visible_outcomes live held_err last verb rows status url drained=0 pointer
   now=$(date +%s)
   # Where main processes outcomes through the drain's BRANCH OUTCOMES section
@@ -565,16 +565,16 @@ render_return_brief() {  # <evidence-file> <blockers-file> <since-epoch> <drain-
   awk -F '\t' '$1 == "evidence" && ($2 == "health" || ($2 == "lifecycle" && ($3 ~ /^outcome store unreadable/ || $3 ~ /^status file unreadable:/ || $3 ~ /^away-posture record (unreadable|missing):/ || $3 ~ /^archived away-posture record/ || $3 ~ /^superseded away-posture record/))) { print "  - " $3 }' "$evidence"
 
   # 1b. work that was meant to start overnight and never did, first after
-  # health: a recorded start dropped at its start-by time, with why.
+  # health: a recorded start dropped inside the window, with when and why.
   dropped=$([ -z "$since" ] || FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-deferred-start.sh" expired --since "$since" 2>/dev/null)
   if [ -n "$dropped" ]; then
     printf 'Never started:\n'
-    while IFS="$(printf '\t')" read -r task stamp start_by _ why; do
+    while IFS="$(printf '\t')" read -r task stamp why; do
       [ -n "$task" ] || continue
-      printf '  - %s: dropped at its start-by time %s, because %s; its backlog item stays queued\n' \
-        "$task" "$(epoch_to_iso "${start_by:-$stamp}")" "${why:-the reason was not recorded}"
+      printf '  - %s: dropped at %s, because %s; its backlog item stays queued\n' \
+        "$task" "$(epoch_to_iso "$stamp")" "${why:-the reason was not recorded}"
     done <<EOF
-$dropped
+$(printf '%s\n' "$dropped" | awk -F '\t' '{ print $1 "\t" $2 "\t" $5 }')
 EOF
   fi
 

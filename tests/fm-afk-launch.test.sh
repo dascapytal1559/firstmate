@@ -108,7 +108,8 @@ unit_enter_records_the_posture_in_one_step_without_a_daemon() {
 
 # The night's journal joins the goodnight words (fork): `enter --journal-file`
 # records the words first and then each transcript verbatim, after one line
-# naming it, as one words block; an unreadable transcript writes nothing.
+# naming it, as one words block; an unreadable transcript writes nothing, and
+# a journal with no words while a record stands is refused, leaving its words.
 unit_enter_records_the_journal_with_the_words() {
   local st out rc expected
   st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-journal.XXXXXX")
@@ -133,6 +134,15 @@ unit_enter_records_the_journal_with_the_words() {
     pass "enter: the journal transcript is recorded verbatim after the goodnight words, and the other flags still apply"
   else
     fail "enter: the journal was not recorded with the words (rc=$rc): $(FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" "$CONTRACT" words | od -c | head -20) $out"
+  fi
+  out=$(FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" "$LAUNCH" enter \
+    --journal-file "$st/0401-voice-transcript-nemotron.md" 2>&1)
+  rc=$?
+  if [ "$rc" -eq 2 ] \
+    && [ "$(FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" "$CONTRACT" words; printf x)" = "$expected" ]; then
+    pass "enter: a journal with no words while away is refused and the recorded words stand"
+  else
+    fail "enter: a journal with no words while away was not refused cleanly (rc=$rc): $(FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" "$CONTRACT" words | od -c | head -20) $out"
   fi
   rm -rf "$st"
 }
