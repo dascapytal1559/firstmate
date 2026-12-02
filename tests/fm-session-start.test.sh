@@ -3700,6 +3700,36 @@ EOF
   pass "session start never touches a live watcher's lock"
 }
 
+# An inbox note nobody acknowledged is waiting work even when its own wake was
+# already presented and acknowledged elsewhere (on 2 Dec the away session held
+# a voice-journal note, and main's restart read "Nothing is waiting"), so the
+# verdict counts it and the preview below lists it with its age.
+test_wake_queue_counts_an_unacknowledged_inbox_note() {
+  local rec root home fakebin out verdict at
+  if ! command -v jq >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
+    pass "session start counts an unacknowledged inbox note as waiting (skipped: jq or python3 missing)"
+    return 0
+  fi
+  rec=$(new_world wake-inbox-note)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  mkdir -p "$home/state/inbox"
+  at=$(date -u -r "$(( $(date +%s) - 49 * 60 ))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$(( $(date +%s) - 49 * 60 ))" +%Y-%m-%dT%H:%M:%SZ)
+  printf 'id=1796147377-2e4yHL\nat=%s\nsource=text\nannounce_marker=1\n--\n[life-archive voice-journal, automated] a new voice journal is ready\n' "$at" \
+    > "$home/state/inbox/1796147377-2e4yHL.note"
+
+  out=$(run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  verdict=$(wake_queue_verdict "$out")
+  assert_contains "$verdict" "1 waiting (1 unacknowledged inbox note): run bin/fm-wake-drain.sh now" "an unacknowledged inbox note read as nothing waiting"
+  assert_contains "$(wake_queue_section "$out")" "1796147377-2e4yHL waiting 49 min: [life-archive voice-journal, automated] a new voice journal is ready" \
+    "the preview did not list the waiting note with its age"
+  [ -f "$home/state/inbox/1796147377-2e4yHL.note" ] || fail "session start acknowledged the note it only previewed"
+  pass "session start counts an unacknowledged inbox note as waiting and lists it with its age"
+}
+
 test_wake_queue_settles_nothing_it_cannot_prove_empty() {
   local rec root home fakebin out verdict posture token holder
   for posture in away daemon-flag incomplete read-only; do
@@ -3847,6 +3877,7 @@ test_wake_queue_settles_an_empty_start_over_a_dead_watcher
 test_wake_queue_preview_leaves_everything_for_the_drain
 test_wake_queue_leaves_an_unusable_row_for_the_drain_to_report
 test_wake_queue_leaves_a_live_watcher_alone
+test_wake_queue_counts_an_unacknowledged_inbox_note
 test_wake_queue_settles_nothing_it_cannot_prove_empty
 
 echo "# fm-session-start.test.sh: all assertions passed"

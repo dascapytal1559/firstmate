@@ -609,3 +609,15 @@ Approved by the captain on 2026-12-01; the warning and the named drop follow his
 Details: [Away worker limit](docs/configuration.md#away-worker-limit-configaway-worker-limit) and [Postures](docs/pi-supervision-branch.md#postures).
 
 Upstream: none.
+
+### Inbox notes stay in view
+
+A note in the captain's inbox that nobody has acknowledged is listed, with how long it has waited, on every queue read and at every session start, until someone handles and acknowledges it.
+A note's own notification is presented once, and whoever reads it can acknowledge that notification without acting on the note.
+On 2 December the overnight supervisor read the note for a voice journal recorded just before bed, judged filing it to be the main session's work, and acknowledged the notification; the main session then restarted to a summary that said nothing was waiting, and the journal's requests waited until the captain asked about them.
+Here every drain and session start's preview print an INBOX WAITING list of each unacknowledged note, oldest first, and session start counts those notes as waiting work.
+Upstream presents a note through its notification alone, so an acknowledged notification leaves the note out of view.
+Asked for by the captain on 2026-12-02, to stop that night's breakdown happening again.
+Details: [`bin/fm-wake-drain.sh`](bin/fm-wake-drain.sh) and [`bin/fm-inbox.sh`](bin/fm-inbox.sh).
+
+Upstream: none.

@@ -5,7 +5,8 @@
 # informational status lines, latest captain-facing statuses not covered by a
 # newer branch outcome, what waits on the captain now (WAITING FOR
 # CAPTAIN), OPEN DECISIONS, captain-call record divergence, unread
-# review-board feedback (BOARD FEEDBACK), and on
+# review-board feedback (BOARD FEEDBACK), the captain's inbox notes nobody has
+# acknowledged yet with their age (INBOX WAITING), and on
 # a supervision-host home the supervision session's new and unprocessed
 # outcomes (BRANCH OUTCOMES), then, in a T3 turn, claim that turn's usage for
 # what it was about (claim_wake_usage), then assert liveness.
@@ -37,6 +38,7 @@
 #   unusable    queued rows too malformed to present, which a drain retires
 #               and reports
 #   unread      UNREAD STATUS lines
+#   inbox       INBOX WAITING notes
 #   backstop    STATUS OUTCOME BACKSTOP lines, omitted ones included
 #   captain     tasks with unprocessed captain outcomes, held-back rows included
 #   routine     unread visible routine outcomes
@@ -255,6 +257,7 @@ write_preview_summary() {
   esac
   grep -q '^unread=' "$PREVIEW_STAGING" || printf 'unread=0\n' >> "$PREVIEW_STAGING" || return 1
   grep -q '^backstop=' "$PREVIEW_STAGING" || printf 'backstop=0\n' >> "$PREVIEW_STAGING" || return 1
+  grep -q '^inbox=' "$PREVIEW_STAGING" || printf 'inbox=0\n' >> "$PREVIEW_STAGING" || return 1
   {
     printf 'rows=%s\n' "$PREVIEW_ROWS"
     printf 'unusable=%s\n' "$PREVIEW_UNUSABLE"
@@ -887,6 +890,54 @@ EOF
   printf 'BOARD FEEDBACK: read one with bin/fm-procevent-lavish.sh read <result-file> before deciding or cleaning up that task; a live worker acknowledges its own notes, and an orphaned round is acknowledged with bin/fm-procevent.sh handled <source-id> <round> once relayed.\n' || return 1
 }
 
+# Print INBOX WAITING: every note in the captain's inbox (bin/fm-inbox.sh) not
+# yet acknowledged, oldest first, each with how long it has waited. A note's
+# own check wake is presented once and can be acknowledged by an actor that
+# could not act on it (the away session holds a note that is main's work), so
+# this standing list, on every drain and session start's preview until the
+# note is acknowledged with bin/fm-inbox.sh drain --ack, is what keeps an
+# unhandled note in view. bin/fm-inbox.sh receipts owns which notes are
+# pending. Bounded and silent like BOARD FEEDBACK, and a read failure never
+# changes the drain's exit status.
+print_inbox_waiting_section() {
+  local pending id age body line shown=0 omitted=0
+  local output='' used=0 bytes item_bytes=240 global_bytes=2000
+  command -v jq >/dev/null 2>&1 || return 0
+  pending=$(fm_run_timed 20 env FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-inbox.sh" receipts --all-pending 2>/dev/null) || return 0
+  pending=$(printf '%s' "$pending" | jq -r --argjson now "$(date +%s)" '
+    def ago: if . < 3600 then "\((. / 60) | floor) min"
+      elif . < 172800 then "\((. / 3600) | floor) h"
+      else "\((. / 86400) | floor) d" end;
+    [.pending[]? | select(.acknowledged != true)] | sort_by(.at) | .[] |
+    [.id, (($now - (.at | fromdateiso8601? // $now)) | if . < 0 then 0 else . end | ago),
+     ((.body // "") | gsub("[[:space:]]+"; " "))] | @tsv' 2>/dev/null) || return 0
+  [ -n "$pending" ] || return 0
+  while IFS=$(printf '\t') read -r id age body; do
+    [ -n "$id" ] || continue
+    fm_cap_line_var "$id waiting $age: $body" $((item_bytes - 1))
+    line=$FM_LINE_CAP_LINE
+    bytes=$(( ${#line} + 1 ))
+    if [ $((used + bytes)) -gt "$global_bytes" ]; then
+      omitted=$((omitted + 1))
+      continue
+    fi
+    output="$output$line
+"
+    used=$((used + bytes))
+    shown=$((shown + 1))
+  done <<EOF
+$pending
+EOF
+  preview_count inbox $((shown + omitted))
+  [ "$shown" -gt 0 ] || [ "$omitted" -gt 0 ] || return 0
+  printf 'INBOX WAITING (notes in the captain'"'"'s inbox nobody has acknowledged, oldest first; a standing list shown on every drain until each is handled):\n' || return 1
+  printf '%s' "$output" || return 1
+  if [ "$omitted" -gt 0 ]; then
+    printf 'INBOX WAITING: %d more omitted (byte cap)\n' "$omitted" || return 1
+  fi
+  printf 'INBOX WAITING: read one with bin/fm-inbox.sh list, handle it, answer its submitter with bin/fm-inbox.sh reply <id> when it needs one, then acknowledge it with bin/fm-inbox.sh drain --ack <id>.\n' || return 1
+}
+
 # Print BRANCH OUTCOMES: what the supervision host's session recorded since
 # main last drained (docs/supervision-host.md "Captain outcomes"). Off Pi this
 # presentation is what the Pi branch's transcript entries are. It runs only for
@@ -1133,6 +1184,9 @@ print_status_sections() {
 print_status_presentation() {  # [<deduped-raw-rows>]
   local rows=${1:-} lock="$STATE/.status-presentation-lock" snapshot annotation_manifest fully_presented='' rc=0
   local lock_rc holder_pid
+  # Ahead of the status sections and outside their lock, so neither a busy lock
+  # nor a home with no status logs hides a waiting note.
+  print_inbox_waiting_section || true
   if fm_lock_acquire_wait_bounded "$lock" "$PRESENTATION_LOCK_TIMEOUT"; then
     :
   else
