@@ -136,7 +136,7 @@ if [ ${#failures[@]} -eq 0 ]; then
         requirements*.txt)
           # Each exact "name==version" line, as "<repo path>\t<name>\t<version>".
           awk -v path="$f" '{
-              line = $0; sub(/#.*/, "", line); gsub(/[ \t\r]/, "", line); sub(/;.*/, "", line); sub(/\[.*\]/, "", line)
+              line = $0; sub(/#.*/, "", line); sub(/[ \t]+--.*/, "", line); sub(/\\[ \t\r]*$/, "", line); gsub(/[ \t\r]/, "", line); sub(/;.*/, "", line); sub(/\[.*\]/, "", line)
               if (line !~ /^[A-Za-z0-9][A-Za-z0-9._-]*===?[^=<>!~,*]+$/) next
               name = line; sub(/=.*/, "", name); name = tolower(name); gsub(/[-_.]+/, "-", name)
               ver = line; sub(/^[^=]*===?/, "", ver)

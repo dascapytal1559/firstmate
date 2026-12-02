@@ -441,9 +441,7 @@ fm_afk_launch_enter() {
   fm_afk_launch_host_engine_note
 }
 
-# Write the goodnight words (a file, else text) and then each journal file to
-# <out>: before each journal, a line break if the text so far lacks one, a
-# blank line, and one line naming the file; the bytes themselves are copied.
+# 0 when the goodnight words (a file, else text) hold a non-space character.
 fm_afk_launch_words_present() {  # <words-file> <words>
   if [ -n "$1" ]; then
     grep -q '[^[:space:]]' "$1" 2>/dev/null
@@ -453,6 +451,9 @@ fm_afk_launch_words_present() {  # <words-file> <words>
   return 1
 }
 
+# Write the goodnight words (a file, else text) and then each journal file to
+# <out>: before each journal, a line break if the text so far lacks one, a
+# blank line, and one line naming the file; the bytes themselves are copied.
 fm_afk_launch_compose_words() {  # <out> <words-file> <words> <journal>...
   local out=$1 words_file=$2 words=$3 journal
   shift 3
