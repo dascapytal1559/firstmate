@@ -89,6 +89,7 @@ The other owners read the file at every arm.
 A non-silent row an away turn records after the captain returned is also queued for main as a durable check wake.
 Silent outcomes remain in the store but are not queued or relayed as notes.
 An attended turn queues nothing: its captain rows reach main through the host's `branch-outcome` exit and the drain, and its routine rows stay in the store.
+A row with verdict `main` (this fork) hands main's own standing work back and queues its check wake in every posture; [pi-supervision-branch.md](pi-supervision-branch.md#while-the-record-exists) owns the rule.
 
 ### Leases and authority
 
@@ -139,6 +140,7 @@ The engine turn runs beside a captain who is present, so its guarded actions tak
 ### Away
 
 Every close goes to the engine; captain outcomes remain in the store until the return drain presents them (see [Captain outcomes](#captain-outcomes)).
+The one exception (this fork) is a queued hand-back row, which the engine's report with verdict `main` created: while one is queued, the host runs no engine turn and hands the close to main with a `supervision-host: the away session handed back main's own work` line.
 Every turn that starts attended meets the attended rule again at its start, and the offer's scan is the scope the turn claims: a close accepted away whose turn starts attended, because the captain returned in between, or an attended close whose task turned main-only (a decision appeared) while the successor started, reaches main unchanged and leaves that successor cycle running, with the handoff that turn had confirmed handed back to downtime as already announced, so that successor does not announce the same close again.
 A captain who leaves while an attended turn runs turns its captain outcomes into away outcomes: they wait for the return too.
 

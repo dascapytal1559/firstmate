@@ -27,7 +27,8 @@ export type OutcomeRow = {
   readonly seq: number;
   readonly epoch: number;
   readonly task: string;
-  readonly verdict: "routine" | "captain" | "notice";
+  /** main (fork): work the away session handed back to main; shown like a routine note. */
+  readonly verdict: "routine" | "captain" | "main" | "notice";
   readonly summary: string;
   readonly silent: boolean;
 };
@@ -43,7 +44,7 @@ function parseOutcomeRow(value: unknown): OutcomeRow | undefined {
   if (typeof row.seq !== "number" || !Number.isSafeInteger(row.seq) || row.seq < 1) return undefined;
   if (typeof row.epoch !== "number" || !Number.isSafeInteger(row.epoch) || row.epoch < 0) return undefined;
   if (typeof row.task !== "string" || row.task === "") return undefined;
-  if (row.verdict !== "routine" && row.verdict !== "captain" && row.verdict !== "notice") return undefined;
+  if (row.verdict !== "routine" && row.verdict !== "captain" && row.verdict !== "main" && row.verdict !== "notice") return undefined;
   if (typeof row.summary !== "string" || row.summary === "") return undefined;
   if (row.silent !== undefined && typeof row.silent !== "boolean") return undefined;
   const silent = row.silent === true;

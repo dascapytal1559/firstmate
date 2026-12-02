@@ -623,3 +623,22 @@ Asked for by the captain on 2026-12-02, to stop that night's breakdown happening
 Details: [`bin/fm-wake-drain.sh`](bin/fm-wake-drain.sh) and [`bin/fm-inbox.sh`](bin/fm-inbox.sh).
 
 Upstream: none.
+
+### The night's journal reaches main
+
+A journal recorded just before bed is read, and its asks planned, before the night starts, and anything that is the main session's own work during the night wakes the main session instead of waiting for the morning.
+On 30 November, 1 December and 2 December the overnight supervisor received the night's journal note after the bedtime turn had ended, judged filing it to be the main session's work, and could only hold it for the morning; on 2 December that left every one of the journal's asks undone, including "use all my tokens".
+This fork changes four things:
+
+- **Hand-back.** The overnight supervisor reports work that belongs to the main session's standing routines (a journal or other inbox note, a recorded start that expired or was dropped) with a third verdict, `main`.
+  That records the outcome and queues a check for the main session, the one check the overnight supervisor never takes, and while it waits every wake goes to the main session, which acts under its standing authority and goes back to sleep.
+  Upstream's away session takes every wake while the captain is away and can only hold what it may not do for the return.
+- **Journal in the away words.** `bin/fm-afk-launch.sh enter --journal-file` records the night's journal transcript, verbatim, after the goodnight words, so the overnight supervisor's mandate covers the journal's asks; upstream records only the words typed with `/afk`.
+- **A home turn-end check.** A home can install `config/turnend-check`, which the Claude Stop hook `bin/fm-turnend-home-check.sh` runs at every turn end of the main session, blocking a turn end it refuses a bounded number of times; the captain's home uses it to keep the bedtime turn open while the journal is still being transcribed or its note is unread.
+  Upstream has no home-defined turn-end check.
+- **The goodnight journal gate** that the bedtime routine runs before planning is the captain's own home script, beside the voice-journal pass, so it is not part of the fork.
+
+Approved by the captain on 2026-12-02 ("Yeah, I mostly agree"), answering the prevention proposals of that day's breakdown investigation.
+Details: [Postures](docs/pi-supervision-branch.md#while-the-record-exists) and [turn-end home check](docs/configuration.md#turn-end-home-check-configturnend-check).
+
+Upstream: none.

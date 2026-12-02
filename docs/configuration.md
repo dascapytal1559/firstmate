@@ -10,7 +10,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | Firstmate's code, private files, or project location | [FM_HOME](#fm_home) and [operational home layout](#operational-home-layout-and-state) |
 | Task windows and worker tools | [Runtime backend](#runtime-backend-configbackend--fm_backend) and [harness support](#harness-support) |
 | Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [several Codex accounts](#several-codex-accounts-configcodex-accounts), [Fable quota floor](#fable-quota-floor-configfable-quota-floor), [worker sizing](#worker-sizing-configworker-sizingjson), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
-| Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
+| Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), [stow guard](#stow-guard-configstow-guard), and [turn-end home check](#turn-end-home-check-configturnend-check) |
 | Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [away worker limit](#away-worker-limit-configaway-worker-limit), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), and [Calm preference](#calm-preference-configcalm) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
 | Review bots on owned GitHub pull requests | [Contribution review bots](#contribution-review-bots-configcontribution-review-bots) |
@@ -1507,6 +1507,19 @@ Optional lines are `tokens=<n>` and `hours=<n>`.
 An unusable value keeps its default.
 Remove the file to turn the ask off.
 The script header owns the transcript read, the state file, and the block message.
+
+## Turn-end home check (config/turnend-check)
+
+`config/turnend-check` is an optional local, gitignored executable (this fork) that lets a home refuse a Claude primary's turn end for a reason only that home can judge, such as a bedtime turn ending before the night's journal is read.
+Without the file the session is unchanged.
+
+With it present, the Claude Stop hook `bin/fm-turnend-home-check.sh` runs it at every turn end of a plain Claude primary checkout.
+Exit 0 lets the turn end; exit 3 with a reason on standard output blocks that turn end with the reason; anything else, including a slow check, lets the turn end.
+Blocks are bounded per session, so a check that keeps refusing can never hold a session.
+It stays silent in a crew worktree, in a marked secondmate home, and for the supervision session.
+The file is per home and is not inherited.
+Remove it to turn the check off.
+The script header owns the check's contract, the bounds, the state file, and the block message.
 
 ## Self-update source (config/self-update-source)
 

@@ -2550,3 +2550,25 @@ The choices made:
 - The earlier `cursor` instance was removed from T3 Code's settings, since nothing uses it now.
 
 The evidence is T3 Code listing `grok-4.7` on the new instance, FirstMate choosing it at high effort against the live T3 Code, one short T3 Code thread on it answering a question through its X search tool, and the updated adapter-table, model-selection, spawn and routing-list tests.
+
+## 94. The night's journal reaches main (2 December 2026)
+
+![A bedtime with a journal after these changes: the gate waits for the transcript, the asks are planned, the away words carry the journal, and main's own work wakes the main session overnight](media/night-handback.svg)
+
+> Yeah, I mostly agree. I think the exception is review stop waiting for upstream merges ... The rest seems good.
+
+That was the answer to the prevention proposals in entry 91's investigation, so the ones that change a standing rule or how away mode works are built here; reviews no longer waiting for merges is still being settled and is not.
+
+- **Hand-back.** The overnight supervisor gets a third verdict, `main`, for work that is the main session's own standing routine: a journal or other inbox note, or a recorded start that expired. It records the outcome and queues a check that only the main session takes, and while it waits every wake goes to the main session, which acts and goes back to sleep.
+- **The journal joins the away words.** The goodnight entry takes the night's journal transcript beside the goodnight line, both recorded verbatim, so the overnight supervisor's mandate covers asks like "use all my tokens".
+- **A home turn-end check.** A home can keep the main session's turn from ending while its own check refuses, a bounded number of times; this home uses it to keep the bedtime turn open while the journal is still being transcribed or its note is unread.
+- **The journal gate and the quota log** are this home's own scripts, beside the voice-journal pass and the hourly quota check: the gate starts the transcription and waits for the pass to exit, then prints the transcripts to read; the quota log now reads all three accounts and wakes FirstMate once per account-week when more than 15% is left with under a day to the reset.
+
+The choices made:
+
+- The gate waits on the transcription process's exit, an event, rather than polling for the note.
+- The hand-back row is never something the overnight supervisor can claim, so a wake cannot be swallowed the way the journal note was.
+- A refused turn end is bounded at three in a row, so a broken check can never hold the session.
+- The journal goes into the existing words record with one line naming it, rather than a new field, so nothing that reads the record had to change.
+
+The evidence is new tests for the hand-back's store row, wake, routing and host delivery, for the journal recorded with the words, and for the turn-end check's bounds and scope.

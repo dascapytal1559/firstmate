@@ -101,6 +101,7 @@ function strongerDecisionReason(current: DecisionReason | undefined, next: Decis
 // for a main-only close (docs/supervision-host.md "Attended"). A code reports
 // the condition branchOfferForWake already decided on and never influences it:
 //   check-trigger      the close is a check-kind wake
+//   main-handback      away, a row the branch handed back to main is queued
 //   open-decision      its task has an open decision or blocker
 //   captain-held       its task is held for the captain
 //   decision-resolved  its second mate's new status span resolved a decision
@@ -111,6 +112,7 @@ function strongerDecisionReason(current: DecisionReason | undefined, next: Decis
 //   unknown            none of the above could be established
 export type MainOnlyReason =
   | "check-trigger"
+  | "main-handback"
   | DecisionReason
   | "finished-status"
   | "unsafe-queue"
@@ -184,8 +186,19 @@ export interface UnreadWakeScope {
    * non-heartbeat wake claims it in the away posture.
    */
   heartbeatSeqs: string[];
+  /**
+   * The check rows a branch report with verdict main queued for main
+   * (MAIN_HANDBACK_KEY_PREFIX; bin/fm-branch-report.sh owns the append). Never
+   * in eligibleSeqs, in either posture: the row exists to wake main, and away
+   * its presence sends the close to main (branchOfferForWake).
+   */
+  mainHandbackSeqs: string[];
   taskByWakeKey: Record<string, string>;
 }
+
+// The key prefix of a hand-back row (fork): bin/fm-branch-report.sh queues
+// `supervision-host-main:<outcome seq>` when the branch reports verdict main.
+export const MAIN_HANDBACK_KEY_PREFIX = "supervision-host-main:";
 
 const EMPTY_SCOPE: UnreadWakeScope = {
   status: "empty",
@@ -199,6 +212,7 @@ const EMPTY_SCOPE: UnreadWakeScope = {
   terminalKeys: [],
   checkSeqs: [],
   heartbeatSeqs: [],
+  mainHandbackSeqs: [],
   taskByWakeKey: {},
 };
 const UNSAFE_SCOPE: UnreadWakeScope = {
@@ -213,6 +227,7 @@ const UNSAFE_SCOPE: UnreadWakeScope = {
   terminalKeys: [],
   checkSeqs: [],
   heartbeatSeqs: [],
+  mainHandbackSeqs: [],
   taskByWakeKey: {},
 };
 
@@ -506,6 +521,7 @@ export function scopeForUnreadWake(state: string, heartbeat: boolean, afk = fals
   const terminalKeys: string[] = [];
   const checkSeqs: string[] = [];
   const heartbeatSeqs: string[] = [];
+  const mainHandbackSeqs: string[] = [];
   const staleDecisionOwnership = new Map<string, DecisionReason | null>();
   const resolveVerb = process.env.FM_CLASSIFY_RESOLVE_VERB || "resolved";
   const heldVerb = process.env.FM_CLASSIFY_CAPTAIN_HELD_VERB || "captain-held";
@@ -548,6 +564,11 @@ export function scopeForUnreadWake(state: string, heartbeat: boolean, afk = fals
         eligibleSeqs.push(seq);
         heartbeatSeqs.push(seq);
       }
+      continue;
+    }
+    if (kind === "check" && key.startsWith(MAIN_HANDBACK_KEY_PREFIX)) {
+      // Work the branch handed back to main stays main's in both postures.
+      mainHandbackSeqs.push(seq);
       continue;
     }
     if (kind === "check") {
@@ -680,6 +701,7 @@ export function scopeForUnreadWake(state: string, heartbeat: boolean, afk = fals
     terminalKeys,
     checkSeqs,
     heartbeatSeqs,
+    mainHandbackSeqs,
     taskByWakeKey: Object.fromEntries(taskByKey),
   };
 }
@@ -728,7 +750,10 @@ function scanMainOnlyReason(scope: UnreadWakeScope): MainOnlyReason {
 //
 // The away posture collapses that partition: every actionable row is
 // branch-eligible and the trigger class no longer forces anything to main
-// (scopeForUnreadWake owns the per-row rule).
+// (scopeForUnreadWake owns the per-row rule), with one exception (fork): while
+// a row the branch handed back to main (verdict main) is queued, the close goes
+// to main, which drains it with whatever else is queued, so a parked main
+// wakes for its own work.
 export function branchOfferForWake(state: string, message: string, afk: boolean, attendedHost = false): BranchOfferVerdict {
   const heartbeat = /^heartbeat($|:)/.test(message);
   const isCheckTrigger = /^check:/.test(message);
@@ -751,7 +776,8 @@ export function branchOfferForWake(state: string, message: string, afk: boolean,
   const attendedEligible = !isCheckTrigger && !isNeedsDecisionTrigger && !isTerminalTrigger && (
     afk ? scopeForUnreadWake(state, heartbeat, false).eligible : scope.eligible
   );
-  const eligible = afk ? scope.eligible : attendedEligible;
+  const handback = afk && scope.mainHandbackSeqs.length > 0;
+  const eligible = afk ? scope.eligible && !handback : attendedEligible;
   // Read after the verdict and in the order the verdict tests its conditions.
   const triggerTasks = new Set(triggerKeys.map(taskIdentity));
   const triggerDecisionReason = scope.needsDecisionKeys
@@ -760,7 +786,7 @@ export function branchOfferForWake(state: string, message: string, afk: boolean,
   const mainOnlyReason: MainOnlyReason | null = eligible
     ? null
     : afk
-      ? scanMainOnlyReason(scope)
+      ? handback ? "main-handback" : scanMainOnlyReason(scope)
       : isCheckTrigger
         ? "check-trigger"
         : isNeedsDecisionTrigger

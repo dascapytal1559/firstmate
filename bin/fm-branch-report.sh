@@ -15,11 +15,20 @@
 # the host's turn record; this script only compares against it.
 #
 # Usage:
-#   fm-branch-report.sh --task <id|fleet> --verdict routine|captain \
+#   fm-branch-report.sh --task <id|fleet> --verdict routine|captain|main \
 #       --summary <text> [--silent true|false] [--wake <text>]
 #
 # The verdict criteria are owned by bin/fm-branch-prompt.sh ("Verdict: routine
-# or captain"); --silent true is legal only for a routine outcome.
+# or captain", and "Postures" for main); --silent true is legal only for a
+# routine outcome.
+#
+# Verdict main (fork) hands MAIN's own standing work back to MAIN: the row is
+# stored, and its durable check wake (bin/fm-branch-outcome.sh hand-back owns
+# it) is queued before the host receipt is written, in any posture. Away, that row is the
+# one check the away session never claims, and its presence sends the close
+# to MAIN (.pi/extensions/lib/fm-branch-dispatch.ts owns the routing), so a
+# parked MAIN wakes for it. A wake that cannot be queued leaves no receipt, so
+# the host hands the turn to MAIN instead of counting the hand-back delivered.
 # --wake defaults to the wake reason the host recorded for the turn.
 #
 # Only the branch actor of a live host turn may report: FM_SUPERVISION_ACTOR
@@ -78,10 +87,10 @@ done
 
 TASK=$(printf '%s' "$TASK" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
 SUMMARY=$(printf '%s' "$SUMMARY" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
-case "$VERDICT" in routine|captain) ;; *) VERDICT= ;; esac
+case "$VERDICT" in routine|captain|main) ;; *) VERDICT= ;; esac
 case "$SILENT" in true|false) ;; *) usage ;; esac
 if [ -z "$TASK" ] || [ -z "$SUMMARY" ] || [ -z "$VERDICT" ]; then
-  echo "invalid report: --task, --verdict (routine|captain), and --summary are required" >&2
+  echo "invalid report: --task, --verdict (routine|captain|main), and --summary are required" >&2
   exit 2
 fi
 if [ "$SILENT" = true ] && [ "$VERDICT" != routine ]; then
@@ -123,12 +132,22 @@ if ! SEQ=$("$SCRIPT_DIR/fm-branch-outcome.sh" "$@"); then
   echo "outcome store append failed (nothing recorded)" >&2
   exit 1
 fi
+if [ "$VERDICT" = main ]; then
+  if ! "$SCRIPT_DIR/fm-branch-outcome.sh" hand-back --seq "$SEQ" >/dev/null; then
+    echo "recorded seq $SEQ [main], but its wake for MAIN could not be queued; the host hands this turn to MAIN" >&2
+    exit 1
+  fi
+fi
 printf '%s\t%s\t%s\t%s\n' "$TURN" "$SEQ" "$VERDICT" "$TASK" >> "$RECEIPTS" || {
   echo "recorded seq $SEQ, but the host receipt could not be written; the host will hand this wake to MAIN" >&2
   exit 1
 }
 if [ "$SILENT" = true ]; then
   printf 'recorded seq %s [routine]; silent outcome remains in the outcome store\n' "$SEQ"
+  exit 0
+fi
+if [ "$VERDICT" = main ]; then
+  printf 'recorded seq %s [main]; MAIN is woken for it and acts on it\n' "$SEQ"
   exit 0
 fi
 if [ "$(turn_field posture)" = attended ]; then

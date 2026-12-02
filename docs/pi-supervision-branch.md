@@ -576,6 +576,9 @@ A leftover `state/.afk` flag declines nothing.
 - Main is parked, and reachable only for the classes only main can act on:
   - A watcher-failure alarm is delivered to main as always, because `fm_watch_arm_pi` lives there.
   - A wake the branch declines or cannot take (a broken branch inside its cooldown, an unresolvable or corrupt scan) falls back to main exactly as attended.
+  - Work the branch hands back with verdict main (this fork): main's own standing routines, such as an inbox note for main or a recorded start that expired.
+    The report queues a check wake keyed `supervision-host-main:<seq>` (`bin/fm-branch-outcome.sh hand-back`), the one check row the branch never claims, and while it is queued every close goes to main (`branchOfferForWake`), which drains it with whatever else is queued and acts under its standing authority.
+    The store keeps the row with verdict `main`, read once like a routine note.
 
   Parking is a cost and chat-cleanliness measure.
   Supervision continuity is the safety property, and the return brief's health section reads any gap.

@@ -108,6 +108,44 @@ test_report_after_the_return_is_queued_for_main() {
 }
 
 
+# Verdict main hands main's own standing work back: the row is stored, its wake
+# is queued for main in the away posture, the away scan never claims that wake,
+# and any away close goes to main while it waits.
+test_report_main_hands_work_back_to_main() {
+  local home state out rc drained
+  home="$TMP_ROOT/report-main"
+  state="$home/state"
+  mkdir -p "$state"
+  printf 'project=demo\nwindow=fm-demo\n' > "$state/alpha.meta"
+  FM_HOME="$home" "$CONTRACT" enter --words 'going to bed' >/dev/null 2>&1 || fail "fixture: could not record the away posture"
+  printf 'turn=t1\nrows=4\ntasks=alpha\nunscoped=0\nwake=signal: alpha.status\n' > "$state/.supervision-host-turn"
+
+  out=$(FM_HOME="$home" FM_SUPERVISION_ACTOR=branch FM_BRANCH_REPORT_TURN=t1 "$REPORT" --task alpha --verdict main --summary 'journal note waits to be filed' --silent true 2>&1); rc=$?
+  expect_code 2 "$rc" "a silent hand-back must be refused"
+  out=$(FM_HOME="$home" FM_SUPERVISION_ACTOR=branch FM_BRANCH_REPORT_TURN=t1 "$REPORT" --task alpha --verdict main --summary 'journal note waits to be filed' 2>&1); rc=$?
+  expect_code 0 "$rc" "a hand-back must be recorded"
+  assert_contains "$out" "recorded seq 1 [main]; MAIN is woken for it" "the hand-back must say main is woken"
+  assert_grep '"verdict":"main","summary":"journal note waits to be filed"' "$state/branch-outcomes.jsonl" "the hand-back must be stored with verdict main"
+  assert_re $'\tcheck\tsupervision-host-main:1\tcheck: supervision-host hand-back 1 for alpha: .*standing work.*journal note waits to be filed$' \
+    "$state/.wake-queue" "the hand-back must queue a durable check wake for main"
+  [ "$(cut -f3 "$state/.supervision-host-receipts")" = main ] || fail "the host receipt must carry the main verdict"
+
+  append_wake "$state" signal alpha.status "signal: $state/alpha.status"
+  out=$(FM_HOME="$home" node "$DISPATCH" scope --afk)
+  assert_contains "$out" "rows=2" "an away scan must claim the signal row but never the hand-back row"
+  assert_contains "$out" "handback=1" "an away scan must name the queued hand-back row"
+  out=$(printf 'signal: %s\n' "$state/alpha.status" | FM_HOME="$home" node "$DISPATCH" offer --afk)
+  assert_contains "$out" "eligible=0" "an away close must go to main while a hand-back waits"
+  assert_contains "$out" "main_only_reason=main-handback" "the offer must name the hand-back as its reason"
+
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-branch-outcome.sh" hand-back --seq 9 2>&1); rc=$?
+  expect_code 1 "$rc" "a hand-back of a missing row must be refused"
+  drained=$(FM_HOME="$home" "$ROOT/bin/fm-wake-drain.sh" 2>&1)
+  assert_contains "$drained" "check: supervision-host hand-back 1 for alpha" "main's drain must present the hand-back"
+  pass "report surface: verdict main stores the row, queues main's wake, and sends away closes to main"
+}
+
+
 # --- dispatch entry -----------------------------------------------------------
 
 test_dispatch_entry_scopes_rows_and_renders_the_away_tail() {
@@ -621,6 +659,7 @@ test_preview_lists_outcomes_and_leaves_them_unread() {
 fm_test_run \
   test_report_surface_enforces_actor_turn_and_scope \
   test_report_after_the_return_is_queued_for_main \
+  test_report_main_hands_work_back_to_main \
   test_dispatch_entry_scopes_rows_and_renders_the_away_tail \
   test_branch_outcomes_only_on_a_host_home_off_pi \
   test_branch_outcomes_put_captain_first_and_collapse_routine_overflow \
