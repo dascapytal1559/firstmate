@@ -1111,6 +1111,22 @@ test_the_read_out_lists_what_the_cards_show() {
   out=$(read_out)
   assert_not_contains "$out" "its review board is open" "and off the read-out"
 
+  finished_scout list-board-future
+  arm_board
+  future_hold w1 "After the release: run the move"
+  cards sync || fail "the pass should pass"
+  assert_equals "Scheduled" "$(card_of)" "a future hold takes the board off the card"
+  out=$(read_out)
+  assert_not_contains "$out" "its review board is open" "and off the read-out"
+
+  finished_scout list-board-failed
+  arm_board
+  declares 'failed [at=1700000000]: the reproduction does not hold'
+  cards sync || fail "the pass should pass"
+  assert_equals "Failed" "$(card_of)" "a failed worker's board is not the captain's move on the card"
+  out=$(read_out)
+  assert_not_contains "$out" "its review board is open" "nor on the read-out"
+
   finished_unlanded_ship list-landing
   cards sync || fail "the pass should pass"
   assert_equals "$WAITING" "$(card_of)" "the landing needs the captain's word on the card"

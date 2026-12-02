@@ -183,11 +183,9 @@ between_label() {  # <worker> <state> <run> <line>
   kind=$(fm_meta_get "$meta" kind)
   kind=${kind:-ship}
   ! until=$(fm_hold_snoozed "$worker" < "$WORK/holds") || put_off=1
-  case "$state" in
-    "done"|parked|paused|working)
-      ! grep -Fqx -- "$worker" "$WORK/boards" || counts future "$worker" || listening=1
-      ;;
-  esac
+  if grep -Fqx -- "$worker" "$WORK/boards" && fm_board_counts "$worker" "$line" < "$WORK/holds"; then
+    listening=1
+  fi
   if [ "$put_off" = 0 ] && { [ "$listening" = 1 ] || fm_ship_awaits_word "$STATE" "$worker" "$line"; }; then
     printf 'Waiting for captain'
   elif [ -n "$run" ]; then

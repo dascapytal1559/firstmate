@@ -16,13 +16,15 @@
 #     the backlog's holds, exactly as fm_hold_counts prints them (kinds
 #     captain, back, behind, snoozed, future, bedtime).
 #   board <task> <source-id> - - - -
-#     a review board the task holds open to the captain.
+#     a review board the task holds open that is the captain's move
+#     (fm_board_counts).
 #   landing <task> <task> - - - <PR URL or ->
-#     a finished ship whose landing needs the captain's word. Every recorded
-#     ship whose yolo is not on is read with bin/fm-crew-state.sh, each read
-#     bounded by FM_HOLD_COUNT_STATE_TIMEOUT seconds (default 10); a ship whose
-#     state cannot be read in time is not listed, since nothing proves the
-#     captain owes it a word.
+#     a finished ship whose landing needs the captain's word.
+#   Every task holding an open board and every recorded ship whose yolo is not
+#   on is read with bin/fm-crew-state.sh, each read bounded by
+#   FM_HOLD_COUNT_STATE_TIMEOUT seconds (default 10); a task whose state cannot
+#   be read in time is not listed, since nothing proves the captain owes it a
+#   word.
 #
 # Read-only. Exit 0, or 1 when the backlog could not be read (nothing is
 # printed then); usage errors exit 2. Bash 3.2 compatible.
@@ -61,18 +63,16 @@ if ! { env FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-fleet-snapshot.sh" --contribution-
 fi
 cat "$WORK/holds"
 
-# Review boards open to the captain.
-fm_open_board_tasks "$STATE" | while IFS=$'\t' read -r task source; do
-  [ -n "$task" ] || continue
-  printf 'board\t%s\t%s\t-\t-\t-\t-\n' "$task" "$source"
-done
-
-# Finished ships whose landing needs the captain's word.
+# The tasks holding open boards, and the ships whose landing may need the
+# captain's word: each is read once, in parallel, under the bound.
+fm_open_board_tasks "$STATE" > "$WORK/boards"
 bound=${FM_HOLD_COUNT_STATE_TIMEOUT:-10}
 case "$bound" in ''|*[!0-9]*|0) bound=10 ;; esac
-n=0
-pids=''
-: > "$WORK/ships"
+: > "$WORK/workers"
+while IFS=$'\t' read -r task _; do
+  [ -n "$task" ] || continue
+  printf '%s\n' "$task" >> "$WORK/workers"
+done < "$WORK/boards"
 for meta in "$STATE"/*.meta; do
   [ -f "$meta" ] && [ ! -L "$meta" ] || continue
   worker=${meta##*/}
@@ -80,19 +80,42 @@ for meta in "$STATE"/*.meta; do
   kind=$(fm_meta_get "$meta" kind)
   [ "${kind:-ship}" = ship ] || continue
   [ "$(fm_meta_get "$meta" yolo)" != on ] || continue
-  printf '%s\n' "$worker" >> "$WORK/ships"
+  printf '%s\n' "$worker" >> "$WORK/workers"
+done
+sort -u "$WORK/workers" > "$WORK/read"
+n=0
+pids=''
+while IFS= read -r worker; do
   fm_run_timed "$bound" env FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-crew-state.sh" "$worker" > "$WORK/$n.state" 2>/dev/null </dev/null &
   pids="$pids $!"
   n=$((n + 1))
-done
+done < "$WORK/read"
 # shellcheck disable=SC2086  # one pid per word
 [ -z "$pids" ] || wait $pids
-n=0
-while IFS= read -r worker; do
-  line=$(head -n 1 "$WORK/$n.state" 2>/dev/null)
-  n=$((n + 1))
-  fm_ship_awaits_word "$STATE" "$worker" "$line" || continue
+state_line() {  # <worker>: crew-state's first line for it, empty when unread
+  local i
+  i=$(grep -Fnx -- "$1" "$WORK/read" | head -n 1 | cut -d: -f1)
+  [ -n "$i" ] || return 0
+  head -n 1 "$WORK/$((i - 1)).state" 2>/dev/null
+}
+
+# Review boards that are the captain's move.
+while IFS=$'\t' read -r task source; do
+  [ -n "$task" ] || continue
+  fm_board_counts "$task" "$(state_line "$task")" < "$WORK/holds" || continue
+  printf 'board\t%s\t%s\t-\t-\t-\t-\n' "$task" "$source"
+done < "$WORK/boards"
+
+# Finished ships whose landing needs the captain's word.
+for meta in "$STATE"/*.meta; do
+  [ -f "$meta" ] && [ ! -L "$meta" ] || continue
+  worker=${meta##*/}
+  worker=${worker%.meta}
+  kind=$(fm_meta_get "$meta" kind)
+  [ "${kind:-ship}" = ship ] || continue
+  [ "$(fm_meta_get "$meta" yolo)" != on ] || continue
+  fm_ship_awaits_word "$STATE" "$worker" "$(state_line "$worker")" || continue
   pr=$(fm_meta_get "$STATE/$worker.meta" pr)
   printf 'landing\t%s\t%s\t-\t-\t-\t%s\n' "$worker" "$worker" "${pr:--}"
-done < "$WORK/ships"
+done
 exit 0

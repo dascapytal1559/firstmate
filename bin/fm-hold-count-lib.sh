@@ -33,10 +33,13 @@
 # Review boards. A task holds an open board while a task-owned process-event
 # registration names it as owner and no captured round of that source is
 # unacknowledged (bin/fm-procevent.sh records both). The listening board is
-# itself the fact that the captain moves next, whatever the worker's status
-# log says. A round the captain sent or a session the captain ended is the
-# worker's to handle, and a concluded or retired board has no registration, so
-# neither counts. A registry that cannot be read counts no board.
+# the captain's move (fm_board_counts) while its worker is between turns and
+# done, parked, paused, or working - not failed, blocked, or unread, which are
+# the worker's own trouble - and no future hold counts for the task, since work
+# planned for later is not waiting on the captain. A round the captain sent or
+# a session the captain ended is the worker's to handle, and a concluded or
+# retired board has no registration, so neither counts. A registry that cannot
+# be read counts no board.
 #
 # Landings. A finished ship whose recorded yolo is not on and whose work has
 # not landed needs the captain's word to land.
@@ -188,6 +191,18 @@ EOF
   done <<EOF
 $owners
 EOF
+}
+
+# fm_board_counts <task> <crew-state-line>: read fm_hold_counts lines on
+# stdin; exit 0 when the task's open board is the captain's move (the header's
+# Review boards): its worker, read by bin/fm-crew-state.sh, is not mid-turn and
+# is done, parked, paused, or working, and no future hold counts for it.
+fm_board_counts() {  # <task> <crew-state-line>
+  local state=${2#state: }
+  case "$2" in 'state: working · source: pane'*) return 1 ;; esac
+  state=${state%% *}
+  case "$state" in "done"|parked|paused|working) ;; *) return 1 ;; esac
+  ! fm_hold_counted future "$1"
 }
 
 # True when a finished ship's work is already in: bin/fm-crew-state.sh read its
