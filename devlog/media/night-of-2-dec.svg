@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 330" font-family="sans-serif" font-size="13">
+  <rect width="720" height="330" fill="#fff"/>
+  <text x="20" y="28" font-weight="bold" font-size="15">The night of 1-2 December, and what now speaks up</text>
+  <line x1="90" y1="58" x2="90" y2="300" stroke="#bbb" stroke-width="2"/>
+  <g>
+    <text x="20" y="66">04:30</text><circle cx="90" cy="62" r="4" fill="#555"/>
+    <text x="104" y="66">goodnight; the 04:01 journal starts transcribing, then waits behind a test run</text>
+    <text x="20" y="96">04:37</text><circle cx="90" cy="92" r="4" fill="#555"/>
+    <text x="104" y="96">the bedtime turn ends: the night's plan holds only the routine reviews</text>
+    <text x="20" y="126">04:49</text><circle cx="90" cy="122" r="4" fill="#c0392b"/>
+    <text x="104" y="126">the journal arrives; the overnight supervisor holds it as the main session's work</text>
+    <text x="104" y="142" fill="#1e7b34">now: listed with its age, "INBOX WAITING", on every read until handled</text>
+    <text x="20" y="172">05:38</text><circle cx="90" cy="168" r="4" fill="#c0392b"/>
+    <text x="104" y="172">the main session restarts to "Nothing is waiting"</text>
+    <text x="104" y="188" fill="#1e7b34">now: "1 waiting (1 unacknowledged inbox note)"</text>
+    <text x="20" y="218">07:04</text><circle cx="90" cy="214" r="4" fill="#c0392b"/>
+    <text x="104" y="218">the FirstMate review's start is dropped at its 07:00 deadline, without a word</text>
+    <text x="104" y="234" fill="#1e7b34">now: warned at 06:30 and dropped out loud, naming the merge it waits on</text>
+    <text x="20" y="264">08:13</text><circle cx="90" cy="260" r="4" fill="#555"/>
+    <text x="104" y="264">the upstream merge lands, after re-proving two failures main already had</text>
+    <text x="104" y="280" fill="#1e7b34">now: a list of suites known to fail on main to check against first</text>
+    <text x="104" y="306" fill="#777">and sizing counts the checking runs on the account they actually run on</text>
+  </g>
+</svg>
