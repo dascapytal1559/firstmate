@@ -913,7 +913,7 @@ case "$command_name:$_command_action" in
   fm-remote-secondmate-control.sh:route)
     [ "${FM_FAKE_REMOTE_RC:-0}" -eq 0 ] || exit "$FM_FAKE_REMOTE_RC"
     printf 'schema=fm-remote-secondmate-control.v1\n'
-    printf 'backend=%s\n' "${FM_FAKE_ROUTE_BACKEND:-rex}"
+    [ "${FM_FAKE_ROUTE_NO_BACKEND:-0}" = 1 ] || printf 'backend=%s\n' "${FM_FAKE_ROUTE_BACKEND:-rex}"
     printf 'target=%s\n' "${FM_FAKE_ROUTE_TARGET:-00000001-0000-7000-8000-000000000002:00000003-0000-7000-8000-000000000004}"
     printf 'rex_session_id=session:00000001-0000-7000-8000-000000000002\n'
     printf 'rex_server=unix:///remote/rex.sock\n'
@@ -957,6 +957,11 @@ test_remote_full_probe_rex_backend_drift() {
   out=$(probe_remote "$w" full FM_FAKE_ROUTE_BACKEND=tmux)
   [ "$out" = "skipped|alive|0|||alive remote endpoint is recorded on backend 'tmux'; migrate or retire it explicitly" ] \
     || fail "an unsupported remote backend must be reported, got: $out"
+
+  out=$(probe_remote "$w" full FM_FAKE_ROUTE_NO_BACKEND=1 2>"$w/no-backend.err")
+  [ "$out" = "skipped|alive|0|||alive remote endpoint is recorded on backend 'missing'; migrate or retire it explicitly" ] \
+    || fail "a route reply naming no backend must be reported, got: $out"
+  [ ! -s "$w/no-backend.err" ] || fail "a route reply naming no backend printed to stderr: $(cat "$w/no-backend.err")"
   pass "full probe: remote backend drift is reported, never migrated"
 }
 

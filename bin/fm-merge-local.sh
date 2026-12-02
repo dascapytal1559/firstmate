@@ -225,16 +225,6 @@ case "$hold_status" in
     exit 1
     ;;
 esac
-# A nightly upstream merge landed while away must have passed its checks: the
-# worker's newest event is this ready report, with nothing after it.
-if [ "$MERGE_AWAY_UPSTREAM_SYNC" -eq 1 ]; then
-  # shellcheck source=bin/fm-classify-lib.sh
-  . "$SCRIPT_DIR/fm-classify-lib.sh"
-  if [ "$(last_status_line "$STATE/$ID.status")" != "$READY_LINE" ]; then
-    echo "error: nightly upstream merge $ID is not landed while away: its newest status is not its ready report, so its checks are not known to have passed; it waits for the captain" >&2
-    exit 1
-  fi
-fi
 # The approver's commit, when named, must be what the newest report carries.
 if [ -n "$EXPECTED_HEAD" ]; then
   if [ "$EXPECTED_HEAD" != "$MERGE_HEAD" ] \
@@ -268,6 +258,15 @@ if [ "$MERGE_AWAY_UPSTREAM_SYNC" -eq 1 ]; then
     fm_afk_contract_lock_release || true
     echo "error: the away-posture record ended before nightly upstream merge $ID landed; it waits for the captain" >&2
     exit "$FM_LEASE_REFUSE_EXIT"
+  fi
+  # A nightly upstream merge landed while away must have passed its checks:
+  # the worker's newest event is this ready report, with nothing after it.
+  # shellcheck source=bin/fm-classify-lib.sh
+  . "$SCRIPT_DIR/fm-classify-lib.sh"
+  if [ "$(last_status_line "$STATE/$ID.status")" != "$READY_LINE" ]; then
+    fm_afk_contract_lock_release || true
+    echo "error: nightly upstream merge $ID is not landed while away: its newest status is not its ready report, so its checks are not known to have passed; it waits for the captain" >&2
+    exit 1
   fi
 fi
 merge_status=0

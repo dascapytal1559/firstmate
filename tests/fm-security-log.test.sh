@@ -30,6 +30,24 @@ test_rows_append_under_one_heading() {
   pass "fm-security-log-lib: rows append under one heading, escaped"
 }
 
+# The morning briefing is a Markdown file several checks append to: a line
+# goes under its heading with no blank line between lines, a file not ending
+# in a newline gets one, another check's section gets a blank line before the
+# new heading, and a line whose label is already there is skipped.
+test_briefing_lines_append_without_blank_lines() {
+  local briefing="$TMP_ROOT/briefing/today.md"
+  rm -rf "$TMP_ROOT/briefing"
+  fm_security_briefing_line "$briefing" '## Check' '- **Check:** one' || fail "the first line is written"
+  fm_security_briefing_line "$briefing" '## Check' '- **Check failed for a:** two' || fail "the second line is written"
+  fm_security_briefing_line "$briefing" '## Check' '- **Check:** again' || fail "a repeated label is not an error"
+  assert_equals $'## Check\n\n- **Check:** one\n- **Check failed for a:** two' "$(cat "$briefing")" "two lines sit under one heading with no blank line"
+  assert_equals 4 "$(wc -l < "$briefing" | tr -d ' ')" "the file is the heading, one blank line and two lines, nothing trailing"
+  printf '## Other\n\n- other line' > "$briefing"
+  fm_security_briefing_line "$briefing" '## Check' '- **Check:** one' || fail "a line is written after another section"
+  assert_equals $'## Other\n\n- other line\n\n## Check\n\n- **Check:** one' "$(cat "$briefing")" "a new section follows a blank line and a missing newline is added"
+  pass "fm-security-log-lib: briefing lines append under their heading without blank lines"
+}
+
 test_bad_rows_are_refused() {
   rm -rf "$FM_HOME"
   fm_security_log_append gossip  what caught 'done' 2>/dev/null
@@ -59,5 +77,6 @@ test_the_command_appends_a_dated_row() {
 
 fm_test_run \
   test_rows_append_under_one_heading \
+  test_briefing_lines_append_without_blank_lines \
   test_bad_rows_are_refused \
   test_the_command_appends_a_dated_row

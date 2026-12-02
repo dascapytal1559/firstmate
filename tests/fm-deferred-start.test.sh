@@ -101,7 +101,7 @@ test_finished_workers_do_not_hold_the_limit() {
 # exact arguments, directory, and start-by time; recording it again keeps the
 # first times and makes it due again.
 test_a_capped_spawn_records_its_start_and_exits_75() {
-  local out rc=0 f
+  local out rc=0 f first_by
   make_home capped
   working busy
   away 1
@@ -122,11 +122,12 @@ test_a_capped_spawn_records_its_start_and_exits_75() {
   [ -f "$HOME_DIR/state/deferred-start.check-trust" ] || fail "the retry check was not registered"
 
   # Recorded again (a retry the limit refused): the first times stand.
+  first_by=$(sed -n 's/^start_by=//p' "$f")
   printf 'fired=%s\n' "$NOW" >> "$f"
   CLOCK=$((NOW + 600)) ds record task-new --cwd "$SPAWN_ROOT" --start-by $((NOW + 99999)) -- task-new --mode no-mistakes --yolo off \
     || fail "recording again failed"
   [ "$(sed -n 's/^queued=//p' "$f")" = "$NOW" ] || fail "recording again moved the queued time"
-  [ "$(sed -n 's/^start_by=//p' "$f")" != "$((NOW + 99999))" ] || fail "recording again moved the start-by time later"
+  [ "$(sed -n 's/^start_by=//p' "$f")" = "$first_by" ] || fail "recording again changed the start-by time: $(cat "$f")"
   [ -z "$(sed -n 's/^fired=//p' "$f")" ] || fail "recording again did not make the start due again"
   pass "a capped spawn exits 75 with nothing launched and records its exact arguments, directory, and start-by time"
 }
@@ -205,6 +206,23 @@ test_a_blocked_start_is_warned_then_dropped_out_loud() {
   pass "a start blocked past its start-by is warned once half an hour before, then dropped with what it waited on named, while away"
 }
 
+# A start whose backlog item is done is dropped at the next sweep, saying so,
+# and never claims an item that stays queued.
+test_a_start_whose_item_is_done_is_dropped() {
+  local out
+  make_home item-done
+  command -v tasks-axi >/dev/null 2>&1 || { pass "a start whose item is done is dropped (skipped: tasks-axi not installed)"; return 0; }
+  tasks-axi add review-3 'nightly review' --kind ship --file "$HOME_DIR/data/backlog.md" >/dev/null || fail "could not add the review item"
+  CLOCK=$NOW ds record review-3 --cwd "$SPAWN_ROOT" -- review-3 --mode local-only --yolo off || fail "record failed"
+  tasks-axi 'done' review-3 --file "$HOME_DIR/data/backlog.md" >/dev/null || fail "could not finish the review item"
+  out=$(CLOCK=$((NOW + 60)) ds due) || fail "due failed"
+  assert_contains "$out" "deferred start review-3: dropped once its backlog item was done, because its backlog item is done" "a start whose item is done was not dropped"
+  assert_not_contains "$out" "stays queued" "a done item was said to stay queued"
+  assert_absent "$(entry review-3)" "a start whose item is done kept its entry"
+  assert_contains "$(ds expired)" "review-3"$'\t'"$((NOW + 60))" "the dropped start was not kept with the expired starts"
+  pass "a start whose backlog item is done is dropped at the next sweep and says why"
+}
+
 # Past its start-by time an entry is dropped with one line naming why, away
 # (the return brief leads with it too: tests/fm-afk-return.test.sh) and
 # attended alike, and run refuses it.
@@ -254,7 +272,8 @@ test_run_executes_the_recorded_start() {
   rc=0
   out=$(STANDIN_RC=1 ds run broken 2>&1) || rc=$?
   [ "$rc" -eq 1 ] || fail "a failed start exited $rc, not fm-spawn's 1: $out"
-  assert_contains "$out" "deferred start broken: dropped when it was run, because fm-spawn refused it (exit 1); its backlog item stays queued" "the failed start was not named"
+  assert_contains "$out" "deferred start broken: dropped when it was run, because fm-spawn refused it (exit 1)" "the failed start was not named"
+  assert_not_contains "$out" "stays queued" "a start with no backlog item was said to stay queued"
   assert_absent "$(entry broken)" "a failed start kept its entry"
   assert_contains "$(ds expired)" "broken"$'\t'"$NOW" "a failed start was not kept with the expired starts the return brief reads"
   DS_TOOL=
@@ -503,6 +522,7 @@ fm_test_run \
   test_run_executes_the_recorded_start \
   test_a_start_deferred_otherwise_stays_recorded \
   test_a_redeferred_start_does_not_starve_one_that_can_launch \
+  test_a_start_whose_item_is_done_is_dropped \
   test_an_announced_redeferred_start_holds_its_slot \
   test_a_redeferred_start_says_fm_spawn_deferred_it \
   test_overlapping_runs_launch_once \

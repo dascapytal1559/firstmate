@@ -1443,8 +1443,14 @@ resolve_project_dir_arg() {
 }
 
 # Only FirstMate's and the T3 Code fork's own upstream merges carry the mark
-# (header), checked before the away worker limit can record the start.
-if [ "$UPSTREAM_SYNC" -eq 1 ]; then
+# (header), checked before the away worker limit can record the start. A batch
+# parent leaves it to each per-task call, which checks its own project.
+upstream_sync_batch=0
+case "${POS[0]:-}" in
+*/*=*) ;;
+*=*) upstream_sync_batch=1 ;;
+esac
+if [ "$UPSTREAM_SYNC" -eq 1 ] && [ "$upstream_sync_batch" -eq 0 ]; then
   UPSTREAM_SYNC_PROJ=
   [ -z "${POS[1]:-}" ] || UPSTREAM_SYNC_PROJ=$(cd "$(resolve_project_dir_arg "${POS[1]}")" 2>/dev/null && pwd) || UPSTREAM_SYNC_PROJ=
   if [ -z "$UPSTREAM_SYNC_PROJ" ] || { [ "$(basename "$UPSTREAM_SYNC_PROJ")" != t3code-fork ] &&

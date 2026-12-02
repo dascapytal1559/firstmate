@@ -366,7 +366,7 @@ test_unreadable_backlog_is_disclosed() {
   FM_HOME="$dir" "$DRAIN" > "$out" || fail "drain failed when the backlog could not be read"
   chmod 644 "$dir/data/backlog.md"
 
-  grep -F 'WAITING FOR CAPTAIN: the backlog could not be read' "$out" >/dev/null \
+  grep -F 'WAITING FOR CAPTAIN: what waits on the captain could not be read in time (the backlog' "$out" >/dev/null \
     || fail "an unreadable backlog was not disclosed: $(cat "$out")"
   grep -Fx 'plain-w [key=api-shape] needs-decision: pick REST or RPC' "$out" >/dev/null \
     || fail "OPEN DECISIONS did not still print when the backlog could not be read: $(cat "$out")"

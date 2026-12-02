@@ -135,6 +135,34 @@ test_a_change_is_logged_once_and_the_record_stays() {
   pass "fm-mcp-tools: a changed server is logged once per new list and the reviewed record stays"
 }
 
+# A server that changes, changes back to the reviewed list, then changes again
+# is logged at each step: a new list is compared with the one in that server's
+# most recent row, not with every row ever written.
+test_every_change_is_logged_even_back_and_again() {
+  fresh
+  "$TOOL" record docs "$URL" >/dev/null
+  local reviewed changed
+  reviewed=$(cat "$FAKE_MCP_WORLD")
+  changed=$(jq -cn --argjson c "$(tool publish 'Publish')" '{instructions: "Use search first.", tools: [$c]}')
+  world "$changed"
+  "$TOOL" >/dev/null
+  assert_equals 1 "$(grep -c 'mcp-change' "$LOG")" "the first change is logged"
+  world "$reviewed"
+  rm -f "$BRIEFING"
+  "$TOOL" >/dev/null
+  assert_equals 2 "$(grep -c 'mcp-change' "$LOG")" "the change back to the reviewed list is logged"
+  assert_grep "nightly MCP tool check: back to the reviewed list | open |" "$LOG" "the row says the list is back to the reviewed one"
+  assert_grep "- **MCP tool change on docs:** its tools and instructions are back to the reviewed list." "$BRIEFING" "the change back is briefed"
+  "$TOOL" >/dev/null
+  assert_equals 2 "$(grep -c 'mcp-change' "$LOG")" "an unchanged reviewed list is not logged again"
+  world "$changed"
+  rm -f "$BRIEFING"
+  "$TOOL" >/dev/null
+  assert_equals 3 "$(grep -c 'mcp-change' "$LOG")" "the same change made again is logged again"
+  assert_grep "- **MCP tool change on docs:** added publish; removed fetch, search;" "$BRIEFING" "the repeated change is briefed"
+  pass "fm-mcp-tools: every change is logged, including a change back and the same change again"
+}
+
 test_an_unreadable_server_is_a_failure() {
   fresh
   "$TOOL" record docs "$URL" >/dev/null
@@ -247,6 +275,7 @@ test_usage_errors() {
 fm_test_run \
   test_record_lists_every_page_and_keeps_the_review \
   test_a_change_is_logged_once_and_the_record_stays \
+  test_every_change_is_logged_even_back_and_again \
   test_an_unreadable_server_is_a_failure \
   test_server_text_cannot_hide_or_add_lines \
   test_the_bearer_token_is_sent_but_never_kept \

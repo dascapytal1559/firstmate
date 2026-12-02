@@ -201,7 +201,7 @@ fm_secondmate_liveness_probe() {  # <meta> <id> <full|poll>
             return 0
           fi
           remote_backend=$(printf '%s\n' "$route_out" | sed -n 's/^backend=//p' | tail -1)
-          if ! fm_backend_capable "$remote_backend" remote-secondmate; then
+          if [ -z "$remote_backend" ] || ! fm_backend_capable "$remote_backend" remote-secondmate; then
             FM_SM_LIVE_REASON="alive remote endpoint is recorded on backend '${remote_backend:-missing}'; migrate or retire it explicitly"
             return 0
           fi

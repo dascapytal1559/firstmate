@@ -701,7 +701,8 @@ test_return_brief_leads_with_a_start_dropped_at_its_start_by_time() {
   out=$(run_return "$dir" begin) || fail "a return with only a dropped start should clear: $out"
   section=$(printf '%s\n' "$out" | sed -n '/^Never started:$/,/^Your instructions:$/p')
   assert_contains "$section" "  - la-nightly: dropped at " "the dropped start did not lead the brief"
-  assert_contains "$section" ", because nothing started it; its backlog item stays queued" "the brief did not say why the start never ran"
+  assert_contains "$section" ", because nothing started it" "the brief did not say why the start never ran"
+  assert_not_contains "$section" "stays queued" "the brief said a start with no backlog item stays queued"
   [ "$(printf '%s\n' "$out" | grep -n '^Never started:$' | cut -d: -f1)" -lt "$(printf '%s\n' "$out" | grep -n '^Your instructions:$' | cut -d: -f1)" ] \
     || fail "the dropped start does not come before the instructions: $out"
   section=$(printf '%s\n' "$out" | sed -n '/^Tried and failed, or could not be fixed:$/,/^Landed, cleanup due:$/p')
@@ -730,7 +731,7 @@ test_return_brief_names_a_start_refused_when_it_was_run() {
   out=$(run_return "$dir" begin) || fail "a return with only a refused start should clear: $out"
   section=$(printf '%s\n' "$out" | sed -n '/^Never started:$/,/^Your instructions:$/p')
   assert_contains "$section" "  - la-refused: dropped at " "the refused start was not named"
-  assert_contains "$section" ", because fm-spawn refused it (exit 2); its backlog item stays queued" "the brief lost why the start never ran"
+  assert_contains "$section" ", because fm-spawn refused it (exit 2)" "the brief lost why the start never ran"
   pass "the return brief names a recorded start fm-spawn refused when it was run, with fm-spawn's refusal as the reason"
 }
 

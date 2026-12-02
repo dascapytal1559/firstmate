@@ -45,7 +45,8 @@
 # could not run is never an ok.
 #
 # Every red flag is appended to the security log (bin/fm-security-log-lib.sh,
-# kind first-look), naming FM_TASK_ID and the current project when known.
+# kind malware when this version has a malware entry, else first-look), naming
+# FM_TASK_ID and the current project when known.
 #
 # Sources, all free and read-only: the npm registry and its downloads API, the
 # PyPI JSON API, pypistats.org, deps.dev, and OSV (api.osv.dev). Only the
@@ -456,7 +457,9 @@ if [ -n "$project" ]; then context="${context:+$context, }project $project"; fi
 [ -n "$context" ] && where="$where ($context)"
 done_text="open: the worker stops and asks firstmate"
 [ "$failed_lookup" = 1 ] && done_text="open: lookup failed; run the check again"
-if ! fm_security_log_append first-look "$where" "first-look check: $reasons" "$done_text"; then
+kind=first-look
+[ -z "${mal_here:-}" ] || kind=malware
+if ! fm_security_log_append "$kind" "$where" "first-look check: $reasons" "$done_text"; then
   echo "fm-pkg-check: could not write the security log ($(fm_security_log_path))" >&2
 fi
 exit 1

@@ -26,15 +26,15 @@ OLD_ISO=2026-01-01T00:00:00Z
 # the lane's copy at a pushed head, an idle Claude busy record, an armed merge
 # poll, and stubs for every external tool. Echoes the world dir; the copy's
 # HEAD is in $WORLD/head.
-make_world() {
-  local name=$1 url=$2 world fakebin wt head
+make_world() {  # <name> <pr-url> [<pools-dir under the world, default root/.treehouse>]
+  local name=$1 url=$2 pools=${3:-root/.treehouse} world fakebin wt head
   world="$TMP_ROOT/$name"
   fakebin="$world/fakebin"
-  mkdir -p "$world/state" "$world/config" "$fakebin" "$world/root/.treehouse/repo-1/3"
+  mkdir -p "$world/state" "$world/config" "$fakebin" "$world/$pools/repo-1/3"
   git init -q -b main "$world/project"
   git -C "$world/project" commit -q --allow-empty -m base
-  printf '{}\n' > "$world/root/.treehouse/repo-1/treehouse-state.json"
-  wt="$world/root/.treehouse/repo-1/3/repo"
+  printf '{}\n' > "$world/$pools/repo-1/treehouse-state.json"
+  wt="$world/$pools/repo-1/3/repo"
   git -C "$world/project" worktree add -q -b fm/lane "$wt" main
   printf 'work\n' > "$wt/work.txt"
   git -C "$wt" add work.txt
@@ -368,6 +368,21 @@ test_gitlab_gate_clean_and_unclean_conditions() {
   [ "$rc" = 0 ] && [ -z "$out" ] || fail "gitlab unreachable forge: tick acted: $rc $out"
   [ -e "$w/state/lane.review-park" ] && [ ! -e "$w/control.log" ] || fail "gitlab unreachable forge: parked lane was relaunched"
   pass "gitlab gate: clean MR parks, and draft, conflict, rebase, CI running/failed/absent, changes requested, other merge blockers, unresolved threads, a pipeline on an older commit, and a review bot that has not finished each refuse, across every page of discussions; a failed page is unreadable for gate and tick"
+}
+
+# A pool outside any <root>/.treehouse/<pool> is leased without --root, and
+# macOS's own bash 3.2 does not trip over the empty root arguments.
+test_park_leases_a_default_root_pool_slot_under_bash32() {
+  local w out rc=0
+  [ -x /bin/bash ] || { pass "skip: no /bin/bash"; return; }
+  w=$(make_world park-default-root "$GH_URL" pools)
+  ln -s /bin/bash "$w/fakebin/bash"
+  gh_fixture "$w/gh.1.json"
+  out=$(run_park "$w" park lane 2>&1) || rc=$?
+  [ "$rc" = 0 ] || fail "default-root park: exit $rc: $out"
+  grep -qx "lease 3 --lease-holder lane" "$w/treehouse.log" || fail "default-root park: slot was not leased without --root: $(cat "$w/treehouse.log" 2>/dev/null)"
+  grep -qx "slot_leased=yes" "$w/state/lane.review-park" || fail "default-root park: record does not note the lease"
+  pass "park leases a default-root pool slot without --root, under the system bash"
 }
 
 test_park_stops_agent_records_lane_and_leases_slot() {
@@ -1540,6 +1555,7 @@ fm_test_run \
   test_github_gate_waits_for_review_bots_or_quiet_window \
   test_gitlab_gate_clean_and_unclean_conditions \
   test_park_stops_agent_records_lane_and_leases_slot \
+  test_park_leases_a_default_root_pool_slot_under_bash32 \
   test_park_refuses_unsupported_backend_before_side_effects \
   test_park_refuses_when_head_moves_after_the_verdict \
   test_park_refuses_when_the_lane_is_steered_before_the_stop \

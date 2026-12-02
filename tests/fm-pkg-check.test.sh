@@ -129,7 +129,8 @@ test_a_lookalike_with_a_malware_entry_is_flagged_and_logged() {
   assert_contains "$out" "first published 3 days ago" "a new package is flagged"
   assert_contains "$out" "only 40 downloads last week" "few downloads are flagged"
   assert_contains "$out" "version 1.0.0 is 3 days old" "a named version under the age wait is flagged"
-  assert_grep "| first-look | npm lodahs@1.0.0 (task fixture-task) | first-look check: " "$LOG" "the red flag is logged with its task"
+  assert_grep "| malware | npm lodahs@1.0.0 (task fixture-task) | first-look check: " "$LOG" "a malware hit is not logged with the malware kind and its task"
+  assert_no_grep "| first-look |" "$LOG" "a malware hit was logged as a plain first-look row"
   assert_grep "| open: the worker stops and asks firstmate |" "$LOG" "the row is open"
   pass "fm-pkg-check: a malicious look-alike is flagged and logged"
 }

@@ -29,9 +29,11 @@
 #          bin/fm-security-log-lib.sh) naming the server by its record name
 #          and its url's scheme and host only (a url's path or query can hold
 #          a key, which the log never records), the tools added, removed and
-#          changed, and a fingerprint of the new list, once per distinct new
-#          list, and one line in <data>/morning/<local date>.md under
-#          "## MCP tool check". A server that cannot be listed, or whose
+#          changed, and a fingerprint of the new list, and one line in
+#          <data>/morning/<local date>.md under "## MCP tool check". It writes
+#          again only when the list differs from the one in that server's most
+#          recent row, so every change is logged once, including a change
+#          back to the reviewed list after a logged change. A server that cannot be listed, or whose
 #          record's url is not https, gets a briefing line instead, because an
 #          unread list is unknown, not unchanged. The record itself changes
 #          only by a new `record`.
@@ -206,22 +208,7 @@ esac
 
 today=$(date +%F)
 BRIEFING="$DATA/morning/$today.md"
-briefing_line() {
-  local text=$1 label existing=
-  label="${text%%:\*\**}:**"
-  [ -f "$BRIEFING" ] && existing=$(cat "$BRIEFING")
-  case "$existing" in *"$label"*) return 0 ;; esac
-  mkdir -p "${BRIEFING%/*}" || return 1
-  {
-    if [ -n "$existing" ] && [ "${existing: -1}" != $'\n' ]; then printf '\n'; fi
-    case "$existing" in
-      *"## MCP tool check"*) ;;
-      '') printf '## MCP tool check\n\n' ;;
-      *) printf '\n## MCP tool check\n\n' ;;
-    esac
-    printf '%s\n' "$text"
-  } >> "$BRIEFING"
-}
+briefing_line() { fm_security_briefing_line "$BRIEFING" '## MCP tool check' "$1"; }
 
 status=0 checked=0 changed=0
 shopt -s nullglob
@@ -258,10 +245,18 @@ for record in "$RECORDS"/*.json; do
   checked=$((checked + 1))
   was=$(fingerprint "$record")
   now=$(fingerprint "$WORK/now.json")
-  [ "$was" != "$now" ] || continue
-  changed=$((changed + 1))
-  # shellcheck disable=SC2016  # jq program.
-  diff=$(jq -r -n --slurpfile a "$record" --slurpfile b "$WORK/now.json" '
+  key="$name ($(origin "$url")): tool list now "
+  last=$(fm_security_log_rows_containing "$key" | tail -1 | sed -n 's/.*: tool list now \([0-9a-f]*\), reviewed \([0-9a-f]*\).*/\1 \2/p')
+  [ "$last" != "$now $was" ] || continue
+  if [ "$was" = "$now" ]; then
+    [ -n "$last" ] && [ "${last#* }" = "$was" ] || continue
+    changed=$((changed + 1))
+    diff="back to the reviewed list"
+    line="- **MCP tool change on $name:** its tools and instructions are back to the reviewed list."
+  else
+    changed=$((changed + 1))
+    # shellcheck disable=SC2016  # jq program.
+    diff=$(jq -r -n --slurpfile a "$record" --slurpfile b "$WORK/now.json" '
     def clean: explode | map(if . < 32 or (. >= 127 and . < 160) then 32 else . end) | implode | .[0:80];
     ($a[0].tools | map({key: .name, value: .}) | from_entries) as $old
     | ($b[0].tools | map({key: .name, value: .}) | from_entries) as $new
@@ -271,11 +266,9 @@ for record in "$RECORDS"/*.json; do
         ([$new | keys[] | select($old[.] != null and $old[.] != $new[.])] | if length > 0 then "changed " + (map(clean) | join(", ")) else empty end),
         ($b[0].tools | map(.name) | if length != (unique | length) then "a tool name now repeats" else empty end)
       ] | join("; ") | if . == "" then "tool list changed" else . end' | clean_text)
-  what="$name ($(origin "$url")): tool list now $now, reviewed $was"
-  if [ -n "$(fm_security_log_rows_containing "$name ($(origin "$url")): tool list now $now")" ]; then
-    continue
+    line="- **MCP tool change on $name:** $diff; review it before the next session uses it, then record it again."
   fi
-  line="- **MCP tool change on $name:** $diff; review it before the next session uses it, then record it again."
+  what="$key$now, reviewed $was"
   if [ "$write" = 0 ]; then
     echo "would log: mcp-change | $what | nightly MCP tool check: $diff"
     echo "would brief: $line"

@@ -254,8 +254,9 @@ sync_pass() {
     [ -z "$pids" ] || wait $pids
     return 0
   fi
+  TODAY=$(date +%Y-%m-%d)
   if ! { "$SCRIPT_DIR/fm-fleet-snapshot.sh" --contribution-input > "$WORK/snapshot.json" 2>"$WORK/snapshot.err" \
-    && fm_hold_counts < "$WORK/snapshot.json" > "$WORK/holds"; }; then
+    && fm_hold_counts "$TODAY" < "$WORK/snapshot.json" > "$WORK/holds"; }; then
     # shellcheck disable=SC2086  # one pid per word
     wait $pids
     echo "t3-crew-status: the backlog could not be read: $(head -n 1 "$WORK/snapshot.err" | grep . || echo unreadable); the next pass retries"
@@ -265,7 +266,6 @@ sync_pass() {
   wait $pids
   fm_open_board_tasks "$STATE" | cut -f 1 > "$WORK/boards"
   FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-job.sh" live 2>/dev/null | cut -f 1 > "$WORK/jobs"
-  TODAY=$(date +%Y-%m-%d)
   NOW=$(date +%s)
   n=0
   while IFS=$'\t' read -r worker thread; do

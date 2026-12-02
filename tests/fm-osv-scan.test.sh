@@ -200,13 +200,20 @@ test_a_briefing_line_is_not_hidden_by_a_longer_label() {
 test_only_exact_requirement_pins_are_logged() {
   fresh
   local req="$HOME_DIR/projects/tools/requirements-dev.txt"
-  printf 'flask>=0.10\nRequests[socks] == 2.0.0  # pinned\nmarkupsafe==2.0.1 \\\n    --hash=sha256:aaaa \\\n    --hash=sha256:bbbb\njinja2==3.0.0 --hash=sha256:cccc\n' > "$req"
+  printf 'flask>=0.10\nRequests[socks] == 2.0.0  # pinned\nmarkupsafe==2.0.1 \\\n    --hash=sha256:aaaa \\\n    --hash=sha256:bbbb\njinja2==3.0.0 --hash=sha256:cccc\n-r requirements/base.txt\n--constraint=requirements/constraints.txt\n' > "$req"
+  mkdir -p "$HOME_DIR/projects/tools/requirements"
+  printf 'django==3.2.0\nclick>=7\n-r ../requirements-dev.txt\n' > "$HOME_DIR/projects/tools/requirements/base.txt"
+  printf 'urllib3==1.26.0\n' > "$HOME_DIR/projects/tools/requirements/constraints.txt"
+  git -C "$HOME_DIR/projects/tools" add requirements
   git -C "$HOME_DIR/projects/tools" -c user.name=t -c user.email=t@example.invalid commit -qam requirements
   jq -cn --arg p "$req" '{results: [{source: {path: $p, type: "lockfile"}, packages: [
       {package: {name: "flask", version: "0.10", ecosystem: "PyPI"}, groups: [{ids: ["PYSEC-2099-1"]}], vulnerabilities: []},
       {package: {name: "requests", version: "2.0.0", ecosystem: "PyPI"}, groups: [{ids: ["PYSEC-2099-2"]}], vulnerabilities: []},
       {package: {name: "markupsafe", version: "2.0.1", ecosystem: "PyPI"}, groups: [{ids: ["PYSEC-2099-3"]}], vulnerabilities: []},
-      {package: {name: "jinja2", version: "3.0.0", ecosystem: "PyPI"}, groups: [{ids: ["PYSEC-2099-4"]}], vulnerabilities: []}]}]}' \
+      {package: {name: "jinja2", version: "3.0.0", ecosystem: "PyPI"}, groups: [{ids: ["PYSEC-2099-4"]}], vulnerabilities: []},
+      {package: {name: "Django", version: "3.2.0", ecosystem: "PyPI"}, groups: [{ids: ["PYSEC-2099-5"]}], vulnerabilities: []},
+      {package: {name: "click", version: "7", ecosystem: "PyPI"}, groups: [{ids: ["PYSEC-2099-6"]}], vulnerabilities: []},
+      {package: {name: "urllib3", version: "1.26.0", ecosystem: "PyPI"}, groups: [{ids: ["PYSEC-2099-7"]}], vulnerabilities: []}]}]}' \
     > "$FAKE_OSV_DIR/tools.json"
   scan >/dev/null
   expect_code 0 "$?" "the scan succeeds"
@@ -214,7 +221,42 @@ test_only_exact_requirement_pins_are_logged() {
   assert_grep "| advisory | tools: PyPI requests@2.0.0 | nightly OSV scan: PYSEC-2099-2 | open |" "$LOG" "an exact pin is still scanned"
   assert_grep "| advisory | tools: PyPI markupsafe@2.0.1 | nightly OSV scan: PYSEC-2099-3 | open |" "$LOG" "a hash-pinned line continued onto --hash lines was dropped"
   assert_grep "| advisory | tools: PyPI jinja2@3.0.0 | nightly OSV scan: PYSEC-2099-4 | open |" "$LOG" "a pin with an inline --hash was dropped"
+  assert_grep "| advisory | tools: PyPI Django@3.2.0 | nightly OSV scan: PYSEC-2099-5 | open |" "$LOG" "a pin in a file included with -r was dropped"
+  assert_grep "| advisory | tools: PyPI urllib3@1.26.0 | nightly OSV scan: PYSEC-2099-7 | open |" "$LOG" "a pin in a constraints file was dropped"
+  assert_no_grep "click" "$LOG" "a ranged line in an included file was scanned at a guessed version"
   pass "fm-osv-scan: a ranged requirements line is never guessed at, an exact pin is scanned"
+}
+
+# A finding already logged as an advisory that OSV later merges with a MAL-
+# entry is malware news: it is logged again as malware and leads the briefing.
+test_an_advisory_that_becomes_malware_is_logged_again() {
+  fresh
+  report shop npm left-pad 1.0.0 GHSA-aaaa-bbbb-cccc > "$FAKE_OSV_DIR/shop.json"
+  scan >/dev/null
+  assert_grep "| advisory | shop: npm left-pad@1.0.0 | nightly OSV scan: GHSA-aaaa-bbbb-cccc | open |" "$LOG" "night one logs the advisory"
+  rm -f "$BRIEFING"
+  report shop npm left-pad 1.0.0 GHSA-aaaa-bbbb-cccc/MAL-2099-1 > "$FAKE_OSV_DIR/shop.json"
+  scan >/dev/null
+  assert_grep "| malware | shop: npm left-pad@1.0.0 | nightly OSV scan: GHSA-aaaa-bbbb-cccc/MAL-2099-1 | open |" "$LOG" "the advisory now marked as malware was not logged as malware"
+  assert_grep "- **Dependency scan:** MALWARE in 1 package versions (shop)" "$BRIEFING" "the malware was not briefed"
+  scan >/dev/null
+  assert_equals 2 "$(grep -c 'shop: npm left-pad@1.0.0' "$LOG")" "the malware row is written once"
+  pass "fm-osv-scan: an advisory OSV later marks as malware is logged again as malware"
+}
+
+# git quotes a path with non-ASCII characters unless asked not to; such a
+# lockfile is scanned like any other.
+test_a_lockfile_under_a_non_ascii_folder_is_scanned() {
+  fresh
+  local dir="$HOME_DIR/projects/tools/caf\303\251"
+  dir=$(printf '%b' "$dir")
+  mkdir -p "$dir"
+  printf '{}\n' > "$dir/package-lock.json"
+  git -C "$HOME_DIR/projects/tools" add .
+  git -C "$HOME_DIR/projects/tools" -c user.name=t -c user.email=t@example.invalid commit -qm accent
+  scan >/dev/null
+  assert_grep "-L $dir/package-lock.json" "$FAKE_OSV_LOG" "a lockfile under a non-ASCII folder was not scanned"
+  pass "fm-osv-scan: a lockfile under a non-ASCII folder is scanned"
 }
 
 test_no_write_and_missing_scanner() {
@@ -254,5 +296,7 @@ fm_test_run \
   test_a_night_with_only_failures_or_only_findings_is_briefed \
   test_a_briefing_line_is_not_hidden_by_a_longer_label \
   test_only_exact_requirement_pins_are_logged \
+  test_an_advisory_that_becomes_malware_is_logged_again \
+  test_a_lockfile_under_a_non_ascii_folder_is_scanned \
   test_no_write_and_missing_scanner \
   test_the_homes_own_repository_is_scanned

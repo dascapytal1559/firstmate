@@ -583,6 +583,35 @@ test_batch_reports_a_deferred_pair() {
   pass "a batch reports a capacity deferral as deferred, not failed"
 }
 
+# A batch carries --upstream-sync to each pair, and each pair checks its own
+# project: a t3code-fork pair gets past the check and meets its capacity, an
+# unrelated project's pair is refused.
+test_batch_upstream_sync_checks_each_pair() {
+  local case_dir home out rc=0 id
+  case_dir=$(make_case batch-upstream-sync task-c task-d)
+  home="$case_dir/home"
+  fm_git_init_commit "$case_dir/t3code-fork"
+  fm_git_add_origin "$case_dir/t3code-fork" "$case_dir/t3code-fork.origin.git"
+  for id in task-c task-d; do
+    sed -i.bak 's/^Delivery contract: mode=no-mistakes$/Delivery contract: mode=local-only/' "$home/data/$id/brief.md"
+  done
+  declare_capacity "$home" "t3code-fork 1"
+  write_live "$home" live-a "$case_dir/t3code-fork"
+  out=$(run_spawn "$case_dir" "$home" "$case_dir/unused" "task-c=$case_dir/t3code-fork" \
+    --mode local-only --yolo off --upkeep --upstream-sync) || rc=$?
+  assert_not_contains "$out" "is neither this FirstMate repository nor t3code-fork" "the batch parent refused a t3code-fork pair"
+  expect_code "$DEFER_EXIT" "$rc" "a t3code-fork upstream-sync pair beyond capacity was not deferred: $out"
+  assert_contains "$out" "batch: DEFERRED task-c" "the batch did not report the t3code-fork pair as deferred"
+  rc=0
+  out=$(run_spawn "$case_dir" "$home" "$case_dir/unused" "task-d=$case_dir/other-project" \
+    --mode local-only --yolo off --upkeep --upstream-sync) || rc=$?
+  expect_code 1 "$rc" "an unrelated project's upstream-sync pair was not refused: $out"
+  assert_contains "$out" "is neither this FirstMate repository nor t3code-fork" "the pair's own check did not refuse the unrelated project"
+  assert_contains "$out" "batch: FAILED to spawn task-d" "the batch did not report the refused pair"
+  assert_absent "$home/state/task-d.meta" "a refused upstream-sync pair wrote a task record"
+  pass "a batch passes --upstream-sync to each pair, and each pair checks its own project"
+}
+
 # An upkeep start deferred at capacity records upkeep as its item's queued
 # origin, so whichever turn starts it later it is still upkeep; a batch passes
 # --upkeep to every pair, and a deferred plain start records nothing.
@@ -790,6 +819,7 @@ test_concurrent_spawns_cannot_both_take_the_last_place
 test_failed_spawn_after_admission_holds_no_place
 test_unreadable_declaration_refuses_every_spawn
 test_batch_reports_a_deferred_pair
+test_batch_upstream_sync_checks_each_pair
 test_deferred_upkeep_start_stays_upkeep
 test_deferred_journal_start_stays_journal
 test_deferred_incident_start_stays_incident

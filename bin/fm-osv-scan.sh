@@ -18,7 +18,9 @@
 # Package.resolved - leaving out any under a folder whose name starts with a
 # dot, which holds vendored copies and tooling rather than the project's own
 # dependencies. Only the versions a file lists are checked (osv-scanner
-# --no-resolve), so an unpinned requirements line is never guessed at.
+# --no-resolve), so an unpinned requirements line is never guessed at: a
+# PyPI package from a requirements file counts only when that file, or a file
+# it includes with -r or -c, pins it exactly.
 # osv-scanner sends package names and versions to api.osv.dev, whose database
 # includes the OpenSSF malicious-packages list.
 #
@@ -27,7 +29,8 @@
 #     any finding is a MAL- entry and "advisory" otherwise, naming
 #     "<project>: <ecosystem> <name>@<version>" and the new ids. Ids already in
 #     a row for that same project and package version are not logged again, so
-#     a later advisory for it adds a row with just the new ids;
+#     a later advisory for it adds a row with just the new ids, and a logged
+#     advisory OSV later marks with a MAL- id is logged again as malware;
 #   - <data>/morning/<local date>.md, the morning briefing, under a
 #     "## Dependency scan" heading: one line counting the night's new rows
 #     (malware first, by project), and one line per project that could not be
@@ -59,6 +62,7 @@ esac
 
 today=$(date +%F)
 BRIEFING="$DATA/morning/$today.md"
+DOT_PATH='(^|/)\.'
 LOCKFILES='(^|/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lock|uv\.lock|poetry\.lock|Pipfile\.lock|requirements[^/]*\.txt|Cargo\.lock|go\.mod|Gemfile\.lock|composer\.lock|Package\.resolved)$'
 
 failures=()
@@ -66,23 +70,35 @@ new_rows=()   # "<kind>\t<project>\t<what>\t<ids>"
 
 fail() { failures+=("$1: $2"); echo "fm-osv-scan: $1: $2" >&2; }
 
-# briefing_line <line>: append under the heading unless the line's label
-# (the text up to and including the first ":**") is already in today's briefing.
-briefing_line() {
-  local text=$1 label existing=
-  label="${text%%:\*\**}:**"
-  [ -f "$BRIEFING" ] && existing=$(cat "$BRIEFING")
-  case "$existing" in *"$label"*) return 0 ;; esac
-  mkdir -p "${BRIEFING%/*}" || return 1
-  {
-    if [ -n "$existing" ] && [ "${existing: -1}" != $'\n' ]; then printf '\n'; fi
-    case "$existing" in
-      *"## Dependency scan"*) ;;
-      '') printf '## Dependency scan\n\n' ;;
-      *) printf '\n## Dependency scan\n\n' ;;
-    esac
-    printf '%s\n' "$text"
-  } >> "$BRIEFING"
+briefing_line() { fm_security_briefing_line "$BRIEFING" '## Dependency scan' "$1"; }
+
+# requirement_pins <repo path> <file>: each exact "name==version" line of
+# <file> and of every file it includes (-r, --requirement, -c, --constraint,
+# relative to the including file), as "<repo path>\t<name>\t<version>";
+# osv-scanner reports an included file's packages under the top file.
+requirement_pins() {
+  local top=$1 file=$2 inc
+  case "$PIN_VISITED" in *$'\n'"$file"$'\n'*) return 0 ;; esac
+  PIN_VISITED="$PIN_VISITED$file"$'\n'
+  [ -f "$file" ] || return 0
+  awk -v path="$top" '{
+      line = $0; sub(/#.*/, "", line); sub(/[ \t]+--.*/, "", line); sub(/\\[ \t\r]*$/, "", line); gsub(/[ \t\r]/, "", line); sub(/;.*/, "", line); sub(/\[.*\]/, "", line)
+      if (line !~ /^[A-Za-z0-9][A-Za-z0-9._-]*===?[^=<>!~,*]+$/) next
+      name = line; sub(/=.*/, "", name); name = tolower(name); gsub(/[-_.]+/, "-", name)
+      ver = line; sub(/^[^=]*===?/, "", ver)
+      print path "\t" name "\t" ver
+    }' "$file"
+  while IFS= read -r inc; do
+    [ -n "$inc" ] || continue
+    case "$inc" in /*) ;; *) inc="${file%/*}/$inc" ;; esac
+    inc="$(cd "${inc%/*}" 2>/dev/null && pwd -P)/${inc##*/}" || continue
+    requirement_pins "$top" "$inc"
+  done < <(awk '{
+      line = $0; sub(/(^|[ \t])#.*/, "", line); sub(/^[ \t]+/, "", line); sub(/[ \t\r]+$/, "", line)
+      if (match(line, /^--(requirement|constraint)[ \t=]+/) || match(line, /^-[rc][ \t]*/)) {
+        f = substr(line, RLENGTH + 1); sub(/[ \t].*/, "", f); if (f != "") print f
+      }
+    }' "$file")
 }
 
 if [ ! -f "$DATA/projects.md" ]; then
@@ -123,28 +139,23 @@ if [ ${#failures[@]} -eq 0 ]; then
       fail "$project" "registered, but there is no clone at $clone"
       continue
     fi
-    if ! files=$(git -C "$clone" ls-files 2>/dev/null); then
+    if ! git -C "$clone" ls-files -z > "$WORK/$project.files" 2>/dev/null; then
       fail "$project" "the clone is not a git repository"
       continue
     fi
     args=()
     : > "$WORK/$project.pins"
-    while IFS= read -r f; do
-      [ -n "$f" ] || continue
+    while IFS= read -r -d '' f; do
+      [[ "$f" =~ $LOCKFILES ]] || continue
+      [[ "$f" =~ $DOT_PATH ]] && continue
       args+=(-L "$clone/$f")
       case "${f##*/}" in
         requirements*.txt)
-          # Each exact "name==version" line, as "<repo path>\t<name>\t<version>".
-          awk -v path="$f" '{
-              line = $0; sub(/#.*/, "", line); sub(/[ \t]+--.*/, "", line); sub(/\\[ \t\r]*$/, "", line); gsub(/[ \t\r]/, "", line); sub(/;.*/, "", line); sub(/\[.*\]/, "", line)
-              if (line !~ /^[A-Za-z0-9][A-Za-z0-9._-]*===?[^=<>!~,*]+$/) next
-              name = line; sub(/=.*/, "", name); name = tolower(name); gsub(/[-_.]+/, "-", name)
-              ver = line; sub(/^[^=]*===?/, "", ver)
-              print path "\t" name "\t" ver
-            }' "$clone/$f" >> "$WORK/$project.pins"
+          PIN_VISITED=$'\n'
+          requirement_pins "$f" "$(cd "$(dirname "$clone/$f")" && pwd -P)/${f##*/}" >> "$WORK/$project.pins"
           ;;
       esac
-    done < <(printf '%s\n' "$files" | grep -E "$LOCKFILES" | grep -v -E '(^|/)\.')
+    done < "$WORK/$project.files"
     [ ${#args[@]} -gt 0 ] || continue
     out="$WORK/$project.json"
     osv-scanner scan source --no-resolve --format json "${args[@]}" > "$out" 2> "$WORK/$project.err"
@@ -183,12 +194,18 @@ if [ ${#failures[@]} -eq 0 ]; then
       [ -n "$pkg" ] || continue
       what="$project: $eco $pkg@$ver"
       # Ids end at "/", "," or " |" in a logged row; a finding is old when any
-      # of its aliases is already logged for this package version.
+      # of its aliases is already logged for this package version, or, when it
+      # carries a MAL- id, any of its MAL- ids, so an advisory OSV later marks
+      # as malware is logged again as malware.
       seen=$(fm_security_log_rows_containing "| $what |" | tr '/,|' '   ')
       fresh=()
       for finding in $ids; do
-        old=0
+        old=0 check=
         for id in ${finding//\// }; do
+          case "$id" in MAL-*) check="$check $id" ;; esac
+        done
+        [ -n "$check" ] || check=${finding//\// }
+        for id in $check; do
           case " $seen " in *" $id "*) old=1 ;; esac
         done
         [ "$old" = 1 ] || fresh+=("$finding")

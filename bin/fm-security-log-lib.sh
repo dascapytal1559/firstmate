@@ -48,6 +48,10 @@
 #   fm_security_log_rows_containing <text>
 #       print every row whose text contains <text> (a fixed string), nothing
 #       when the log does not exist.
+#   fm_security_briefing_line <briefing> <heading> <line>
+#       append <line> to the morning briefing file under <heading> (written
+#       first when the file lacks it), unless the line's label, its text up to
+#       and including the first ":**", is already in the file.
 
 fm_security_log_path() {
   local data
@@ -102,6 +106,20 @@ HEAD
   printf '| %s | %s | %s | %s | %s |\n' "$day" "$kind" \
     "$(fm_security_log_cell "$what")" "$(fm_security_log_cell "$caught")" \
     "$(fm_security_log_cell "$done")" >> "$log" || return 1
+}
+
+fm_security_briefing_line() {
+  local file=$1 heading=$2 text=$3 label lead=
+  label="${text%%:\*\**}:**"
+  if [ -f "$file" ] && grep -qF -- "$label" "$file"; then return 0; fi
+  mkdir -p "${file%/*}" || return 1
+  if [ ! -s "$file" ]; then
+    lead="$heading"$'\n\n'
+  else
+    [ -z "$(tail -c1 "$file")" ] || lead=$'\n'
+    grep -qF -- "$heading" "$file" || lead="$lead"$'\n'"$heading"$'\n\n'
+  fi
+  printf '%s%s\n' "$lead" "$text" >> "$file"
 }
 
 fm_security_log_rows_containing() {

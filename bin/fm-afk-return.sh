@@ -571,7 +571,7 @@ render_return_brief() {  # <evidence-file> <blockers-file> <since-epoch> <drain-
     printf 'Never started:\n'
     while IFS="$(printf '\t')" read -r task stamp why; do
       [ -n "$task" ] || continue
-      printf '  - %s: dropped at %s, because %s; its backlog item stays queued\n' \
+      printf '  - %s: dropped at %s, because %s\n' \
         "$task" "$(epoch_to_iso "$stamp")" "${why:-the reason was not recorded}"
     done <<EOF
 $(printf '%s\n' "$dropped" | awk -F '\t' '{ print $1 "\t" $2 "\t" $5 }')

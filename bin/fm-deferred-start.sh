@@ -26,8 +26,10 @@
 #   state/deferred-start.check.sh and registers it with the watcher while any
 #   entry exists, exactly as bin/fm-size.sh's queue does.
 # due (the check, every watcher check sweep): drops each entry whose start-by
-#   time has passed into state/deferred-starts/expired/<task> (with expired=
-#   and why=, the reason it never started), printing one line for it in every
+#   time has passed, or whose backlog item is done, into
+#   state/deferred-starts/expired/<task> (with expired= and why=, the reason it
+#   never started, ending "its backlog item stays queued" only when the backlog
+#   reads the item as queued), printing one line for it in every
 #   posture, so a dropped start is never silent: away, the supervisor reports
 #   it, and the return brief (bin/fm-afk-return.sh) leads with it. An entry
 #   still not started FM_DEFERRED_START_WARN_SECONDS (default 1800) before its
@@ -165,20 +167,22 @@ retire_check_if_idle() {  # caller holds the lock
 # print its one line; caller holds the lock. <when> is when it was dropped,
 # and defaults to its start-by time.
 expire_entry() {  # <task> <now> <why> [<when>]
-  local f="$QUEUE_DIR/$1" when=${4:-}
+  local f="$QUEUE_DIR/$1" when=${4:-} why
   [ -n "$when" ] || when="at its start-by time $(local_time "$(entry_get "$f" start_by)")"
-  printf 'deferred start %s: dropped %s, because %s; its backlog item stays queued\n' "$1" "$when" "$3"
-  { cat "$f"; printf 'expired=%s\nwhy=%s\n' "$2" "$3"; } | write_file "$EXPIRED_DIR/$1" || {
+  why="$3$(item_queued_note "$1")"
+  printf 'deferred start %s: dropped %s, because %s\n' "$1" "$when" "$why"
+  { cat "$f"; printf 'expired=%s\nwhy=%s\n' "$2" "$why"; } | write_file "$EXPIRED_DIR/$1" || {
     echo "warning: could not drop the start of $1" >&2
     return 1
   }
   rm -f "$f"
 }
 
-# 0 unless the backlog reads <task>'s item as not dispatchable yet; any
-# reading it cannot make is left to fm-spawn's own gate.
-entry_dispatchable() {  # <task>
+# Set ITEM_STATE to <task>'s backlog item as "<state> <held> <blocked>", or
+# to nothing when the backlog cannot say.
+entry_item_probe() {  # <task>
   local applies=0
+  ITEM_STATE=
   if ! command -v fm_backlog_row_probe >/dev/null 2>&1; then
     # shellcheck source=bin/fm-tasks-axi-lib.sh
     . "$SCRIPT_DIR/fm-tasks-axi-lib.sh" || return 0
@@ -188,7 +192,21 @@ entry_dispatchable() {  # <task>
   fm_backlog_transition_applies "$CONFIG" "$DATA" ship || applies=$?
   [ "$applies" -eq 0 ] || return 0
   fm_backlog_row_probe "$DATA" "$1" || return 0
-  [ "$FM_BACKLOG_ROW_STATE" = "queued no no" ]
+  ITEM_STATE=$FM_BACKLOG_ROW_STATE
+}
+
+# 0 unless the backlog reads <task>'s item as not dispatchable yet; any
+# reading it cannot make is left to fm-spawn's own gate.
+entry_dispatchable() {  # <task>
+  entry_item_probe "$1"
+  [ -z "$ITEM_STATE" ] || [ "$ITEM_STATE" = "queued no no" ]
+}
+
+# "; its backlog item stays queued" when the backlog reads <task>'s item as
+# queued, else nothing.
+item_queued_note() {  # <task>
+  entry_item_probe "$1"
+  case "$ITEM_STATE" in queued\ *) printf '; its backlog item stays queued' ;; esac
 }
 
 # Why <task>'s recorded start has not run, as one phrase: what its backlog item
@@ -199,12 +217,14 @@ wait_reason() {  # <task> <entry-file> <away-limit-full 0|1>
   FM_BACKLOG_ROW_RESULT=
   if ! entry_dispatchable "$1"; then
     read -r state held blocked <<EOF
-$FM_BACKLOG_ROW_STATE
+$ITEM_STATE
 EOF
     if [ "$blocked" = yes ]; then
       printf 'its backlog item is still blocked by %s' "${FM_BACKLOG_ROW_BLOCKED_BY:-unfinished work}"
     elif [ "$held" = yes ]; then
       printf 'its backlog item is held'
+    elif [ "$state" = 'done' ]; then
+      printf 'its backlog item is done'
     else
       printf 'its backlog item is %s, not queued' "$state"
     fi
@@ -327,6 +347,12 @@ cmd_due() {
       out="$out$(expire_entry "$task" "$t" "$(wait_reason "$task" "$f" "$(slots_full "$limited" "$room")")")"$'\n'
       continue
     fi
+    entry_item_probe "$task"
+    case "$ITEM_STATE" in
+      done\ *)
+        out="$out$(expire_entry "$task" "$t" "its backlog item is done" "once its backlog item was done")"$'\n'
+        continue ;;
+    esac
     if [ -n "$start_by" ] && [ "$t" -ge $((start_by - WARN)) ] && [ -z "$(entry_get "$f" warned)" ]; then
       warn="$warn $task"
     fi
@@ -421,7 +447,7 @@ EOF
   if [ ! -f "$f" ]; then
     retire_check_if_idle
     lock_drop
-    echo "deferred start $task: the recorded start did not launch (exit $rc), and its entry is already gone; its backlog item stays queued" >&2
+    echo "deferred start $task: the recorded start did not launch (exit $rc), and its entry is already gone$(item_queued_note "$task")" >&2
     return 1
   fi
   case "$rc" in

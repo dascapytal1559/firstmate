@@ -223,6 +223,9 @@ assert_contains "$INVALID_COUNT_OUT" 'FM_SSH_ALIVE_COUNT_MAX must be a positive 
 [ "$(cat "$SSH_COUNT")" -eq "$SSH_CALLS_BEFORE_INVALID" ] || fail "invalid transport configuration launched ssh"
 pass "fm-on rejects invalid connect timeout and dead-peer settings before launching ssh"
 
+if ! command -v ssh >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
+  pass "fm-on fails fast within bounded connect timeout against a silent loopback peer (skipped: ssh or python3 not installed)"
+else
 cat > "$FAKEBIN/ssh-silent-peer" <<'SH'
 #!/usr/bin/env bash
 exec python3 - "$@" <<'PY'
@@ -257,6 +260,7 @@ elapsed_silent_peer=$(( $(date +%s) - start_silent_peer ))
 [ "$elapsed_silent_peer" -le 5 ] || fail "silent peer took too long to fail (${elapsed_silent_peer}s > 5s bound)"
 assert_contains "$silent_peer_out" 'timed out' "silent peer output did not indicate timeout: $silent_peer_out"
 pass "fm-on fails fast within bounded connect timeout against a silent loopback peer"
+fi
 
 out=$(TOP_SECRET='must-not-cross' fm_on remote-mac fm-probe-two.sh)
 assert_contains "$out" "home=$REMOTE_HOME" "remote FM_HOME was not explicit"

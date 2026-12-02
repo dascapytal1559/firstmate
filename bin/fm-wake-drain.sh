@@ -618,7 +618,7 @@ print_waiting_for_captain_section() {
   local kind task row origin until blockers title line output='' used=0 shown=0 omitted=0 bytes
   local later='' behind='' due='' item_bytes=220 global_bytes=3000 tab
   if [ "$HOLD_COUNTS_STATE" = unreadable ]; then
-    printf 'WAITING FOR CAPTAIN: the backlog could not be read, so what waits on the captain is not listed here and OPEN DECISIONS carries no snooze marks; read the captain calls with bin/fm-tasks-axi.sh list.\n'
+    printf 'WAITING FOR CAPTAIN: what waits on the captain could not be read in time (the backlog, or a worker'"'"'s state behind it), so it is not listed here and OPEN DECISIONS carries no snooze marks; read the captain calls with bin/fm-tasks-axi.sh list.\n'
     return
   fi
   [ "$HOLD_COUNTS_STATE" = ok ] && [ -n "$HOLD_COUNTS" ] || return 0
