@@ -3060,6 +3060,7 @@ bin/fm-teardown.sh <id>
 | `opencode` | not launched | refused at spawn: the OpenCode 2.x instance, which runs one shared server for every thread, advertises `threadEnvironment: false` |
 | `cursor` | not launched | refused at spawn: T3's in-process `cursor` driver advertises `threadEnvironment: false`, which is why the row now runs the ACP registry's `cursor` agent, not yet checked live |
 
+The `grok` row ran on T3's Grok CLI driver, which T3 has since retired for Grok Build; `grok` now runs the registry's `cursor` agent like `cursor`, not yet checked live.
 Each of the four instances advertised both channels, so spawn sent the environment and the channel statement with the thread launch; each scout's shell printed its own task id for `printenv FM_TASK_ID`, and each confirmed from its session instructions that the launch brief was first-party.
 `FM_HOME` was unset in every worker shell, as expected for a ship or scout worker.
 The same catalog lists a short set of models per instance with an `omittedModels` count, and its `search` argument returns every model whose id or label contains the text; this is why resolve-selection searches for an exact slug, such as Codex `gpt-5.6-luna` or OpenCode `kimi-code/k3`, that the short list leaves out.

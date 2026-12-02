@@ -1283,8 +1283,9 @@ test_resolve_selection_adapter_rows() {
   fresh_case resolve-rows
   mcp harness --harness grok
   expect_code 0 "$RC" "harness reads the table without a server call: $ERR"
-  assert_equals grok "$(field "$OUT" driverKind)" "the grok row runs on the grok driver"
-  assert_equals reasoningEffort "$(field "$OUT" effortOption)" "the grok row carries effort as reasoningEffort"
+  assert_equals acpRegistry "$(field "$OUT" driverKind)" "the grok row runs on the ACP registry driver, not T3's retired grok driver"
+  assert_equals cursor "$(field "$OUT" agentId)" "the grok row runs the registry's cursor agent, Grok Build's own CLI"
+  assert_equals "" "$(field "$OUT" effortOption)" "the grok row takes effort from the model's catalog"
   mcp harness --harness cursor
   assert_equals acpRegistry "$(field "$OUT" driverKind)" "the cursor row runs on the ACP registry driver"
   assert_equals cursor "$(field "$OUT" agentId)" "the cursor row runs the registry's cursor agent"
@@ -1293,18 +1294,25 @@ test_resolve_selection_adapter_rows() {
   assert_equals harness_unsupported "$(field "$OUT" error.code)" "the refusal code names the unsupported harness"
   mcp project-ensure --root "$TMP_ROOT/proj"
   project=$(field "$OUT" projectId)
-  mcp resolve-selection --harness grok --model grok-4.7-build-fast --effort low --project "$project"
-  expect_code 0 "$RC" "grok resolves on its default instance: $ERR"
-  assert_equals '{"instanceId":"grok","model":"grok-4.7-build-fast","options":[{"id":"reasoningEffort","value":"low"}]}' "$(field "$OUT" selection)" \
-    "a grok effort rides reasoningEffort on the grok instance"
+  mcp resolve-selection --harness grok --model cursor-grok-4.5-high-fast --effort default --project "$project"
+  expect_code 0 "$RC" "grok resolves on the registry's cursor agent: $ERR"
+  assert_equals '{"instanceId":"acpRegistry_cursor","model":"cursor-grok-4.5-high-fast"}' "$(field "$OUT" selection)" \
+    "grok runs Grok Build's CLI on the registry instance, never the retired grok instance"
+  mcp resolve-selection --harness grok --instance grok --model grok-4.7 --effort default --project "$project"
+  expect_code 4 "$RC" "a grok harness mapped onto the retired grok instance is refused"
+  assert_equals driver_mismatch "$(field "$OUT" error.code)" "the refusal names the driver mismatch"
+  mcp resolve-selection --harness codex --model gpt-5.6-sol --effort low --project "$project"
+  expect_code 0 "$RC" "codex resolves on its default instance: $ERR"
+  assert_equals '{"instanceId":"codex","model":"gpt-5.6-sol","options":[{"id":"reasoningEffort","value":"low"}]}' "$(field "$OUT" selection)" \
+    "a codex effort rides reasoningEffort on the codex instance"
   assert_equals false "$(field "$OUT" threadEnvironment)" "an instance that does not advertise a per-thread environment reads false"
-  mcp resolve-selection --harness grok --model grok-4.7 --effort max --project "$project"
+  mcp resolve-selection --harness codex --model gpt-5.6-sol --effort max --project "$project"
   expect_code 4 "$RC" "an effort word the catalog lacks is refused, never mapped onto a neighbour"
-  assert_contains "$ERR" "xhigh, high, medium, low" "the refusal lists the catalog's values"
-  mcp resolve-selection --harness grok --model grok-4.7 --effort huge --project "$project"
+  assert_contains "$ERR" "low, medium, high, xhigh" "the refusal lists the catalog's values"
+  mcp resolve-selection --harness codex --model gpt-5.6-sol --effort huge --project "$project"
   expect_code 2 "$RC" "a word that is not a Firstmate effort word is invalid use"
   t3_fake_set 'w.threadFacts = true'
-  mcp resolve-selection --harness grok --model grok-4.7 --effort default --project "$project"
+  mcp resolve-selection --harness codex --model gpt-5.6-sol --effort default --project "$project"
   assert_equals true "$(field "$OUT" threadEnvironment)" "an advertised per-thread environment reads true"
   assert_equals true "$(field "$OUT" threadInstructions)" "advertised per-thread instructions read true"
   t3_fake_set 'w.providers = [

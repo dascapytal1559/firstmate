@@ -8,7 +8,7 @@ Firstmate drives the server only through its Orchestrator V2 `/mcp` endpoint, si
 ## Setup
 
 Pick T3 Code when you already run the T3 Code app and want each task to be a visible T3 thread working in a Treehouse worktree, and each secondmate a visible T3 thread working in its own home.
-T3 Code runs the harnesses that have a T3 driver: `claude`, `codex`, `grok`, `pi`, `muse`, `opencode`, `agy`, and the ACP-registry `cursor`, `gemini`, `kimi`, and `devin`; every other harness, and a raw launch command, is refused at spawn.
+T3 Code runs the harnesses that have a T3 driver: `claude`, `codex`, `pi`, `muse`, `opencode`, `agy`, and the ACP-registry `grok`, `cursor`, `gemini`, `kimi`, and `devin`; every other harness, and a raw launch command, is refused at spawn.
 Every harness needs a T3 server whose provider instance advertises per-thread environment and instructions ([thread channels required](#thread-channels-required)).
 
 Prerequisites:
@@ -70,15 +70,30 @@ The `HARNESSES` table in `bin/fm-t3-mcp.mjs` is the one harness adapter table: f
 |---|---|---|---|
 | `claude` | `claudeAgent` | `claudeAgent` | `effort` |
 | `codex` | `codex` | `codex` | `reasoningEffort` |
-| `grok` | `grok` | `grok` | `reasoningEffort` |
 | `pi` | `pi` | `pi` | `thinking` |
 | `muse` | `muse` | `muse` | `reasoningEffort` |
 | `opencode` | `opencode` | `opencode` | `variant` |
 | `agy` | `antigravity` | `antigravity` | the model's one effort option in the catalog |
-| `cursor`, `gemini`, `kimi`, `devin` | `acpRegistry` | the one instance whose `agentId` is the harness name | the model's one effort option in the catalog |
+| `grok`, `cursor` | `acpRegistry` | the one instance whose `agentId` is `cursor` | the model's one effort option in the catalog |
+| `gemini`, `kimi`, `devin` | `acpRegistry` | the one instance whose `agentId` is the harness name | the model's one effort option in the catalog |
 
 An ACP registry harness runs on whichever instance reports its registry agent, whatever T3 named it (T3 names a new one after the agent's label, such as `acpRegistry_gemini_cli`); spawn refuses when no instance runs that agent, and when several do.
-`cursor` runs as the registry's `cursor` agent (`cursor-agent acp`), one process per thread, because T3's own `cursor` driver hosts Cursor's SDK inside the T3 server, which gives a thread no environment of its own.
+`grok` and `cursor` both run as the registry's `cursor` agent (`cursor-agent acp`, Grok Build's own CLI), one process per thread.
+T3's own `cursor` driver, labelled Grok Build since it replaced T3's Grok CLI driver, hosts the SDK inside the T3 server, which gives a thread no environment of its own; the retired `grok` instance cannot run threads at all.
+Grok Build's model ids carry their effort (such as `cursor-grok-4.5-high`), so a `grok` or `cursor` task passes `--effort default` unless the catalog lists an effort option for that model.
+T3 hides the `cursor` agent from its Add provider search because Grok Build claims it, so its instance is added by hand under `providerInstances` in T3's `settings.json` (`~/.t3-fork/userdata/settings.json` for the T3 Code fork), which T3 reloads on change:
+
+```json
+"acpRegistry_cursor": {
+  "driver": "acpRegistry",
+  "displayName": "Grok Build CLI",
+  "enabled": true,
+  "config": { "source": "registry", "agentId": "cursor", "distribution": "auto" }
+}
+```
+
+T3 then downloads the CLI from the ACP registry; sign it in with `cursor-agent login` or set `CURSOR_API_KEY` in that instance's environment.
+Keep the retired `grok` entry: T3 reads terminal Grok CLI usage into its Usage page only while that entry stays enabled with usage access allowed.
 A `gemini` thread's environment also carries `GEMINI_CLI_TRUST_WORKSPACE=true`, as the pane launch does.
 `config/t3code-instances` names the instance a harness runs on instead, one `harness=instanceId` line each, which also settles a registry agent with several instances.
 Spawn resolves the selection against T3's own catalog (`orchestrator_capabilities`) before anything is leased: the instance must exist, be usable, run the harness's driver, report the expected registry `agentId` for an ACP registry harness, and list `full-access` among its `runtimeModes` when it lists any, so a mapping onto another driver's or agent's instance, or onto an instance T3 would silently run below full access, is refused.
@@ -86,7 +101,7 @@ The file is part of the primary's inherited local material, so every secondmate 
 A task's `--model` must be a model that instance has in T3's catalog.
 T3 lists a short set of models per instance and counts the rest as omitted, so a slug outside that set is looked up with the catalog's search and must match a model id exactly.
 `--model default` uses the default model of the T3 project already rooted at the task's project, read without creating it, only when its instance matches the selected one; otherwise it refuses and asks for an explicit `--model`.
-`--effort` rides as the row's effort option, and its word (`low`, `medium`, `high`, `xhigh`, `max`, or `ultra`) must be a value the catalog lists for that model under the same name: Firstmate never maps it onto a neighbouring level, so for example Grok refuses `max`.
+`--effort` rides as the row's effort option, and its word (`low`, `medium`, `high`, `xhigh`, `max`, or `ultra`) must be a value the catalog lists for that model under the same name: Firstmate never maps it onto a neighbouring level, so for example Codex refuses `max`.
 A model that offers several candidate effort options is refused rather than guessed.
 An effort replaces only that option: `--model default` keeps every other project default option, such as Codex's service tier or Claude's fast mode, while an explicit model sends only the effort.
 Every selected option is checked against the model's catalog descriptors.
@@ -555,7 +570,7 @@ If a task's thread no longer reads back, release the task by hand:
 ## Active limits
 
 - T3 Code remains experimental; its harnesses are the [adapter table](#provider-instances-and-models), and every harness needs a T3 with per-thread environment and instructions ([thread channels required](#thread-channels-required)).
-  `claude`, `codex`, `grok`, and `pi` have dated live evidence on this backend ([`verification/runtime-backends.md`](verification/runtime-backends.md#t3-code)); the other rows are covered by the portable suites only.
+  `claude`, `codex`, and `pi` have dated live evidence on this backend, and `grok` had it on T3's retired Grok CLI driver, not yet on Grok Build ([`verification/runtime-backends.md`](verification/runtime-backends.md#t3-code)); the other rows are covered by the portable suites only.
 - T3 starts every agent at `full-access` with its provider instance's account and environment, so a spawn refuses any posture setting that asks for less (`config/claude-permission-mode` other than `bypass`, `config/codex-approval-mode=approve-for-me`, or `config/codex-permission-mode=restricted`), `config/launch-env-allowlist`, `config/crew-exclude-tools`, a worker account pin, and a raw launch command; select the account through `config/t3code-instances` instead.
 - T3 owns the Claude provider command, so Firstmate cannot add its command-line prompt-suggestion, feedback-draft, or attribution controls; configure equivalent provider-instance settings in T3 when those policies are required.
   Unless `config/keep-ai-trailers` is present, the thread's environment selects Firstmate's Git commit hook to strip known AI trailers, including on T3 workers.

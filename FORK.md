@@ -31,13 +31,14 @@ Upstream: open PR ([#7648](https://github.com/kunchenguid/firstmate/pull/7648), 
 
 ![One FirstMate crew in the T3 Code sidebar with Claude, Codex, Grok, and Pi workers](docs/media/fork/any-agent-workers.png)
 
-Any agent T3 Code can run, not only Claude and Codex, can be one of FirstMate's workers there; Claude, Codex, Grok, and Pi are verified live.
+Any agent T3 Code can run, not only Claude and Codex, can be one of FirstMate's workers there; Claude, Codex, and Pi are verified live, and Grok was on T3 Code's Grok CLI driver before T3 Code replaced it with Grok Build.
 The price is that FirstMate now requires the T3 Code fork: stock T3 Code is no longer supported.
 On the T3 Code backend, FirstMate used to run only Claude and Codex workers.
 Every worker needs its own environment and a note that its instructions really come from FirstMate, and only Claude and Codex could be given those through files in their folder.
 Where a T3 Code build supports per-thread environment and instructions, FirstMate now sends both with the thread itself and reads them back to prove they took.
 That opens the backend to every agent whose T3 Code driver takes those settings.
 Muse and Antigravity run on their own T3 Code drivers, and Cursor, Gemini, Kimi, and Devin go through the ACP registry, found by agent; those are covered by the test suites only.
+Grok runs as Grok Build's own CLI through the ACP registry's `cursor` agent, like Cursor, because T3 Code's Grok Build driver runs inside the T3 Code server and gives a thread no environment of its own; that instance is added to T3 Code's settings by hand, since T3 Code hides the agent from its Add provider search.
 OpenCode 2 is refused, because its one shared server gives a thread no environment of its own.
 A T3 Code without per-thread settings is refused for every agent, Claude and Codex included, before anything starts, and the folder files are gone.
 Dropping stock T3 Code is deliberate.

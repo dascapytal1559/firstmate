@@ -2504,3 +2504,25 @@ The choices made:
 - A test for the return brief's dropped-start line had never run, passed by a stray line continuation as an argument to the test before it; it runs now.
 
 The evidence is new tests for the inbox list and its count at session start, for the warning and the named drop with the item a start waits on, for the return brief leading with a drop, and for the sizing account following the pipeline's launcher.
+
+## 92. Grok workers move to Grok Build (2 December 2026)
+
+![Where a Grok worker runs inside T3 Code: before, on T3's retired Grok CLI driver, refused; T3's own Grok Build driver is not used because it runs inside the T3 server; now, on the ACP registry's cursor agent, Grok Build's own CLI](media/grok-build-route.svg)
+
+> Oh, if it's a migration into a new thing, we should migrate with it
+
+Upstream T3 Code replaced its Grok CLI driver with Grok Build. FirstMate still sent its Grok workers to the old driver, so every Grok start inside T3 Code was refused, the X-search route included.
+
+What was built:
+
+- A Grok worker inside T3 Code now runs Grok Build's own CLI through the ACP registry's `cursor` agent, the same way Cursor workers already ran.
+- T3 Code's own Grok Build driver was not used: it runs inside the T3 Code server, so a thread cannot get the environment every FirstMate worker needs.
+- The routing list on the Bridge groups Grok Build's model names (such as `cursor-grok-4.5-high`) under Grok.
+
+The choices made:
+
+- The registry agent is added to T3 Code's settings by hand, because T3 Code hides it from its Add provider search. The old Grok entry stays, since it keeps terminal Grok usage on the Usage page.
+- Grok Build's model names carry their effort, so a Grok route sends no separate effort.
+- Grok's earlier live check inside T3 Code was on the retired driver; the new route is covered by the test suites until it is checked live after sign-in.
+
+The evidence is the updated adapter-table, model-selection, spawn and routing-list tests, run against a fake T3 Code catalog in today's shape.
