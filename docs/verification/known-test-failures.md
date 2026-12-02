@@ -40,6 +40,16 @@ fm-herdr-lab: missing fleet-state tripwire for 'fm-lab-backend-smoke-<pid>'; ref
 Confirmed on 2026-12-02 at `70854328` and `317302af`, with `bash tests/fm-backend-herdr-smoke.test.sh` on a Mac with no Herdr session.
 It passes only where a default Herdr session runs.
 
+### `tests/fm-backlog-atomicity.test.sh`: teardown reads the test worker as busy
+
+Run inside a T3 Code worker's session, its immediate-child-data case fails at cleanup, which reads the case's own freshly spawned worker as still in a turn:
+
+```text
+not ok - immediate-child-data teardown failed: REFUSED: task atomic-immediate-child-data-b2's worker is still running a turn (busy fm-spawn); nothing was stopped or removed
+```
+
+Confirmed on 2026-12-02 at `317302af` and at `e831ab8d`, with `bash tests/fm-backlog-atomicity.test.sh`; the cause is not yet diagnosed.
+
 ## Intermittent
 
 ### `tests/fm-park.test.sh`: the detached start's process group
