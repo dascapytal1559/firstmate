@@ -334,6 +334,59 @@ test_a_redeferred_start_does_not_starve_one_that_can_launch() {
   pass "a start deferred again for its own project's capacity takes no slot and goes after a start that can launch"
 }
 
+# Announcing a start fm-spawn deferred again is a fresh claim on the free slot:
+# with one slot, a re-deferred start announced at one sweep holds that slot
+# through its refire window, so a start recorded after it is not announced
+# into the same slot at the next sweep.
+test_an_announced_redeferred_start_holds_its_slot() {
+  local bin out rc
+  make_home reannounce
+  bin=$(standin_bin reannounce)
+  DS_TOOL="$bin/fm-deferred-start.sh"
+  working task-a
+  away 2
+  CLOCK=$NOW ds record task-b --cwd "$SPAWN_ROOT" -- task-b --mode local-only --yolo off || fail "record failed"
+  out=$(CLOCK=$((NOW + 1)) ds due) || fail "due failed"
+  assert_contains "$out" "deferred start task-b:" "the start was not announced"
+  rc=0
+  out=$(STANDIN_RC=75 CLOCK=$((NOW + 2)) ds run task-b 2>&1) || rc=$?
+  [ "$rc" -eq 75 ] || fail "a start its project's capacity deferred exited $rc, not 75: $out"
+  out=$(CLOCK=$((NOW + 2000)) ds due) || fail "due failed"
+  assert_contains "$out" "deferred start task-b: 1 of 2 workers are working" "the start deferred again was not announced into the free slot"
+  CLOCK=$((NOW + 2001)) ds record task-d --cwd "$SPAWN_ROOT" -- task-d --mode local-only --yolo off || fail "record failed"
+  out=$(CLOCK=$((NOW + 2060)) ds due) || fail "due failed"
+  [ -z "$out" ] || fail "a second start was announced into the one slot an announced start holds: $out"
+  DS_TOOL=
+  pass "a start deferred again and then announced holds its slot through the refire window"
+}
+
+# A start fm-spawn deferred again says so: list names it as deferred again,
+# and when its start-by time passes the dropped record says fm-spawn deferred
+# it, not that an announcement went unanswered.
+test_a_redeferred_start_says_fm_spawn_deferred_it() {
+  local bin out rc
+  make_home redeferred-why
+  bin=$(standin_bin redeferred-why)
+  DS_TOOL="$bin/fm-deferred-start.sh"
+  CLOCK=$NOW ds record task-r --cwd "$SPAWN_ROOT" --start-by $((NOW + 3000)) -- task-r --mode local-only --yolo off \
+    || fail "record failed"
+  rc=0
+  out=$(STANDIN_RC=76 CLOCK=$((NOW + 5)) ds run task-r 2>&1) || rc=$?
+  [ "$rc" -eq 75 ] || fail "a start with no account room exited $rc, not 75: $out"
+  out=$(CLOCK=$((NOW + 6)) ds list) || fail "list failed"
+  assert_contains "$out" "task-r: recorded" "the start was not listed"
+  assert_contains "$out" ", deferred again " "list did not say fm-spawn deferred the start again"
+  assert_not_contains "$out" "announced" "list called a start fm-spawn deferred again merely announced"
+  out=$(CLOCK=$((NOW + 3000)) ds due) || fail "due failed"
+  assert_contains "$out" "deferred start task-r: dropped at its start-by time" "the expiry was not announced"
+  out=$(ds expired) || fail "expired failed"
+  assert_contains "$out" "fm-spawn deferred it again at " "the dropped record did not say fm-spawn deferred the start again"
+  assert_contains "$out" "with nothing launched" "the dropped record did not say nothing launched"
+  assert_not_contains "$out" "nothing started it" "the dropped record blamed an unanswered announcement"
+  DS_TOOL=
+  pass "a start fm-spawn deferred again is listed and dropped with fm-spawn's deferral as the reason"
+}
+
 # Two runs of one recorded start that overlap launch it once: the second
 # refuses while the first is still inside fm-spawn, and leaves the entry alone.
 test_overlapping_runs_launch_once() {
@@ -437,6 +490,8 @@ fm_test_run \
   test_run_executes_the_recorded_start \
   test_a_start_deferred_otherwise_stays_recorded \
   test_a_redeferred_start_does_not_starve_one_that_can_launch \
+  test_an_announced_redeferred_start_holds_its_slot \
+  test_a_redeferred_start_says_fm_spawn_deferred_it \
   test_overlapping_runs_launch_once \
   test_the_supervisor_runs_a_recorded_start \
   test_start_by_and_spawn_flags_are_validated

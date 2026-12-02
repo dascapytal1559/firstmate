@@ -41,6 +41,8 @@
 #   An entry stamped redeferred= (fm-spawn deferred it again with nothing
 #   launched) takes no room and is announced only after every entry not so
 #   stamped, so a start that can launch is never held back by one that cannot.
+#   Announcing an entry clears its redeferred= stamp, so the announcement holds
+#   room in its window like any other.
 #   An entry whose backlog item the backlog reads as not dispatchable yet (not
 #   queued, held, or blocked by an item it depends on) waits without taking
 #   room, so main may also record a start it has decided but that must follow
@@ -59,8 +61,8 @@
 #   or another operation holding the task set; exit 76: no account has room)
 #   keeps its entry and exits 75; an entry still stamped fired= (any reason but
 #   the away limit) is also stamped redeferred= and is announced again after
-#   the refire window. The stamp goes when the start launches or is recorded
-#   anew. Any other refusal moves the entry to the
+#   the refire window. The stamp goes when the start launches, is announced
+#   again, or is recorded anew. Any other refusal moves the entry to the
 #   expired records with why, as in due, and exits with fm-spawn's status, so
 #   a broken start is reported once rather than retried all night. Exit 75
 #   always means the entry is still recorded. An entry past its start-by time
@@ -190,9 +192,10 @@ entry_dispatchable() {  # <task>
 }
 
 # Why <task>'s recorded start has not run, as one phrase: what its backlog item
-# still waits on, else an announcement nothing acted on, else a full away limit.
+# still waits on, else fm-spawn deferring it again, else an announcement
+# nothing acted on, else a full away limit.
 wait_reason() {  # <task> <entry-file> <away-limit-full 0|1>
-  local state held blocked fired
+  local state held blocked fired redeferred
   FM_BACKLOG_ROW_RESULT=
   if ! entry_dispatchable "$1"; then
     read -r state held blocked <<EOF
@@ -207,8 +210,11 @@ EOF
     fi
     return 0
   fi
+  redeferred=$(entry_get "$2" redeferred)
   fired=$(entry_get "$2" fired)
-  if [ -n "$fired" ]; then
+  if [ -n "$redeferred" ]; then
+    printf 'fm-spawn deferred it again at %s with nothing launched (its project or lane was full, another operation held the task set, or no account had room)' "$(local_time "$redeferred")"
+  elif [ -n "$fired" ]; then
     printf 'it was announced at %s but nothing started it' "$(local_time "$fired")"
   elif [ "$3" -eq 1 ]; then
     printf 'no worker slot opened under the away limit'
@@ -348,7 +354,8 @@ EOF
     else
       out="${out}deferred start $task: no away worker limit applies now; run bin/fm-deferred-start.sh run $task"$'\n'
     fi
-    set_fired "$QUEUE_DIR/$task" "$t" || echo "warning: could not stamp the start of $task as announced" >&2
+    { grep -v -e '^fired=' -e '^redeferred=' "$QUEUE_DIR/$task"; printf 'fired=%s\n' "$t"; } | write_file "$QUEUE_DIR/$task" \
+      || echo "warning: could not stamp the start of $task as announced" >&2
     announced="$announced $task "
   done
   # shellcheck disable=SC2086  # task ids carry no blanks (valid_task)
@@ -433,15 +440,23 @@ EOF
 }
 
 cmd_list() {
-  local f fired start_by
+  local f fired redeferred start_by state
   for f in "$QUEUE_DIR"/*; do
     [ -f "$f" ] || continue
     start_by=$(entry_get "$f" start_by)
     fired=$(entry_get "$f" fired)
+    redeferred=$(entry_get "$f" redeferred)
+    if [ -n "$redeferred" ]; then
+      state="deferred again $(local_time "$redeferred")"
+    elif [ -n "$fired" ]; then
+      state="announced $(local_time "$fired")"
+    else
+      state='waiting for room'
+    fi
     printf '%s: recorded %s, start by %s, %s: fm-spawn.sh' "${f##*/}" \
       "$(local_time "$(entry_get "$f" queued)")" \
       "$( [ -n "$start_by" ] && local_time "$start_by" || printf 'any time')" \
-      "$( [ -n "$fired" ] && printf 'announced %s' "$(local_time "$fired")" || printf 'waiting for room')"
+      "$state"
     sed -n 's/^arg=//p' "$f" | while IFS= read -r line; do printf ' %q' "$line"; done
     printf '\n'
   done
