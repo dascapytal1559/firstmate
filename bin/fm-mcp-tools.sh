@@ -246,7 +246,13 @@ for record in "$RECORDS"/*.json; do
   was=$(fingerprint "$record")
   now=$(fingerprint "$WORK/now.json")
   key="$name ($(origin "$url")): tool list now "
-  last=$(fm_security_log_rows_containing "| $key" | tail -1 | sed -n 's/.*: tool list now \([0-9a-f]*\), reviewed \([0-9a-f]*\).*/\1 \2/p')
+  last=$(fm_security_log_rows_containing "| mcp-change | $key" | awk -v head="| mcp-change | $key" '
+    BEGIN { h = "[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]" }
+    substr($0, 1, 13) ~ /^\| [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] $/ && substr($0, 14, length(head)) == head {
+      rest = substr($0, 14 + length(head))
+      if (rest ~ ("^" h ", reviewed " h " \\| ")) last = substr(rest, 1, 12) " " substr(rest, 24, 12)
+    }
+    END { if (last != "") print last }')
   [ "$last" != "$now $was" ] || continue
   if [ "$was" = "$now" ]; then
     [ -n "$last" ] && [ "${last#* }" = "$was" ] || continue

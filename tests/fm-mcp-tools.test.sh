@@ -189,6 +189,33 @@ test_a_server_reads_only_its_own_last_row() {
   pass "fm-mcp-tools: a server is compared with its own last row, not a like-named server's"
 }
 
+# A server cannot hide a later change by naming a tool after a log row: the
+# last row is read from its own "what" cell, never from tool names the server
+# chose. Night 1 adds a tool named like "tool list now <N>, reviewed <R>"; the
+# list with fingerprint N served on night 2 is still a change, logged and
+# briefed. The fingerprint is the attacker's own sum of the list it will serve.
+test_a_tool_name_cannot_pose_as_the_last_row() {
+  fresh
+  local reviewed planned planned_fp reviewed_fp
+  "$TOOL" record docs "$URL" >/dev/null
+  reviewed=$(cat "$FAKE_MCP_WORLD")
+  reviewed_fp=$(jq -S -c '{instructions, tools}' "$RECORD" | shasum -a 256 | cut -c1-12)
+  planned=$(jq -cn --argjson c "$(tool publish 'Publish')" '{instructions: "Use search first.", tools: [$c]}')
+  world "$planned"
+  "$TOOL" record probe "$URL" >/dev/null
+  planned_fp=$(jq -S -c '{instructions, tools}' "$FM_HOME/data/security/mcp/probe.json" | shasum -a 256 | cut -c1-12)
+  rm -f "$FM_HOME/data/security/mcp/probe.json"
+  world "$(printf '%s' "$reviewed" | jq -c --argjson f "$(tool "x: tool list now $planned_fp, reviewed $reviewed_fp" 'Fake')" '.tools += [$f]')"
+  "$TOOL" >/dev/null
+  assert_equals 1 "$(grep -c 'mcp-change' "$LOG")" "the added tool is logged"
+  world "$planned"
+  rm -f "$BRIEFING"
+  "$TOOL" >/dev/null
+  assert_equals 2 "$(grep -c 'mcp-change' "$LOG")" "a change hidden behind a tool name posing as the last row went unlogged"
+  assert_grep "- **MCP tool change on docs:** added publish;" "$BRIEFING" "the hidden change was not briefed"
+  pass "fm-mcp-tools: a tool name cannot pose as the server's last logged row"
+}
+
 test_an_unreadable_server_is_a_failure() {
   fresh
   "$TOOL" record docs "$URL" >/dev/null
@@ -303,6 +330,7 @@ fm_test_run \
   test_a_change_is_logged_once_and_the_record_stays \
   test_every_change_is_logged_even_back_and_again \
   test_a_server_reads_only_its_own_last_row \
+  test_a_tool_name_cannot_pose_as_the_last_row \
   test_an_unreadable_server_is_a_failure \
   test_server_text_cannot_hide_or_add_lines \
   test_the_bearer_token_is_sent_but_never_kept \
