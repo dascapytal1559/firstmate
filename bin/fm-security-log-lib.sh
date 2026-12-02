@@ -16,6 +16,10 @@
 #   caught by       the check that caught it, or "missed" and how it was found.
 #   done            what was done about it; "open" until someone acts.
 #
+# No cell ever holds a secret: name a credential by where it lives or what it
+# opens, never its value, and a url by its scheme and host, never a path or
+# query that could carry a key.
+#
 # Kinds:
 #   advisory      a known vulnerability in a dependency (nightly scan).
 #   malware       a known-malicious package version (nightly scan, first look).

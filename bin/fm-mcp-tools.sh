@@ -25,12 +25,15 @@
 # check    (the default; a step of bin/fm-nightly-checks.sh) lists every
 #          recorded server again. When the instructions or tools differ from
 #          the record, it appends one security-log row (kind mcp-change,
-#          bin/fm-security-log-lib.sh) naming the tools added, removed and
-#          changed and a fingerprint of the new list, once per distinct new
+#          bin/fm-security-log-lib.sh) naming the server by its record name
+#          and its url's scheme and host only (a url's path or query can hold
+#          a key, which the log never records), the tools added, removed and
+#          changed, and a fingerprint of the new list, once per distinct new
 #          list, and one line in <data>/morning/<local date>.md under
-#          "## MCP tool check". A server that cannot be listed gets a briefing
-#          line instead, because an unread list is unknown, not unchanged. The
-#          record itself changes only by a new `record`.
+#          "## MCP tool check". A server that cannot be listed, or whose
+#          record's url is not https, gets a briefing line instead, because an
+#          unread list is unknown, not unchanged. The record itself changes
+#          only by a new `record`.
 #          --no-write prints what it would write instead.
 #
 # Only servers spoken to over Streamable HTTP (one URL taking JSON-RPC posts)
@@ -140,6 +143,11 @@ list_server() {
     }' > "$out"
 }
 
+# origin <url>: the url's scheme and host, without any user, path or query.
+origin() {
+  printf '%s' "$1" | sed -E 's#^([A-Za-z][A-Za-z0-9+.-]*://)([^/?#@]*@)?([^/?#]*).*#\1\3#'
+}
+
 fingerprint() {
   jq -S -c '{instructions, tools}' "$1" | shasum -a 256 | cut -c1-12
 }
@@ -213,6 +221,16 @@ for record in "$RECORDS"/*.json; do
     if [ "$write" = 1 ]; then briefing_line "$line" || status=1; else echo "would brief: $line"; fi
     continue
   fi
+  case "$url" in
+    https://*) ;;
+    *)
+      line="- **MCP tool check failed for $name:** its record's url is not https, so it was not read."
+      echo "fm-mcp-tools: $name: the recorded url is not https" >&2
+      status=1
+      if [ "$write" = 1 ]; then briefing_line "$line" || status=1; else echo "would brief: $line"; fi
+      continue
+      ;;
+  esac
   if ! list_server "$url" "$bearer" "$WORK/now.json" 2> "$WORK/why"; then
     line="- **MCP tool check failed for $name:** could not list its tools ($(head -1 "$WORK/why")), so a change would go unseen."
     echo "fm-mcp-tools: $name: $(head -1 "$WORK/why")" >&2
@@ -234,8 +252,8 @@ for record in "$RECORDS"/*.json; do
         (($old | keys) - ($new | keys) | if length > 0 then "removed " + join(", ") else empty end),
         ([$new | keys[] | select($old[.] != null and $old[.] != $new[.])] | if length > 0 then "changed " + join(", ") else empty end)
       ] | join("; ")')
-  what="$name ($url): tool list now $now, reviewed $was"
-  if [ -n "$(fm_security_log_rows_containing "$name ($url): tool list now $now")" ]; then
+  what="$name ($(origin "$url")): tool list now $now, reviewed $was"
+  if [ -n "$(fm_security_log_rows_containing "$name ($(origin "$url")): tool list now $now")" ]; then
     continue
   fi
   line="- **MCP tool change on $name:** $diff; review it before the next session uses it, then record it again."

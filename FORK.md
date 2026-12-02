@@ -556,7 +556,8 @@ So four model-free checks guard the doors where code and instructions come in:
 - **One security log.** Every check appends one row per event to `data/security/log.md` through [`fm-security-log-lib.sh`](bin/fm-security-log-lib.sh), which owns its format, and workers and FirstMate add their own rows (a page that tried to steer a worker, a review, a tripwire alert) with [`fm-security-log.sh`](bin/fm-security-log.sh), so a weekly reading shows what got through and what caught it.
 
 The dependency scan and the MCP watch are steps of [`fm-nightly-checks.sh`](bin/fm-nightly-checks.sh).
-The sources are free and public (the npm registry, PyPI, deps.dev, pypistats.org and OSV); only package names and versions leave the computer.
+The first look and the dependency scan use free public sources (the npm registry, PyPI, deps.dev, pypistats.org and OSV) and send them only package names and versions; the MCP watch speaks only to the servers that were reviewed, with the bearer token the review named.
+No row in the security log holds a secret: a server appears by its scheme and host, never a url path or query that could carry a key.
 Approved by the captain on 2026-12-01.
 
 Upstream: none.

@@ -121,7 +121,7 @@ test_a_change_is_logged_once_and_the_record_stays() {
   before=$(cat "$RECORD")
   out=$("$TOOL")
   expect_code 0 "$?" "a change is a finding, not a failure"
-  assert_grep "| mcp-change | docs ($URL): tool list now " "$LOG" "the change is logged"
+  assert_grep "| mcp-change | docs (https://mcp.example.invalid): tool list now " "$LOG" "the change is logged by origin"
   assert_grep "nightly MCP tool check: added publish; removed fetch; changed search | open |" "$LOG" "the row names what changed"
   assert_grep "- **MCP tool change on docs:** added publish; removed fetch; changed search;" "$BRIEFING" "the briefing names the change"
   "$TOOL" >/dev/null
@@ -168,6 +168,30 @@ test_the_bearer_token_is_sent_but_never_kept() {
   pass "fm-mcp-tools: a bearer token is sent from its file and never stored or shown"
 }
 
+# A url whose path, query or user part holds a key is used to read the server
+# but never written to the security log or the briefing, and a record edited to
+# a non-https url is not read at all.
+test_a_url_key_never_reaches_the_log() {
+  fresh
+  local secret_url='https://u:pw-sekret@mcp.example.invalid/api/s/path-sekret/mcp?key=query-sekret' out
+  "$TOOL" record docs "$secret_url" >/dev/null
+  expect_code 0 "$?" "a server with a key in its url is recorded"
+  world "$(jq -cn --argjson a "$(tool search 'Search, changed')" '{tools: [$a]}')"
+  "$TOOL" >/dev/null
+  expect_code 0 "$?" "the changed server is read"
+  assert_grep "| mcp-change | docs (https://mcp.example.invalid): tool list now " "$LOG" "the change is logged by origin"
+  assert_no_grep "sekret" "$LOG" "the log never holds the url's key"
+  assert_no_grep "sekret" "$BRIEFING" "the briefing never holds the url's key"
+  jq --arg u http://mcp.example.invalid/mcp '.url = $u' "$RECORD" > "$RECORD.tmp" && mv "$RECORD.tmp" "$RECORD"
+  : > "$FAKE_MCP_LOG"
+  out=$("$TOOL" 2>&1)
+  expect_code 1 "$?" "a non-https record fails the step"
+  assert_contains "$out" "docs: the recorded url is not https" "the reason is given"
+  assert_grep "- **MCP tool check failed for docs:** its record's url is not https" "$BRIEFING" "the briefing names it"
+  assert_no_grep "argv=" "$FAKE_MCP_LOG" "a non-https record is never sent anything"
+  pass "fm-mcp-tools: a key in a server's url never reaches the log or briefing, and a non-https record is not read"
+}
+
 test_usage_errors() {
   fresh
   local out
@@ -192,4 +216,5 @@ fm_test_run \
   test_a_change_is_logged_once_and_the_record_stays \
   test_an_unreadable_server_is_a_failure \
   test_the_bearer_token_is_sent_but_never_kept \
+  test_a_url_key_never_reaches_the_log \
   test_usage_errors
