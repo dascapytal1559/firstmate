@@ -171,6 +171,103 @@ assert_rc "$rc" 0 "once the background job ends the worker is idle again"
 pkill -P "$AGENT_PID" 2>/dev/null; kill "$AGENT_PID" 2>/dev/null; wait "$AGENT_PID" 2>/dev/null
 pass "an idle worker counts while its own work runs in its worktree, never for its agent"
 
+# A harness starts each stdio MCP server its configuration declares as its own
+# direct child, working in the worker's worktree; Codex starts them from one
+# app-server outside every worktree. Each runs here in its own process group,
+# as Codex's do, so the agent's group does not cover it. Such a server is part
+# of the agent and does not keep an idle worker active; a background command
+# the agent started the same way - a direct child, as a shell's exec of a lone
+# command leaves it - still does, and so does the same server once no
+# configuration the agent loaded declares it.
+child_with_args() {  # <parent-pid> <args>: wait for that parent's child running exactly <args>, print its pid
+  local pid
+  for _ in $(seq 1 50); do
+    pid=$(ps -axo pid=,ppid=,args= | awk -v p="$1" -v a="$2" '
+      { pid = $1; ppid = $2; sub(/^[ ]*[0-9]+[ ]+[0-9]+[ ]+/, "") }
+      ppid == p && $0 == a { print pid; exit }')
+    [ -z "$pid" ] || { printf '%s\n' "$pid"; return 0; }
+    sleep 0.1
+  done
+  return 1
+}
+if ! command -v python3 >/dev/null 2>&1; then
+  pass "an agent's own MCP servers do not hold an idle worker active (skipped: no python3)"
+else
+  mkdir -p "$TMP_ROOT/shellbin" "$TMP_ROOT/mcp-claude"
+  # The agents are shells under a harness name, so they can start children.
+  ln -s "$(command -v bash)" "$TMP_ROOT/shellbin/claude"
+  ln -s "$(command -v bash)" "$TMP_ROOT/shellbin/codex"
+  MCP=$(fm_agent_standin "$TMP_ROOT/mcpbin") || fail "no long-running stand-in survives a foreign name here"
+  H=$(new_home mcp-claude)
+  WT4=$(mkdir -p "$TMP_ROOT/wt4" && cd -P "$TMP_ROOT/wt4" && pwd)
+  add_task "$H" w1 ship "worktree=$WT4"; busy "$H" w1 idle
+  printf '{"mcpServers":{"fixture":{"command":"%s","args":["60"]}}}\n' "$MCP" > "$TMP_ROOT/mcp-claude/.claude.json"
+  mkfifo "$TMP_ROOT/mcp-go"
+  # shellcheck disable=SC2016 # the agent's shell expands its own parameters
+  AGENT_PID=$(in_group "$WT4" env CLAUDE_CONFIG_DIR="$TMP_ROOT/mcp-claude" "$TMP_ROOT/shellbin/claude" -c '
+    perl -e "setpgrp(0, 0); exec @ARGV or die" "$1" 60 &
+    read -r _ < "$2"
+    perl -e "setpgrp(0, 0); exec @ARGV or die" sleep 61 &
+    wait' _ "$MCP" "$TMP_ROOT/mcp-go")
+  SERVER_PID=$(child_with_args "$AGENT_PID" "$MCP 60") || fail "the Claude MCP server fixture never started"
+  wait_cwd "$SERVER_PID" "$WT4" || fail "the Claude MCP server fixture never reached the worktree"
+  idle_rc "$H"; rc=$?
+  assert_rc "$rc" 0 "an idle Claude worker's configured MCP server is not running work"
+  mv "$TMP_ROOT/mcp-claude/.claude.json" "$TMP_ROOT/mcp-claude/.claude.json.off"
+  idle_rc "$H"; rc=$?
+  assert_rc "$rc" 1 "a server no loaded configuration declares still counts"
+  assert_contains "$OUT" "(pid $SERVER_PID " "the undeclared server is named"
+  # A project .mcp.json server counts as the agent's own only when Claude
+  # would start it: approved, and disabled nowhere.
+  printf '{"mcpServers":{"fixture":{"command":"%s","args":["60"]}}}\n' "$MCP" > "$WT4/.mcp.json"
+  printf '{}\n' > "$TMP_ROOT/mcp-claude/.claude.json"
+  idle_rc "$H"; rc=$?
+  assert_rc "$rc" 1 "a project .mcp.json server nothing approved still counts"
+  jq -n --arg wt "$WT4" '{projects: {($wt): {enabledMcpjsonServers: ["fixture"]}}}' > "$TMP_ROOT/mcp-claude/.claude.json"
+  idle_rc "$H"; rc=$?
+  assert_rc "$rc" 0 "an approved project .mcp.json server is the agent's own"
+  jq -n --arg wt "$WT4" '{projects: {($wt): {enabledMcpjsonServers: ["fixture"], disabledMcpServers: ["fixture"]}}}' > "$TMP_ROOT/mcp-claude/.claude.json"
+  idle_rc "$H"; rc=$?
+  assert_rc "$rc" 1 "a disabled project .mcp.json server still counts"
+  rm -f "$WT4/.mcp.json"
+  mv "$TMP_ROOT/mcp-claude/.claude.json.off" "$TMP_ROOT/mcp-claude/.claude.json"
+  printf 'go\n' > "$TMP_ROOT/mcp-go"
+  WORK_PID=$(child_with_args "$AGENT_PID" "sleep 61") || fail "the background command fixture never started"
+  idle_rc "$H"; rc=$?
+  assert_rc "$rc" 1 "an idle Claude worker's background command still counts"
+  assert_contains "$OUT" "active: w1 - its own work is still running (pid $WORK_PID " "the command, not the server, is named"
+  kill "$SERVER_PID" "$WORK_PID" "$AGENT_PID" 2>/dev/null; wait "$AGENT_PID" 2>/dev/null
+  pass "an idle Claude worker's configured MCP server does not hold it active, its background command does"
+
+  if ! python3 -c 'import tomllib' 2>/dev/null; then
+    pass "a Codex agent's MCP servers do not hold its idle workers active (skipped: python3 has no tomllib)"
+  else
+    mkdir -p "$TMP_ROOT/mcp-codex"
+    H=$(new_home mcp-codex)
+    WT5=$(mkdir -p "$TMP_ROOT/wt5" && cd -P "$TMP_ROOT/wt5" && pwd)
+    add_task "$H" w1 ship "worktree=$WT5"; busy "$H" w1 idle
+    printf '[mcp_servers.fixture]\ncommand = "%s"\nargs = ["60"]\n' "$MCP" > "$TMP_ROOT/mcp-codex/config.toml"
+    # The agent works outside the worktree, as Codex's shared app-server does;
+    # the second server comes from -c overrides on its command line.
+    # shellcheck disable=SC2016 # the agent's shell expands its own parameters
+    AGENT_PID=$(in_group "$TMP_ROOT/mcp-codex" env CODEX_HOME="$TMP_ROOT/mcp-codex" "$TMP_ROOT/shellbin/codex" -c '
+      for a in 60 62; do (cd "$1" && exec perl -e "setpgrp(0, 0); exec @ARGV or die" "$2" "$a") & done
+      wait' _ "$WT5" "$MCP" -c "mcp_servers.extra.command=\"$MCP\"" -c 'mcp_servers.extra.args=["62"]')
+    SERVER_PID=$(child_with_args "$AGENT_PID" "$MCP 60") || fail "the Codex MCP server fixture never started"
+    EXTRA_PID=$(child_with_args "$AGENT_PID" "$MCP 62") || fail "the Codex override server fixture never started"
+    wait_cwd "$SERVER_PID" "$WT5" || fail "the Codex MCP server fixture never reached the worktree"
+    wait_cwd "$EXTRA_PID" "$WT5" || fail "the Codex override server fixture never reached the worktree"
+    idle_rc "$H"; rc=$?
+    assert_rc "$rc" 0 "an idle Codex worker's configured MCP servers are not running work"
+    mv "$TMP_ROOT/mcp-codex/config.toml" "$TMP_ROOT/mcp-codex/config.toml.off"
+    idle_rc "$H"; rc=$?
+    assert_rc "$rc" 1 "a server no loaded configuration declares still counts"
+    assert_contains "$OUT" "(pid $SERVER_PID " "the undeclared server is named"
+    kill "$SERVER_PID" "$EXTRA_PID" "$AGENT_PID" 2>/dev/null; wait "$AGENT_PID" 2>/dev/null
+    pass "an idle Codex worker's MCP servers, started from outside its worktree, do not hold it active"
+  fi
+fi
+
 # A worker whose agent has exited leaves its pane's shell sitting at a prompt
 # in the worktree. That shell, the pane's root as tmux reports it, is not the
 # worker's running work; a background job beside it, or a shell script run in

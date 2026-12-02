@@ -1,44 +1,78 @@
 #!/usr/bin/env bash
-# fm-hold-count-lib.sh - the one rule for which open backlog holds count for
-# which task, and as what: a captain call that is due, a snooze, or a deferral.
+# fm-hold-count-lib.sh - the one rule for what counts for a task when deciding
+# whose move it is: a call that waits on the captain now, a snooze, a schedule,
+# a review board open to the captain, and finished work whose landing needs
+# the captain's word.
 #
-# The input is bin/fm-fleet-snapshot.sh's JSON (its --contribution-input form
-# is enough), whose hold_bucket is the backlog's one date rule. A hold counts
-# while its structured row is open (not Done), for the row's own task and for
-# the task it was raised for (its hold_origin). The counted kinds are:
-#   captain  a captain hold that is due: any hold_bucket but "dated", so a live,
-#            aged, or blocked call counts. The captain moves next.
-#   dated    a captain hold whose hold_until date has not yet arrived: the
-#            captain put the call off to that date. On the date it counts as
-#            captain again, with no other action.
-#   parked   a parked hold, with or without a date: the captain snoozed the
-#            task (a T3 snooze, or "snooze" in chat).
-#   future   a future hold, and also bedtime when its reason starts
-#            "At bedtime".
-# A task is snoozed when a parked or a dated hold counts for it.
+# Readers: bin/fm-t3-crew-status.sh labels each live T3 worker's card from
+# these functions, and bin/fm-hold-count.sh prints the same facts for
+# bin/fm-wake-drain.sh's WAITING FOR CAPTAIN section and the snooze marks on
+# OPEN DECISIONS, so firstmate reads out what waits on the captain by the rule
+# the cards show it by.
 #
-# Readers: bin/fm-t3-crew-status.sh labels each live T3 worker's card from these
-# counts ("Waiting for captain" from a captain count, the snooze rows from the
-# snooze), and bin/fm-wake-drain.sh presents the same counts as its WAITING FOR
-# CAPTAIN section and as the snooze marks on OPEN DECISIONS, so firstmate reads
-# the captain's waiting calls by the rule T3 shows them by.
+# Backlog holds. The input of fm_hold_counts is bin/fm-fleet-snapshot.sh's JSON
+# (its --contribution-input form is enough), whose hold_bucket is the
+# backlog's one date rule for a captain hold. A hold counts while its
+# structured row is open (not Done), for the row's own task and for the task
+# it was raised for (its hold_origin). The counted kinds are:
+#   captain  a captain hold that is due: hold_bucket live or aged, so a call
+#            that has waited a long time still counts. The captain moves next.
+#   back     a parked hold whose hold_until date has arrived: the park is
+#            over and the work is back with the captain, like a dated call on
+#            its date.
+#   behind   a captain hold with an unresolved blocker (hold_bucket blocked):
+#            not the captain's move until that work lands.
+#   snoozed  the captain put it off: a captain hold whose hold_until date has
+#            not yet arrived (hold_bucket dated), or a parked hold with no
+#            date or with a date still ahead.
+#   future   a future hold: firstmate planned the work for later. Also counted
+#            as bedtime when its reason starts "At bedtime".
+# A date has arrived from the local midnight that starts it, the snapshot's own
+# rule for hold_until.
 #
-# Source this file; it defines functions only. Bash 3.2 compatible.
+# Review boards. A task holds an open board while a task-owned process-event
+# registration names it as owner and no captured round of that source is
+# unacknowledged (bin/fm-procevent.sh records both). The listening board is
+# the captain's move (fm_board_counts) while its worker is between turns and
+# done, parked, paused, or working - not failed, blocked, or unread, which are
+# the worker's own trouble - and no future hold counts for the task, since work
+# planned for later is not waiting on the captain. A round the captain sent or
+# a session the captain ended is the worker's to handle, and a concluded or
+# retired board has no registration, so neither counts. A registry that cannot
+# be read counts no board.
+#
+# Landings. A finished ship whose recorded yolo is not on and whose work has
+# not landed needs the captain's word to land.
+#
+# Source this file; it defines functions only. fm_open_board_tasks needs
+# bin/fm-procevent-lib.sh sourced first, and fm_ship_awaits_word needs
+# bin/fm-backend.sh, bin/fm-pr-lib.sh, and bin/fm-dod-lib.sh. Bash 3.2
+# compatible.
 
-# fm_hold_counts: read the snapshot JSON on stdin and print one TSV line per
-# counted hold and task it counts for:
+# fm_hold_counts [<today>]: read the snapshot JSON on stdin and print one TSV
+# line per counted hold and task it counts for:
 #   <kind> <task> <row-id> <hold-origin> <hold-until> <unresolved blockers, comma-joined> <title>
 # in backlog order, the row's own line first. An absent origin, date, or blocker
 # is "-", so no column is ever empty and a tab-splitting read keeps every column in
-# place. Exit nonzero when the JSON cannot be read.
-fm_hold_counts() {
-  jq -r '
+# place. <today> is the local date as YYYY-MM-DD, by default the clock's. Exit
+# nonzero when the JSON cannot be read.
+fm_hold_counts() {  # [<today>]
+  local today=${1:-}
+  [ -n "$today" ] || today=$(date +%Y-%m-%d)
+  jq -r --arg today "$today" '
     .backlog.records[]
-    | select(.structured and .state != "done"
-        and (.hold_kind == "captain" or .hold_kind == "parked" or .hold_kind == "future"))
-    | (if .hold_bucket == "dated" then "dated" else .hold_kind end) as $kind
+    | select(.structured and .state != "done")
+    | (if .hold_kind == "captain" then
+         (if .hold_bucket == "live" or .hold_bucket == "aged" then "captain"
+          elif .hold_bucket == "blocked" then "behind"
+          elif .hold_bucket == "dated" then "snoozed"
+          else empty end)
+       elif .hold_kind == "parked" then
+         (if (.hold_until // "") != "" and .hold_until <= $today then "back" else "snoozed" end)
+       elif .hold_kind == "future" then "future"
+       else empty end) as $kind
     | . as $row
-    | ($kind, (if $kind == "future" and ((.hold_reason // "") | startswith("At bedtime")) then "bedtime" else empty end)) as $counted
+    | ($kind, (if $kind == "future" and (($row.hold_reason // "") | startswith("At bedtime")) then "bedtime" else empty end)) as $counted
     | ($row.id, ($row.hold_origin // empty)) as $task
     | [$counted, $task, $row.id, ($row.hold_origin // "-"), ($row.hold_until // "-"),
         (($row.unresolved_blocker_ids // []) | if length == 0 then "-" else join(",") end),
@@ -46,13 +80,19 @@ fm_hold_counts() {
     | @tsv'
 }
 
+# fm_hold_counted <kind> <task>: read fm_hold_counts lines on stdin; exit 0 when
+# a line of <kind> counts for the task.
+fm_hold_counted() {  # <kind> <task>
+  awk -F '\t' -v kind="$1" -v task="$2" '$1 == kind && $2 == task { found = 1; exit } END { exit !found }'
+}
+
 # fm_hold_snoozed <task>: read fm_hold_counts lines on stdin; exit 0 when the
-# task is snoozed and print the date the snooze runs to, or nothing for a snooze
-# with no date. With several snoozes, one with no date wins, else the latest
-# date. Exit 1 when no snooze counts for the task.
+# captain put the task off and print the date the snooze runs to, or nothing for
+# a snooze with no date. With several snoozes, one with no date wins, else the
+# latest date. Exit 1 when no snooze counts for the task.
 fm_hold_snoozed() {  # <task>
   awk -F '\t' -v task="$1" '
-    $2 == task && ($1 == "parked" || $1 == "dated") {
+    $2 == task && $1 == "snoozed" {
       found = 1
       if ($5 == "-") undated = 1
       else if ($5 > latest) latest = $5
@@ -61,4 +101,148 @@ fm_hold_snoozed() {  # <task>
       if (!found) exit 1
       if (!undated) print latest
     }'
+}
+
+# fm_hold_scheduled <task> [<today>]: read fm_hold_counts lines on stdin; exit 0
+# when firstmate planned the task for later and print "bedtime" when a bedtime
+# hold counts, else the earliest date a future hold carries that is not before
+# <today>, or nothing when none has such a date, so a printed date never names a
+# day already gone. <today> is the local date as YYYY-MM-DD, by default the
+# clock's. Exit 1 when no future hold counts for the task.
+fm_hold_scheduled() {  # <task> [<today>]
+  local today=${2:-}
+  [ -n "$today" ] || today=$(date +%Y-%m-%d)
+  awk -F '\t' -v task="$1" -v today="$today" '
+    $2 == task && $1 == "bedtime" { bedtime = 1 }
+    $2 == task && $1 == "future" {
+      found = 1
+      if ($5 != "-" && $5 >= today && (earliest == "" || $5 < earliest)) earliest = $5
+    }
+    END {
+      if (!found) exit 1
+      if (bedtime) print "bedtime"
+      else if (earliest != "") print earliest
+    }'
+}
+
+# fm_hold_date_words <YYYY-MM-DD> [<today>]: the date as a card shows it, "2
+# Dec", with its year when that is not today's year. Prints nothing for any
+# other shape.
+fm_hold_date_words() {  # <date> [<today>]
+  local date=$1 today=${2:-} year month day name
+  case "$date" in
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;;
+    *) return 0 ;;
+  esac
+  [ -n "$today" ] || today=$(date +%Y-%m-%d)
+  year=${date%%-*}
+  month=${date#*-}
+  month=${month%-*}
+  day=${date##*-}
+  case "$month" in
+    01) name=Jan ;; 02) name=Feb ;; 03) name=Mar ;; 04) name=Apr ;;
+    05) name=May ;; 06) name=Jun ;; 07) name=Jul ;; 08) name=Aug ;;
+    09) name=Sep ;; 10) name=Oct ;; 11) name=Nov ;; 12) name=Dec ;;
+    *) return 0 ;;
+  esac
+  day=${day#0}
+  if [ "$year" = "${today%%-*}" ]; then
+    printf '%s %s' "$day" "$name"
+  else
+    printf '%s %s %s' "$day" "$name" "$year"
+  fi
+}
+
+# fm_open_board_tasks <state>: print "<task><TAB><source-id>" for each task
+# that holds an open board, in registry order. One read of the registry; the
+# round inbox is read only when a task-owned board exists.
+fm_open_board_tasks() {  # <state>
+  local state=$1 reg inbox rec id line kind owner complete owners='' rounds='' result
+  reg=$(fm_procevent_registry_dir "$state")
+  inbox=$(fm_procevent_inbox_dir "$state")
+  [ -d "$reg" ] && [ ! -L "$reg" ] && [ -r "$reg" ] && [ -x "$reg" ] || return 0
+  for rec in "$reg"/*.source; do
+    [ -f "$rec" ] && [ ! -L "$rec" ] && [ -r "$rec" ] || continue
+    id=${rec##*/}
+    id=${id%.source}
+    kind='' owner='' complete=0
+    while IFS= read -r line; do
+      case "$line" in
+        kind=*) kind=${line#kind=} ;;
+        owner_task=*) owner=${line#owner_task=} ;;
+        argv:) complete=1; break ;;
+      esac
+    done 2>/dev/null < "$rec"
+    [ "$complete" = 1 ] && [ "$kind" = task-owned ] && [ -n "$owner" ] || continue
+    owners="$owners$owner"$'\t'"$id"$'\n'
+  done
+  [ -n "$owners" ] || return 0
+  if [ -e "$inbox" ] || [ -L "$inbox" ]; then
+    [ -d "$inbox" ] && [ ! -L "$inbox" ] && [ -r "$inbox" ] && [ -x "$inbox" ] || return 0
+  fi
+  while IFS= read -r result; do
+    [ -n "$result" ] || continue
+    rounds="$rounds$(fm_procevent_result_source_id "$result")"$'\n'
+  done <<EOF
+$(fm_procevent_pending "$state")
+EOF
+  while IFS=$'\t' read -r owner id; do
+    [ -n "$owner" ] || continue
+    case $'\n'"$rounds" in
+      *$'\n'"$id"$'\n'*) ;;
+      *) printf '%s\t%s\n' "$owner" "$id" ;;
+    esac
+  done <<EOF
+$owners
+EOF
+}
+
+# fm_board_counts <task> <crew-state-line>: read fm_hold_counts lines on
+# stdin; exit 0 when the task's open board is the captain's move (the header's
+# Review boards): its worker, read by bin/fm-crew-state.sh, is not mid-turn and
+# is done, parked, paused, or working, and no future hold counts for it.
+fm_board_counts() {  # <task> <crew-state-line>
+  local state=${2#state: }
+  case "$2" in 'state: working · source: pane'*) return 1 ;; esac
+  state=${state%% *}
+  case "$state" in "done"|parked|paused|working) ;; *) return 1 ;; esac
+  ! fm_hold_counted future "$1"
+}
+
+# True when a finished ship's work is already in: bin/fm-crew-state.sh read its
+# PR merged, the merge poll recorded its recorded PR merged, or the commit its
+# newest ready report names is on a local-only project's default branch.
+# Unreadable evidence is not landed.
+_fm_hold_ship_landed() {  # <state> <worker> <crew-state-line>
+  local state=$1 worker=$2 meta="$1/$2.meta" project branch ready head default
+  case "$3" in
+    'state: done · source: run-step · run passed: PR merged'*|'state: done · source: run-step · checks green: PR merged'*)
+      return 0
+      ;;
+  esac
+  if fm_pr_url_parse "$(fm_meta_get "$meta" pr)" \
+    && fm_pr_poll_merge_already_notified "$state" "$worker" \
+      "$FM_PR_PROVIDER" "$FM_PR_HOST" "$FM_PR_PATH" "$FM_PR_NUMBER"; then
+    return 0
+  fi
+  [ "$(fm_meta_get "$meta" mode)" = local-only ] || return 1
+  project=$(fm_meta_get "$meta" project)
+  [ -n "$project" ] || return 1
+  branch=$(fm_meta_get "$meta" branch)
+  ready=$(fm_dod_local_newest_ready "$state/$worker.status") || return 1
+  head=$(fm_dod_local_ready_head "$project" "$ready" "${branch:-fm/$worker}") || return 1
+  default=$(fm_dod_local_default_branch "$project") || return 1
+  git -C "$project" merge-base --is-ancestor "$head" "refs/heads/$default" 2>/dev/null
+}
+
+# fm_ship_awaits_word <state> <worker> <crew-state-line>: exit 0 when the
+# worker is a ship that bin/fm-crew-state.sh reads done, its recorded yolo is
+# not on, and its work has not landed, so landing it needs the captain's word.
+fm_ship_awaits_word() {  # <state> <worker> <crew-state-line>
+  local meta="$1/$2.meta" kind
+  case "$3" in 'state: done '*) ;; *) return 1 ;; esac
+  kind=$(fm_meta_get "$meta" kind)
+  [ "${kind:-ship}" = ship ] || return 1
+  [ "$(fm_meta_get "$meta" yolo)" != on ] || return 1
+  ! _fm_hold_ship_landed "$1" "$2" "$3"
 }

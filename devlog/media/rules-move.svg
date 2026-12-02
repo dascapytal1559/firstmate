@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 330" width="760" height="330" font-family="system-ui, sans-serif" font-size="14">
+<rect width="760" height="330" fill="#fbfaf7"/>
+<g fill="#fff" stroke="#8a8577" stroke-width="1.2">
+<rect x="20" y="125" width="170" height="80" rx="8"/>
+<rect x="290" y="30" width="200" height="120" rx="8"/><rect x="290" y="180" width="200" height="120" rx="8"/>
+</g>
+<g fill="#eaf3ec" stroke="#4f8a5f" stroke-width="1.2">
+<rect x="540" y="24" width="200" height="38" rx="6"/><rect x="540" y="70" width="200" height="38" rx="6"/><rect x="540" y="116" width="200" height="38" rx="6"/>
+</g>
+<g fill="#f5efe2" stroke="#a5813a" stroke-width="1.2"><rect x="540" y="200" width="200" height="38" rx="6"/><rect x="540" y="246" width="200" height="38" rx="6"/></g>
+<g stroke="#8a8577" stroke-width="1.5" fill="none">
+<path d="M190 150 L290 90"/><path d="M190 180 L290 240"/>
+<path d="M490 80 L540 43"/><path d="M490 90 L540 89"/><path d="M490 100 L540 135"/><path d="M490 235 L540 219"/><path d="M490 245 L540 265"/>
+</g>
+<g fill="#2b2a26" text-anchor="middle">
+<text x="105" y="160">A rule: is it tied</text><text x="105" y="180">to one person's life?</text>
+<text x="390" y="70" font-weight="600">No: the fork</text><text x="390" y="95">tracked, public,</text><text x="390" y="115">reaches every clone</text>
+<text x="390" y="220" font-weight="600">Yes: the home</text><text x="390" y="245">private, and wins</text><text x="390" y="265">where the two conflict</text>
+<text x="640" y="48">crew.md: everyone</text><text x="640" y="94">firstmate.md: FirstMate</text><text x="640" y="140">upstream's rule, changed</text>
+<text x="640" y="224">captain.md: FirstMate</text><text x="640" y="270">brief-include.md: everyone</text>
+</g>
+</svg>

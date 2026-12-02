@@ -33,6 +33,17 @@
 # docs/captain-hold-lifecycle.md owns the accepted merge-to-cleanup residual.
 # A per-checkout lock in the project's Git directory serializes different
 # tasks across the checks, checkout update, ref transaction, and rollback.
+# AWAY LANDING OF A NIGHTLY UPSTREAM MERGE. The supervision branch never lands
+# local-only work, with one exception the captain approved: while a live away
+# record stands (bin/fm-lease-lib.sh fm_lease_away_relocated), a task whose
+# record says upstream_sync=1 (written only by bin/fm-spawn.sh --upstream-sync,
+# the nightly routine's FirstMate and T3 Code upstream merges) may be landed by
+# the branch once it has passed its checks: its newest status event is the
+# ready report itself, so no question, blocker, or further work followed it.
+# Every other gate below still applies, --expected-head included when yolo is off, and the
+# away record's lock is held from that recheck through the ref transaction so
+# a return cannot land between them. Every other local-only task refuses the
+# branch in both postures.
 # tests/fm-merge-local.test.sh covers reported-commit landing, successive
 # reports, refusals, the approved-commit check, and race refusals.
 set -eu
@@ -93,14 +104,21 @@ META="$STATE/$ID.meta"
 "$FM_ROOT/bin/fm-guard.sh" || true
 # Role partition: landing local-only work is MAIN-owned; the Pi supervision
 # branch reports readiness and never lands (contract: bin/fm-lease-lib.sh;
-# no-op in homes without a branch actor). This action is deliberately NOT
-# relocated under the away-posture record: unlike the PR merge it has no
-# record-side grant gate of its own, so a parked main keeps it held for the
-# captain's return. This precedes reading the task record, because the wrong
-# actor is refused for its role whatever it says.
+# no-op in homes without a branch actor). This action is NOT relocated under
+# the away-posture record, except for a nightly upstream merge (header): the
+# branch is refused here, before anything else is read, unless the record is
+# live and the task's own record carries that mark.
 # shellcheck source=bin/fm-lease-lib.sh
 . "$SCRIPT_DIR/fm-lease-lib.sh"
-fm_lease_forbid_branch "local-only landing (fm-merge-local)"
+MERGE_AWAY_UPSTREAM_SYNC=0
+merge_actor=$(fm_lease_actor) || exit "$FM_LEASE_REFUSE_EXIT"
+if [ "$merge_actor" = branch ] && fm_lease_away_relocated \
+  && [ "$(grep '^upstream_sync=' "$META" 2>/dev/null | tail -1 | cut -d= -f2-)" = 1 ]; then
+  MERGE_AWAY_UPSTREAM_SYNC=1
+  echo "note: local-only landing (fm-merge-local) of nightly upstream merge $ID proceeds for the supervision branch under the away-posture record; this script's own gates still apply" >&2
+else
+  fm_lease_forbid_branch "local-only landing (fm-merge-local)"
+fi
 
 [ -f "$META" ] || { echo "error: no meta for task $ID at $META" >&2; exit 1; }
 if ! fm_backlog_meta_spawn_gen_optional "$META" "$STATE"; then
@@ -113,6 +131,7 @@ MERGE_CONTROL_LOCK=
 MERGE_META_LOCK=
 MERGE_PROJECT_LOCK=
 merge_control_cleanup() {
+  [ "${MERGE_AFK_LOCK:-0}" -eq 0 ] || fm_afk_contract_lock_release || true
   [ -z "$MERGE_PROJECT_LOCK" ] || fm_lock_release "$MERGE_PROJECT_LOCK" || true
   [ -z "$MERGE_META_LOCK" ] || fm_lock_release "$MERGE_META_LOCK" || true
   [ -z "$MERGE_CONTROL_LOCK" ] || fm_lock_release "$MERGE_CONTROL_LOCK" || true
@@ -223,6 +242,33 @@ if [ "$(ready_line)" != "$READY_LINE" ] || [ "$(branch_head)" != "$BRANCH_HEAD" 
   echo "error: the ready report or branch changed during approval check; refusing" >&2
   exit 1
 fi
+# The away landing holds the record's own lock (bin/fm-afk-contract.sh owns
+# it) through the ref transaction, after the task and project locks, so the
+# record cannot be archived between this recheck and the landing.
+MERGE_AFK_LOCK=0
+if [ "$MERGE_AWAY_UPSTREAM_SYNC" -eq 1 ]; then
+  # shellcheck source=bin/fm-afk-contract.sh
+  . "$SCRIPT_DIR/fm-afk-contract.sh"
+  fm_afk_contract_lock_hold "$STATE" || {
+    echo "error: the away-posture record could not be locked for this landing; nothing was landed" >&2
+    exit 1
+  }
+  MERGE_AFK_LOCK=1
+  if ! fm_lease_away_relocated; then
+    fm_afk_contract_lock_release || true
+    echo "error: the away-posture record ended before nightly upstream merge $ID landed; it waits for the captain" >&2
+    exit "$FM_LEASE_REFUSE_EXIT"
+  fi
+  # A nightly upstream merge landed while away must have passed its checks:
+  # the worker's newest event is this ready report, with nothing after it.
+  # shellcheck source=bin/fm-classify-lib.sh
+  . "$SCRIPT_DIR/fm-classify-lib.sh"
+  if [ "$(last_status_line "$STATE/$ID.status")" != "$READY_LINE" ]; then
+    fm_afk_contract_lock_release || true
+    echo "error: nightly upstream merge $ID is not landed while away: its newest status is not its ready report, so its checks are not known to have passed; it waits for the captain" >&2
+    exit 1
+  fi
+fi
 merge_status=0
 # Stage the fast-forward with Git's two-tree checkout, which preserves local
 # changes made since the clean-tree check and refuses obstructing files.
@@ -234,6 +280,10 @@ update refs/heads/$DEFAULT $MERGE_HEAD $before
 prepare
 commit
 EOF
+if [ "$MERGE_AFK_LOCK" -eq 1 ]; then
+  fm_afk_contract_lock_release || true
+  MERGE_AFK_LOCK=0
+fi
 if [ "$merge_status" -ne 0 ]; then
   # The transaction left main untouched. Undo only the staged fast-forward;
   # the two-tree checkout also protects any intervening local edits here.

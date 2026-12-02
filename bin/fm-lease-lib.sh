@@ -82,7 +82,9 @@
 #     changes which actor may reach the guarded script's own gate. An action
 #     that has no record-side gate of its own - landing local-only work or
 #     retiring a secondmate - is never relocated and keeps refusing the branch
-#     in both postures. An archived, absent, unconfirmed, or unreadable record
+#     in both postures, except the landing of a nightly upstream merge marked
+#     at spawn, which bin/fm-merge-local.sh gates on that mark itself. An
+#     archived, absent, unconfirmed, or unreadable record
 #     is absence: the
 #     attended refusal, byte for byte. The record is validated immediately
 #     before the guarded script's first persistent side effect and the lock is

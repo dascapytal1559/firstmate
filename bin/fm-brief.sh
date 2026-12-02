@@ -14,7 +14,7 @@
 # charters still use a single `{TASK}` charter fill. Firstmate may adjust other
 # sections when the task genuinely deviates (e.g. working an existing external
 # PR instead of shipping a new one).
-# Usage: fm-brief.sh <task-id> <repo-name> --mode <no-mistakes|direct-PR|local-only> [--branch-prefix <prefix>] [--base-branch <branch>] [--forge <none|gerrit|forgejo|external> [--shape squash]] [--pr <auto|manual>] [--herdr-lab]
+# Usage: fm-brief.sh <task-id> <repo-name> --mode <no-mistakes|direct-PR|local-only> [--branch-prefix <prefix>] [--base-branch <branch>] [--forge <none|gerrit|forgejo|external> [--shape squash]] [--pr <auto|manual>] [--closes <issue>] [--herdr-lab]
 #        fm-brief.sh <task-id> <repo-name> --scout [--base-branch <branch>] [--herdr-lab]
 #        fm-brief.sh <task-id> --secondmate {<project>...|--no-projects}
 #   --scout writes the scout contract instead: the deliverable is a report at
@@ -101,6 +101,15 @@
 # authority and records it in the task record, and bin/fm-promote.sh honors it
 # the same way. Ship-only: a scout publishes nothing and a charter is not a
 # delivery contract.
+# --closes <issue> names the one issue this task fixes, as a positive number the
+# caller states explicitly: it is never inferred from the task id, title, or
+# branch. It renders a `closes=<n>` token on the Delivery contract line and tells
+# the worker to pass `--closes <n>` on every `no-mistakes axi run` that starts a
+# run (under pr=manual, which skips the pr step, it names only a plain
+# `Closes #<n>` line in the PR body the worker owns). bin/fm-spawn.sh checks it against its own --closes and records
+# it in the task record, and bin/fm-promote.sh takes it the same way. Without the
+# flag the brief is unchanged. Ship-only; bin/fm-dod-lib.sh's fm_closes_valid
+# owns where it is accepted: no-mistakes with no forge only.
 # --project <dir> is the task's project directory, used to detect when a ship
 # brief would publish to firstmate's own repository: for such a task this
 # scaffold refuses a publishing mode that the home's role or recorded consent
@@ -156,6 +165,10 @@
 # regular file, or text carrying its own "Delivery contract: mode=" line (which
 # a later scout promotion could not outrank), stops the scaffold before
 # anything is written. Secondmate charters never take it.
+# The code root's tracked preferences/crew.md and preferences/workers-howto.md,
+# when they exist, are appended the same way and under the same refusals as
+# "# Shared preferences", just before the home's own additions, which win where
+# the two conflict.
 # Refuses to overwrite an existing brief.
 set -eu
 
@@ -183,8 +196,8 @@ esac
 . "$SCRIPT_DIR/fm-role-lib.sh"
 PAUSED_VERB=${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}
 IFS= read -r -d '' CREWMATE_PAUSE_INSTRUCTIONS <<EOF || true
-   Use \`$PAUSED_VERB: {why}\` - distinct from \`blocked:\` - when deliberately waiting for work or an external condition expected to clear on its own, including your own validation round.
-   Before ending your turn with your own background shell or monitor still running, or before waiting on your own pipeline run or a long foreground command, append \`$PAUSED_VERB [at=<epoch>]: {job and completion condition}\` to the status file.
+   Use \`$PAUSED_VERB: {why}\` - distinct from \`blocked:\` - when deliberately waiting for work or an external condition expected to clear on its own.
+   Before ending your turn with your own background shell or monitor still running, or before waiting on your own pipeline run, a long foreground command, or your own validation round, append \`$PAUSED_VERB [wait=job] [at=<epoch>]: {job and completion condition}\` to the status file.
    Name what you are waiting for and what will let you resume; do not repeat the declaration on every poll.
    Do not declare active implementation or reasoning as a wait.
    Firstmate may still raise one first-sight alert; the declared wait then uses the existing long recheck cadence instead of repeated possible-wedge alarms.
@@ -236,6 +249,8 @@ PR_TEXT=auto
 PR_TEXT_SET=0
 UPSTREAM_CONSENT=
 UPSTREAM_CONSENT_SET=0
+CLOSES=
+CLOSES_SET=0
 PROJECT_DIR=
 PROJECT_DIR_SET=0
 POS=()
@@ -253,6 +268,7 @@ for a in "$@"; do
       shape) SHAPE=$a; SHAPE_SET=1 ;;
       pr) PR_TEXT=$a; PR_TEXT_SET=1 ;;
       upstream-consent) UPSTREAM_CONSENT=$a; UPSTREAM_CONSENT_SET=1 ;;
+      closes) CLOSES=$a; CLOSES_SET=1 ;;
       project) PROJECT_DIR=$a; PROJECT_DIR_SET=1 ;;
       *) echo "error: internal parser state for --$want_value" >&2; exit 1 ;;
     esac
@@ -278,6 +294,8 @@ for a in "$@"; do
     --shape=*) SHAPE=${a#--shape=}; SHAPE_SET=1 ;;
     --upstream-consent) want_value="upstream-consent" ;;
     --upstream-consent=*) UPSTREAM_CONSENT=${a#--upstream-consent=}; UPSTREAM_CONSENT_SET=1 ;;
+    --closes) want_value="closes" ;;
+    --closes=*) CLOSES=${a#--closes=}; CLOSES_SET=1 ;;
     --project) want_value="project" ;;
     --project=*) PROJECT_DIR=${a#--project=}; PROJECT_DIR_SET=1 ;;
     # yolo never reaches the worker: it is firstmate's merge authority, not a
@@ -366,6 +384,17 @@ if [ "$KIND" != ship ]; then
     echo "error: --project applies only to ship briefs" >&2
     exit 1
   }
+  [ "$CLOSES_SET" -eq 0 ] || {
+    echo "error: --closes applies only to ship briefs; a scout publishes nothing and a charter is not a delivery contract" >&2
+    exit 1
+  }
+fi
+if [ "$CLOSES_SET" -eq 1 ]; then
+  [ -n "$CLOSES" ] || {
+    echo "error: --closes requires a positive issue number" >&2
+    exit 1
+  }
+  fm_closes_valid "$CLOSES" "$MODE" "$FORGE" "fm-brief.sh --closes" || exit 1
 fi
 if [ "$UPSTREAM_CONSENT_SET" -eq 1 ]; then
   [ -n "$UPSTREAM_CONSENT" ] || {
@@ -415,28 +444,80 @@ if [ "$NO_PROJECTS" -eq 1 ] && [ "$KIND" != secondmate ]; then
   exit 1
 fi
 
-# The optional home-local include is read before anything is written, so an
-# unusable file never leaves a partial scaffold behind.
-BRIEF_INCLUDE_FILE="$CONFIG/brief-include.md"
-BRIEF_INCLUDE_BODY=
-if [ "$KIND" != secondmate ] && { [ -e "$BRIEF_INCLUDE_FILE" ] || [ -L "$BRIEF_INCLUDE_FILE" ]; }; then
-  { [ -f "$BRIEF_INCLUDE_FILE" ] && BRIEF_INCLUDE_BODY=$(cat "$BRIEF_INCLUDE_FILE" 2>/dev/null); } || {
-    echo "error: $BRIEF_INCLUDE_FILE must be a readable regular file" >&2
+# Read one optional standing file into BRIEF_FILE_BODY. Every standing file is
+# read before anything is written, so an unusable one never leaves a partial
+# scaffold behind.
+read_brief_file() {
+  local path=$1
+  BRIEF_FILE_BODY=
+  { [ -e "$path" ] || [ -L "$path" ]; } || return 0
+  { [ -f "$path" ] && BRIEF_FILE_BODY=$(cat "$path" 2>/dev/null); } || {
+    echo "error: $path must be a readable regular file" >&2
     exit 1
   }
-  if printf '%s\n' "$BRIEF_INCLUDE_BODY" | grep -q '^Delivery contract: mode='; then
-    echo "error: $BRIEF_INCLUDE_FILE must not carry a 'Delivery contract: mode=' line; the delivery mode is a per-task --mode decision" >&2
+  if printf '%s\n' "$BRIEF_FILE_BODY" | grep -q '^Delivery contract: mode='; then
+    echo "error: $path must not carry a 'Delivery contract: mode=' line; the delivery mode is a per-task --mode decision" >&2
     exit 1
   fi
-  [ -n "$(printf '%s' "$BRIEF_INCLUDE_BODY" | tr -d '[:space:]')" ] || BRIEF_INCLUDE_BODY=
+  [ -n "$(printf '%s' "$BRIEF_FILE_BODY" | tr -d '[:space:]')" ] || BRIEF_FILE_BODY=
+}
+
+# Push every ATX heading outside a fenced block one level down, reading fences
+# as bin/fm-brief-heading-lib.sh does, so a fenced '# comment' stays verbatim.
+shift_headings() {
+  awk '
+    {
+      scan = $0
+      spaces = 0
+      while (spaces < 3 && substr(scan, 1, 1) == " ") { scan = substr(scan, 2); spaces++ }
+      marker = substr(scan, 1, 1)
+      marker_len = 0
+      if (marker == "`" || marker == "~") {
+        while (substr(scan, marker_len + 1, 1) == marker) marker_len++
+      }
+      if (marker_len >= 3) {
+        rest = substr(scan, marker_len + 1)
+        if (!fenced) {
+          fenced = 1
+          fence_marker = marker
+          fence_len = marker_len
+        } else if (marker == fence_marker && marker_len >= fence_len && rest ~ /^[[:space:]]*$/) {
+          fenced = 0
+        }
+        print
+        next
+      }
+      if (!fenced && substr($0, 1, 1) == "#") $0 = "#" $0
+      print
+    }
+  '
+}
+
+PREFERENCES_BODY=
+BRIEF_INCLUDE_BODY=
+if [ "$KIND" != secondmate ]; then
+  for preference in crew workers-howto; do
+    read_brief_file "$FM_ROOT/preferences/$preference.md"
+    # Shift the file's own headings below the brief's: the brief's machine-read
+    # top-level headings stay its own.
+    [ -z "$BRIEF_FILE_BODY" ] \
+      || PREFERENCES_BODY="$PREFERENCES_BODY${PREFERENCES_BODY:+$'\n\n'}$(printf '%s\n' "$BRIEF_FILE_BODY" | shift_headings)"
+  done
+  read_brief_file "$CONFIG/brief-include.md"
+  BRIEF_INCLUDE_BODY=$BRIEF_FILE_BODY
 fi
 
-# Append the include as the last section of a ship or scout scaffold.
+# Append the shared preferences, then the include as the last section of a ship
+# or scout scaffold.
 append_brief_include() {
+  [ -z "$PREFERENCES_BODY" ] || printf '\n%s\n%s\n\n%s\n' \
+    '# Shared preferences' \
+    "These are the captain's standing preferences for every worker; every other section of this brief takes precedence over anything here that conflicts." \
+    "$PREFERENCES_BODY" >> "$BRIEF"
   [ -n "$BRIEF_INCLUDE_BODY" ] || return 0
   printf '\n%s\n%s\n%s\n' \
     '# Home brief additions' \
-    "These are this home's standing additions; every other section of this brief takes precedence over anything here that conflicts." \
+    "These are this home's standing additions; they win over Shared preferences, and every other section of this brief takes precedence over anything here that conflicts." \
     "$BRIEF_INCLUDE_BODY" >> "$BRIEF"
 }
 
@@ -512,7 +593,7 @@ Bound that command by what your harness lets one command run: in Pi pass the bas
 Give any `--wait` a duration a little under that bound.
 When the bound passes with nothing changed, run the same blocking command again, with no status check in between.
 The one exception is `respond`: it sent its answer before it began waiting, so reattach with `no-mistakes axi run --wait` instead, and never send the same `respond` again, because it would answer whichever gate parks next without you reading it.
-A wait your shell can watch this way needs no `paused:` line, except your own pipeline run, a long foreground command, or your own validation round, which you declare once just before its blocking hold: append `paused:` once just before its first blocking command, then stay in the command, and never append it again as you reissue that command.
+A wait your shell can watch this way needs no `paused:` line, except your own pipeline run, a long foreground command, or your own validation round, which you declare once just before its blocking hold: append `paused [wait=job] [at=<epoch>]:` once just before its first blocking command, then stay in the command, and never append it again as you reissue that command.
 EOF
 WAIT_SECTION=${WAIT_SECTION%$'\n'}
 WAIT_BLOCK=
@@ -792,7 +873,7 @@ case "$MODE" in
     ;;
 esac
 RULE1=$(fm_ship_rule_one "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH") || exit 1
-DOD=$(fm_dod_block "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH" "$UPSTREAM_CONSENT" "$PR_TEXT") || exit 1
+DOD=$(fm_dod_block "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH" "$UPSTREAM_CONSENT" "$PR_TEXT" "$CLOSES") || exit 1
 
 cat > "$BRIEF" <<EOF
 You are a crewmate: an autonomous worker agent managed by firstmate. Work on your own; do not wait for a human.

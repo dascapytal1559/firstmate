@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 300" font-family="sans-serif" font-size="13">
+  <rect width="720" height="300" fill="#fff"/>
+  <text x="20" y="28" font-weight="bold" font-size="15">A bedtime with a journal, after these changes</text>
+  <line x1="90" y1="58" x2="90" y2="270" stroke="#bbb" stroke-width="2"/>
+  <g>
+    <text x="20" y="66">bedtime</text><circle cx="90" cy="62" r="4" fill="#555"/>
+    <text x="104" y="66">goodnight; a journal was recorded just before it</text>
+    <circle cx="90" cy="98" r="4" fill="#1e7b34"/>
+    <text x="104" y="102">the journal gate starts the transcription and waits for it to finish (up to 30 min)</text>
+    <circle cx="90" cy="134" r="4" fill="#1e7b34"/>
+    <text x="104" y="138">the main session reads the transcript and plans its asks with the routine</text>
+    <circle cx="90" cy="170" r="4" fill="#1e7b34"/>
+    <text x="104" y="174">the away words record the goodnight line and the journal, verbatim</text>
+    <text x="104" y="190" fill="#777">ending the turn too early is refused while the journal is unread</text>
+    <text x="20" y="226">night</text><circle cx="90" cy="222" r="4" fill="#1e7b34"/>
+    <text x="104" y="226">main's own work (a late note, a dropped start) is handed back: the main session wakes</text>
+    <circle cx="90" cy="258" r="4" fill="#1e7b34"/>
+    <text x="104" y="262">an account with over 15% of its week left and under a day to go wakes FirstMate once</text>
+  </g>
+</svg>

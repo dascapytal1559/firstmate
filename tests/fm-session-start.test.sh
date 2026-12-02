@@ -863,6 +863,36 @@ EOF
   pass "context digest distinguishes ABSENT, empty-but-present, and populated files"
 }
 
+# The code root's shared preferences and the home's brief include print just
+# before data/captain.md when they exist, and add nothing when they do not.
+test_context_digest_prints_shared_preferences() {
+  local rec root home fakebin out bare order
+  rec=$(new_world context-preferences)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  printf '%s\n' '- private line' > "$home/data/captain.md"
+
+  bare=$(run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_not_contains "$bare" "preferences/crew.md (shared" "a copy without preferences/ gained a section"
+  assert_not_contains "$bare" "config/brief-include.md (also" "a home without a brief include gained a section"
+
+  mkdir -p "$root/preferences"
+  printf '%s\n' '- crew line' > "$root/preferences/crew.md"
+  printf '%s\n' '- firstmate line' > "$root/preferences/firstmate.md"
+  printf '%s\n' '- how-to line' > "$root/preferences/workers-howto.md"
+  printf '%s\n' '- include line' > "$home/config/brief-include.md"
+  out=$(run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  order=$(printf '%s\n' "$out" | grep -E -x -- '- (crew|firstmate|how-to|include|private) line')
+  [ "$order" = $'- crew line\n- firstmate line\n- include line\n- private line' ] \
+    || fail "shared preferences did not print just before captain.md (got: $order)"
+  assert_contains "$out" "preferences/crew.md (shared; this home's private preference files win where they conflict)" \
+    "the digest did not say which preferences win"
+  pass "context digest prints the shared preferences and brief include before captain.md"
+}
+
 # A fresh session's digest points at the previous session's saved dialog
 # instead of carrying it, after the network checks and before curated memory,
 # and carries nothing when no earlier session was recorded or after a compaction.
@@ -2695,29 +2725,77 @@ EOF
 
 # --- context re-emit (--reemit) ----------------------------------------------
 
-test_reemit_cue_survives_the_hook_output_preview() {
-  local rec root home fakebin reemit normal head2k
-  rec=$(new_world reemit-cue)
+test_reemit_fits_the_hook_output_cap_and_points_to_bulky_sections() {
+  local rec root home fakebin reemit normal head2k label i id
+  rec=$(new_world reemit-cap)
   IFS='|' read -r root home fakebin <<FIXTURE
 $rec
 FIXTURE
   make_fake_toolchain "$fakebin"
   make_fake_ps_claude "$fakebin"
-  mkdir -p "$home/data"
   awk 'BEGIN { for (i = 0; i < 400; i++) printf "preference line %04d padding padding padding\n", i }' > "$home/data/captain.md"
+  awk 'BEGIN { for (i = 0; i < 400; i++) printf "learning line %04d padding padding padding\n", i }' > "$home/data/learnings.md"
+  awk 'BEGIN {
+    print "# Backlog\n\n## In flight\n"
+    for (i = 0; i < 150; i++) printf "- [ ] in-flight-%03d example task title with padding padding\n", i
+    print "\n## Queued\n"
+  }' > "$home/data/backlog.md"
+  for i in $(seq -w 1 20); do
+    printf 'kind=ship\nwindow=fm-task-0%s\n' "$i" > "$home/state/task-0$i.meta"
+    awk 'BEGIN { for (i = 0; i < 50; i++) printf "working [at=%d]: status event %03d padding padding padding\n", 1700000000 + i, i }' \
+      > "$home/state/task-0$i.status"
+  done
+  for i in $(seq -w 1 5); do
+    printf 'done: status event 001\n' > "$home/state/orphan-0$i.status"
+  done
+  append_wake "$home/state" signal task-001 "done: queued before the re-emit" || fail "seed wake failed"
 
   normal=$(FM_FAKE_HARNESS_PID=$$ run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
   assert_not_contains "$normal" "RE-EMIT CUE" "a normal start printed the re-emit cue"
+  assert_contains "$normal" "preference line 0399" "a normal start stopped printing captain preferences in full"
+  [ "${#normal}" -gt 10000 ] || fail "the fixture did not make a full digest exceed the hook output cap"
 
   reemit=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_FAKE_HARNESS_PID=$$ PATH="$fakebin:$BASE_PATH" \
     env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT \
     "$SESSION_START" --reemit)
-  [ "${#reemit}" -gt 10000 ] || fail "re-emit fixture did not exceed the hook output limit"
+  [ "${#reemit}" -lt 10000 ] || fail "the re-emit is ${#reemit} characters, over the 10000-character hook output cap"
   head2k=$(printf '%s' "$reemit" | head -c 2000)
   assert_contains "$head2k" "RE-EMIT CUE" "the re-emit cue is not inside the first 2000 characters"
-  assert_contains "$head2k" "Full output saved to" "the re-emit cue does not point at the saved output"
+  assert_not_contains "$reemit" "read that whole file" "the re-emit cue still asks for the whole saved output"
 
-  pass "--reemit puts its read cue in the first 2000 characters and a normal start omits it"
+  for label in "$home/data/captain.md" "$home/data/learnings.md" "$home/data/backlog.md" "$home/state/<id>.status"; do
+    assert_contains "$reemit" "$label" "the re-emit did not point to $label"
+  done
+  assert_not_contains "$reemit" "preference line 0000" "the re-emit inlined captain preferences"
+  assert_not_contains "$reemit" "learning line 0000" "the re-emit inlined learnings"
+  assert_not_contains "$reemit" "in-flight-000" "the re-emit inlined the backlog listing"
+  assert_not_contains "$reemit" "status event 049" "the re-emit inlined a status tail"
+  assert_contains "$reemit" "ABSENT" "the re-emit stopped marking absent context files"
+
+  assert_contains "$reemit" "LOCK" "the re-emit dropped the lock result"
+  assert_contains "$reemit" "done: queued before the re-emit" "the re-emit dropped the queued wake"
+  # The fork's session start previews the queue (docs/watcher-continuity.md
+  # "Session start"): the inline instruction is the waiting verdict, and the
+  # acknowledgement comes from the turn's own drain, never from this digest.
+  # The five orphan done: logs also count, as uncovered task outcomes.
+  assert_contains "$(wake_queue_verdict "$reemit")" "waiting (1 queued wake, " \
+    "the re-emit's waiting verdict did not count the queued wake"
+  assert_contains "$(wake_queue_verdict "$reemit")" "run bin/fm-wake-drain.sh now" \
+    "the re-emit dropped the wake queue's instruction to drain"
+  assert_not_contains "$(wake_queue_section "$reemit")" "WAKE_ACK_REQUIRED" \
+    "the re-emit's preview printed an acknowledgement it must leave to the turn's drain"
+  for i in $(seq -w 1 20); do
+    assert_contains "$reemit" "--- task-0$i ---" "the re-emit dropped the work-under-way identity task-0$i"
+  done
+  for i in $(seq -w 1 5); do
+    assert_contains "$reemit" "--- orphan-0$i ---" "the re-emit dropped the orphan status log orphan-0$i"
+  done
+  assert_not_contains "$reemit" "Follow the supervision operating instructions block above" \
+    "the re-emit NEXT STEP points at a supervision block it did not print"
+  assert_contains "$reemit" "Print the supervision instructions with the command" \
+    "the re-emit NEXT STEP does not say to print the supervision instructions"
+
+  pass "--reemit stays under the hook output cap, keeps the safety lines inline, and points to each bulky section"
 }
 
 test_reemit_skips_startup_sweeps_but_keeps_the_wake_drain() {
@@ -2765,6 +2843,71 @@ EOF
   assert_contains "$reemit" "NEXT STEP" "--reemit dropped the closing reminder"
 
   pass "--reemit reprints the digest without repeating startup's mutating sweeps and still previews queued wakes for the drain"
+}
+
+# Each preview section has its own cap, but nothing capped their sum, so a busy
+# home's re-emit spilled past the 10,000-character hook cap (#8554) again. The
+# re-emit prints the preview's head and names the lines its drain presents.
+test_reemit_bounds_a_large_wake_preview_under_the_hook_output_cap() {
+  local rec root home fakebin reemit normal i now body
+  if ! command -v jq >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
+    pass "--reemit bounds a large wake preview (skipped: jq or python3 missing)"
+    return 0
+  fi
+  rec=$(new_world reemit-preview-cap)
+  IFS='|' read -r root home fakebin <<FIXTURE
+$rec
+FIXTURE
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  body=$(awk 'BEGIN { for (i = 0; i < 30; i++) printf "padding " }')
+  now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  mkdir -p "$home/state/inbox"
+  for i in $(seq -w 1 20); do
+    printf 'kind=ship\nwindow=fm-task-0%s\n' "$i" > "$home/state/task-0$i.meta"
+    printf 'needs-decision: [key=pick-%s] choose the rendering strategy %s\n' "$i" "$body" > "$home/state/task-0$i.status"
+  done
+  for i in $(seq -w 1 30); do
+    printf 'id=note-0%s\nat=%s\nsource=text\nannounce_marker=1\n--\na waiting note %s\n' "$i" "$now" "$body" \
+      > "$home/state/inbox/note-0$i.note"
+    append_wake "$home/state" signal "queued-0$i" "blocked: queued wake $i $body" || fail "seed wake failed"
+  done
+
+  normal=$(FM_FAKE_HARNESS_PID=$$ run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  [ "$(wake_queue_section "$normal" | wc -c)" -gt 10000 ] \
+    || fail "the fixture did not make the wake preview alone exceed the hook output cap"
+
+  reemit=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_FAKE_HARNESS_PID=$$ PATH="$fakebin:$BASE_PATH" \
+    env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT \
+    "$SESSION_START" --reemit)
+  [ "${#reemit}" -lt 10000 ] || fail "the re-emit is ${#reemit} characters, over the 10000-character hook output cap"
+  assert_contains "$(wake_queue_verdict "$reemit")" "run bin/fm-wake-drain.sh now" \
+    "the re-emit dropped the wake queue's instruction to drain"
+  assert_contains "$(wake_queue_section "$reemit")" "more preview lines not reprinted in a context re-emit (byte cap); bin/fm-wake-drain.sh presents them all." \
+    "the re-emit cut the preview without saying the drain presents the rest"
+  assert_contains "$reemit" "NEXT STEP" "the re-emit lost the sections after the wake queue"
+  pass "--reemit bounds a large wake preview under the hook output cap and points to the drain for the rest"
+}
+
+test_reemit_supervision_command_runs_from_a_home_path_with_a_space() {
+  local rec root home fakebin reemit cmd out
+  rec=$(new_world "reemit spaced home")
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  reemit=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_FAKE_HARNESS_PID=$$ PATH="$fakebin:$BASE_PATH" \
+    env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT \
+    "$SESSION_START" --reemit)
+  cmd=$(printf '%s\n' "$reemit" | sed -n 's/^turn with work under way: //p' | head -1)
+  [ -n "$cmd" ] || fail "the re-emit did not print the supervision instructions command"
+  out=$(PATH="$fakebin:$BASE_PATH" bash -c "$cmd" 2>&1) \
+    || fail "the re-emit supervision command failed from a home path with a space: $out"
+  assert_contains "$out" "SUPERVISION OPERATING INSTRUCTIONS" \
+    "the re-emit supervision command did not print the supervision instructions"
+
+  pass "--reemit prints a supervision command that runs from a home path with a space"
 }
 
 test_agents_baseline_stays_at_true_start_and_reemits_on_every_drifted_pi_compact() {
@@ -3601,6 +3744,36 @@ EOF
   pass "session start never touches a live watcher's lock"
 }
 
+# An inbox note nobody acknowledged is waiting work even when its own wake was
+# already presented and acknowledged elsewhere (on 2 Dec the away session held
+# a voice-journal note, and main's restart read "Nothing is waiting"), so the
+# verdict counts it and the preview below lists it with its age.
+test_wake_queue_counts_an_unacknowledged_inbox_note() {
+  local rec root home fakebin out verdict at
+  if ! command -v jq >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
+    pass "session start counts an unacknowledged inbox note as waiting (skipped: jq or python3 missing)"
+    return 0
+  fi
+  rec=$(new_world wake-inbox-note)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  mkdir -p "$home/state/inbox"
+  at=$(date -u -r "$(( $(date +%s) - 49 * 60 ))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$(( $(date +%s) - 49 * 60 ))" +%Y-%m-%dT%H:%M:%SZ)
+  printf 'id=1796147377-2e4yHL\nat=%s\nsource=text\nannounce_marker=1\n--\n[life-archive voice-journal, automated] a new voice journal is ready\n' "$at" \
+    > "$home/state/inbox/1796147377-2e4yHL.note"
+
+  out=$(run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  verdict=$(wake_queue_verdict "$out")
+  assert_contains "$verdict" "1 waiting (1 unacknowledged inbox note): run bin/fm-wake-drain.sh now" "an unacknowledged inbox note read as nothing waiting"
+  assert_contains "$(wake_queue_section "$out")" "1796147377-2e4yHL waiting 49 min: [life-archive voice-journal, automated] a new voice journal is ready" \
+    "the preview did not list the waiting note with its age"
+  [ -f "$home/state/inbox/1796147377-2e4yHL.note" ] || fail "session start acknowledged the note it only previewed"
+  pass "session start counts an unacknowledged inbox note as waiting and lists it with its age"
+}
+
 test_wake_queue_settles_nothing_it_cannot_prove_empty() {
   local rec root home fakebin out verdict posture token holder
   for posture in away daemon-flag incomplete read-only; do
@@ -3673,6 +3846,7 @@ EOF
 
 test_pr_follow_guidance_is_opt_in
 test_context_digest_absent_empty_present
+test_context_digest_prints_shared_preferences
 test_previous_dialog_points_at_the_saved_dialog
 test_lock_refusal_read_only_path
 test_lock_write_failure_read_only_path
@@ -3736,7 +3910,9 @@ test_runtime_bound_leaves_a_healthy_digest_untouched
 test_runtime_bound_leaves_harness_ancestry_headroom
 test_codex_sessionstart_hook_chain_selects_the_codex_protocol
 test_reemit_skips_startup_sweeps_but_keeps_the_wake_drain
-test_reemit_cue_survives_the_hook_output_preview
+test_reemit_fits_the_hook_output_cap_and_points_to_bulky_sections
+test_reemit_bounds_a_large_wake_preview_under_the_hook_output_cap
+test_reemit_supervision_command_runs_from_a_home_path_with_a_space
 test_agents_baseline_stays_at_true_start_and_reemits_on_every_drifted_pi_compact
 test_read_only_pi_compact_refreshes_against_its_own_session_identity
 test_codex_unreachable_reset_sources_do_not_claim_instruction_refresh
@@ -3746,6 +3922,7 @@ test_wake_queue_settles_an_empty_start_over_a_dead_watcher
 test_wake_queue_preview_leaves_everything_for_the_drain
 test_wake_queue_leaves_an_unusable_row_for_the_drain_to_report
 test_wake_queue_leaves_a_live_watcher_alone
+test_wake_queue_counts_an_unacknowledged_inbox_note
 test_wake_queue_settles_nothing_it_cannot_prove_empty
 
 echo "# fm-session-start.test.sh: all assertions passed"

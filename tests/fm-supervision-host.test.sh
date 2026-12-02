@@ -758,6 +758,25 @@ test_away_turn_without_a_report_hands_the_wake_to_main() {
   pass "host: an engine turn that records no outcome hands its durable wake to main"
 }
 
+test_away_hand_back_reaches_main_without_another_engine_turn() {
+  local home
+  home=$(make_home away-handback away)
+  echo main > "$home/stub-mode"
+  start_host "$home"
+  wait_until 150 watcher_live "$home" || fail "handback: the host never started a watcher cycle"
+  append_status "$home" 'a note for main'
+  wait_until_deadline 60 host_exited "$home" || fail "handback: the host did not hand main's work back: $(cat "$home/state/.supervision-host.log")"
+  expect_code 0 "$(cat "$home/host.rc")" "a hand-back must exit 0 for the owner to deliver"
+  assert_re '^check: ' "$home/host.out" "the close main receives must carry the check wake's reason line"
+  assert_re "^supervision-host: the away session handed back main's own work \\(wake rows [0-9]+\\); this wake is yours: drain and act on it under the away posture$" \
+    "$home/host.out" "the hand-back must say main's own work came back"
+  [ "$(find "$home" -maxdepth 1 -name 'engine-call.*' | wc -l | tr -d ' ')" -eq 1 ] || fail "the hand-back ran another engine turn"
+  assert_grep $'\tcheck\tsupervision-host-main:1\t' "$home/state/.wake-queue" "the hand-back wake must stay durable for main's drain"
+  assert_grep '"verdict":"main"' "$home/state/branch-outcomes.jsonl" "the hand-back must be stored with verdict main"
+  watcher_live "$home" && fail "the host left its successor cycle running when it handed the wake to main"
+  pass "host: an away hand-back reaches main at once and is never claimed by the engine"
+}
+
 test_return_during_an_engine_turn_hands_its_outcomes_to_main() {
   local home
   home=$(make_home away-return away)
@@ -1132,6 +1151,7 @@ fm_test_run \
   test_attended_wake_with_an_unreadable_mirror_reaches_main \
   test_away_wake_is_handled_on_the_engine_and_never_reaches_main \
   test_away_turn_without_a_report_hands_the_wake_to_main \
+  test_away_hand_back_reaches_main_without_another_engine_turn \
   test_return_during_an_engine_turn_hands_its_outcomes_to_main \
   test_silent_outcomes_are_not_relayed_when_the_captain_returns \
   test_large_turn_relays_an_early_visible_outcome \

@@ -602,6 +602,10 @@
       "audience": "maintainer-verification"
     },
     {
+      "path": "docs/verification/known-test-failures.md",
+      "audience": "maintainer-verification"
+    },
+    {
       "path": "docs/verification/lint-option-a.md",
       "audience": "maintainer-verification"
     },
@@ -660,6 +664,18 @@
     {
       "path": "docs/zellij-backend.md",
       "audience": "operator-current"
+    },
+    {
+      "path": "preferences/crew.md",
+      "audience": "agent-runtime"
+    },
+    {
+      "path": "preferences/firstmate.md",
+      "audience": "agent-runtime"
+    },
+    {
+      "path": "preferences/workers-howto.md",
+      "audience": "agent-runtime"
     },
     {
       "path": "skills/stow/SKILL.md",

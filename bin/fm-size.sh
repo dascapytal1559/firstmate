@@ -32,12 +32,20 @@
 #      ship or scout of this home (a task record whose latest status is not
 #      done or failed) at its class's p75 minus what its transcripts show it
 #      has spent since it started, never below zero; every no-mistakes run
-#      executing for one of them, on pipeline_account, at the pipeline class's
-#      p75; and every start this script picked within pending_minutes whose
+#      executing for one of them, on the pipeline's account, at the pipeline
+#      class's p75; and every start this script picked within pending_minutes whose
 #      task record is not written yet. A task's account is its t3_instance=
 #      (or account=) record, moved by a later usage-limit move, else the
 #      account its start record names, else the account whose login folder
 #      holds its newest transcript, else the standing mapping.
+#      The pipeline's account is read from no-mistakes' own config, so sizing
+#      and the pipeline never disagree: the claude launcher that
+#      ${NM_HOME:-$HOME/.no-mistakes}/config.yaml names as
+#      agent_path_override.claude, matched to the account whose
+#      pipeline_launcher is that path (~ expanded on both sides). With no
+#      account naming a launcher, pipeline runs are not counted; a run that
+#      executes while the launcher cannot be placed is not counted either, and
+#      one `sizing: no-mistakes run ... not counted: <why>` line says so.
 #   4. It fits when, on every limit the account reports, left - held - reserve
 #      >= size: the 5-hour window (reserve.five_hour), the week
 #      (reserve.weekly), and for a Fable job the Fable allowance
@@ -163,7 +171,9 @@ JQ_CONFIG="$JQ_DEFS"'
   elif ($c.classes | any(type != "object" or (.kind | type) != "string" or (.model | type) != "string" or (.effort | type) != "string"
         or (.p75 | num | not) or (.p90 | num | not) or (.busy_p90 | num | not) or .p75 < 0 or .p90 < 0 or .busy_p90 < 0)) then "error: each class needs kind, model, effort, p75, p90 and busy_p90"
   elif ([$c.reserve.five_hour?, $c.reserve.weekly?, $c.max_age_seconds, $c.read_seconds, $c.queue_notice_minutes, $c.pending_minutes] | any(. != null and (num | not))) then "error: reserve, max_age_seconds, read_seconds, queue_notice_minutes and pending_minutes must be numbers"
-  elif ($c.pipeline_account != null and ([$c.accounts[].id] | index($c.pipeline_account)) == null) then "error: pipeline_account is not one of the accounts"
+  elif $c.pipeline_account != null then "error: pipeline_account is retired: give each account the no-mistakes launcher that runs on it as its pipeline_launcher, and the pipeline account is read from the agent_path_override in the no-mistakes config"
+  elif ($c.accounts | any(has("pipeline_launcher") and ((.pipeline_launcher | type) != "string" or .pipeline_launcher == ""))) then "error: a pipeline_launcher must be a non-empty path"
+  elif ([$c.accounts[] | .pipeline_launcher // empty] | (unique | length) != length) then "error: two accounts name the same pipeline_launcher"
   else
     ($c.fallback // {kind: "ship", model: "opus", effort: "high"}) as $fb |
     if ([$c.classes[] | select(.kind == $fb.kind and .model == $fb.model and .effort == $fb.effort)] | length) == 0
@@ -173,7 +183,7 @@ JQ_CONFIG="$JQ_DEFS"'
       reserve: {five_hour: ($c.reserve.five_hour // 10), weekly: ($c.reserve.weekly // 2)},
       max_age_seconds: ($c.max_age_seconds // 120), read_seconds: ($c.read_seconds // 20),
       queue_notice_minutes: ($c.queue_notice_minutes // 60), pending_minutes: ($c.pending_minutes // 15),
-      pipeline_account: ($c.pipeline_account // null), t3_home: ($c.t3_home // ""),
+      t3_home: ($c.t3_home // ""),
       default_model: ($c.default_model // "opus"), default_effort: ($c.default_effort // "high"),
       prices: ({fable: [8, 40], opus: [4, 20], sonnet: [2, 10]} + ($c.prices // {}))
     } end
@@ -449,10 +459,51 @@ pipeline_executing() {  # <worktree> <branch>
   return 1
 }
 
+# The claude launcher a no-mistakes config names (agent_path_override.claude),
+# or nothing. The block is a top-level `agent_path_override:` key with an
+# indented `claude:` entry, as no-mistakes writes it; quotes and a trailing
+# comment are dropped.
+nm_claude_launcher() {  # <config.yaml>
+  [ -f "$1" ] || return 0
+  awk '
+    /^[^[:space:]#]/ { block = ($0 ~ /^agent_path_override:[[:space:]]*(#.*)?$/); next }
+    block && /^[[:space:]]+claude:/ {
+      v = $0
+      sub(/^[[:space:]]+claude:[[:space:]]*/, "", v)
+      sub(/[[:space:]]+#.*$/, "", v)
+      sub(/[[:space:]]+$/, "", v)
+      if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
+      print v
+      exit
+    }
+  ' "$1"
+}
+
+# The account no-mistakes runs claude on, in PIPELINE_ACCT, or why it cannot
+# be placed, in PIPELINE_WHY. Both stay empty when no account names a
+# pipeline_launcher, which leaves pipeline runs uncounted.
+pipeline_account() {
+  PIPELINE_ACCT=
+  PIPELINE_WHY=
+  [ "$(cfg '[.accounts[] | select(.pipeline_launcher)] | length')" -gt 0 ] || return 0
+  local file="${NM_HOME:-${HOME:-}/.no-mistakes}/config.yaml" launcher
+  launcher=$(nm_claude_launcher "$file")
+  if [ -z "$launcher" ]; then
+    PIPELINE_WHY="$file names no claude launcher (agent_path_override.claude)"
+    return 0
+  fi
+  launcher=$(fm_claude_login_expand_home "$launcher")
+  PIPELINE_ACCT=$(printf '%s' "$CFG_JSON" | jq -r --arg l "$launcher" --arg h "${HOME:-}" '
+    [.accounts[] | select(.pipeline_launcher and
+      ((.pipeline_launcher | if . == "~" then $h elif startswith("~/") then $h + .[1:] else . end) == $l)) | .id] | first // empty')
+  [ -n "$PIPELINE_ACCT" ] ||
+    PIPELINE_WHY="no-mistakes runs claude through $launcher, which no account names as its pipeline_launcher"
+}
+
 gather_running() {  # <backend> <task> <accounts-json> -> JSON array on stdout
   local backend=$1 task=$2 accounts=$3 meta id kind harness last state acct assumed start root wt spent fam eff mode
-  local pipeline_acct items='[]'
-  pipeline_acct=$(cfg '.pipeline_account // empty')
+  local items='[]'
+  pipeline_account
   for meta in "$STATE"/*.meta; do
     [ -f "$meta" ] || continue
     id=$(basename "$meta" .meta)
@@ -484,9 +535,14 @@ EOF
       --argjson s "${spent:-0}" --argjson as "$assumed" --argjson st "$start" \
       '. + [{task: $t, account: $a, kind: $k, family: $f, effort: $e, spent: $s, assumed: $as, started: $st, source: "worker"}]')
     mode=$(meta_get "$meta" mode)
-    if [ -n "$pipeline_acct" ] && [ "$mode" = no-mistakes ] && pipeline_executing "$wt" "$(meta_get "$meta" branch)"; then
-      items=$(printf '%s' "$items" | jq -c --arg t "$id" --arg a "$pipeline_acct" \
-        '. + [{task: ($t + " pipeline"), account: $a, kind: "pipeline", family: "opus", effort: "high", spent: 0, source: "pipeline"}]')
+    if { [ -n "$PIPELINE_ACCT" ] || [ -n "$PIPELINE_WHY" ]; } && [ "$mode" = no-mistakes ] &&
+      pipeline_executing "$wt" "$(meta_get "$meta" branch)"; then
+      if [ -n "$PIPELINE_ACCT" ]; then
+        items=$(printf '%s' "$items" | jq -c --arg t "$id" --arg a "$PIPELINE_ACCT" \
+          '. + [{task: ($t + " pipeline"), account: $a, kind: "pipeline", family: "opus", effort: "high", spent: 0, source: "pipeline"}]')
+      else
+        printf 'sizing: no-mistakes run of %s not counted: %s\n' "$id" "$PIPELINE_WHY" >&2
+      fi
     fi
   done
   # Starts picked moments ago whose task record is not written yet; once the

@@ -2314,3 +2314,261 @@ The choices made:
   The fix removes the repeats after it, not that one; stopping it is a separate change to when the monitoring alarms.
 
 The evidence is a new watcher test, with a call held on a linked task that re-alarmed on every pane change before the fix and is bounded after it, a captain-hold test for the new check, and the watcher and captain-hold suites passing.
+
+## 85. A first look, a nightly scan and one security log (1 December 2026)
+
+Workers here install packages and read outside pages with full access to the computer, and nothing checked a library before it came in.
+On 30 November the captain wrote:
+
+> I think there definitely needs to be a security check on any of the libraries we are using at least on the first level. If not, find a way to thoroughly check like a library and all of its dependencies before we touch it.
+
+> we should at least have some protocol, and this protocol should be improving over time, like there should be a monitor on this process and that it improves over time.
+
+An investigation proposed a protocol: free, invisible defaults first; skills, MCP servers, hooks and copied prompts reviewed like a tool update; assume a page will one day steer a worker; and every miss in one log, read weekly. His answer was "ok".
+
+What was built:
+
+- **A first look before a new library.** One command prints a package's age, publisher, source repository, weekly downloads, install script, known advisories and malware entries, and whether its name is one letter from a popular package's, then "ok" or "red flag" with the reasons. A known typo-squat of a very popular package came back as both malware and a look-alike name; a misspelled name came back as not on the registry at all.
+- **A nightly dependency scan.** OSV-Scanner reads every registered project's lockfiles each night; a new advisory or malware entry goes in the log and the morning briefing.
+- **A watch on remote MCP servers.** The tool list a server had when it was reviewed is kept, and a nightly check says when its tools or instructions change.
+- **One security log.** Every check appends a row there, so the weekly rule review can see what got through and what caught it, and turn a repeated miss into a protocol change.
+
+The choices made:
+
+- The first look judges the version an install would actually pick under the new 7-day age wait, not simply the newest.
+- A lookup that fails is a red flag, never an ok, because a check that could not run says nothing about the package.
+- A look-alike name is only a red flag for a package with under 100,000 downloads a week. Among the thousand npm packages just below the 3,000 most popular, 23 sit one letter from a popular name (`ulid` and `uuid`, `cookies` and `cookie`), and all of them are in heavy use.
+- The nightly scan reads only the versions a lockfile lists, so an unpinned requirements line is never guessed at, and it skips lockfiles under dot folders, which hold vendored copies rather than the project's own dependencies.
+- A known finding is not logged twice; a new advisory for the same package version adds a row with just the new one.
+
+The evidence is a test suite for each piece, run against fixture registries, a fixture scanner and a fixture MCP server with no network, plus live runs against the real registries, OSV and one remote MCP server.
+
+## 86. An agent's own MCP servers stop holding cleanup (1 December 2026)
+
+On 1 December every finished Claude worker's cleanup stopped on the same process, the computer-use MCP server every session starts, and each one had to be cleared by hand.
+The same processes made finished Codex workers count as busy, so a "wait until the fleet is quiet" watch never fired.
+
+> The CUA helper running with every claw worker is a repeating issue now, so let's fix it properly.
+
+What was built:
+
+- **An agent's MCP servers are part of the agent.** Cleanup and the fleet-idle check now leave out a process that a worker's agent started as one of the MCP servers its own configuration declares, whatever the server is called. Cleanup still stops any such server left running, and names it with the worker's own processes.
+- **Codex's shared agent is covered too.** Codex runs one app-server outside every worker's copy and starts each worker's MCP servers in that worker's copy; those count as that agent's servers as well.
+
+The choices made:
+
+- The test is the agent's own configuration, read from the agent process itself: its environment, working directory and command line pick the Claude or Codex configuration it loaded. Being a direct child of the agent is not enough on its own, because a shell runs a lone background command by replacing itself with it, so `bash -lc "sleep 300"` from a shell tool also looks like a direct child of the agent, and that command must keep holding cleanup.
+- Anything not proven keeps counting as before: a harness whose configuration is not read, a server started through a wrapper such as npx that rewrites its command line, and any process an MCP server starts itself.
+- Removing the computer-use server from worker sessions was left as a separate choice; it would also save each worker the context its tool list costs.
+
+The evidence is a read-only pass over the live fleet, where the old checks named the computer-use server of a Claude worker and of two finished Codex workers and the new ones name none of them while still naming a background command, plus new cleanup and fleet-idle tests for both shapes that fail on the old scripts and pass on the new ones.
+
+## 87. Bedtime work starts while he sleeps (1 December 2026)
+
+On the night of 1 December five bedtime reviews never started.
+The away worker limit was nine, the number of task records standing at bedtime, and by 04:34 every one of those workers had finished or was waiting on him, so the limit read full until he came back at 13:31 with nothing running.
+Nothing would have started them anyway: a start the limit refused left no record behind, and the overnight supervisor was not allowed to start work his goodnight did not name.
+
+> it's interesting that the worker count is set to nine overnight. I assume that's too like that's like a threshold limit to prevent catastrophic failure of like some sort of doom loop or something. ... if we're setting a limit like that, then we do need to ... ensure that that limit is catching useful things such as like you should only count working workers instead of the waiting ones ... I'm also um interested in doubling that work account And yeah, let's build the fix.
+
+And on letting the nightly upstream merges land overnight: "yes".
+
+What was built:
+
+- **Only working workers count.** A worker that has finished, failed, or is waiting on an answer, a blocker, or him frees its slot; a paused worker keeps it, because it carries on by itself.
+- **A fixed limit.** The limit is now a number set per home, 18 on his, instead of whatever was running at bedtime.
+- **A start that waits is recorded.** The refused start is kept with its exact command, a check wakes the overnight supervisor once a worker stops, and the supervisor runs it as it was decided. A nightly review that has not started by 07:00 is dropped and named in the morning's return brief, keeping the rule that reviews run only at night.
+- **Nightly upstream merges land overnight.** A FirstMate or T3 Code upstream merge marked as one when it starts is landed by the overnight supervisor once its worker reports it ready, so the review behind it can follow. Every other local-only landing still waits for him.
+
+The choices made:
+
+- The count reads each worker's own status record, the same reading the rest of FirstMate uses, rather than asking every worker's window, which would cost a call per worker every five minutes all night.
+- A home without the new setting gets a limit of 4, upstream's own floor, so on any other home the most workers working at once never goes above upstream's limit.
+- A recorded start waits while its backlog item is still behind other work, so a review queued behind its upstream merge starts once the merge is done, not before.
+- A recorded start that fails for any reason other than the limit is dropped and reported once, rather than retried every few minutes all night.
+- The overnight supervisor lands an upstream merge only while the worker's ready report is its newest word; a question or more work after it sends the merge back to him.
+
+The evidence is a regression test of the 1 December shape (nine records, six finished, two waiting on him: one counted), tests for the recorded start, its retry check, its 07:00 drop and the return brief line, and tests that the marked merge lands while he is away and that every other local-only landing is still refused.
+
+## 88. Card words that each mean one thing (1 December 2026)
+
+Five worker cards in his sidebar read "Waiting" and one read "Waiting for captain", and he could not tell what the gray ones meant.
+
+> What's the difference between waiting and waiting for captain?
+
+> Let's go with a deep investigator because it's it's a problem that we've tried many times, so certainly more than once. Let's deeply investigate and propose a very coherent system that's made from scratch that considers all of our needs.
+
+The five gray cards meant five different things: a call he had put off to the next morning, two hand-overs that were FirstMate's to pass on, a planned pause to the end of a pilot week, and a card he had snoozed.
+One of the hand-overs had sat for four hours.
+The investigation found the sync sound, with twelve of twelve live labels matching the rule, and the fault in the rule: "Waiting" was where everything that fitted no other rule ended up.
+It also found that the missed hand-over had been written with the word that means "this ends by itself", so every reader, FirstMate included, read it as nothing to do.
+
+To "Build it?" he said: "Yes, it's that's um that's the good that's a good direction."
+
+What was built:
+
+| The card reads | It means |
+| --- | --- |
+| Waiting for captain | his move |
+| Testing | the worker's review run is going |
+| Failed | something broke, and it is FirstMate's move |
+| Waiting, Waiting · 2 Dec | the worker waits on a job of its own or a stated end time, which ends by itself |
+| ☾︎ Scheduled, Scheduled · 2 Dec | nobody's move until bedtime or that day |
+| Snoozed, Snoozed · 2 Dec | he put it off, to that day when it has one |
+| Queued | FirstMate's move |
+
+- **Waiting is no longer the catch-all.** It shows only while a job of the worker's own is running or its stated end time is still ahead; a pause that names no end reads Queued.
+- **Snoozed and Scheduled say their day.** Both used to read Waiting with no date.
+- **One list of what waits on him.** The cards and FirstMate's own read-out now use one rule, so a review board or a finished build that turns a card orange is also in the list FirstMate reads out.
+- **A dated park comes back.** A park he gave a date used to stay parked after that date; now it is back with him on the day, as a dated call already was.
+- **A call behind unfinished work is not his yet.** It is listed apart, with the work it waits for, until that work is done.
+
+The choices made:
+
+- His words stay: Queued, Scheduled, the moon and the orange are the ones he picked on 23 November, and Snoozed is T3 Code's own word.
+- A worker's question no longer turns a card orange by its key alone; the open board or FirstMate's call does, so the card and the read-out cannot disagree about it.
+- A snooze given in chat does not move the card into T3 Code's Snoozed section, because nothing could then bring it back safely if the two records fell out of step; the card stays where it is and reads Snoozed with its day.
+- A worker that has declared nothing keeps no label, as before, rather than a guess.
+- Workers are now told to hand a step to FirstMate with the word that keeps it listed until answered, never with a pause.
+
+The evidence is the rule run against the live home without publishing: of sixteen live cards thirteen kept their label and three changed, each as intended, from Waiting to Snoozed · 2 Dec, to Snoozed, and to Waiting · 2 Dec.
+Forty test cases cover the cards, among them a hand-over written as a pause reading Queued, and one test checks that the read-out lists exactly the boards, landings and calls the cards show.
+
+## 89. The rules move into files he can read (1 December 2026)
+
+![A rule not tied to one person's life goes to the fork's crew.md, firstmate.md, or a changed upstream rule; one that is goes to the home's captain.md or brief-include.md, which win where the two conflict](media/rules-move.svg)
+
+> the objective and the vision for this migration is so that our tastes and rules are ownable by a human being, by me. ... if we've done this right anytime we stand a rule we know very well where it's going to and we know if downstreams are gonna get it
+
+He went through the proposed lines over five days, rewrote some, dropped others, and answered the rest in one sitting on 1 December.
+Asked whether to start the move: "Yeah, lets do it".
+
+What was built:
+
+- **Three short files in the fork.** `preferences/crew.md` is for FirstMate and every worker, `preferences/firstmate.md` is for FirstMate alone, and `preferences/workers-howto.md` is the workers' step-by-step sheet. Session start and every worker's instructions read them by themselves.
+- **What is his alone stays private.** The home's own two files keep only what is tied to him, his projects, people, machines, or accounts, and they win where the two conflict.
+- **Seven upstream rules changed in place.** Where a rule of his contradicts one of upstream's, upstream's own line now says his version, and the fork notes list each with what upstream does and why.
+
+The choices made:
+
+- Upstream keeps every preference private, so this is a departure the fork makes for itself and never proposes back.
+- A line that contradicts upstream is not repeated in the preference files, so FirstMate never meets two versions of one rule.
+- Workers' mechanics live in the how-to sheet rather than in a file of worker-only rules, because FirstMate has to know every rule its workers follow anyway.
+- A worker's instructions put the shared preferences before the home's own lines, which win, and both give way to the task itself.
+
+The evidence is new tests for what session start prints and in what order, for what a worker's instructions carry and what a second mate's do not, and for a change to the preferences asking a running FirstMate to read again.
+
+## 90. Settle goes away (2 December 2026)
+
+![A thread action T3 sends to FirstMate: settled, unsettled, snoozed and unsnoozed before; snoozed and unsnoozed after](media/settle-removed.svg)
+
+> lets remove settled from t3code. this means ios too
+
+Asked what should replace it, he chose nothing: threads stay in the list until he archives a finished worker's, and he gives up his own way to put a thread away.
+
+What was built, on FirstMate's side of the change:
+
+- **Settle and un-settle are no longer thread actions.** The reader that names the task behind a message from a worker's thread knows only snoozed and unsnoozed now.
+- **A settled line is an unknown action.** It is refused with the same error as any other action the reader does not know, and a test pins it.
+- **The supervision instruction and the backend notes lose the settle rules.** FirstMate no longer closes or reopens a backlog item on a settle, and no longer writes a "Settled in T3" note.
+
+The choices made:
+
+- No compatibility path: a message from an older T3 that still sends a settle is refused, not quietly handled.
+- Snooze and un-snooze behave exactly as before.
+- The T3 Code fork's own removal of the menu items and the Settled section is a separate piece of work.
+
+## 91. The night nothing started (2 December 2026)
+
+![The night of 1-2 December on a timeline: the journal held overnight, a restart that read nothing waiting, the review dropped at 07:04 without a word, and what now speaks up at each point](media/night-of-2-dec.svg)
+
+> We have a pretty serious breakdown of our processes last night where reviews werent run, journal items didnt get executed and we ended account1 on 32% which is a massive fail. Gotta look into what happened there and prevent this from happening again
+
+A scout read the night's records and found three separate causes behind one weakness: the bedtime routine plans everything in one turn, and nothing reliably acted on what happened after that turn ended.
+
+- **The review.** FirstMate's nightly review was recorded to start once the upstream merge landed, with a 07:00 deadline. The merge ran until 08:13, and the start was dropped at 07:04 with nothing said, because a drop while away was left for the return brief.
+- **The journal.** A voice journal recorded just before bed reached FirstMate twelve minutes after the bedtime turn ended. The overnight supervisor judged filing it to be the main session's work, held it for the morning, and acknowledged its notification; the main session restarted at 05:38 to a summary that said nothing was waiting.
+- **The account.** The night's plan held only the routine work, which used about 3% of a week that had 35% left before its reset. The checking runs went to a different account from the one sizing assumed.
+
+What was built, the four fixes that change no standing rule:
+
+- **Inbox notes stay in view.** Every queue read and session start lists each inbox note nobody has acknowledged, oldest first, with how long it has waited, and session start counts them as waiting work.
+- **No silent drops.** A recorded start still waiting half an hour before its deadline is named once with what it waits on, its drop is named with the same reason in every posture, and the return brief leads with it.
+- **Sizing follows the pipeline.** The account a checking run is sized on is read from the pipeline's own launcher setting, so the two can no longer disagree.
+- **Known failures, written down.** A dated list of the suites that already fail on main, which a worker checks before re-running a failure on the old code, and upstream merges run only the suites for the files they change.
+
+The choices made:
+
+- Everything that would change one of his standing rules or how away mode works is held for his word: waiting for the journal before planning, handing the main session's work back to it while he is away, decoupling reviews from merges or relaxing the 07:00 deadline, and the "I got tokens to burn" skill.
+- The retired sizing setting is refused with its replacement named, rather than read alongside the new one.
+- A test for the return brief's dropped-start line had never run, passed by a stray line continuation as an argument to the test before it; it runs now.
+
+The evidence is new tests for the inbox list and its count at session start, for the warning and the named drop with the item a start waits on, for the return brief leading with a drop, and for the sizing account following the pipeline's launcher.
+
+## 92. Grok workers move to Grok Build (2 December 2026)
+
+![Where a Grok worker runs inside T3 Code: before, on T3's retired Grok CLI driver, refused; T3's own Grok Build driver is not used because it runs inside the T3 server; now, on the ACP registry's cursor agent, Grok Build's own CLI](media/grok-build-route.svg)
+
+> Oh, if it's a migration into a new thing, we should migrate with it
+
+Upstream T3 Code replaced its Grok CLI driver with Grok Build. FirstMate still sent its Grok workers to the old driver, so every Grok start inside T3 Code was refused, the X-search route included.
+
+What was built:
+
+- A Grok worker inside T3 Code now runs Grok Build's own CLI through the ACP registry's `cursor` agent, the same way Cursor workers already ran.
+- T3 Code's own Grok Build driver was not used: it runs inside the T3 Code server, so a thread cannot get the environment every FirstMate worker needs.
+- The routing list on the Bridge groups Grok Build's model names (such as `cursor-grok-4.5-high`) under Grok.
+
+The choices made:
+
+- The registry agent is added to T3 Code's settings by hand, because T3 Code hides it from its Add provider search. The old Grok entry stays, since it keeps terminal Grok usage on the Usage page.
+- Grok Build's model names carry their effort, so a Grok route sends no separate effort.
+- Grok's earlier live check inside T3 Code was on the retired driver; the new route is covered by the test suites until it is checked live after sign-in.
+
+The evidence is the updated adapter-table, model-selection, spawn and routing-list tests, run against a fake T3 Code catalog in today's shape.
+
+## 93. Grok workers run xAI's Grok CLI through Grok Build (2 December 2026)
+
+![Where a Grok worker runs inside T3 Code: earlier today on the ACP registry's cursor agent, Grok Build's Cursor-based CLI that needs a sign-in; now on its grok-build agent, xAI's Grok CLI, already signed in, with grok-4.7 and native X search](media/grok-cli-route.svg)
+
+The choice put after entry 92: use Grok Build's Cursor-based tool, which needs a sign-in and might search X, or xAI's own Grok tool through the same Grok Build connection, which needs no sign-in, searches X, and still follows upstream.
+The answer:
+
+> Yep sure
+
+What was built:
+
+- A Grok worker inside T3 Code now runs xAI's Grok CLI through the ACP registry's `grok-build` agent instead of its `cursor` agent.
+  Upstream T3 Code's Grok Build provider claims both agents, so this stays on upstream's own path.
+- The Grok CLI offers `grok-4.7` with an effort setting of low, medium, high, or extra high, so a Grok route keeps its model and effort, the X-search route included.
+- The routing list on the Bridge no longer has a separate grouping for Grok Build's `cursor-grok` model names.
+
+The choices made:
+
+- T3 Code runs the Grok CLI already installed and signed in on the Mac, through its own executable override for a registry agent.
+  Letting T3 Code install the registry's copy failed: the Mac's npm only accepts packages at least seven days old, and xAI publishes a new Grok CLI almost daily.
+- The earlier `cursor` instance was removed from T3 Code's settings, since nothing uses it now.
+
+The evidence is T3 Code listing `grok-4.7` on the new instance, FirstMate choosing it at high effort against the live T3 Code, one short T3 Code thread on it answering a question through its X search tool, and the updated adapter-table, model-selection, spawn and routing-list tests.
+
+## 94. The night's journal reaches main (2 December 2026)
+
+![A bedtime with a journal after these changes: the gate waits for the transcript, the asks are planned, the away words carry the journal, and main's own work wakes the main session overnight](media/night-handback.svg)
+
+> Yeah, I mostly agree. I think the exception is review stop waiting for upstream merges ... The rest seems good.
+
+That was the answer to the prevention proposals in entry 91's investigation, so the ones that change a standing rule or how away mode works are built here; reviews no longer waiting for merges is still being settled and is not.
+
+- **Hand-back.** The overnight supervisor gets a third verdict, `main`, for work that is the main session's own standing routine: a journal or other inbox note, or a recorded start that expired. It records the outcome and queues a check that only the main session takes, and while it waits every wake goes to the main session, which acts and goes back to sleep.
+- **The journal joins the away words.** The goodnight entry takes the night's journal transcript beside the goodnight line, both recorded verbatim, so the overnight supervisor's mandate covers asks like "use all my tokens".
+- **A home turn-end check.** A home can keep the main session's turn from ending while its own check refuses, a bounded number of times; this home uses it to keep the bedtime turn open while the journal is still being transcribed or its note is unread.
+- **The journal gate and the quota log** are this home's own scripts, beside the voice-journal pass and the hourly quota check: the gate starts the transcription and waits for the pass to exit, then prints the transcripts to read; the quota log now reads all three accounts and wakes FirstMate once per account-week when more than 15% is left with under a day to the reset.
+
+The choices made:
+
+- The gate waits on the transcription process's exit, an event, rather than polling for the note.
+- The hand-back row is never something the overnight supervisor can claim, so a wake cannot be swallowed the way the journal note was.
+- A refused turn end is bounded at three in a row, so a broken check can never hold the session.
+- The journal goes into the existing words record with one line naming it, rather than a new field, so nothing that reads the record had to change.
+
+The evidence is new tests for the hand-back's store row, wake, routing and host delivery, for the journal recorded with the words, and for the turn-end check's bounds and scope.

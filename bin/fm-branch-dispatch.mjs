@@ -19,12 +19,15 @@
 //       unscoped=0|1    1 when the claim names no task (a heartbeat review, or
 //                       a claimed heartbeat or check row), so a report on any
 //                       task or on fleet is in scope
+//       handback=<seq> ...  queued rows the branch handed back to main
+//                       (verdict main, fork), never claimable; away, any of
+//                       them sends the close to main
 //     --heartbeat marks a heartbeat wake; --afk applies the away-posture
 //     collapse (docs/pi-supervision-branch.md "Postures").
 //   fm-branch-dispatch.mjs offer [--afk]
 //     Read one actionable close's reason line from stdin and print
 //     branchOfferForWake's verdict: eligible=0|1 (whether the branch may take
-//     this close at all, trigger class included), then the same five lines
+//     this close at all, trigger class included), then the same six lines
 //     `scope` prints for the scan it judged, then main_only_reason=<code>, the
 //     condition that kept the close from the branch (empty when eligible;
 //     MainOnlyReason in the module owns the codes). --afk judges it under the
@@ -69,7 +72,8 @@ function scopeLines(scope, heartbeat) {
     `corrupted=${scope.corrupted ? 1 : 0}\n` +
     `rows=${scope.eligibleSeqs.join(" ")}\n` +
     `tasks=${scope.eligibleTasks.join(" ")}\n` +
-    `unscoped=${unscoped ? 1 : 0}\n`
+    `unscoped=${unscoped ? 1 : 0}\n` +
+    `handback=${scope.mainHandbackSeqs.join(" ")}\n`
   );
 }
 

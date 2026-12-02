@@ -10,8 +10,8 @@ Start with the directory layout, then use the setting reference for the behavior
 | Firstmate's code, private files, or project location | [FM_HOME](#fm_home) and [operational home layout](#operational-home-layout-and-state) |
 | Task windows and worker tools | [Runtime backend](#runtime-backend-configbackend--fm_backend) and [harness support](#harness-support) |
 | Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [several Codex accounts](#several-codex-accounts-configcodex-accounts), [Fable quota floor](#fable-quota-floor-configfable-quota-floor), [worker sizing](#worker-sizing-configworker-sizingjson), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
-| Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
-| Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), and [Calm preference](#calm-preference-configcalm) |
+| Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), [stow guard](#stow-guard-configstow-guard), and [turn-end home check](#turn-end-home-check-configturnend-check) |
+| Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [away worker limit](#away-worker-limit-configaway-worker-limit), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), and [Calm preference](#calm-preference-configcalm) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
 | Review bots on owned GitHub pull requests | [Contribution review bots](#contribution-review-bots-configcontribution-review-bots) |
 | Stopping idle workers while a PR awaits review, and cleanup on merge | [Park on review](#park-on-review) |
@@ -973,6 +973,9 @@ The optional local, gitignored `config/park-on-review` presence flag opts this h
 `config/auto-land` opts into merge-time cleanup of unparked ship lanes.
 Either flag also lets `bin/fm-teardown.sh` accept a merged GitLab merge request, including a squash or merge-train merge, as landed work when the merge request's head contains the lane's work; with neither flag, teardown does not read GitLab merge requests.
 Both flags are home-local and not inherited by secondmate homes.
+Parking never stops a worker whose newest declared wait is `paused [wait=job]` (the tag counts before the first colon or at the start of the note), the tag the generated instructions tell a worker to put on a wait for its own background job; a `paused:` line without the tag, a tagged wait from before a T3 server restart the worker has not yet answered, and a `done: PR <url>` line, stay parkable.
+A worker started with instructions from before the tag writes no tag, so its own-job wait can still park.
+While a park record is still pending, the watcher applies the usual declared-wait rechecks to the lane; a confirmed park stays quiet.
 The full behavior contract and command details are owned by [`bin/fm-park.sh`](../bin/fm-park.sh); the watcher calls its `tick` command on each check sweep.
 
 ## PR registration scan (config/pr-register-scan)
@@ -1034,6 +1037,20 @@ It never starts a daemon and never changes how runs are launched or driven, acco
 An explicit non-empty `NM_HOME` always wins and the resolver is not called.
 With the file absent, a first line that is not an absolute executable path, or a resolver that fails, times out, or prints anything else, every read uses the ambient home exactly as without the file.
 The file is a home-local site choice and is not inherited by secondmate homes; `bin/fm-nm-run-lib.sh` owns the exact resolution.
+
+## Away worker limit (config/away-worker-limit)
+
+The optional local, gitignored `config/away-worker-limit` file sets how many workers this home keeps working at once while the captain is away.
+Away entry records it as the away record's spend cap unless `/afk` passed its own `--spend` number; with the file absent the cap is 4.
+The file holds one positive integer on its first line that is not blank or a `#` comment, for example `18`.
+Anything else refuses the away entry and names the file, because the limit is never guessed; pass `--spend <n>` to enter anyway.
+
+While the away record stands, a fresh ship or scout start waits once that many workers are working.
+A worker counts until it stops on something only someone else can end: a finished report, a failure, its own open question or blocker, or a hold for the captain; a paused worker still counts, because it resumes on its own.
+A start that waits is recorded with its exact arguments and runs by itself once a worker stops, or is dropped at its `--start-by` time, once its backlog item is done, or when the start itself fails (`bin/fm-deferred-start.sh`).
+A drop is never silent: the check names it and why the start never ran (the item it waited on, a hold, a start deferred again, or no free slot) in every posture, warns once half an hour before the start-by while the start is still waiting, and the return brief leads with it.
+The limit only holds back new starts, so a limit below the number already working stops nothing.
+The file is a per-machine choice and is not inherited by secondmate homes; `bin/fm-afk-contract.sh` "SPEND CAP" owns the counting rule.
 
 ## Lane capacity (config/lane-capacity)
 
@@ -1369,8 +1386,20 @@ Portable shard evidence and coverage rules are in [fm-test-portable-shards.md](f
 Domain-local preferences for one captain's fleet live locally in each home's `data/captain.md`; it is gitignored and printed in the session-start context digest after `data/projects.md` and optional `data/secondmates.md`.
 Before changing it, inspect the current file and curate the matching bullet in place under the internal [`stow` skill's](../.agents/skills/stow/SKILL.md) tiering and archive contract; add a new bullet only for a genuinely new durable preference.
 
-Shared captain preferences that apply across secondmate domains live only in the primary home's optional `data/captain-shared.md`.
+Private captain preferences that apply across secondmate domains live in the primary home's optional `data/captain-shared.md`; shareable ones live in `preferences/` below.
 `secondmate-provisioning` owns its propagation contract, including the required header, read-only secondmate copies, quarantine diagnostics, and the rollout rule that existing homes trim `data/captain.md` by hand after first propagation rather than deleting private content automatically.
+
+## Shared preferences (preferences/)
+
+This fork tracks the captain's shareable preferences in `preferences/`, so they reach everyone who clones it; the private files above keep what is tied to one captain's projects, people, machines, or accounts, and win where the two conflict.
+
+- `preferences/crew.md` binds firstmate and every worker: session start prints it, and `bin/fm-brief.sh` adds it to every ship and scout brief.
+- `preferences/firstmate.md` binds firstmate alone: session start prints it.
+- `preferences/workers-howto.md` is the workers' step-by-step sheet for `crew.md`: `bin/fm-brief.sh` adds it to every ship and scout brief.
+
+Session start also prints `config/brief-include.md`, so firstmate knows what its workers are told.
+A copy without the folder prints and adds nothing.
+Upstream's route for a shareable default is a starter file under `docs/examples/`; [FORK.md](../FORK.md#shared-preferences) says why this fork departs from it.
 
 ## Operational learnings (data/learnings.md)
 
@@ -1478,6 +1507,19 @@ Optional lines are `tokens=<n>` and `hours=<n>`.
 An unusable value keeps its default.
 Remove the file to turn the ask off.
 The script header owns the transcript read, the state file, and the block message.
+
+## Turn-end home check (config/turnend-check)
+
+`config/turnend-check` is an optional local, gitignored executable (this fork) that lets a home refuse a Claude primary's turn end for a reason only that home can judge, such as a bedtime turn ending before the night's journal is read.
+Without the file the session is unchanged.
+
+With it present, the Claude Stop hook `bin/fm-turnend-home-check.sh` runs it at every turn end of a plain Claude primary checkout.
+Exit 0 lets the turn end; exit 3 with a reason on standard output blocks that turn end with the reason; anything else, including a slow check, lets the turn end.
+Blocks are bounded per session, so a check that keeps refusing can never hold a session.
+It stays silent in a crew worktree, in a marked secondmate home, and for the supervision session.
+The file is per home and is not inherited.
+Remove it to turn the check off.
+The script header owns the check's contract, the bounds, the state file, and the block message.
 
 ## Self-update source (config/self-update-source)
 
@@ -1974,8 +2016,10 @@ The file is local, gitignored, and not inherited into secondmate homes.
 
 ```json
 {
-  "accounts": [{"id": "claudeThird", "plan": "max5"}, {"id": "claudeAgent", "plan": "max"}],
-  "pipeline_account": "claudeAgent",
+  "accounts": [
+    {"id": "claudeThird", "plan": "max5", "pipeline_launcher": "~/.local/bin/claude-account3"},
+    {"id": "claudeAgent", "plan": "max", "pipeline_launcher": "~/.local/bin/claude-account1"}
+  ],
   "reserve": {"five_hour": 10, "weekly": 2},
   "plans": {
     "max5": {"five_hour": {"fable": 2.106, "other": 0.785}, "weekly": {"fable": 0.274, "other": 0.102}},
@@ -1988,17 +2032,20 @@ The file is local, gitignored, and not inherited into secondmate homes.
 
 | Key | Meaning |
 | --- | --- |
-| `accounts` | every Claude login a start may use: a T3 provider instance id under `backend=t3code`, else a `config/claude-accounts` entry; each names a plan |
+| `accounts` | every Claude login a start may use: a T3 provider instance id under `backend=t3code`, else a `config/claude-accounts` entry; each names a plan, and may name the no-mistakes claude launcher that runs on it as `pipeline_launcher` |
 | `plans` | per plan, the percent of each limit one weight unit uses, by model family (`fable`, `opus`, `sonnet`) or `other`: `weekly` (required, with at least an `other` rate), `five_hour` (an account whose plan has none leaves its 5-hour window unsized), `fable_weekly` (the Fable allowance; without it the weekly rate is used) |
 | `classes` | per kind (`ship`, `scout`, `pipeline`), model family and effort: the 75th and 90th percentile cost in weight units (list-price dollars of everything but cache reads) and the 90th percentile busy minutes |
 | `fallback` | the class used when neither the exact class nor the same model and effort exists; default ship opus high, which must be listed |
 | `reserve` | points kept free on the 5-hour window (default 10) and the week and Fable allowance (default 2) |
-| `pipeline_account` | the account no-mistakes runs use; without it pipeline runs are not counted |
 | `max_age_seconds`, `read_seconds` | how old a reused quota reading may be (default 120) and how long one read may take (default 20) |
 | `queue_notice_minutes`, `pending_minutes` | the wait after which the captain hears of a queued start (default 60), and how long a just-picked start is counted before its task record exists (default 15) |
 | `default_model`, `default_effort`, `prices`, `t3_home` | the family and effort a `default` model or effort is sized as (opus, high), per-family list prices per million input and output tokens, and T3's data folder as for the [Fable quota floor](#fable-quota-floor-configfable-quota-floor) |
 
-A malformed file, an undefined plan, or a missing weekly rate refuses the start and names the problem.
+A malformed file, an undefined plan, a missing weekly rate, or the retired `pipeline_account` key refuses the start and names the problem.
+
+No-mistakes runs are held on the account no-mistakes itself runs claude on: the launcher its own config names as `agent_path_override.claude` (in `${NM_HOME:-~/.no-mistakes}/config.yaml`), matched to the account whose `pipeline_launcher` is that path.
+Moving the pipeline to another account is then one edit, to the no-mistakes config, and sizing follows it.
+Without any `pipeline_launcher`, pipeline runs are not counted; a run executing while the launcher matches no account is not counted either, and a `sizing:` line says why.
 
 For each account, read once with quota-axi's cache, the new job is sized at its class's 90th percentile, its 5-hour share scaled by the minutes left to that window's reset over the class's busy minutes.
 Every live Claude worker on the account, every no-mistakes run executing for one of them, and every start picked moments ago is held at its class's 75th percentile less what its transcripts show it has spent.
@@ -2089,7 +2136,7 @@ Snapshots and their metadata live under `<home>/.lavish/snapshots/`; `bin/fm-lav
 
 The optional local, gitignored `config/brief-include.md` adds standing worker instructions to every ship and scout brief.
 This keeps private brief content out of tracked files.
-When the file exists, `bin/fm-brief.sh` appends its text verbatim as the scaffold's last section, `# Home brief additions`, which defers to every other section of the brief, including the ship contract a later scout promotion appends below it.
+When the file exists, `bin/fm-brief.sh` appends its text verbatim as the scaffold's last section, `# Home brief additions`, which wins over `# Shared preferences` and defers to every other section of the brief, including the ship contract a later scout promotion appends below it.
 
 An absent or blank file changes nothing, while a present path that is not a readable regular file, or text carrying its own `Delivery contract: mode=` line, stops the scaffold before anything is written.
 The text is static and never executed or expanded; secondmate charters never take it, and the file is local to each home rather than part of secondmate inherited configuration.
@@ -2607,7 +2654,7 @@ The live rule-match evidence is recorded in [`verification/dispatch-resolve.md`]
 ## Toolchain
 
 On session start the first mate detects what its required toolchain is missing or too old and lists each problem with its exact install or upgrade command, or with manual instructions.
-It installs missing automatically supported tools only after you say go; for an installed but outdated tool, run the printed upgrade command after consent, while manual-only tools remain for you to install from the printed instructions.
+It installs missing automatically supported tools without asking and tells you; for an installed but outdated tool, run the printed upgrade command after consent, while manual-only tools remain for you to install from the printed instructions.
 
 Required tools come in two parts: a universal toolchain every home needs regardless of backend, and a per-backend delta that follows the runtime backend actually resolved for this home.
 
@@ -2632,7 +2679,7 @@ Lavish is a presentation-only dependency for visual decisions and reports; nonvi
 **Backend requirements**
 
 The per-backend delta is required only for the backend resolved from `FM_BACKEND`, then `config/backend`, then runtime auto-detection, then default `tmux`, so a home is never told to install a tool an inactive backend or feature would need.
-`fm_backend_required_tools` in `bin/fm-backend.sh` owns the backend additions:
+The `required-tools` answers in `bin/fm-backend.sh`'s `fm_backend_capability` table, read through `fm_backend_required_tools`, own the backend additions:
 
 | Resolved backend | Additional tools |
 | --- | --- |
@@ -2701,7 +2748,7 @@ The same deferred network stage performs guarded tracked-file sync and propagate
 Local routes use direct guarded filesystem operations, while remote routes delegate sync and allowlisted transfer through their configured SSH host without probing any unconfigured fleet.
 
 - It emits `SECONDMATE_SYNC:` only when a home was skipped for an actionable sync reason, inheritance failed, or a divergent shared captain-preference copy was quarantined.
-- When a running home advances and its loaded instruction surface (`AGENTS.md`, `bin/`, or `.agents/skills/`) changed, bootstrap sends the re-read nudge itself through the stable `fm-<id>` selector and reports the exact completed send as `BOOTSTRAP_INFO:`.
+- When a running home advances and its loaded instruction surface (`AGENTS.md`, `bin/`, `.agents/skills/`, or `preferences/`) changed, bootstrap sends the re-read nudge itself through the stable `fm-<id>` selector and reports the exact completed send as `BOOTSTRAP_INFO:`.
 - If that send fails, bootstrap keeps an idempotent retry marker and emits `NUDGE_SECONDMATES:` with the failure reason.
 - The same bootstrap run emits `SECONDMATE_LIVENESS:` only when a registered secondmate is skipped or its relaunch fails; already-live and successfully relaunched secondmates are handled silently.
 
@@ -3801,6 +3848,8 @@ The two read files use different parsing rules:
 ## Environment variables
 
 Runtime tuning via environment variables (defaults shown):
+
+The [SSH transport header](../bin/fm-on.sh) owns the defaults and accepted values for `FM_SSH_CONNECT_TIMEOUT`, `FM_SSH_ALIVE_INTERVAL`, and `FM_SSH_ALIVE_COUNT_MAX`.
 
 Pi worker model-stream observation is optional.
 Set `FM_STREAM_SILENT_MAX_SECS=300` before launching workers and their watcher to inspect a foreground request that stops producing substantive content for five minutes.

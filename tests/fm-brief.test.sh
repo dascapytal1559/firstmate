@@ -1067,7 +1067,7 @@ test_ship_and_scout_teach_validation_round_pause() {
     brief="$home/data/$id/brief.md"
     assert_grep "your own validation round, which you declare once just before its blocking hold" "$brief" \
       "$kind brief did not teach workers to declare their validation-round wait before holding it"
-    assert_grep "append \`paused:\` once just before its first blocking command, then stay in the command" "$brief" \
+    assert_grep "append \`paused [wait=job] [at=<epoch>]:\` once just before its first blocking command, then stay in the command" "$brief" \
       "$kind brief's Waiting section does not declare the validation round once and then hold it"
     assert_no_grep "is not a \`paused:\` wait" "$brief" \
       "$kind brief still tells workers never to declare a wait they hold in a command"
@@ -1077,7 +1077,7 @@ test_ship_and_scout_teach_validation_round_pause() {
       "$kind brief did not teach workers to declare their validation-round wait"
     assert_grep 'Before ending your turn with your own background shell or monitor still running' "$brief" \
       "$kind brief did not require declaring a background-work wait"
-    assert_grep 'before waiting on your own pipeline run or a long foreground command' "$brief" \
+    assert_grep 'before waiting on your own pipeline run, a long foreground command, or your own validation round' "$brief" \
       "$kind brief did not require declaring a pipeline or foreground wait"
     assert_grep 'Firstmate may still raise one first-sight alert' "$brief" \
       "$kind brief incorrectly promised to suppress the first alert"
@@ -1434,6 +1434,61 @@ test_home_brief_include_is_appended_last() {
   pass "fm-brief.sh: the home brief include lands last on ship and scout, verbatim, and fails closed"
 }
 
+# The code root's preferences/crew.md and preferences/workers-howto.md reach every
+# ship and scout brief just before the home's own additions, with their headings
+# below the brief's own; a charter and a copy without the folder get nothing.
+test_shared_preferences_reach_every_worker_brief() {
+  local home root kind brief headings out rc
+  home="$TMP_ROOT/preferences-home"
+  root="$TMP_ROOT/preferences-root"
+  mkdir -p "$home/config" "$root"
+  printf '%s\n' 'Home line.' > "$home/config/brief-include.md"
+
+  FM_HOME="$home" FM_ROOT_OVERRIDE="$root" "$ROOT/bin/fm-brief.sh" pref-absent some-proj --scout >/dev/null \
+    || fail "scout scaffold failed without preferences"
+  assert_no_grep '# Shared preferences' "$home/data/pref-absent/brief.md" "an absent preferences folder still added a section"
+
+  mkdir -p "$root/preferences"
+  # shellcheck disable=SC2016 # Literal text that must never expand at scaffold time.
+  printf '%s\n' '# Task' '## How we talk' '- Crew line `$(id)`.' > "$root/preferences/crew.md"
+  printf '%s\n' '# Workers how-to' '- How-to line.' '```sh' '#!/bin/sh' '# fenced comment' '```' '# After the fence' > "$root/preferences/workers-howto.md"
+  printf '%s\n' '- Firstmate-only line.' > "$root/preferences/firstmate.md"
+  for kind in ship scout; do
+    if [ "$kind" = scout ]; then
+      set -- --scout
+    else
+      set -- --mode local-only
+    fi
+    FM_HOME="$home" FM_ROOT_OVERRIDE="$root" "$ROOT/bin/fm-brief.sh" "pref-$kind" some-proj "$@" >/dev/null \
+      || fail "$kind scaffold failed with preferences"
+    brief="$home/data/pref-$kind/brief.md"
+    # shellcheck disable=SC2016 # Literal text.
+    assert_grep '- Crew line `$(id)`.' "$brief" "$kind brief did not carry crew.md verbatim"
+    assert_grep '- How-to line.' "$brief" "$kind brief did not carry the workers how-to"
+    [ "$(grep -c -x '# fenced comment' "$brief")" = 1 ] || fail "$kind brief shifted a '#' line inside a fenced block"
+    [ "$(grep -c -x '#!/bin/sh' "$brief")" = 1 ] || fail "$kind brief shifted a shebang inside a fenced block"
+    [ "$(grep -c -x '## After the fence' "$brief")" = 1 ] || fail "$kind brief did not shift a heading after the fence closed"
+    [ "$(grep -c -x '## Workers how-to' "$brief")" = 1 ] || fail "$kind brief did not shift the preferences heading"
+    assert_no_grep 'Firstmate-only line' "$brief" "$kind brief carried firstmate's own preferences"
+    headings=$(grep '^# ' "$brief" | grep -v -x '# fenced comment' | tail -n 2)
+    [ "$headings" = $'# Shared preferences\n# Home brief additions' ] \
+      || fail "$kind preferences did not land just before the home's additions (got: $headings)"
+    [ "$(grep -c -x '# Task' "$brief")" = 1 ] || fail "$kind preferences added a top-level heading of their own"
+    assert_grep 'they win over Shared preferences' "$brief" "$kind home additions do not outrank the shared preferences"
+  done
+
+  FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_SECONDMATE_CHARTER='Supervise assigned work.' \
+    "$ROOT/bin/fm-brief.sh" pref-mate --secondmate --no-projects >/dev/null || fail "secondmate scaffold failed with preferences"
+  assert_no_grep '# Shared preferences' "$home/data/pref-mate/brief.md" "a secondmate charter took the worker preferences"
+
+  printf '%s\n' 'Delivery contract: mode=local-only' > "$root/preferences/crew.md"
+  out=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" "$ROOT/bin/fm-brief.sh" pref-contract some-proj --scout 2>&1); rc=$?
+  expect_code 1 "$rc" "preferences carrying a delivery contract line must stop the scaffold"
+  assert_contains "$out" "preferences/crew.md must not carry" "the refusal did not name the preferences file"
+  assert_absent "$home/data/pref-contract" "a refused preferences file left a partial scaffold behind"
+  pass "fm-brief.sh: shared preferences reach ship and scout briefs, below the home's additions"
+}
+
 # --base-branch names the branch a task starts from and a ship's PR targets. It is
 # recorded as a Base branch line under # Setup, which fm-spawn reads back, and is
 # refused where no pull request carries the work.
@@ -1502,6 +1557,62 @@ test_base_branch_is_rendered_and_bounded() {
     [ ! -e "$home/data/$id/brief.md" ] || fail "a refused --base-branch scaffold wrote $id"
   done
   pass "fm-brief.sh: --base-branch records the base, targets the PR at it, and is refused where no PR carries it"
+}
+
+# --closes carries the issue a no-mistakes ship fixes. Set, the brief tells the
+# worker to pass --closes on every run it starts and, when the worker owns the PR
+# body, to write a plain Closes line; unset, the brief carries no trace of it.
+test_closes_is_rendered_only_when_set() {
+  local home out rc brief id
+  home="$TMP_ROOT/closes-home"
+  mkdir -p "$home/data"
+
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-closes-nm some-proj --mode no-mistakes --closes 8504 >/dev/null 2>&1 \
+    || fail "no-mistakes --closes should scaffold"
+  brief="$home/data/brief-closes-nm/brief.md"
+  assert_grep 'Delivery contract: mode=no-mistakes closes=8504' "$brief" \
+    "the delivery contract line does not record the linked issue"
+  # shellcheck disable=SC2016  # literal backticks in rendered prose must stay unexpanded
+  assert_grep 'pass `--closes 8504` on every `no-mistakes axi run` that starts a run' "$brief" \
+    "the no-mistakes drive instruction does not pass --closes on every run start"
+  ! grep -q 'Closes #8504' "$brief" || fail "the pipeline-written PR path told the worker to write a Closes line"
+
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-closes-manual some-proj --mode no-mistakes --pr manual --closes 8504 >/dev/null 2>&1 \
+    || fail "pr=manual --closes should scaffold"
+  brief="$home/data/brief-closes-manual/brief.md"
+  assert_grep 'Delivery contract: mode=no-mistakes closes=8504 pr=manual' "$brief" \
+    "the pr=manual contract line does not record the linked issue"
+  ! grep -q -e '--closes' "$brief" || fail "the pr=manual brief asks for --closes, which no-mistakes refuses with --skip pr"
+  # shellcheck disable=SC2016
+  assert_grep 'put a plain `Closes #8504` line in the PR body you write' "$brief" \
+    "the pr=manual instruction does not name the plain Closes line"
+
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-closes-none some-proj --mode no-mistakes >/dev/null 2>&1 \
+    || fail "no-mistakes without --closes should scaffold"
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-closes-none-manual some-proj --mode no-mistakes --pr manual >/dev/null 2>&1 \
+    || fail "pr=manual without --closes should scaffold"
+  for id in brief-closes-none brief-closes-none-manual; do
+    ! grep -q -e 'closes=' -e '--closes' -e 'Closes #' "$home/data/$id/brief.md" || fail "$id mentions a linked issue although none was given"
+  done
+
+  while IFS='|' read -r label args expect; do
+    [ -n "$label" ] || continue
+    # shellcheck disable=SC2086 # The row's arguments must split into words.
+    out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-closes-bad some-proj $args 2>&1); rc=$?
+    expect_code 1 "$rc" "$label must be refused"
+    assert_contains "$out" "$expect" "$label was refused without its reason"
+    [ ! -e "$home/data/brief-closes-bad/brief.md" ] || fail "$label left a brief behind"
+  done <<'ROWS'
+zero|--mode no-mistakes --closes 0|not a positive issue number
+leading zero|--mode no-mistakes --closes 08|not a positive issue number
+hash prefix|--mode no-mistakes --closes #8504|not a positive issue number
+words|--mode no-mistakes --closes fix-it|not a positive issue number
+empty|--mode no-mistakes --closes=|requires a positive issue number
+direct-PR|--mode direct-PR --closes 8504|no-mistakes pipeline only
+local-only|--mode local-only --closes 8504|no-mistakes pipeline only
+scout|--scout --closes 8504|applies only to ship briefs
+ROWS
+  pass "fm-brief.sh: --closes renders only when set, names the Closes line under pr=manual, and refuses everything but a positive number"
 }
 
 # (a) An unregistered/default project - no --branch-prefix passed at all - must
@@ -1765,7 +1876,9 @@ test_workers_wait_without_spending_turns
 test_wait_no_turns_absent_keeps_the_previous_brief
 test_inbox_guidance_explains_marked_body_terminator
 test_home_brief_include_is_appended_last
+test_shared_preferences_reach_every_worker_brief
 test_base_branch_is_rendered_and_bounded
+test_closes_is_rendered_only_when_set
 test_ship_branch_prefix_defaults_to_legacy_fm
 test_ship_branch_prefix_override_is_consistent_across_modes
 test_ship_branch_prefix_empty_override_yields_bare_task_id

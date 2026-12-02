@@ -68,9 +68,11 @@
 # detached job, so the guard above cannot see it, and stopping it as a leftover
 # reported interrupted work as finished (kunchenguid/firstmate#7606).
 # task_live_work_scan owns what counts. It leaves out what closing the worker is
-# meant to end: the worker's own agent and its launcher, a bare pane shell, the
-# browser tool's bridge and browser, and a task board's listener, which this
-# cleanup retires itself. A helper it cannot recognize counts as running, so a
+# meant to end: the worker's own agent and its launcher, a bare pane shell, an
+# MCP server an agent started from its configuration, the browser tool's bridge
+# and browser, and a task board's listener, which this cleanup retires itself.
+# Such a process still running at the reap is stopped and named with the
+# worker's own processes. A helper it cannot recognize counts as running, so a
 # wrong guess costs one question and never a killed command.
 # Exit 7 means "named processes hold this cleanup"; it is not exit 5 because such
 # a process may never end, so a caller must not simply keep retrying in silence.
@@ -2698,12 +2700,15 @@ task_process_kind() {  # <pid> <comm> <args>
 #     started by a command (a nested `claude -p` under a test script) or
 #     reparented to init (a nohup'd eval) is the worker's work, not the worker;
 #   - a shell whose direct child is that agent, which launched it;
+#   - an MCP server a harness process started from its own configuration, which
+#     ends with that agent (fm_agent_mcp_server_pids owns the test; a process
+#     the server started is not covered);
 #   - the browser tool's bridge, its MCP server, and the browser, which only act
 #     when the agent drives them (anything driving them is a process of its own);
 #   - a task board's process-event listener, which this cleanup retires.
 # Fails when the process table cannot be read.
 task_live_work_rows() {  # <pids>
-  local candidates=$1 table closure kinds pid comm args kind pane_pid=''
+  local candidates=$1 table closure kinds mcp pid ppid comm args kind pane_pid=''
   [ -n "$candidates" ] || return 0
   table=$(task_process_table) || return 1
   if [ "$BACKEND" = tmux ] && [ -n "${T:-}" ]; then
@@ -2721,19 +2726,25 @@ task_live_work_rows() {  # <pids>
       }
       for (q in seen) {
         if (index(comm[q], "Google Chrome for Testing")) continue
-        printf "%s\t%s\t%s\n", q, comm[q], args[q]
+        printf "%s\t%s\t%s\t%s\n", q, parent[q], comm[q], args[q]
       }
     }')
   kinds=
-  while IFS=$'\t' read -r pid comm args; do
+  while IFS=$'\t' read -r pid ppid comm args; do
     [ -n "$pid" ] || continue
     kind=$(task_process_kind "$pid" "$comm" "$args")
-    kinds="$kinds$pid	$kind
+    kinds="$kinds$pid	$kind	$ppid
 "
   done <<EOF
 $closure
 EOF
-  { printf '%s\n--\n%s--\n' "$candidates" "$kinds"; printf '%s\n' "$table"; } \
+  mcp=$(fm_agent_mcp_server_pids "$({ printf '%s\n--\n' "$candidates"; printf '%s' "$kinds"; } \
+    | LC_ALL=C awk -F '\t' '
+      $0 == "--" && !phase { phase = 1; next }
+      !phase { want[$1] = 1; next }
+      { kind[$1] = $2; parent[$1] = $3 }
+      END { for (p in want) if (kind[p] == "other" && kind[parent[p]] == "agent") print p, parent[p] }')")
+  { printf '%s\n--\n%s--\n%s\n--\n' "$candidates" "$kinds" "$mcp"; printf '%s\n' "$table"; } \
     | LC_ALL=C awk -F '\t' -v self="$$" -v pane="$pane_pid" '
     function base(s) { sub(/.*\//, "", s); return s }
     function tool_root(p,    a, n, b1, b2) {
@@ -2779,6 +2790,7 @@ EOF
     $0 == "--" { phase++; next }
     phase == 0 { want[$1] = 1; next }
     phase == 1 { kind[$1] = $2; next }
+    phase == 2 { if ($1 != "") mcp[$1] = 1; next }
     { parent[$1] = $2; age[$1] = $3; comm[$1] = $4; args[$1] = $5; order[++n] = $1 }
     END {
       for (q = self; (q in parent) && q > 1; q = parent[q]) own[q] = 1
@@ -2790,7 +2802,7 @@ EOF
       }
       for (i = 1; i <= n; i++) {
         p = order[i]
-        if (!(p in want) || (p in own) || under_self(p) || bare_shell(p) || tool_rooted(p)) continue
+        if (!(p in want) || (p in own) || (p in mcp) || under_self(p) || bare_shell(p) || tool_rooted(p)) continue
         c = args[p] == "" ? comm[p] : args[p]
         gsub(/\\[0-7][0-7][0-7]/, " ", c)
         gsub(/[[:cntrl:]]/, " ", c)

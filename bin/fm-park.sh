@@ -51,14 +51,16 @@
 # refuses unless: the task is a ship with pr= and an armed merge poll
 # (state/<id>.check.sh); its backend can prove a stop and launch a replacement;
 # its local copy is clean with HEAD equal to the forge
-# head; bin/fm-crew-state.sh reads done or paused; the agent is idle; the
+# head; bin/fm-crew-state.sh reads done or paused and the declared wait is not a
+# paused [wait=job] line (the worker's own running job) that no unanswered T3
+# server restart has voided; the agent is idle; the
 # steering inbox holds no unhandled message; and the gate is clean. It then
 # durably leases a Treehouse slot to the task (treehouse lease, state-only, so a
 # later get never hands the copy out and prune never removes it even if the
 # endpoint shell dies; bin/fm-teardown.sh's treehouse return releases it),
 # evaluates the gate again with --expect-head immediately before the stop,
 # acquires the same inbox-delivery lock as fm-send, checks once more that the
-# agent is idle and the inbox empty, writes
+# agent is idle, the inbox empty and no job wait declared, writes
 # state/<id>.review-park marked pending=1, stops the agent with
 # bin/fm-control.sh exit (endpoint, branch, PR, task record, brief, and copy all
 # stay), rewrites the record without pending once the stop is confirmed, and
@@ -271,9 +273,34 @@ agent_idle() {  # <id>
   case "$verdict" in idle\ *) return 0 ;; *) return 1 ;; esac
 }
 
-# An idle agent with no instruction waiting for it; prints the refusal and
-# returns 1 otherwise.
+# 0 when the worker's newest own declaration is a [wait=job] pause that no
+# unanswered T3 server restart has voided. The overdue alert the supervisor
+# writes for the lane, its answer, and captain-held lines are not the worker's
+# declarations and are read past.
+job_wait_declared() {  # <id>
+  local id=$1 line verb key tmp=$PARK_TMP/job-wait
+  [ -f "$STATE/$id.status" ] || return 1
+  ! status_restart_unanswered "$STATE/$id.status" || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    status_line_verb "$line" verb
+    case "$verb" in
+      "$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT") continue ;;
+      blocked)
+        _fm_decision_key "$line" "" key || key=
+        [ "$key" != "paused-overdue-$id" ] || continue
+        ;;
+    esac
+    printf '%s\n' "$line"
+  done < "$STATE/$id.status" > "$tmp" || return 0
+  status_is_job_wait "$(status_declared_wait_line "$tmp")"
+}
+
+# An idle agent with no instruction waiting for it and no declared wait for its
+# own running job; prints the refusal and returns 1 otherwise.
 agent_quiet() {  # <id>
+  if job_wait_declared "$1"; then
+    echo "the worker declared a wait for its own running job (paused [wait=job])"; return 1
+  fi
   if find "$STATE/$1.inbox" -maxdepth 1 -name '*.msg' 2>/dev/null | grep -q .; then
     echo "an instruction is waiting in the steering inbox"; return 1
   fi
@@ -639,7 +666,7 @@ slot_lease() {  # <id>
   # A lane parked before and relaunched since still holds its lease, which
   # treehouse lease refuses to take again, so this task's own lease counts.
   secs=$(step_secs 60) || return 1
-  holder=$( (cd "$project" && fm_run_timed "$secs" treehouse status --json "${root[@]}") 2>/dev/null \
+  holder=$( (cd "$project" && fm_run_timed "$secs" treehouse status --json ${root[@]+"${root[@]}"}) 2>/dev/null \
     | jq -r --arg p "$(CDPATH='' cd -- "$wt" && pwd -P)" \
       '[.[] | select(.status == "leased" and .path == $p) | .lease_holder] | first // empty' 2>/dev/null) || holder=
   if [ "$holder" = "$id" ]; then
@@ -647,7 +674,7 @@ slot_lease() {  # <id>
     return 0
   fi
   secs=$(step_secs 60) || return 1
-  leased=$( (cd "$project" && fm_run_timed "$secs" treehouse lease "$slot" --lease-holder "$id" "${root[@]}") 2>/dev/null) || return 1
+  leased=$( (cd "$project" && fm_run_timed "$secs" treehouse lease "$slot" --lease-holder "$id" ${root[@]+"${root[@]}"}) 2>/dev/null) || return 1
   [ "$(CDPATH='' cd -- "$leased" 2>/dev/null && pwd -P)" = "$(CDPATH='' cd -- "$wt" && pwd -P)" ] || return 1
   printf 'yes\n'
 }

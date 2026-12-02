@@ -5,11 +5,15 @@
 # CONTRACT (this header is the one owner of the store's format).
 #   - Store: $STATE/branch-outcomes.jsonl, strictly APPEND-ONLY. One JSON
 #     object per line: {"seq":N,"epoch":N,"task":"...","wake":"...",
-#     "verdict":"routine"|"captain"|"notice","summary":"...","silent":true|false,
+#     "verdict":"routine"|"captain"|"main"|"notice","summary":"...","silent":true|false,
 #     "statusEndpoint":N,"statusIdent":"..."}. Legacy rows without `silent`
 #     or status provenance remain valid and are treated as visible. A silent
 #     row must have verdict `routine`; the branch prompt and delivery consumers
 #     own the additional no-change eligibility rule.
+#     A main row (fork) records work the away session handed back to MAIN's
+#     own standing routines; bin/fm-branch-report.sh queues the wake that
+#     delivers it, so every reader here treats it as a visible routine row: it
+#     is read once and never waits on the processed marker.
 #     A notice is a deterministic followed-PR outcome, rendered directly without
 #     a processing turn. Its nonempty wake is an idempotency key: appending the
 #     same notice returns its existing sequence. A different summary for that
@@ -86,9 +90,16 @@
 #     conversation memory.
 #
 # Usage:
-#   fm-branch-outcome.sh append --task <id> --verdict routine|captain|notice \
+#   fm-branch-outcome.sh append --task <id> --verdict routine|captain|main|notice \
 #       --summary <text> [--wake <text>] [--silent true|false]
 #     Append one outcome record; prints the assigned seq.
+#   fm-branch-outcome.sh hand-back --seq <n>
+#     (fork) Queue the durable check wake that delivers stored main row <n> to
+#     MAIN, keyed supervision-host-main:<n>; it owns that wake's text. Both
+#     report surfaces (bin/fm-branch-report.sh and the Pi branch's
+#     fm_branch_report tool) run it after appending a main row. Refuses a
+#     missing row or one whose verdict is not main; exit 1 when the wake could
+#     not be queued.
 #   fm-branch-outcome.sh notices
 #     Print notices not yet displayed, independently of model-facing cursors.
 #   fm-branch-outcome.sh mark-notices --through <seq>
@@ -178,7 +189,7 @@ RECORDED_AGO_JQ='def recorded_ago: ([$now - .epoch, 0] | max) as $s
     else "\($s / 86400 | floor)d" end;'
 
 usage() {
-  echo "usage: fm-branch-outcome.sh append --task <id> --verdict routine|captain|notice --summary <text> [--wake <text>] [--silent true|false] | notices | mark-notices --through <seq> | unread | mark-read --through <seq> | unprocessed | mark-processed --through <seq> | present | processed-init [--held-lock] | list [--recent <n>] | lookup --seqs <n,...> | startup-replay | seed-tail" >&2
+  echo "usage: fm-branch-outcome.sh append --task <id> --verdict routine|captain|main|notice --summary <text> [--wake <text>] [--silent true|false] | hand-back --seq <n> | notices | mark-notices --through <seq> | unread | mark-read --through <seq> | unprocessed | mark-processed --through <seq> | present | processed-init [--held-lock] | list [--recent <n>] | lookup --seqs <n,...> | startup-replay | seed-tail" >&2
   exit 2
 }
 
@@ -264,7 +275,7 @@ last_seq() { # [<file> [<first expected seq, or null for a bounded suffix>]]
       and ((.seq | type) == "number" and .seq >= 1 and .seq <= 9007199254740991 and .seq == (.seq | floor))
       and ((.epoch | type) == "number" and .epoch >= 0 and .epoch == (.epoch | floor))
       and ((.task | type) == "string" and (.wake | type) == "string")
-      and ((.summary | type) == "string" and (.verdict | IN("routine", "captain", "notice")))
+      and ((.summary | type) == "string" and (.verdict | IN("routine", "captain", "main", "notice")))
       and (.silent != true or .verdict == "routine");
     if endswith("\n") then split("\n")[:-1]
     else error("unterminated outcome store")
@@ -531,7 +542,7 @@ case "$CMD" in
     [ -n "$TASK" ] || usage
     outcome_index_path "$TASK" >/dev/null || usage
     [ -n "$SUMMARY" ] || usage
-    case "$VERDICT" in routine|captain|notice) ;; *) usage ;; esac
+    case "$VERDICT" in routine|captain|main|notice) ;; *) usage ;; esac
     if [ "$VERDICT" = notice ]; then
       [ -e "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/pr-follow" ] && [ -n "$WAKE" ] || usage
     fi
@@ -812,7 +823,7 @@ case "$CMD" in
     if [ -n "$UNREAD" ]; then
       REPLAYABLE=$(printf '%s\n' "$UNREAD" | jq -sc '
         map(.verdict) as $verdicts
-        | ($verdicts | map(. != "routine") | index(true)) as $captain
+        | ($verdicts | map(. != "routine" and . != "main") | index(true)) as $captain
         | .[0:($captain // length)][]
       ')
       VISIBLE=$(printf '%s\n' "$REPLAYABLE" | jq -c 'select(.silent != true)')
@@ -827,6 +838,19 @@ case "$CMD" in
       fi
     fi
     fm_lock_release "$LOCK"
+    ;;
+  hand-back)
+    if [ "$#" -ne 2 ] || [ "$1" != --seq ] || ! bounded_uint "$2"; then usage; fi
+    if ! ROW=$("$SCRIPT_DIR/fm-branch-outcome.sh" lookup --seqs "$2") \
+      || [ "$(printf '%s\n' "$ROW" | jq -r '.verdict')" != main ]; then
+      echo "error: refusing hand-back because seq $2 is not a stored main outcome" >&2
+      exit 1
+    fi
+    TASK=$(printf '%s\n' "$ROW" | jq -r '.task')
+    SUMMARY=$(printf '%s\n' "$ROW" | jq -r '.summary')
+    fm_wake_append check "supervision-host-main:$2" \
+      "check: supervision-host hand-back $2 for $TASK: the supervision session handed this back as MAIN's own standing work; act on it under MAIN's standing authority (while away, under the away posture), then acknowledge: $SUMMARY" \
+      || exit 1
     ;;
   seed-tail)
     [ "$#" -eq 0 ] || usage

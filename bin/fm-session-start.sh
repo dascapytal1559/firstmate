@@ -74,9 +74,14 @@
 #                       session (that command owns when there is one), and
 #                       absent after a compaction, whose summary carries its
 #                       own.
-#   8. context digest - data/projects.md, data/secondmates.md, data/captain.md,
-#                       data/captain-shared.md, data/learnings.md: read-only,
-#                       always safe, always runs. With config/pr-follow
+#   8. context digest - data/projects.md, data/secondmates.md, the code root's
+#                       shared preferences (preferences/crew.md and
+#                       preferences/firstmate.md) and this home's
+#                       config/brief-include.md when they exist,
+#                       data/captain.md, data/captain-shared.md,
+#                       data/learnings.md: read-only, always safe, always runs.
+#                       The private files win over the shared preferences.
+#                       With config/pr-follow
 #                       present, one line then points to the follow rules
 #                       in docs/configuration.md.
 #   9. closing reminder - prints the context-specific watcher next step; this
@@ -171,7 +176,7 @@
 #     fork's session note rely on that line's two meanings.
 #   - acknowledges the open recovery episode itself (--ack-through 0) only when
 #     the preview read every section and found no queued wake, unusable queue
-#     row, unread status line, backstop line, or unprocessed captain outcome,
+#     row, unread status line, backstop line, unprocessed captain outcome, or unacknowledged inbox note,
 #     and neither an away record nor the daemon flag exists. With nothing
 #     queued, that acknowledgement can remove no row, and it retires the
 #     episode only while the queue is still empty. An unusable row is left for
@@ -264,9 +269,15 @@
 #             already treats a lock owned through shared ancestry or a trusted
 #             same-session Claude id as its own, so the re-emit proceeds, while
 #             a lock another live session took meanwhile still produces the
-#             ordinary read-only path. A re-emit prints a short RE-EMIT CUE
-#             first, so a harness that spills a large output and shows only its
-#             head still tells the model to read the saved full output.
+#             ordinary read-only path. A re-emit keeps the lock, wake queue
+#             (its preview up to a byte budget), away posture, and network
+#             checks inline, and prints each bulky
+#             section - the supervision block, backlog, task meta, status tails,
+#             and CONTEXT files - as a one-line pointer to its file or command,
+#             so it fits under a harness's hook output cap (Claude: 10,000
+#             characters) instead of spilling to a saved file whose whole read
+#             would spend the room the compaction just freed. A short RE-EMIT
+#             CUE prints first and says to read pointed files only as needed.
 #
 #   --source  The native session-open source, supplied only by
 #             fm-sessionstart-run.sh. A genuine `startup` that owns the active
@@ -455,6 +466,31 @@ SUBRULE='-----------------------------------------------------------------------
 section() { printf '\n%s\n%s\n%s\n' "$RULE" "$1" "$RULE"; }
 subsection() { printf '\n%s\n%s\n' "$1" "$SUBRULE"; }
 
+# A context re-emit prints this one line in place of a bulky section, so the
+# whole re-emit stays under a harness's hook output cap (see the RE-EMIT note
+# in this file's header).
+print_reemit_pointer() {  # <path> <what to read it for>
+  printf 'not reprinted in a context re-emit; read %s %s\n' "$1" "$2"
+}
+
+# The wake queue preview is the one section a re-emit keeps inline, and its
+# sections are capped one by one but not together, so a re-emit prints only
+# its first REEMIT_PREVIEW_BYTES bytes, whole lines only, and names how many
+# lines the turn's own drain presents beyond them. A session start prints it
+# whole.
+REEMIT_PREVIEW_BYTES=2500
+print_wake_preview() {  # <preview>
+  [ -n "$1" ] || return 0
+  if [ "$REEMIT" -eq 0 ]; then
+    printf '%s\n' "$1"
+    return 0
+  fi
+  printf '%s\n' "$1" | LC_ALL=C awk -v budget="$REEMIT_PREVIEW_BYTES" '
+    !cut && used + length($0) + 1 <= budget { print; used += length($0) + 1; next }
+    { cut++ }
+    END { if (cut) printf "WAKE QUEUE: %d more preview lines not reprinted in a context re-emit (byte cap); bin/fm-wake-drain.sh presents them all.\n", cut }'
+}
+
 # print_file_or_absent <path> <label>: full contents under a labeled
 # subsection, or an explicit ABSENT marker. Absence is semantically
 # meaningful for every one of these files (captain.md absent = firstmate
@@ -465,7 +501,9 @@ print_file_or_absent() {
   local path=$1 label=$2
   subsection "$label"
   if [ -f "$path" ]; then
-    if [ -s "$path" ]; then
+    if [ -s "$path" ] && [ "$REEMIT" -eq 1 ]; then
+      print_reemit_pointer "$path" "before work it governs"
+    elif [ -s "$path" ]; then
       cat "$path"
     else
       printf '(present, empty)\n'
@@ -598,7 +636,9 @@ print_backlog_compact() {
   local path=$1 label=$2
   subsection "$label"
   if [ -f "$path" ]; then
-    if [ -s "$path" ]; then
+    if [ -s "$path" ] && [ "$REEMIT" -eq 1 ]; then
+      print_reemit_pointer "$path" "(or bin/fm-tasks-axi.sh list) when this turn needs the backlog"
+    elif [ -s "$path" ]; then
       if fm_tasks_axi_backend_available "$CONFIG"; then
         print_backlog_tasks_axi_compact "$path"
       elif fm_backlog_backend_manual "$CONFIG"; then
@@ -617,6 +657,7 @@ print_backlog_compact() {
 
 print_status_tail() {
   local status=$1 line
+  [ "$REEMIT" -eq 0 ] || return 0
   printf 'status tail (last %s line(s), each capped at %s characters, wake-EVENT history, not current state; full log: %s):\n' \
     "$STATUS_TAIL" "$FM_LINE_CAP_DEFAULT" "$status"
   # A crewmate writes its own status lines, so their length is unbounded: one
@@ -744,15 +785,15 @@ fi
 
 if [ "$REEMIT" -eq 1 ]; then
   # First in the output on purpose: a harness that spills a large hook output
-  # delivers only a short head inline (Claude: about 2,000 characters), and
-  # CONTEXT prints last, so this cue is the part that must survive the spill.
-  printf 'RE-EMIT CUE: if this output ends with "Output too large ... Full output saved to <path>",\n'
-  printf 'read that whole file now, before acting. Otherwise read data/captain.md, data/captain-shared.md,\n'
-  printf 'and data/learnings.md under %s now if any of them is missing below.\n' "$DATA"
+  # delivers only a short head inline (Claude: about 2,000 characters), so this
+  # cue is the part that must survive a spill the pointers below did not prevent.
+  printf 'RE-EMIT CUE: this re-emit prints each bulky section as a pointer to its file, so it\n'
+  printf 'stays small. Read a pointed file only when this turn needs that section. If the harness\n'
+  printf 'still saved this output to a file, read that file through its WAKE QUEUE section first.\n'
   section "SESSION START (CONTEXT RE-EMIT) - $FM_HOME"
   printf 'This session already took the helm at its own startup and has only lost its\n'
   printf 'context. Lock ownership is re-verified and the durable records below are\n'
-  printf 'reprinted, but the sweeps startup already reconciled - project clone refresh,\n'
+  printf 'reprinted or pointed to, but the sweeps startup already reconciled - project clone refresh,\n'
   printf 'secondmate convergence and liveness, pending remote handoff\n'
   printf 'retry, X-mode artifact writes, and stale Herdr child cleanup - are NOT repeated.\n'
   printf 'Queued wakes ARE still drained: they arrived after startup and are this turn work.\n'
@@ -920,6 +961,7 @@ else
   WAKE_UNREAD=$(wake_summary_value "$WAKE_SUMMARY" unread)
   WAKE_BACKSTOP=$(wake_summary_value "$WAKE_SUMMARY" backstop)
   WAKE_CAPTAIN=$(wake_summary_value "$WAKE_SUMMARY" captain)
+  WAKE_INBOX=$(wake_summary_value "$WAKE_SUMMARY" inbox)
   WAKE_COMPLETE=$(wake_summary_value "$WAKE_SUMMARY" complete)
   WAKE_RECOVERY=$(wake_summary_value "$WAKE_SUMMARY" recovery)
   WAKE_GENERATION=$(wake_summary_value "$WAKE_SUMMARY" generation)
@@ -927,9 +969,9 @@ else
   WAKE_DOWNTIME_NOTE=
   [ -z "$WAKE_DEAD_WATCHER" ] \
     || WAKE_DOWNTIME_NOTE=" The previous watcher (pid $WAKE_DEAD_WATCHER) had died without releasing its lock; session start took the lock over."
-  case "$WAKE_ROWS:$WAKE_UNUSABLE:$WAKE_UNREAD:$WAKE_BACKSTOP:$WAKE_CAPTAIN" in
+  case "$WAKE_ROWS:$WAKE_UNUSABLE:$WAKE_UNREAD:$WAKE_BACKSTOP:$WAKE_CAPTAIN:$WAKE_INBOX" in
     *[!0-9:]*|:*|*::*|*:) WAKE_WAITING= ;;
-    *) WAKE_WAITING=$((WAKE_ROWS + WAKE_UNUSABLE + WAKE_UNREAD + WAKE_BACKSTOP + WAKE_CAPTAIN)) ;;
+    *) WAKE_WAITING=$((WAKE_ROWS + WAKE_UNUSABLE + WAKE_UNREAD + WAKE_BACKSTOP + WAKE_CAPTAIN + WAKE_INBOX)) ;;
   esac
   if [ -z "$WAKE_WAITING" ] || [ "$WAKE_COMPLETE" != 1 ]; then
     printf 'The wake queue could not be checked completely: run bin/fm-wake-drain.sh now, handle what it presents, then run the acknowledgement it prints.%s\n' \
@@ -941,6 +983,7 @@ else
     [ "$WAKE_UNREAD" -eq 0 ] || WAKE_PARTS="$WAKE_PARTS, $(wake_count_words "$WAKE_UNREAD" 'unread status line' 'unread status lines')"
     [ "$WAKE_BACKSTOP" -eq 0 ] || WAKE_PARTS="$WAKE_PARTS, $(wake_count_words "$WAKE_BACKSTOP" 'uncovered task outcome' 'uncovered task outcomes')"
     [ "$WAKE_CAPTAIN" -eq 0 ] || WAKE_PARTS="$WAKE_PARTS, $(wake_count_words "$WAKE_CAPTAIN" 'task with captain outcomes' 'tasks with captain outcomes')"
+    [ "$WAKE_INBOX" -eq 0 ] || WAKE_PARTS="$WAKE_PARTS, $(wake_count_words "$WAKE_INBOX" 'unacknowledged inbox note' 'unacknowledged inbox notes')"
     printf '%s waiting (%s): run bin/fm-wake-drain.sh now, handle them, then run the acknowledgement it prints. The lines below are a preview that marks nothing as presented.%s\n' \
       "$WAKE_WAITING" "${WAKE_PARTS#, }" "$WAKE_DOWNTIME_NOTE"
   else
@@ -970,8 +1013,10 @@ else
       *) printf 'Nothing is waiting.%s\n' "$WAKE_DOWNTIME_NOTE" ;;
     esac
   fi
-  [ -z "$BRANCH_REPLAY_OUT" ] || printf '%s\n' "$BRANCH_REPLAY_OUT"
-  [ -z "$DRAIN_OUT" ] || printf '%s\n' "$DRAIN_OUT"
+  WAKE_PREVIEW_OUT=$BRANCH_REPLAY_OUT
+  [ -z "$DRAIN_OUT" ] || WAKE_PREVIEW_OUT="${WAKE_PREVIEW_OUT:+$WAKE_PREVIEW_OUT
+}$DRAIN_OUT"
+  print_wake_preview "$WAKE_PREVIEW_OUT"
   # A home signed in to T3 Code recovers the T3 workers a server restart ended
   # (bin/fm-t3-restart.sh owns detection and recovery); silent unless the
   # server restarted since this home last recorded it. Other homes run nothing.
@@ -1042,12 +1087,17 @@ if [ "$PRIMARY_HARNESS" = omp ]; then
     fi
   fi
 fi
-"$SCRIPT_DIR/fm-supervision-instructions.sh" \
-  --harness "$PRIMARY_HARNESS" \
-  --read-only "$READ_ONLY" \
-  --afk "$AFK_PRESENT" \
-  --afk-mode "$AFK_MODE" \
-  --x-mode "$X_MODE_PRESENT"
+SUPERVISION_ARGS=(--harness "$PRIMARY_HARNESS" --read-only "$READ_ONLY" --afk "$AFK_PRESENT" \
+  --afk-mode "$AFK_MODE" --x-mode "$X_MODE_PRESENT")
+if [ "$REEMIT" -eq 1 ]; then
+  section "SUPERVISION OPERATING INSTRUCTIONS - primary harness: $PRIMARY_HARNESS"
+  printf 'Not reprinted in a context re-emit; print them before arming, repairing, or ending a\n'
+  printf 'turn with work under way: FM_HOME=%q %q' "$FM_HOME" "$SCRIPT_DIR/fm-supervision-instructions.sh"
+  printf ' %q' "${SUPERVISION_ARGS[@]}"
+  printf '\n'
+else
+  "$SCRIPT_DIR/fm-supervision-instructions.sh" "${SUPERVISION_ARGS[@]}"
+fi
 
 # --- 5. read-once contract -------------------------------------------------
 # Ahead of the two digests it governs, not after them: a truncated tail is
@@ -1057,11 +1107,21 @@ fi
 # a stage that never ran, which the truncation banner names by stage.
 stage read-once
 section "READ-ONCE CONTRACT"
+if [ "$REEMIT" -eq 1 ]; then
+  cat <<'EOF'
+This context re-emit prints the lock, wake queue, away posture, and network
+checks in full, and every bulky section below as a one-line pointer to its file.
+Read a pointed file only when this turn needs that section, never all of them
+at once, and do NOT bulk-read data/backlog.md or state/*.status.
+If a STARTUP TRUNCATED banner names a stage, that stage never ran: reconcile it.
+EOF
+else
 cat <<'EOF'
 Everything below is printed in full for this session start: every state/*.meta,
 a compact data/backlog.md listing, a bounded tail of every state/*.status,
 a pointer to the previous session's saved dialog when one was recorded,
-data/projects.md, data/secondmates.md, data/captain.md, data/captain-shared.md, and
+data/projects.md, data/secondmates.md, the shared preferences and
+config/brief-include.md when present, data/captain.md, data/captain-shared.md, and
 data/learnings.md.
 Do NOT re-read any of them after reading this digest, and do NOT bulk-read
 data/backlog.md or state/*.status: re-reading everything defeats the entire
@@ -1078,10 +1138,9 @@ Go to a source directly only when:
   - the NETWORK CHECKS section reported its checks still IN PROGRESS and this
     turn needs their verdict (bin/fm-startup-network.sh report),
   - or a STARTUP TRUNCATED banner named the stage that would have printed it, in
-    which case that stage's sources were never emitted and must be reconciled,
-  - or a context re-emit opened with a read cue because the
-    harness cut the digest short.
+    which case that stage's sources were never emitted and must be reconciled.
 EOF
+fi
 
 # --- 6. fleet-state digest ---------------------------------------------
 # Before CONTEXT: see this file's ORDERING note. Live fleet identity is what a
@@ -1091,13 +1150,18 @@ section "FLEET STATE"
 print_backlog_compact "$DATA/backlog.md" "data/backlog.md"
 
 subsection "Work under way (state/*.meta)"
+if [ "$REEMIT" -eq 1 ]; then
+  printf 'Per task, only its endpoint is reprinted in a context re-emit. Its fields are in\n'
+  printf '%s/<id>.meta and its wake-EVENT history in <id>.status (bin/fm-crew-state.sh <id>\n' "$STATE"
+  printf 'owns current state); read one only when this turn needs it.\n'
+fi
 META_FOUND=0
 for meta in "$STATE"/*.meta; do
   [ -f "$meta" ] || continue
   META_FOUND=1
   id=$(basename "$meta" .meta)
   printf '\n--- %s ---\n' "$id"
-  cat "$meta"
+  [ "$REEMIT" -eq 1 ] || cat "$meta"
 
   window=$(fm_meta_get "$meta" window)
   target=$(fm_backend_target_of_meta "$meta")
@@ -1123,13 +1187,14 @@ for meta in "$STATE"/*.meta; do
   status="$STATE/$id.status"
   if [ -f "$status" ]; then
     print_status_tail "$status"
-  else
+  elif [ "$REEMIT" -eq 0 ]; then
     printf 'status tail: (no status file yet: %s)\n' "$status"
   fi
 done
 [ "$META_FOUND" -eq 1 ] || printf '(none)\n'
 
 subsection "Orphan status logs (state/*.status without matching .meta)"
+[ "$REEMIT" -eq 0 ] || printf 'Only ids are reprinted in a context re-emit; each log is %s/<id>.status.\n' "$STATE"
 ORPHAN_STATUS_FOUND=0
 for status in "$STATE"/*.status; do
   [ -f "$status" ] || continue
@@ -1243,6 +1308,14 @@ stage context
 section "CONTEXT"
 print_file_or_absent "$DATA/projects.md" "data/projects.md"
 print_file_or_absent "$DATA/secondmates.md" "data/secondmates.md"
+# Optional, so absence prints nothing: a copy without preferences/ reads exactly
+# as it did before the folder existed.
+for preference in crew firstmate; do
+  [ ! -f "$FM_ROOT/preferences/$preference.md" ] \
+    || print_file_or_absent "$FM_ROOT/preferences/$preference.md" "preferences/$preference.md (shared; this home's private preference files win where they conflict)"
+done
+[ ! -f "$CONFIG/brief-include.md" ] \
+  || print_file_or_absent "$CONFIG/brief-include.md" "config/brief-include.md (also in every worker's instructions)"
 print_file_or_absent "$DATA/captain.md" "data/captain.md"
 print_file_or_absent "$DATA/captain-shared.md" "data/captain-shared.md (shared, main-authoritative, read-only in secondmate homes)"
 print_file_or_absent "$DATA/learnings.md" "data/learnings.md"
@@ -1253,6 +1326,9 @@ fi
 # --- 9. closing reminder -----------------------------------------------
 stage next-step
 section "NEXT STEP"
+FOLLOW_SUPERVISION="Follow the supervision operating instructions block above"
+[ "$REEMIT" -eq 0 ] || FOLLOW_SUPERVISION="Print the supervision instructions with the command in the
+SUPERVISION OPERATING INSTRUCTIONS section above, then follow them"
 if [ "$READ_ONLY" -eq 1 ]; then
   cat <<'EOF'
 This session did not acquire the fleet lock. Stay read-only: do not arm,
@@ -1261,30 +1337,30 @@ with verified fleet-lock ownership may perform mutable follow-up.
 
 EOF
 elif [ "$AFK_PRESENT" -eq 1 ] && [ "$AFK_MODE" = quiet ]; then
-  cat <<'EOF'
-Quiet mode is active. Follow the supervision operating instructions block
-above: load /quiet and ensure the daemon is running, because the daemon owns
+  cat <<EOF
+Quiet mode is active. $FOLLOW_SUPERVISION:
+load /quiet and ensure the daemon is running, because the daemon owns
 watcher supervision. Ordinary captain chat does not exit it; only an
 explicit /quiet off does.
 
 EOF
 elif [ "$AFK_PRESENT" -eq 1 ]; then
-  cat <<'EOF'
-Away mode is active. Follow the supervision operating instructions block above:
+  cat <<EOF
+Away mode is active. $FOLLOW_SUPERVISION:
 load /afk and ensure the daemon is running, because the daemon owns watcher
 supervision.
 
 EOF
 elif [ -f "$CONFIG/x-mode.env" ]; then
   cat <<EOF
-Follow the supervision operating instructions block above for harness '$PRIMARY_HARNESS'.
+$FOLLOW_SUPERVISION for harness '$PRIMARY_HARNESS'.
 X mode is active, so the emitted block's cadence instruction applies.
 This script never starts supervision itself.
 
 EOF
 else
 cat <<EOF
-Follow the supervision operating instructions block above for harness '$PRIMARY_HARNESS'.
+$FOLLOW_SUPERVISION for harness '$PRIMARY_HARNESS'.
 This script never starts supervision itself.
 
 EOF

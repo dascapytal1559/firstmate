@@ -31,13 +31,15 @@ Upstream: open PR ([#7648](https://github.com/kunchenguid/firstmate/pull/7648), 
 
 ![One FirstMate crew in the T3 Code sidebar with Claude, Codex, Grok, and Pi workers](docs/media/fork/any-agent-workers.png)
 
-Any agent T3 Code can run, not only Claude and Codex, can be one of FirstMate's workers there; Claude, Codex, Grok, and Pi are verified live.
+Any agent T3 Code can run, not only Claude and Codex, can be one of FirstMate's workers there; Claude, Codex, and Pi are verified live as FirstMate workers, and Grok as a T3 Code thread on xAI's Grok CLI.
 The price is that FirstMate now requires the T3 Code fork: stock T3 Code is no longer supported.
 On the T3 Code backend, FirstMate used to run only Claude and Codex workers.
 Every worker needs its own environment and a note that its instructions really come from FirstMate, and only Claude and Codex could be given those through files in their folder.
 Where a T3 Code build supports per-thread environment and instructions, FirstMate now sends both with the thread itself and reads them back to prove they took.
 That opens the backend to every agent whose T3 Code driver takes those settings.
 Muse and Antigravity run on their own T3 Code drivers, and Cursor, Gemini, Kimi, and Devin go through the ACP registry, found by agent; those are covered by the test suites only.
+Grok runs xAI's own Grok CLI through the ACP registry's `grok-build` agent, one of the two agents upstream's Grok Build provider claims, because T3 Code's in-process Grok Build driver gives a thread no environment of its own; the Grok CLI keeps its existing sign-in, `grok-4.7`, and native X search.
+That instance is added to T3 Code's settings by hand, since T3 Code hides the agent from its Add provider search, and it runs the machine's installed Grok CLI through T3 Code's executable override.
 OpenCode 2 is refused, because its one shared server gives a thread no environment of its own.
 A T3 Code without per-thread settings is refused for every agent, Claude and Codex included, before anything starts, and the folder files are gone.
 Dropping stock T3 Code is deliberate.
@@ -83,6 +85,7 @@ A setting T3 Code cannot honour, such as a narrower permission mode or a tool ex
 Cleanup uses T3 Code's own Stop, which also stops any tasks the worker started itself, instead of leaving them running after the worker is gone.
 Full access and refusing settings T3 Code cannot honour are upstream's; the clean stop is this fork's, since upstream refuses to stop a T3 Code worker.
 Upstream stops any process left in a worker's copy as leaked, and [#7606](https://github.com/kunchenguid/firstmate/issues/7606) reports that killing a running end-to-end test and calling the run passed; this fork refuses instead, naming each process, because landed code proves the merge and not that the worker's last command finished, and the main session can confirm those processes and what they started as leftovers so stray ones still get stopped.
+An MCP server the worker's own agent started from its configuration is part of that agent, so it holds neither cleanup nor the fleet-idle check, and cleanup stops it by name with the worker's own processes; only that configuration tells it apart from a background command the agent started, which still holds.
 Details: [task lifecycle](docs/t3code-backend.md#current-lifecycle-and-safety).
 
 Upstream: partly ([#7518](https://github.com/kunchenguid/firstmate/pull/7518) for full access, [#8223](https://github.com/kunchenguid/firstmate/pull/8223) for the tool exclusion refusal).
@@ -119,17 +122,22 @@ T3 Code fork half: [Bridge](https://github.com/dascapytal1559/t3code/blob/main/f
 
 ![FirstMate's crew in the T3 Code sidebar: one worker's card reads Waiting for captain, another reads Testing, and a third shows only its age, each with a plain title](docs/media/fork/worker-card-status.png)
 
-Each worker's card in T3 Code's sidebar says who moves next: Waiting for captain, Testing, ☾︎ Scheduled, Queued, Waiting, or Failed.
-T3 Code knows when a worker's turn ended, but only FirstMate knows whether the worker now needs the captain, sits in a no-mistakes run, waits on something else, or is finished.
+Each worker's card in T3 Code's sidebar says whose move it is: Waiting for captain, Testing, Failed, Waiting, Scheduled, Snoozed, or Queued.
+T3 Code knows when a worker's turn ended, but only FirstMate knows whether the next move is the captain's, the worker's, FirstMate's, or nobody's until a set day.
 FirstMate says so in the status spot on the worker's card, and the title stays as it is.
-When the next move on a live worker is the captain's, because of a captain hold, an open review board, or a finished build whose landing needs approval, the card reads Waiting for captain.
+Each word means one thing.
+When the next move on a live worker is the captain's, because of a captain call that is due, an open review board, or a finished build whose landing needs approval, the card reads Waiting for captain.
 While a worker's no-mistakes run is active, the card reads Testing, and Waiting for captain wins when both apply.
-Between turns, work held for the captain's bedtime reads ☾︎ Scheduled; finished work, a blocker, or an open question FirstMate settles reads Queued; a pause on something external or a worker the captain snoozed reads Waiting; and a failure reads Failed.
+Waiting is only a wait that ends by itself: a job of the worker's own that is still running, or a pause whose stated end time is still ahead.
+Work FirstMate planned for later reads Scheduled, with a moon for the captain's bedtime or the day it starts, and work the captain put off reads Snoozed, with the day it comes back when it has one.
+A failure reads Failed, and everything else FirstMate can read is its own move and reads Queued: finished work, a blocker, an open question, or a pause that names no end.
 While the worker works, the card shows T3 Code's own Working, except that Testing stays.
 The words change when the worker's state does and go when the worker is cleaned up.
 FirstMate keeps no list of its own for this: every update works the label out again from the backlog's holds and each worker's current state, so a failed update, a T3 Code that was down, or a label a restart lost comes right within about a minute.
+What FirstMate itself reads out as waiting on the captain comes from the same rule, so the cards and FirstMate agree.
 Only T3 Code workers show this, and it needs a T3 Code with the crew card status; on an older one the card shows none of these words and nothing else changes.
-Upstream shows similar FirstMate-derived status on Herdr's project groups and reports worker status to terminals that understand it ([`fm-osc7501.sh`](bin/fm-osc7501.sh)), including a blocked state for a captain hold, but neither runs on T3 Code, so they do not meet; the T3 Code card, the Testing label, and working the label out from current state are this fork's.
+Upstream shows similar FirstMate-derived status on Herdr's project groups and reports worker status to terminals that understand it ([`fm-osc7501.sh`](bin/fm-osc7501.sh)), including a blocked state for a captain hold, but neither runs on T3 Code, so they do not meet; the T3 Code card, its words, and working the label out from current state are this fork's.
+Upstream counts a worker's pause as running, because a pause is a wait that ends by itself, and the card keeps that meaning for Waiting.
 Details: [crew card status](docs/t3code-backend.md#crew-card-status).
 
 Upstream: partly ([#7434](https://github.com/kunchenguid/firstmate/pull/7434) on Herdr, [#8011](https://github.com/kunchenguid/firstmate/pull/8011) in terminals; neither on T3 Code).
@@ -137,16 +145,16 @@ T3 Code fork half: [Crew in the sidebar](https://github.com/dascapytal1559/t3cod
 
 ### Reply on a worker's thread
 
-When the captain replies on a worker's thread, or settles or snoozes it, FirstMate gets that as the captain's input on that worker's task.
+When the captain replies on a worker's thread, or snoozes it, FirstMate gets that as the captain's input on that worker's task.
 The T3 Code fork has no message box that types into a worker; a box on a worker's thread forwards the captain's words to FirstMate's chat instead, so the captain can reply while reading a worker's exploration.
 FirstMate reads which worker's task the message belongs to and treats the captain's words as input on that task.
 Upstream T3 Code sends anything typed in a thread to that thread's agent, which is right for threads the captain talks to directly.
 The fork departs for FirstMate's workers because a message typed into one cuts across FirstMate's steering, and FirstMate is the one who records the captain's answers.
-Settling, un-settling, snoozing, or un-snoozing a worker's thread sends FirstMate the same kind of message, so FirstMate closes, reopens, parks, or un-parks the matching backlog item and the records stay in sync with what the captain sees.
+Snoozing or un-snoozing a worker's thread sends FirstMate the same kind of message, so FirstMate parks or un-parks the matching backlog item and the records stay in sync with what the captain sees.
 Details: [replies from a worker's thread](docs/t3code-backend.md#replies-from-a-workers-thread) and [`fm-t3-worker-reply.sh`](bin/fm-t3-worker-reply.sh).
 
 Upstream: none.
-T3 Code fork halves: [Reply box goes to FirstMate](https://github.com/dascapytal1559/t3code/blob/main/fork/README.md#reply-box-goes-to-firstmate) and [Settle, never archive](https://github.com/dascapytal1559/t3code/blob/main/fork/README.md#settle-never-archive).
+T3 Code fork half: [Reply box goes to FirstMate](https://github.com/dascapytal1559/t3code/blob/main/fork/README.md#reply-box-goes-to-firstmate).
 
 ### Restart recovery
 
@@ -536,3 +544,106 @@ Approved by the captain on 2026-11-16.
 Details: [Worker sizing](docs/configuration.md#worker-sizing-configworker-sizingjson).
 
 Upstream: partly ([#8121](https://github.com/kunchenguid/firstmate/pull/8121), the multi-account list and measuring each account).
+
+### Supply-chain checks
+
+A new library gets a first look before a worker adds it, every project's dependencies are checked against known advisories and malware each night, a reviewed remote MCP server is watched for quiet changes, and every finding lands in one security log.
+Workers install packages and read outside text with full access to the computer, and the 2025 package attacks were live for hours, not days.
+So four model-free checks guard the doors where code and instructions come in:
+
+- **First look.** [`fm-pkg-check.sh`](bin/fm-pkg-check.sh) takes an npm or PyPI package and prints its age, publisher, source repository, weekly downloads, install script, OSV advisories and malware entries, and whether its name is one letter from a popular package's, ending in "ok" or "red flag" with the reasons.
+  It judges the version an install would pick under a 7-day age wait, and any lookup it could not make is a red flag, never an ok.
+- **Nightly dependency scan.** [`fm-osv-scan.sh`](bin/fm-osv-scan.sh) runs Google's OSV-Scanner over the lockfiles every registered project tracks, and puts each new advisory or malware entry in the security log and the morning briefing.
+- **Remote MCP watch.** [`fm-mcp-tools.sh`](bin/fm-mcp-tools.sh) keeps the tool list a remote MCP server had when it was reviewed, and each night says when its tools or instructions change, which is how a server that was safe when reviewed can turn hostile later.
+- **One security log.** Every check appends one row per event to `data/security/log.md` through [`fm-security-log-lib.sh`](bin/fm-security-log-lib.sh), which owns its format, and workers and FirstMate add their own rows (a page that tried to steer a worker, a review, a tripwire alert) with [`fm-security-log.sh`](bin/fm-security-log.sh), so a weekly reading shows what got through and what caught it.
+
+The dependency scan and the MCP watch are steps of [`fm-nightly-checks.sh`](bin/fm-nightly-checks.sh).
+The first look and the dependency scan use free public sources (the npm registry, PyPI, deps.dev, pypistats.org and OSV) and send them only package names and versions; the MCP watch speaks only to the servers that were reviewed, with the bearer token the review named.
+No row in the security log holds a secret: a server appears by its scheme and host, never a url path or query that could carry a key.
+Approved by the captain on 2026-12-01.
+
+Upstream: none.
+
+### Shared preferences
+
+How the captain likes work done travels with the fork: anyone who clones it gets the same preferences, read by FirstMate and every worker, and later refinements arrive with an update.
+Three short files in `preferences/` hold them: [`crew.md`](preferences/crew.md) for FirstMate and every worker, [`firstmate.md`](preferences/firstmate.md) for FirstMate alone, and [`workers-howto.md`](preferences/workers-howto.md), the workers' step-by-step sheet.
+Session start prints the first two just before `data/captain.md`, with the home's own `config/brief-include.md`, and every ship and scout brief carries `crew.md` and the how-to sheet just before the home's own additions.
+The test for what lives there is whether a line is tied to the captain's projects, people, machines, or accounts: if it is, it stays private in the home, and the private files win where the two conflict.
+`AGENTS.md` section 6 routes a new preference by that same test.
+A change under `preferences/` counts as an instruction change, so the re-read notice a second mate gets after an update names the folder beside `AGENTS.md` (`bin/fm-secondmate-nudge-lib.sh`).
+A copy without the folder reads as it did before.
+Upstream keeps every captain preference private to one home ([VISION.md](VISION.md#scope): "everything personal - preferences, projects, records, credentials - stays private to the home that owns it"), and its route for a shareable default is a starter file under `docs/examples/`, which is copied once and never refined.
+The fork departs because it is published as one captain's way of working for others to take, so this stays in the fork and never goes upstream.
+Approved by the captain on 2026-11-29 (the loader) and 2026-12-01 (the texts and the move).
+Details: [Shared preferences](docs/configuration.md#shared-preferences-preferences).
+
+Upstream: none; it keeps preferences private by design.
+
+### Rules changed from upstream
+
+Seven of upstream's standing rules read differently here, each changed where upstream wrote it so FirstMate never meets two versions.
+Everything else in those rules stands, the limits on force, discarding work, destructive steps, and red merges included.
+
+- **Routine steps** ([AGENTS.md](AGENTS.md) section 9): FirstMate does the routine steps of work already asked for without asking, and tells the captain; upstream also needs no approval but keeps such steps out of sight, because it reports outcomes, not mechanics.
+- **Account limits** ([AGENTS.md](AGENTS.md) section 4 and the `quota-array-dispatch` skill): work a limit has stopped moves at once to another subscription with room, other running workers stay where they started, and new work starts on the account whose allowance expires soonest; upstream ranks a subscription's accounts by `spendPriority`, keeps the one chosen at the start, and reports a tight choice rather than moving on.
+- **New projects** (the `project-management` skill): a new project is registered to land its own finished, green work unless the captain says otherwise; upstream leaves that off until the captain turns it on, because autonomy "exists only as an explicit grant, never as a default".
+- **Going live** ([AGENTS.md](AGENTS.md) sections 1 and 7): after landing, FirstMate runs each project's declared go-live (a command where one exists, otherwise its runbook), only where that project's rules grant it and only those steps, and reports say whether work is landed or also live; upstream lets FirstMate run a project operation only when the captain approves that one in the moment, with no standing authority, because the first mate stays free to command by never doing the work itself.
+- **The captain's own copy** ([AGENTS.md](AGENTS.md) sections 1 and 8): after every landing FirstMate also fast-forwards the captain's own copy of the project, and stops and says so if that copy is off its default branch, dirty in the way, or diverged; upstream refreshes only FirstMate's clone, because FirstMate reads projects and never changes them.
+- **Signed-in sites** ([AGENTS.md](AGENTS.md) section 9): a worker drives the captain's signed-in browsers on whitelisted sites with no approval per sign-in, and only the password vault and checks only the captain can pass reach them; upstream sends every credential or login to the captain.
+- **Tools upstream prescribes** (the `session-start-recovery` and `bootstrap-diagnostics` skills): a missing tool FirstMate's or T3 Code's upstream prescribes is installed without asking; upstream installs nothing until the captain approves it in the session, because bootstrap never assumes consent.
+
+Approved by the captain on 2026-11-29 (changed where upstream's rule lives, each listed here) and 2026-12-01 (the texts).
+
+Upstream: none.
+
+### Overnight starts
+
+Queued work starts by itself overnight once a worker stops, finished workers no longer hold a slot, and a nightly upstream merge lands without waiting for the captain, so the bedtime reviews run while he sleeps.
+On 1 December five bedtime reviews never started: the away worker limit had been set to the nine task records standing at bedtime, every one of those workers had finished or was waiting on the captain by 04:34, and nothing retried a start the limit had refused.
+Upstream behaves the same way in every one of these places: the limit counts task records, defaults to the records standing at entry (at least 4), refuses a start with nothing recorded, and keeps every local-only landing for the captain.
+This fork changes four things:
+
+- **Working workers only.** A worker stops counting once it has finished, failed, or is waiting on an answer, a blocker, or the captain; a paused worker still counts, because it resumes on its own.
+- **A fixed limit.** The limit is a number set per home in `config/away-worker-limit` (18 on the captain's), not a snapshot of whatever was running at bedtime; a home without the file gets 4, upstream's own floor, so the most workers it lets work at once is never higher than upstream's limit would be.
+- **A recorded start.** A start the limit refuses is recorded with its exact arguments, the overnight supervisor runs it once a worker stops, and one still waiting at its start-by time (07:00 for nightly reviews) is dropped.
+  The drop is never silent: half an hour before the start-by a waiting start is named once with what it waits on, its drop is named with the same reason while the captain is away too, and the return brief leads with it, because on 2 December the FirstMate review waited behind an upstream merge that ran past 07:00 and was dropped with no word until the captain asked.
+- **Nightly upstream merges land.** A FirstMate or T3 Code upstream merge started with `--upstream-sync` is landed by the overnight supervisor once its worker reports it ready; every other local-only landing still waits for the captain.
+
+Approved by the captain on 2026-12-01; the warning and the named drop follow his 2 December ask to stop that night's breakdown happening again.
+Details: [Away worker limit](docs/configuration.md#away-worker-limit-configaway-worker-limit) and [Postures](docs/pi-supervision-branch.md#postures).
+
+Upstream: none.
+
+### Inbox notes stay in view
+
+A note in the captain's inbox that nobody has acknowledged is listed, with how long it has waited, on every queue read the main session makes and at every session start, until someone handles and acknowledges it.
+A note's own notification is presented once, and whoever reads it can acknowledge that notification without acting on the note.
+On 2 December the overnight supervisor read the note for a voice journal recorded just before bed, judged filing it to be the main session's work, and acknowledged the notification; the main session then restarted to a summary that said nothing was waiting, and the journal's requests waited until the captain asked about them.
+Here every drain the main session makes and session start's preview print an INBOX WAITING list of each unacknowledged note, oldest first, and session start counts those notes as waiting work.
+The overnight supervisor's own drains leave that list out, because the notes are the main session's work.
+An inbox that cannot be read is named as such, and session start then reports the queue as not checked completely rather than as nothing waiting.
+Upstream presents a note through its notification alone, so an acknowledged notification leaves the note out of view.
+Asked for by the captain on 2026-12-02, to stop that night's breakdown happening again.
+Details: [`bin/fm-wake-drain.sh`](bin/fm-wake-drain.sh) and [`bin/fm-inbox.sh`](bin/fm-inbox.sh).
+
+Upstream: none.
+
+### The night's journal reaches main
+
+A journal recorded just before bed is read, and its asks planned, before the night starts, and anything that is the main session's own work during the night wakes the main session instead of waiting for the morning.
+On 30 November, 1 December and 2 December the overnight supervisor received the night's journal note after the bedtime turn had ended, judged filing it to be the main session's work, and could only hold it for the morning; on 2 December that left every one of the journal's asks undone, including "use all my tokens".
+This fork changes four things:
+
+- **Hand-back.** The overnight supervisor reports work that belongs to the main session's standing routines (a journal or other inbox note, a recorded start that expired or was dropped) with a third verdict, `main`.
+  That records the outcome and queues a check for the main session, the one check the overnight supervisor never takes, and while it waits every wake goes to the main session, which acts under its standing authority and goes back to sleep.
+  Upstream's away session takes every wake while the captain is away and can only hold what it may not do for the return.
+- **Journal in the away words.** `bin/fm-afk-launch.sh enter --journal-file` records the night's journal transcript, verbatim, after the goodnight words, so the overnight supervisor's mandate covers the journal's asks; upstream records only the words typed with `/afk`.
+- **A home turn-end check.** A home can install `config/turnend-check`, which the Claude Stop hook `bin/fm-turnend-home-check.sh` runs at every turn end of the main session, blocking a turn end it refuses a bounded number of times; the captain's home uses it to keep the bedtime turn open while the journal is still being transcribed or its note is unread.
+  Upstream has no home-defined turn-end check.
+- **The goodnight journal gate** that the bedtime routine runs before planning is the captain's own home script, beside the voice-journal pass, so it is not part of the fork.
+
+Approved by the captain on 2026-12-02 ("Yeah, I mostly agree"), answering the prevention proposals of that day's breakdown investigation.
+Details: [Postures](docs/pi-supervision-branch.md#while-the-record-exists) and [turn-end home check](docs/configuration.md#turn-end-home-check-configturnend-check).
+
+Upstream: none.

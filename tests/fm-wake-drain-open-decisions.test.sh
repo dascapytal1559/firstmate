@@ -303,6 +303,51 @@ test_captain_held_call_with_an_open_hold_appears() {
   pass "a captain-held call with an open hold is presented as waiting on the captain"
 }
 
+# A park the captain dated is a snooze until that date and back with the
+# captain from it; a park with no date is never listed, and a call that waits
+# behind unfinished work is named apart from the calls that are due.
+test_dated_park_and_blocked_call_are_told_apart() {
+  local dir out later today
+  command -v tasks-axi >/dev/null 2>&1 || { pass "skip: tasks-axi not found"; return; }
+  dir=$(backlog_home parks-and-blockers)
+  out="$dir/drain.out"
+  today=$(date +%Y-%m-%d)
+  later=$(date -v+14d +%Y-%m-%d 2>/dev/null || date -d '+14 days' +%Y-%m-%d)
+  in_home "$dir" tasks-axi add back-w "Usage tab board" --repo s >/dev/null || fail "seeding back-w failed"
+  in_home "$dir" tasks-axi add later-w "Reply finder" --repo s >/dev/null || fail "seeding later-w failed"
+  in_home "$dir" tasks-axi add shelved-w "Key request" --repo s >/dev/null || fail "seeding shelved-w failed"
+  in_home "$dir" tasks-axi add fix-w "The fix" --repo s >/dev/null || fail "seeding fix-w failed"
+  in_home "$dir" tasks-axi hold back-w --kind parked --reason "parked by the captain" --until "$today" >/dev/null \
+    || fail "parking back-w failed"
+  in_home "$dir" tasks-axi hold later-w --kind parked --reason "parked by the captain" --until "$later" >/dev/null \
+    || fail "parking later-w failed"
+  in_home "$dir" tasks-axi hold shelved-w --kind parked --reason "parked by the captain" >/dev/null \
+    || fail "parking shelved-w failed"
+  in_home "$dir" "$ROOT/bin/fm-captain-hold.sh" hold publish-call --title "Publish it?" --reason "after the fix" \
+    --repo s >/dev/null || fail "holding publish-call failed"
+  in_home "$dir" tasks-axi block publish-call --by fix-w >/dev/null || fail "blocking publish-call failed"
+  # The status sections print only in a home that has a status log.
+  printf 'working: on the fix\n' > "$dir/state/fix-w.status"
+
+  FM_HOME="$dir" "$DRAIN" > "$out" || fail "drain failed over parks and a blocked call"
+
+  grep -Fx "back-w (parked until $today, now back): Usage tab board" "$out" >/dev/null \
+    || fail "a park whose date arrived was not listed as back with the captain: $(cat "$out")"
+  grep -Fx "WAITING FOR CAPTAIN: put off by the captain, not waiting: later-w until $later" "$out" >/dev/null \
+    || fail "a park dated ahead was not named with its date: $(cat "$out")"
+  grep -Fx 'WAITING FOR CAPTAIN: behind unfinished work, not waiting: publish-call behind fix-w' "$out" >/dev/null \
+    || fail "a call behind unfinished work was not named with that work: $(cat "$out")"
+  if grep -E '^(shelved-w|later-w|publish-call)( |:)' "$out" >/dev/null; then
+    fail "something not due was listed as waiting on the captain: $(cat "$out")"
+  fi
+
+  in_home "$dir" tasks-axi "done" fix-w >/dev/null || fail "finishing fix-w failed"
+  FM_HOME="$dir" "$DRAIN" > "$out" || fail "drain failed once the blocker was done"
+  grep -Fx 'publish-call: Publish it?' "$out" >/dev/null \
+    || fail "the call was not due once the work it waited behind was done: $(cat "$out")"
+  pass "a dated park returns on its date, and a call behind unfinished work is named apart until that work is done"
+}
+
 # A drain whose backlog cannot be read says so rather than presenting no
 # captain calls, and still prints OPEN DECISIONS.
 test_unreadable_backlog_is_disclosed() {
@@ -321,7 +366,7 @@ test_unreadable_backlog_is_disclosed() {
   FM_HOME="$dir" "$DRAIN" > "$out" || fail "drain failed when the backlog could not be read"
   chmod 644 "$dir/data/backlog.md"
 
-  grep -F 'WAITING FOR CAPTAIN: the backlog could not be read' "$out" >/dev/null \
+  grep -F 'WAITING FOR CAPTAIN: what waits on the captain could not be read in time (the backlog' "$out" >/dev/null \
     || fail "an unreadable backlog was not disclosed: $(cat "$out")"
   grep -Fx 'plain-w [key=api-shape] needs-decision: pick REST or RPC' "$out" >/dev/null \
     || fail "OPEN DECISIONS did not still print when the backlog could not be read: $(cat "$out")"
@@ -330,6 +375,7 @@ test_unreadable_backlog_is_disclosed() {
 
 test_snoozed_task_decision_is_not_shown_as_waiting
 test_captain_held_call_with_an_open_hold_appears
+test_dated_park_and_blocked_call_are_told_apart
 test_unreadable_backlog_is_disclosed
 test_buried_decision_still_surfaces
 test_over_long_decision_note_is_capped_with_a_marker

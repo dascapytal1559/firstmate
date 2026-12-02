@@ -201,7 +201,10 @@ const PROCESSING_INSTRUCTION =
   "Until that call the outcomes stay open and are presented again; an answer that does not make that call never counts as processing.";
 type MirrorItem = { tag: "captain" | "main"; text: string };
 type MirrorCursor = { file: string; index: number };
-type Verdict = "routine" | "captain" | "notice";
+// main (fork): work the branch handed back to main's own standing routines;
+// its wake reaches main through the queue (bin/fm-branch-outcome.sh hand-back)
+// and its store row is delivered like a routine note.
+type Verdict = "routine" | "captain" | "main" | "notice";
 type LockOwnership = "owned" | "other" | "missing";
 type OutcomeRow = {
   seq: number;
@@ -508,7 +511,7 @@ function parseOutcomeRow(value: unknown): OutcomeRow | null {
   const row = value as Record<string, unknown>;
   if (typeof row.seq !== "number" || !Number.isSafeInteger(row.seq) || row.seq < 1) return null;
   if (typeof row.task !== "string" || !row.task) return null;
-  if (row.verdict !== "routine" && row.verdict !== "captain" && row.verdict !== "notice") return null;
+  if (row.verdict !== "routine" && row.verdict !== "captain" && row.verdict !== "main" && row.verdict !== "notice") return null;
   if (typeof row.summary !== "string" || !row.summary) return null;
   if (row.silent !== undefined && typeof row.silent !== "boolean") return null;
   const silent = row.silent === true;
@@ -994,7 +997,7 @@ export default function (pi: ExtensionAPI) {
   // mark-read finds the same record and advances the cursor without appending
   // a duplicate. A conflicting record for one sequence fails closed.
   function ensureVisibleCaptainOutcome(row: OutcomeRow): boolean {
-    if (!currentMainSession || row.verdict === "routine") return false;
+    if (!currentMainSession || row.verdict === "routine" || row.verdict === "main") return false;
     let matching = false;
     for (const entry of currentMainSession.getEntries()) {
       if (entry.type !== "custom" || entry.customType !== VISIBLE_OUTCOME_ENTRY_TYPE) continue;
@@ -1205,7 +1208,7 @@ export default function (pi: ExtensionAPI) {
         // here.
         if (row.verdict === "captain") {
           if (!ensureVisibleCaptainOutcome(row)) return false;
-        } else if (row.verdict === "routine") {
+        } else if (row.verdict === "routine" || row.verdict === "main") {
           deliverRoutineOutcome(row);
         }
         if (!(await runOutcomeScript(["mark-read", "--through", String(row.seq)])).ok) return false;
@@ -1263,12 +1266,12 @@ export default function (pi: ExtensionAPI) {
       name: "fm_branch_report",
       label: "Report supervision outcome",
       description:
-        "Record the outcome of one handled fleet event: write it durably to the outcome store, then merge it into the captain-facing main conversation. verdict captain persists an exact visible entry and opens one sequence-keyed processing turn on main that stays open until main acknowledges it; routine notes render unless silent marks an eligible no-change outcome.",
+        "Record the outcome of one handled fleet event: write it durably to the outcome store, then merge it into the captain-facing main conversation. verdict captain persists an exact visible entry and opens one sequence-keyed processing turn on main that stays open until main acknowledges it; routine notes render unless silent marks an eligible no-change outcome; verdict main hands main's own standing work back to main by queueing a wake main takes in either posture.",
       parameters: Type.Object({
         task: Type.String({ description: "The task id the event belongs to (or 'fleet' for fleet-wide events)" }),
-        verdict: Type.Union([Type.Literal("routine"), Type.Literal("captain")], {
+        verdict: Type.Union([Type.Literal("routine"), Type.Literal("captain"), Type.Literal("main")], {
           description:
-            "Use captain or routine exactly as the \"Verdict: routine or captain\" section of your system prompt decides; that section is the one owner of the rule.",
+            "Use captain or routine exactly as the \"Verdict: routine or captain\" section of your system prompt decides, and main only as its \"Postures\" section allows; those sections are the one owner of the rule.",
         }),
         summary: Type.String({
           description:
@@ -1285,9 +1288,9 @@ export default function (pi: ExtensionAPI) {
         const summary = String((params as { summary: unknown }).summary || "").trim();
         const wake = String((params as { wake?: unknown }).wake ?? "").trim();
         const silent = (params as { silent?: unknown }).silent === true;
-        if (!task || !summary || (verdictRaw !== "routine" && verdictRaw !== "captain")) {
+        if (!task || !summary || (verdictRaw !== "routine" && verdictRaw !== "captain" && verdictRaw !== "main")) {
           return {
-            content: [{ type: "text", text: "invalid report: task, verdict (routine|captain), and summary are required" }],
+            content: [{ type: "text", text: "invalid report: task, verdict (routine|captain|main), and summary are required" }],
             details: undefined,
             isError: true,
           };
@@ -1328,6 +1331,14 @@ export default function (pi: ExtensionAPI) {
           }
           durableReportRevision += 1;
           const seq = Number(appended.stdout);
+          // Queued before delivery, so main's wake exists whatever happens next.
+          if (verdict === "main" && !(await runOutcomeScript(["hand-back", "--seq", appended.stdout])).ok) {
+            return {
+              content: [{ type: "text", text: `recorded seq ${appended.stdout} [main], but its wake for MAIN could not be queued` }],
+              details: undefined,
+              isError: true,
+            };
+          }
           if (!Number.isSafeInteger(seq) || seq < 1 || !(await reconcileUnreadOutcomes(toolGeneration))) {
             return {
               content: [{ type: "text", text: `recorded seq ${appended.stdout}, but visible delivery or cursor advancement failed` }],

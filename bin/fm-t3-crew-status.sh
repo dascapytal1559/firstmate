@@ -1,62 +1,59 @@
 #!/usr/bin/env bash
 # fm-t3-crew-status.sh - keep each live T3 worker's crew card status in line
-# with what Firstmate knows about it (docs/t3code-backend.md "Crew card status").
+# with whose move it is (docs/t3code-backend.md "Crew card status").
 #
 # The label is a projection and this script keeps no record of its own: every
 # pass computes it afresh for every recorded T3 ship and scout from the
 # authoritative reads, and compares it with the live card. Those reads are the
-# backlog's holds, as bin/fm-fleet-snapshot.sh reads them; the worker's current
-# state, as bin/fm-crew-state.sh reads it; its open decisions, as
-# bin/fm-classify-lib.sh's status_open_decisions folds them; its recorded yolo;
-# its steering inbox; the Lavish boards it owns, as bin/fm-procevent.sh records
-# them; and its thread in T3. Which holds count for a worker, and as what
-# (captain, dated, parked, future, bedtime), is bin/fm-hold-count-lib.sh's one
-# rule, which bin/fm-wake-drain.sh presents to firstmate too; a parked or dated
-# hold is the worker's snooze.
-#
-# A worker holds an open board while a task-owned process-event registration
-# names it as owner and no captured round of that source is unacknowledged. The
-# listening board is itself the fact that the captain moves next, whatever the
-# worker's status log says. A round the captain sent or a session the captain
-# ended is the worker's to handle, and a concluded or retired board has no
-# registration, so neither counts. A registry that cannot be read counts no board.
+# backlog's holds, the review boards open to the captain, and the landings that
+# need the captain's word, all by bin/fm-hold-count-lib.sh's one rule, which
+# bin/fm-wake-drain.sh presents to firstmate too; the worker's current state,
+# as bin/fm-crew-state.sh reads it; its running detached jobs, as
+# bin/fm-job.sh lists them; its steering inbox; and its thread in T3.
 #
 # A card between turns says who moves next. Labels, first match wins:
-#   Waiting for captain  a live hold of kind captain (not dated) counts for
-#                        the worker; or an open needs-decision with key
-#                        board-review and no parked or dated hold; or
-#                        crew-state reads done, parked, or paused and the
-#                        worker holds an open board with no parked, dated, or
-#                        future hold; or a finished ship that has not landed,
-#                        whose recorded yolo is not on, and that has no parked
-#                        or dated hold, since landing it needs the captain's
-#                        approval.
-#   Testing              a ship's no-mistakes run is active: crew-state reads
-#                        working or parked from the run step. It shows while
-#                        the worker works too.
-#   Failed               crew-state reads it failed, whatever future, parked,
-#                        or dated hold counts, so a broken worker never looks
-#                        calm.
-#   ☾︎ Scheduled          a hold of kind future whose reason starts "At bedtime"
-#                        counts, and crew-state reads done, parked, or paused.
-#                        A blocked worker never reads this. The
-#                        glyph is U+263E plus U+FE0E (text presentation), so
-#                        T3 draws it in the label's own colour, not an emoji.
-#   Waiting              a snoozed worker (parked or dated hold, no future
-#                        hold) that reads done, parked, or paused holds an
-#                        open board, or reads done with no other open decision.
-#   Queued               firstmate moves next: crew-state reads done or blocked,
-#                        or parked with an open decision other than
-#                        board-review, or a hold of kind future counts.
-#   Waiting              any other declared wait: crew-state reads parked or
-#                        paused, or a hold of kind parked or a dated captain
-#                        hold (the captain snoozed it) counts.
-#   none                 otherwise, and while the worker works, so T3 shows
-#                        its own Working.
+#   Waiting for captain  the captain: a captain call that is due counts for
+#                        the worker, or a park the captain dated has reached
+#                        its date; or, with no snooze counting, the worker
+#                        holds an open board and no future hold counts and
+#                        crew-state reads it done, parked, paused, or working,
+#                        or it is a finished ship whose landing needs the
+#                        captain's word.
+#   Testing              the worker: a ship's no-mistakes run is active
+#                        (crew-state reads working or parked from the run
+#                        step). It shows while the worker works too.
+#   Failed               firstmate: crew-state reads the worker failed,
+#                        whatever snooze or schedule counts, so a broken worker
+#                        never looks calm.
+#   Waiting,             the worker, on a wait that ends by itself: it is not
+#   Waiting · 2 Dec      blocked and holds no open needs-decision, and a
+#                        detached job of its own is running, it is parked on
+#                        review, or its current status line is a `[wait=job]`
+#                        pause or a pause whose `until` time is still ahead. The date is the local day
+#                        that time falls on, shown when it is a later day than
+#                        today.
+#   ☾︎ Scheduled,         nobody until then: a future hold counts and the worker
+#   Scheduled · 2 Dec,   is not blocked. The moon is a hold whose reason starts
+#   Scheduled            "At bedtime"; otherwise the earliest date a future
+#                        hold carries that is not yet past, or no date. The glyph is U+263E plus
+#                        U+FE0E (text presentation), so T3 draws it in the
+#                        label's own colour, not an emoji.
+#   Snoozed · 2 Dec,     the captain put it off: a snooze counts and the worker
+#   Snoozed              is not blocked. The date is the one the snooze runs
+#                        to; a snooze with no date has none.
+#   Queued               firstmate: any other state crew-state can read,
+#                        blocked included, and a worker whose last word was
+#                        working while its thread sits idle. A pause with no
+#                        running job and no `until` time ahead is not a wait,
+#                        so it reads here.
+#   none                 while the worker works, so T3 shows its own Working,
+#                        and when crew-state reads the worker unknown with no
+#                        schedule or snooze counting.
 # The worker works while T3 reads its thread busy or while its steering inbox
 # holds an unhandled message, as when the captain's reply has just landed. A
-# run crew-state cannot read, a status log that cannot be folded, or a turn T3
-# cannot report where the label depends on it, leaves the card as it is.
+# run crew-state cannot read, a status log that cannot be read, or a turn T3
+# cannot report where the label depends on it, leaves the card as it is. A
+# date reads as the day and month, with the year when it is not this year.
 #
 # Usage:
 #   fm-t3-crew-status.sh sync
@@ -134,78 +131,40 @@ worker_thread() {  # <task-id>
   fm_backend_target_of_meta "$meta"
 }
 
-# Whether a hold of <kind> counts for <worker> (bin/fm-hold-count-lib.sh).
-has_hold() {  # <kind> <worker>
-  awk -F '\t' -v kind="$1" -v task="$2" '$1 == kind && $2 == task { found = 1; exit } END { exit !found }' "$WORK/holds"
+# Whether a line of <kind> counts for <worker> (bin/fm-hold-count-lib.sh).
+counts() {  # <kind> <worker>
+  fm_hold_counted "$1" "$2" < "$WORK/holds"
 }
 
-# Whether the captain snoozed <worker> (bin/fm-hold-count-lib.sh).
-snoozed() {  # <worker>
-  fm_hold_snoozed "$1" < "$WORK/holds" >/dev/null
-}
-
-# List in $WORK/boards each task that holds an open board. One read of the
-# registry per pass; the round inbox is read only when a task-owned board exists.
-read_open_boards() {
-  local reg inbox rec id line kind owner complete result
-  : > "$WORK/boards"
-  : > "$WORK/board-owners"
-  : > "$WORK/open-rounds"
-  reg=$(fm_procevent_registry_dir "$STATE")
-  inbox=$(fm_procevent_inbox_dir "$STATE")
-  [ -d "$reg" ] && [ ! -L "$reg" ] && [ -r "$reg" ] && [ -x "$reg" ] || return 0
-  for rec in "$reg"/*.source; do
-    [ -f "$rec" ] && [ ! -L "$rec" ] && [ -r "$rec" ] || continue
-    id=${rec##*/}
-    id=${id%.source}
-    kind='' owner='' complete=0
-    while IFS= read -r line; do
-      case "$line" in
-        kind=*) kind=${line#kind=} ;;
-        owner_task=*) owner=${line#owner_task=} ;;
-        argv:) complete=1; break ;;
-      esac
-    done 2>/dev/null < "$rec"
-    [ "$complete" = 1 ] && [ "$kind" = task-owned ] && [ -n "$owner" ] || continue
-    printf '%s\t%s\n' "$id" "$owner" >> "$WORK/board-owners"
-  done
-  [ -s "$WORK/board-owners" ] || return 0
-  if [ -e "$inbox" ] || [ -L "$inbox" ]; then
-    [ -d "$inbox" ] && [ ! -L "$inbox" ] && [ -r "$inbox" ] && [ -x "$inbox" ] || return 0
-  fi
-  fm_procevent_pending "$STATE" > "$WORK/pending-rounds"
-  while IFS= read -r result; do
-    fm_procevent_result_source_id "$result"
-  done < "$WORK/pending-rounds" > "$WORK/open-rounds"
-  while IFS=$'\t' read -r id owner; do
-    grep -Fqx -- "$id" "$WORK/open-rounds" || printf '%s\n' "$owner"
-  done < "$WORK/board-owners" > "$WORK/boards"
-}
-
-# True when a finished ship's work is already in: crew-state read its PR merged,
-# the merge poll recorded its recorded PR merged, or the commit its newest ready
-# report names is on a local-only project's default branch. Unreadable evidence
-# is not landed.
-ship_landed() {  # <worker> <crew-state-line>
-  local worker=$1 meta="$STATE/$1.meta" project branch ready head default
-  case "$2" in
-    'state: done · source: run-step · run passed: PR merged'*|'state: done · source: run-step · checks green: PR merged'*)
-      return 0
-      ;;
+# Whether the worker's own wait is still open: it is not blocked and holds no
+# open needs-decision, and a detached job of its own is running, it is parked on
+# review, or its current status line is a pause whose `until` time is still
+# ahead. Sets WAIT_DAY to the local date that time falls on when it is a later
+# day than today, else to nothing.
+own_wait_open() {  # <worker> <state> <kind> <crew-state-line>
+  local current until day
+  WAIT_DAY=
+  [ "$2" != blocked ] || return 1
+  current=$(status_current_line "$STATE/$1.status" "$3")
+  [ "$(status_line_verb "$current")" != needs-decision ] || return 1
+  ! grep -Fqx -- "$1" "$WORK/jobs" || return 0
+  [ "$2" = paused ] || return 1
+  case "$4" in 'state: paused · source: review-park'*) return 0 ;; esac
+  ! status_is_job_wait "$current" || return 0
+  until=$(status_paused_until "$current") || return 1
+  [ "$NOW" -lt "$until" ] || return 1
+  day=$(perl -e 'my @t = localtime($ARGV[0]); printf("%04d-%02d-%02d", $t[5] + 1900, $t[4] + 1, $t[3])' "$until" 2>/dev/null) || day=
+  case "$day" in
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) [[ ! "$day" > "$TODAY" ]] || WAIT_DAY=$day ;;
   esac
-  if fm_pr_url_parse "$(fm_meta_get "$meta" pr)" \
-    && fm_pr_poll_merge_already_notified "$STATE" "$worker" \
-      "$FM_PR_PROVIDER" "$FM_PR_HOST" "$FM_PR_PATH" "$FM_PR_NUMBER"; then
-    return 0
-  fi
-  [ "$(fm_meta_get "$meta" mode)" = local-only ] || return 1
-  project=$(fm_meta_get "$meta" project)
-  [ -n "$project" ] || return 1
-  branch=$(fm_meta_get "$meta" branch)
-  ready=$(fm_dod_local_newest_ready "$STATE/$worker.status") || return 1
-  head=$(fm_dod_local_ready_head "$project" "$ready" "${branch:-fm/$worker}") || return 1
-  default=$(fm_dod_local_default_branch "$project") || return 1
-  git -C "$project" merge-base --is-ancestor "$head" "refs/heads/$default" 2>/dev/null
+  return 0
+}
+
+# A label and the date it runs to, as the card shows it.
+dated_label() {  # <label> <YYYY-MM-DD or empty>
+  local words=''
+  [ -z "$2" ] || words=$(fm_hold_date_words "$2" "$TODAY")
+  if [ -n "$words" ]; then printf '%s · %s' "$1" "$words"; else printf '%s' "$1"; fi
 }
 
 # The label for <worker> between turns, or - to leave its card. <run> is the
@@ -213,8 +172,8 @@ ship_landed() {  # <worker> <crew-state-line>
 # crew-state's reading.
 between_label() {  # <worker> <state> <run> <line>
   local worker=$1 state=$2 run=$3 line=$4 log="$STATE/$1.status" meta="$STATE/$1.meta"
-  local kind open key verb board=0 other=0 open_board=0
-  if has_hold captain "$worker"; then
+  local kind put_off=0 until='' listening=0 when
+  if counts captain "$worker" || counts back "$worker"; then
     printf 'Waiting for captain'
     return
   fi
@@ -224,41 +183,29 @@ between_label() {  # <worker> <state> <run> <line>
       return
     fi
   fi
-  kind=$(sed -n 's/^kind=//p' "$meta" | head -n 1)
+  # crew-state itself read the thread busy: the worker works, and the pass that
+  # follows its turn's end reads what it then declares.
+  case "$line" in 'state: working · source: pane'*) return ;; esac
+  kind=$(fm_meta_get "$meta" kind)
   kind=${kind:-ship}
-  open=$(status_open_decisions "$log" "$kind")
-  while IFS=$'\t' read -r key verb _; do
-    [ "$verb" = needs-decision ] || continue
-    if [ "$key" = board-review ]; then board=1; else other=1; fi
-  done <<EOF
-$open
-EOF
-  case "$state" in
-    done|parked|paused)
-      if grep -Fqx -- "$worker" "$WORK/boards" && ! has_hold future "$worker"; then
-        open_board=1
-      fi
-      ;;
-  esac
-  if ! snoozed "$worker" && { [ "$board" = 1 ] || [ "$open_board" = 1 ] \
-    || { [ "$state" = "done" ] && [ "$kind" = ship ] \
-      && [ "$(fm_meta_get "$meta" yolo)" != on ] && ! ship_landed "$worker" "$line"; }; }; then
+  ! until=$(fm_hold_snoozed "$worker" < "$WORK/holds") || put_off=1
+  if grep -Fqx -- "$worker" "$WORK/boards" && fm_board_counts "$worker" "$line" < "$WORK/holds"; then
+    listening=1
+  fi
+  if [ "$put_off" = 0 ] && { [ "$listening" = 1 ] || fm_ship_awaits_word "$STATE" "$worker" "$line"; }; then
     printf 'Waiting for captain'
   elif [ -n "$run" ]; then
     printf '%s' "$run"
   elif [ "$state" = failed ]; then
     printf 'Failed'
-  elif has_hold bedtime "$worker" \
-    && { [ "$state" = "done" ] || [ "$state" = parked ] || [ "$state" = paused ]; }; then
-    printf '☾︎ Scheduled'
-  elif [ "$open_board" = 1 ] || { [ "$state" = "done" ] && [ "$other" = 0 ] \
-    && snoozed "$worker" && ! has_hold future "$worker"; }; then
-    printf 'Waiting'
-  elif [ "$state" = "done" ] || [ "$state" = blocked ] \
-    || { [ "$state" = parked ] && [ "$other" = 1 ]; } || has_hold future "$worker"; then
+  elif own_wait_open "$worker" "$state" "$kind" "$line"; then
+    dated_label Waiting "$WAIT_DAY"
+  elif [ "$state" != blocked ] && when=$(fm_hold_scheduled "$worker" "$TODAY" < "$WORK/holds"); then
+    if [ "$when" = bedtime ]; then printf '☾︎ Scheduled'; else dated_label Scheduled "$when"; fi
+  elif [ "$state" != blocked ] && [ "$put_off" = 1 ]; then
+    dated_label Snoozed "$until"
+  elif [ "$state" != unknown ]; then
     printf 'Queued'
-  elif [ "$state" = parked ] || [ "$state" = paused ] || snoozed "$worker"; then
-    printf 'Waiting'
   fi
 }
 
@@ -307,8 +254,9 @@ sync_pass() {
     [ -z "$pids" ] || wait $pids
     return 0
   fi
+  TODAY=$(date +%Y-%m-%d)
   if ! { "$SCRIPT_DIR/fm-fleet-snapshot.sh" --contribution-input > "$WORK/snapshot.json" 2>"$WORK/snapshot.err" \
-    && fm_hold_counts < "$WORK/snapshot.json" > "$WORK/holds"; }; then
+    && fm_hold_counts "$TODAY" < "$WORK/snapshot.json" > "$WORK/holds"; }; then
     # shellcheck disable=SC2086  # one pid per word
     wait $pids
     echo "t3-crew-status: the backlog could not be read: $(head -n 1 "$WORK/snapshot.err" | grep . || echo unreadable); the next pass retries"
@@ -316,7 +264,9 @@ sync_pass() {
   fi
   # shellcheck disable=SC2086  # one pid per word
   wait $pids
-  read_open_boards
+  fm_open_board_tasks "$STATE" | cut -f 1 > "$WORK/boards"
+  FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-job.sh" live 2>/dev/null | cut -f 1 > "$WORK/jobs"
+  NOW=$(date +%s)
   n=0
   while IFS=$'\t' read -r worker thread; do
     line=$(head -n 1 "$WORK/$n.state")

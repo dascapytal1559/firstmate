@@ -477,6 +477,110 @@ test_preview_presents_an_unread_note_and_leaves_it_for_the_drain() {
   pass "a preview presents an unread note and leaves it unread for the next drain"
 }
 
+# write_note <state> <id> <epoch> <body>: an inbox note as bin/fm-inbox.sh
+# writes one, received at <epoch>.
+write_note() {
+  mkdir -p "$1/inbox"
+  printf 'id=%s\nat=%s\nsource=text\nannounce_marker=1\n--\n%s\n' \
+    "$2" "$(date -u -r "$3" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$3" +%Y-%m-%dT%H:%M:%SZ)" "$4" > "$1/inbox/$2.note"
+}
+
+# A note's own wake is presented once, and an actor that could not act on it
+# may acknowledge that wake: on 2 Dec the away session held a voice-journal
+# note that was main's work, and main's restart then read "Nothing is
+# waiting". So every drain, and session start's preview, lists each note not
+# yet acknowledged with how long it has waited, oldest first, until it is.
+test_unacknowledged_inbox_notes_stay_listed_with_their_age() {
+  local dir state summary now older newer
+  if ! command -v jq >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
+    pass "unacknowledged inbox notes stay listed with their age (skipped: jq or python3 missing)"
+    return 0
+  fi
+  dir=$(make_case inbox-waiting)
+  state="$dir/state"
+  summary="$dir/summary"
+  now=$(date +%s)
+  older="$((now - 3 * 3600 - 60))-Older1"
+  newer="$((now - 600))-Newer2"
+  write_note "$state" "$older" "$((now - 3 * 3600 - 60))" '[life-archive voice-journal, automated] a new voice journal is ready'
+  write_note "$state" "$newer" "$((now - 600))" 'Discord: the export round
+failed'
+
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$dir/drain.out" 2>/dev/null || fail "the drain failed: $(cat "$dir/drain.out")"
+  grep -F 'INBOX WAITING (' "$dir/drain.out" >/dev/null || fail "the drain listed no waiting note: $(cat "$dir/drain.out")"
+  grep -Fx "$older waiting 3 h: [life-archive voice-journal, automated] a new voice journal is ready" "$dir/drain.out" >/dev/null \
+    || fail "the older note was not listed with its age: $(cat "$dir/drain.out")"
+  grep -Fx "$newer waiting 10 min: Discord: the export round failed" "$dir/drain.out" >/dev/null \
+    || fail "the newer note was not listed on one line with its age: $(cat "$dir/drain.out")"
+  [ "$(grep -n "$older waiting" "$dir/drain.out" | cut -d: -f1)" -lt "$(grep -n "$newer waiting" "$dir/drain.out" | cut -d: -f1)" ] \
+    || fail "the notes were not listed oldest first: $(cat "$dir/drain.out")"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$dir/again.out" 2>/dev/null || fail "the second drain failed"
+  grep -F "$older waiting" "$dir/again.out" >/dev/null || fail "a presented but unacknowledged note dropped off the list"
+
+  FM_STATE_OVERRIDE="$state" "$DRAIN" --preview "$summary" > "$dir/preview.out" 2>&1 || fail "the preview failed: $(cat "$dir/preview.out")"
+  grep -F "$older waiting 3 h" "$dir/preview.out" >/dev/null || fail "session start's preview did not list the waiting note"
+  grep -qx 'inbox=2' "$summary" || fail "the preview summary did not count the waiting notes: $(cat "$summary")"
+
+  FM_STATE_OVERRIDE="$state" "$ROOT/bin/fm-inbox.sh" drain --ack "$older" >/dev/null || fail "could not acknowledge the older note"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$dir/acked.out" 2>/dev/null || fail "the drain after one acknowledgement failed"
+  ! grep -F "$older" "$dir/acked.out" >/dev/null || fail "an acknowledged note was still listed: $(cat "$dir/acked.out")"
+  grep -F "$newer waiting" "$dir/acked.out" >/dev/null || fail "the note still waiting was dropped"
+  FM_STATE_OVERRIDE="$state" "$ROOT/bin/fm-inbox.sh" drain --ack "$newer" >/dev/null || fail "could not acknowledge the newer note"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" --preview "$summary" > "$dir/empty.out" 2>&1 || fail "the preview of an empty inbox failed"
+  ! grep -F 'INBOX WAITING' "$dir/empty.out" >/dev/null || fail "an empty inbox printed a section: $(cat "$dir/empty.out")"
+  grep -qx 'inbox=0' "$summary" || fail "an empty inbox was counted: $(cat "$summary")"
+  pass "every drain and session start's preview list each unacknowledged inbox note with its age, oldest first, until it is acknowledged"
+}
+
+# The away branch may not act on main's notes, so its drain never lists them
+# or tells it to acknowledge one: on 2 Dec an actor that could not act on a note
+# acknowledged it, and main's restart read "Nothing is waiting".
+test_branch_drain_leaves_main_inbox_notes_to_main() {
+  local dir state
+  if ! command -v jq >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
+    pass "the branch's drain leaves main's inbox notes to main (skipped: jq or python3 missing)"
+    return 0
+  fi
+  dir=$(make_case inbox-branch)
+  state="$dir/state"
+  write_note "$state" "$(date +%s)-Main1" "$(date +%s)" 'a note that is main'"'"'s work'
+  printf '1\n' > "$state/.branch-eligible-rows"
+  FM_SUPERVISION_ACTOR=branch FM_STATE_OVERRIDE="$state" "$DRAIN" > "$dir/branch.out" 2>&1 \
+    || fail "the branch's drain failed: $(cat "$dir/branch.out")"
+  ! grep -F 'INBOX WAITING' "$dir/branch.out" >/dev/null \
+    || fail "the branch's drain listed main's inbox note: $(cat "$dir/branch.out")"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$dir/main.out" 2>&1 || fail "main's drain failed: $(cat "$dir/main.out")"
+  grep -F "a note that is main's work" "$dir/main.out" >/dev/null \
+    || fail "main's drain did not list its own waiting note: $(cat "$dir/main.out")"
+  pass "the away branch's drain leaves main's unacknowledged inbox notes to main"
+}
+
+# An inbox that cannot be read is not an empty inbox: session start's preview
+# must not count it as nothing waiting.
+test_unreadable_inbox_marks_the_preview_incomplete() {
+  local dir state summary
+  if ! command -v jq >/dev/null 2>&1; then
+    pass "an unreadable inbox marks the preview incomplete (skipped: jq missing)"
+    return 0
+  fi
+  dir=$(make_case inbox-unreadable)
+  state="$dir/state"
+  summary="$dir/summary"
+  write_note "$state" "$(date +%s)-Lost1" "$(date +%s)" 'a note the preview cannot read'
+  printf '#!/bin/sh\nexit 1\n' > "$dir/fakebin/python3"
+  chmod +x "$dir/fakebin/python3"
+  HOME="$dir" PATH="$dir/fakebin:$PATH" FM_STATE_OVERRIDE="$state" "$DRAIN" --preview "$summary" > "$dir/preview.out" 2>&1 \
+    || fail "the preview failed: $(cat "$dir/preview.out")"
+  grep -Fx 'INBOX WAITING: the inbox could not be read; read it with bin/fm-inbox.sh list.' "$dir/preview.out" >/dev/null \
+    || fail "the preview did not say the inbox could not be read: $(cat "$dir/preview.out")"
+  grep -qx 'complete=0' "$summary" || fail "an unreadable inbox left the preview complete: $(cat "$summary")"
+  HOME="$dir" PATH="$dir/fakebin:$PATH" FM_STATE_OVERRIDE="$state" "$DRAIN" > "$dir/drain.out" 2>&1 \
+    || fail "an unreadable inbox changed the drain's exit status: $(cat "$dir/drain.out")"
+  grep -F 'INBOX WAITING: the inbox could not be read' "$dir/drain.out" >/dev/null \
+    || fail "the drain did not say the inbox could not be read: $(cat "$dir/drain.out")"
+  pass "an inbox that cannot be read is named and marks session start's preview incomplete, never empty"
+}
+
 # A home with no cursor manifest reads each offset from the legacy per-task
 # cursor the OPEN DECISIONS fold advances. The preview runs that fold, so it
 # must pin the offsets first or the next drain would read the note as shown.
@@ -515,3 +619,6 @@ test_empty_queue_does_not_swallow_later_signal_annotation
 test_routine_working_and_covered_done_stay_silent_on_the_empty_queue
 test_preview_presents_an_unread_note_and_leaves_it_for_the_drain
 test_preview_keeps_a_note_unread_on_a_home_with_only_legacy_cursors
+test_unacknowledged_inbox_notes_stay_listed_with_their_age
+test_branch_drain_leaves_main_inbox_notes_to_main
+test_unreadable_inbox_marks_the_preview_incomplete

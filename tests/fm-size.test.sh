@@ -204,6 +204,64 @@ test_running_work_is_counted() {
   pass "running workers and moments-old starts are held at their remainder, so a job moves to an account with room"
 }
 
+# nm_config <claude-launcher|-> [extra-line]: the no-mistakes config the
+# pipeline reads, under the case's home, naming that launcher or none.
+nm_config() {
+  mkdir -p "$USER_HOME/.no-mistakes"
+  {
+    printf '# Which Claude account the pipeline runs on.\nagent: claude\n'
+    [ "$1" = - ] || printf 'agent_path_override:\n  claude: "%s"   # set at bedtime\n' "$1"
+    printf 'review_agent_timeout: "1h"\n'
+  } > "$USER_HOME/.no-mistakes/config.yaml"
+}
+
+pipeline_record_account() {
+  last_record | jq -r '[.running[] | select(.source == "pipeline") | .account] | join(",")'
+}
+
+test_pipeline_runs_count_on_the_launchers_account() {
+  local out rc
+  new_case pipeline
+  sizing_config "[{\"id\":\"$CASE/a1\",\"plan\":\"small\",\"pipeline_launcher\":\"~/bin/claude-a1\"},{\"id\":\"$CASE/a2\",\"plan\":\"big\",\"pipeline_launcher\":\"$CASE/claude-a2\"}]"
+  account "$CASE/a1" 90 300 90 24
+  account "$CASE/a2" - 0 90 48
+  running_ship gated "$CASE/a1" claude-opus-5-5 0
+  printf 'mode=no-mistakes\nbranch=fm/gated\n' >> "$HOME_DIR/state/gated.meta"
+  cat > "$FAKEBIN/no-mistakes" <<'SH'
+#!/usr/bin/env bash
+[ "$1 $2" = "axi status" ] || exit 2
+printf 'runs[1]{id,branch,status}:\n  r1,fm/gated,running\n'
+SH
+  chmod +x "$FAKEBIN/no-mistakes"
+
+  # The literal tilde is the point: no-mistakes' config and the account both name ~.
+  # shellcheck disable=SC2088
+  nm_config "~/bin/claude-a1"
+  out=$(pick pl-1 2>&1); rc=$?
+  expect_code 0 "$rc" "the start is sized: $out"
+  assert_equals "$CASE/a1" "$(pipeline_record_account)" "the run is held on the account whose launcher no-mistakes names, ~ expanded on both sides"
+  assert_contains "$out" "$CASE/a1 (small) | 5h 90-17 held" "the worker and its pipeline run are both held there"
+
+  nm_config "$CASE/claude-a2"
+  pick pl-2 >/dev/null 2>&1
+  assert_equals "$CASE/a2" "$(pipeline_record_account)" "moving the launcher moves where the run is held, with nothing else to change"
+
+  nm_config "$CASE/claude-other"
+  out=$(pick pl-3 2>&1)
+  assert_contains "$out" "sizing: no-mistakes run of gated not counted: no-mistakes runs claude through $CASE/claude-other, which no account names as its pipeline_launcher" "a launcher no account names is reported"
+  assert_equals "" "$(pipeline_record_account)" "and its run is not held anywhere"
+
+  nm_config -
+  out=$(pick pl-4 2>&1)
+  assert_contains "$out" "sizing: no-mistakes run of gated not counted: $USER_HOME/.no-mistakes/config.yaml names no claude launcher" "a config naming no launcher is reported"
+
+  jq '.pipeline_account = "x"' "$HOME_DIR/config/worker-sizing.json" > "$CASE/c" && mv "$CASE/c" "$HOME_DIR/config/worker-sizing.json"
+  out=$(pick pl-5); rc=$?
+  expect_code 2 "$rc" "the retired key is an error"
+  assert_contains "$out" "pipeline_account is retired" "the error names the retired key and its replacement"
+  pass "a no-mistakes run is held on the account whose pipeline_launcher is the launcher no-mistakes' own config names"
+}
+
 test_fable_allowance_is_checked() {
   local out rc
   new_case fable
@@ -415,6 +473,7 @@ test_absent_config_reads_nothing
 test_fit_picks_the_soonest_weekly_reset
 test_no_fit_queues_until_the_soonest_reset
 test_running_work_is_counted
+test_pipeline_runs_count_on_the_launchers_account
 test_fable_allowance_is_checked
 test_unmeasured_account_proceeds_with_a_warning
 test_explicit_account_wins_and_is_recorded

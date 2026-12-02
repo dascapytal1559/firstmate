@@ -15,7 +15,10 @@
 # (bin/fm-afk-contract.sh), the supervision outcome store
 # (bin/fm-branch-outcome.sh), the held set in the backlog (tasks-axi), and the
 # status logs. Its order is fixed: supervisor health across the away window
-# first, then the captain's away instructions - their words verbatim, including
+# first, then any recorded start bin/fm-deferred-start.sh dropped inside the
+# window, when it was dropped and why it never started (work the captain
+# expected overnight that never began leads the brief), then the captain's away
+# instructions - their words verbatim, including
 # superseded in-session mandates - followed by the away session's account of
 # every visible action it took under them (each non-silent outcome-store row
 # from the window whose summary opens with the "per your away instructions:"
@@ -533,8 +536,8 @@ scan_landed_awaiting_cleanup() {  # -> <task>\t<url> rows
 }
 
 render_return_brief() {  # <evidence-file> <blockers-file> <since-epoch> <drain-ok>
-  local evidence=$1 blockers=$2 since=$3 drain_ok=$4 now record superseded superseded_at archive_dir stamp
-  local tag task key summary count routine routine_visible captain visible_outcomes live held_err last verb rows status url drained=0 pointer
+  local evidence=$1 blockers=$2 since=$3 drain_ok=$4 now record superseded superseded_at archive_dir stamp dropped why
+  local tag task key summary count routine routine_visible captain handed handed_part visible_outcomes live held_err last verb rows status url drained=0 pointer
   now=$(date +%s)
   # Where main processes outcomes through the drain's BRANCH OUTCOMES section
   # (the supervision host off Pi, docs/supervision-host.md "Captain outcomes"),
@@ -560,6 +563,20 @@ render_return_brief() {  # <evidence-file> <blockers-file> <since-epoch> <drain-
   # 1. health, first, always.
   printf 'Supervisor health:\n'
   awk -F '\t' '$1 == "evidence" && ($2 == "health" || ($2 == "lifecycle" && ($3 ~ /^outcome store unreadable/ || $3 ~ /^status file unreadable:/ || $3 ~ /^away-posture record (unreadable|missing):/ || $3 ~ /^archived away-posture record/ || $3 ~ /^superseded away-posture record/))) { print "  - " $3 }' "$evidence"
+
+  # 1b. work that was meant to start overnight and never did, first after
+  # health: a recorded start dropped inside the window, with when and why.
+  dropped=$([ -z "$since" ] || FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-deferred-start.sh" expired --since "$since" 2>/dev/null)
+  if [ -n "$dropped" ]; then
+    printf 'Never started:\n'
+    while IFS="$(printf '\t')" read -r task stamp why; do
+      [ -n "$task" ] || continue
+      printf '  - %s: dropped at %s, because %s\n' \
+        "$task" "$(epoch_to_iso "$stamp")" "${why:-the reason was not recorded}"
+    done <<EOF
+$(printf '%s\n' "$dropped" | awk -F '\t' '{ print $1 "\t" $2 "\t" $5 }')
+EOF
+  fi
 
   # 2. the captain's instructions, verbatim, then the session's account.
   printf 'Your instructions:\n'
@@ -676,8 +693,17 @@ EOF
   routine=$(printf '%s\n' "$STORE_ROWS" | awk -F '\t' '$3 == "routine" { n++ } END { print n + 0 }')
   routine_visible=$(printf '%s\n' "$STORE_ROWS" | awk -F '\t' '$3 == "routine" && $6 != "true" { n++ } END { print n + 0 }')
   captain=$(printf '%s\n' "$STORE_ROWS" | awk -F '\t' '$3 == "captain" { n++ } END { print n + 0 }')
-  visible_outcomes=$((routine_visible + captain))
-  printf '  %s outcome(s) handled by the away session (%s routine, %s escalated above)\n' "$((routine + captain))" "$routine" "$captain"
+  handed=$(printf '%s\n' "$STORE_ROWS" | awk -F '\t' '$3 == "main" { n++ } END { print n + 0 }')
+  visible_outcomes=$((routine_visible + captain + handed))
+  handed_part=
+  [ "$handed" -eq 0 ] || handed_part=", $handed handed back to main"
+  printf '  %s outcome(s) handled by the away session (%s routine%s, %s escalated above)\n' "$((routine + captain + handed))" "$routine" "$handed_part" "$captain"
+  if [ "$handed" -gt 0 ]; then
+    # Main already acted on each when its wake arrived; listed so the captain
+    # hears what main did with it.
+    printf '  handed back to the main session as its own standing work, which it acted on while you were away:\n'
+    printf '%s\n' "$STORE_ROWS" | awk -F '\t' '$3 == "main" { printf "    - %s: %s\n", $2, $5 }' | tail -10
+  fi
   if [ "$drained" -eq 1 ] && [ "$visible_outcomes" -gt 0 ] && [ "$drain_ok" -eq 1 ]; then
     printf '  the drain'"'"'s BRANCH OUTCOMES section presents the visible outcomes: each task'"'"'s captain outcomes on one line until you acknowledge them, visible routine notes once, past its limit as a count\n'
   elif [ "$drained" -eq 1 ] && [ "$visible_outcomes" -gt 0 ]; then
@@ -694,8 +720,8 @@ EOF
   # 7. cost.
   live=0
   for meta in "$STATE"/*.meta; do [ -f "$meta" ] && live=$((live + 1)); done
-  printf 'Cost: %s supervision outcome(s) recorded (%s routine, %s captain); %s task(s) live at return.\n' \
-    "$((routine + captain))" "$routine" "$captain" "$live"
+  printf 'Cost: %s supervision outcome(s) recorded (%s routine%s, %s captain); %s task(s) live at return.\n' \
+    "$((routine + captain + handed))" "$routine" "$handed_part" "$captain" "$live"
 }
 
 return_reconcile() {

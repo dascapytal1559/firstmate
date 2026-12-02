@@ -913,7 +913,7 @@ case "$command_name:$_command_action" in
   fm-remote-secondmate-control.sh:route)
     [ "${FM_FAKE_REMOTE_RC:-0}" -eq 0 ] || exit "$FM_FAKE_REMOTE_RC"
     printf 'schema=fm-remote-secondmate-control.v1\n'
-    printf 'backend=%s\n' "${FM_FAKE_ROUTE_BACKEND:-rex}"
+    [ "${FM_FAKE_ROUTE_NO_BACKEND:-0}" = 1 ] || printf 'backend=%s\n' "${FM_FAKE_ROUTE_BACKEND:-rex}"
     printf 'target=%s\n' "${FM_FAKE_ROUTE_TARGET:-00000001-0000-7000-8000-000000000002:00000003-0000-7000-8000-000000000004}"
     printf 'rex_session_id=session:00000001-0000-7000-8000-000000000002\n'
     printf 'rex_server=unix:///remote/rex.sock\n'
@@ -957,6 +957,11 @@ test_remote_full_probe_rex_backend_drift() {
   out=$(probe_remote "$w" full FM_FAKE_ROUTE_BACKEND=tmux)
   [ "$out" = "skipped|alive|0|||alive remote endpoint is recorded on backend 'tmux'; migrate or retire it explicitly" ] \
     || fail "an unsupported remote backend must be reported, got: $out"
+
+  out=$(probe_remote "$w" full FM_FAKE_ROUTE_NO_BACKEND=1 2>"$w/no-backend.err")
+  [ "$out" = "skipped|alive|0|||alive remote endpoint is recorded on backend 'missing'; migrate or retire it explicitly" ] \
+    || fail "a route reply naming no backend must be reported, got: $out"
+  [ ! -s "$w/no-backend.err" ] || fail "a route reply naming no backend printed to stderr: $(cat "$w/no-backend.err")"
   pass "full probe: remote backend drift is reported, never migrated"
 }
 
@@ -975,6 +980,27 @@ test_remote_full_probe_rex_readiness_verdicts() {
   [ "$out" = 'skipped|unknown|0|||remote host unavailable or endpoint state unknown; route preserved on lab-host' ] \
     || fail "an unreachable rex readiness probe must preserve the route, got: $out"
   pass "full probe: rex readiness gaps and unreachable hosts stay explicit"
+}
+
+test_remote_full_probe_readiness_reason_ignores_notes() {
+  local w out doctor_out
+  w=$(make_remote_probe_world probe-readiness-note)
+
+  # bin/fm-remote-doctor.sh's line protocol: a note never blocks readiness, so
+  # a failed gate whose only blocker is a missing required tool must name that
+  # tool, never the note's operator action.
+  doctor_out=$(printf '%s\n' \
+    'mode=check' \
+    'required tasks-axi=OUTDATED (incompatible)' \
+    'check herdr-server=ok: session fm-remote is running' \
+    "check herdr-detached=note: session fm-remote's server does not lead its own session (detached_server_daemon=false)" \
+    'action: herdr-detached: only to save this host in herdr, replace the server by live handoff' \
+    'error: required tools do not resolve on the remote runtime PATH: tasks-axi' \
+    'error: this host is not ready for a remote second mate')
+  out=$(probe_remote "$w" full FM_FAKE_REMOTE_RC=1 FM_FAKE_REMOTE_REPLY="$doctor_out")
+  [ "$out" = 'skipped|unknown|0|||remote readiness failed on lab-host: error: required tools do not resolve on the remote runtime PATH: tasks-axi' ] \
+    || fail "a readiness failure must name its blocking cause, not a note's action, got: $out"
+  pass "full probe: a non-blocking doctor note never becomes the readiness failure reason"
 }
 
 test_remote_full_probe_legacy_record_defaults_herdr() {
@@ -1021,6 +1047,7 @@ test_remote_poll_probe_unreachable_preserves_route
 test_remote_full_probe_rex_route
 test_remote_full_probe_rex_backend_drift
 test_remote_full_probe_rex_readiness_verdicts
+test_remote_full_probe_readiness_reason_ignores_notes
 test_remote_full_probe_legacy_record_defaults_herdr
 
 echo "# all fm-secondmate-liveness tests passed"

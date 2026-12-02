@@ -268,12 +268,19 @@ const FAKE_PROVIDERS = [
       id, label: id, options: [select("reasoningEffort", ["low", "medium", "high", "xhigh"]), select("serviceTier", ["default", "priority"])],
     })),
   },
-  // The live Grok catalog entry (docs/verification/runtime-backends.md).
+  // T3 replaced its Grok CLI driver with Grok Build: the retired grok
+  // instance stays listed for its usage history but cannot run threads, and
+  // Grok runs on the ACP registry's grok-build agent (xAI's Grok CLI), whose
+  // catalog is the live one in docs/verification/runtime-backends.md.
   {
-    providerInstanceId: "grok", driverKind: "grok", displayName: "Grok", constraints: [],
-    runtimeModes: ["approval-required", "auto", "full-access"],
+    providerInstanceId: "grok", driverKind: "grok", displayName: "Grok Build (legacy ACP)",
+    constraints: ["This provider is retired; use Grok Build."],
+    models: [{ id: "grok-4.7", options: [{ id: "reasoningEffort", values: ["xhigh", "high", "medium", "low"], default: "high" }] }],
+  },
+  {
+    providerInstanceId: "acpRegistry_grok_build", driverKind: "acpRegistry", agentId: "grok-build", displayName: "Grok Build", constraints: [],
     models: ["grok-4.7", "grok-4.7-build-fast"].map((id) => ({
-      id, options: [{ id: "reasoningEffort", values: ["xhigh", "high", "medium", "low"], default: "high" }],
+      id, options: [{ id: "reasoning_effort", values: ["xhigh", "high", "medium", "low"], default: "high" }],
     })),
   },
 ];

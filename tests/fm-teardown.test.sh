@@ -5968,6 +5968,106 @@ test_command_under_the_agent_holds_cleanup() {
   pass "a command under the agent and an orphaned agent are the worker's work, not the worker"
 }
 
+# A harness starts each stdio MCP server its configuration declares as its own
+# direct child, in the worker's copy. Such a server is part of the agent: it
+# holds nothing, and the reap stops it with the worker's own processes. A
+# background command the agent started the same way - a direct non-shell child,
+# as a shell's exec of a lone command leaves it - is the worker's work and still
+# holds cleanup, so only the agent's configuration tells the two apart.
+child_with_args() {  # <parent-pid> <args> -> pid of that parent's child running exactly <args>
+  ps -axo pid=,ppid=,args= | awk -v p="$1" -v a="$2" '
+    { pid = $1; ppid = $2; sub(/^[ ]*[0-9]+[ ]+[0-9]+[ ]+/, "") }
+    ppid == p && $0 == a { print pid; exit }'
+}
+
+test_claude_mcp_server_does_not_hold_cleanup() {
+  local case_dir rc rc_done held holder agent server server_pid work_pid token server_alive=0 work_alive=0
+  case_dir=$(make_case live-process-mcp-claude)
+  write_meta "$case_dir" no-mistakes ship
+  land_shippable_commit "$case_dir"
+  server=$(fm_agent_standin "$case_dir/mcpbin") || fail "mcp-claude: no long-running stand-in survives a foreign name here"
+  mkdir -p "$case_dir/claude-config"
+  printf '{"mcpServers":{"fixture":{"type":"stdio","command":"%s","args":["300"]}}}\n' "$server" \
+    > "$case_dir/claude-config/.claude.json"
+  # shellcheck disable=SC2016 # the inner shells expand their own parameters
+  holder=$(start_detached_in "$case_dir" fm-agent-parent bash -c \
+    '(cd "$1" && export CLAUDE_CONFIG_DIR="$2" && exec -a claude bash -c "\"\$1\" 300 & sleep 301 & wait" _ "$3") & wait' \
+    _ "$case_dir/wt" "$case_dir/claude-config" "$server")
+  sleep 0.3
+  agent=$(pgrep -P "$holder" | head -1)
+  server_pid=$(child_with_args "$agent" "$server 300")
+  work_pid=$(child_with_args "$agent" "sleep 301")
+  [ -n "$agent" ] && [ -n "$server_pid" ] && [ -n "$work_pid" ] \
+    || { kill -KILL "$holder" ${agent:+"$agent"} 2>/dev/null; fail "mcp-claude: fixture did not start"; }
+
+  rc=0
+  run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  held=$(cat "$case_dir/stderr")
+  token=$(held_token "$case_dir/stderr")
+  rc_done=0
+  run_teardown "$case_dir" --stop-leftovers "$token" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc_done=$?
+  kill -0 "$server_pid" 2>/dev/null && server_alive=1
+  kill -0 "$work_pid" 2>/dev/null && work_alive=1
+  kill -KILL "$server_pid" "$work_pid" "$agent" "$holder" 2>/dev/null || true
+  [ "$rc" = 7 ] && [ "$rc_done" = 0 ] \
+    || fail "mcp-claude: expected a hold, then a finished cleanup (got $rc, $rc_done): $held $(cat "$case_dir/stderr")"
+  assert_contains "$held" "pid $work_pid," "mcp-claude: the background command did not hold cleanup"
+  assert_not_contains "$held" "pid $server_pid," "mcp-claude: the agent's MCP server held cleanup"
+  [ "$server_alive" = 0 ] && [ "$work_alive" = 0 ] || fail "mcp-claude: cleanup left a process running"
+  grep -Eq "stopping the worker's own processes:.* $server_pid \(" "$case_dir/stderr" \
+    || fail "mcp-claude: the MCP server was not named with the worker's own processes: $(cat "$case_dir/stderr")"
+  assert_grep "stopping pid $work_pid, running" "$case_dir/stderr" \
+    "mcp-claude: the background command was not named as the worker's work"
+  pass "a Claude agent's configured MCP server holds nothing and is stopped by name; its background command still holds"
+}
+
+test_codex_mcp_servers_do_not_hold_cleanup() {
+  local case_dir rc rc_done held agent server fixture_pid extra_pid off_pid token pid alive=''
+  python3 -c 'import tomllib' 2>/dev/null || { pass "a Codex agent's configured MCP servers hold nothing (skipped: python3 has no tomllib)"; return 0; }
+  case_dir=$(make_case live-process-mcp-codex)
+  write_meta "$case_dir" no-mistakes ship
+  land_shippable_commit "$case_dir"
+  server=$(fm_agent_standin "$case_dir/mcpbin") || fail "mcp-codex: no long-running stand-in survives a foreign name here"
+  mkdir -p "$case_dir/codex-home" "$case_dir/elsewhere"
+  printf '[mcp_servers.fixture]\ncommand = "%s"\nargs = ["300"]\n\n[mcp_servers.off]\ncommand = "%s"\nargs = ["302"]\nenabled = false\n' \
+    "$server" "$server" > "$case_dir/codex-home/config.toml"
+  # The agent works outside the copy, as Codex's shared app-server does, and
+  # starts each server in the worker's copy; one server comes from a -c
+  # override on its command line, and one the configuration disables.
+  # shellcheck disable=SC2016 # the inner shells expand their own parameters
+  agent=$(start_detached_in "$case_dir/elsewhere" fm-agent-parent bash -c \
+    'export CODEX_HOME="$2"; exec -a codex bash -c "for a in 300 301 302; do (cd \"\$1\" && exec \"\$2\" \"\$a\") & done; wait" \
+      _ "$1" "$3" -c "mcp_servers.extra.command=\"$3\"" -c "mcp_servers.extra.args=[\"301\"]"' \
+    _ "$case_dir/wt" "$case_dir/codex-home" "$server")
+  sleep 0.3
+  fixture_pid=$(child_with_args "$agent" "$server 300")
+  extra_pid=$(child_with_args "$agent" "$server 301")
+  off_pid=$(child_with_args "$agent" "$server 302")
+  [ -n "$fixture_pid" ] && [ -n "$extra_pid" ] && [ -n "$off_pid" ] \
+    || { pkill -KILL -P "$agent" 2>/dev/null; kill -KILL "$agent" 2>/dev/null; fail "mcp-codex: fixture did not start"; }
+
+  rc=0
+  run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  held=$(cat "$case_dir/stderr")
+  token=$(held_token "$case_dir/stderr")
+  rc_done=0
+  run_teardown "$case_dir" --stop-leftovers "$token" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc_done=$?
+  for pid in "$fixture_pid" "$extra_pid" "$off_pid"; do
+    ! kill -0 "$pid" 2>/dev/null || alive="$alive $pid"
+  done
+  kill -KILL "$fixture_pid" "$extra_pid" "$off_pid" "$agent" 2>/dev/null || true
+  [ "$rc" = 7 ] && [ "$rc_done" = 0 ] \
+    || fail "mcp-codex: expected a hold, then a finished cleanup (got $rc, $rc_done): $held $(cat "$case_dir/stderr")"
+  assert_contains "$held" "pid $off_pid," "mcp-codex: a server the configuration disables did not hold cleanup"
+  assert_not_contains "$held" "pid $fixture_pid," "mcp-codex: the configured MCP server held cleanup"
+  assert_not_contains "$held" "pid $extra_pid," "mcp-codex: the MCP server from a -c override held cleanup"
+  [ -z "$alive" ] || fail "mcp-codex: cleanup left processes running:$alive"
+  grep -Eq "stopping the worker's own processes:.* $fixture_pid \(.* $extra_pid \(|stopping the worker's own processes:.* $extra_pid \(.* $fixture_pid \(" \
+    "$case_dir/stderr" \
+    || fail "mcp-codex: the MCP servers were not named with the worker's own processes: $(cat "$case_dir/stderr")"
+  pass "a Codex agent outside the copy holds nothing through its configured MCP servers, which are stopped by name"
+}
+
 test_detached_job_is_stopped_and_its_records_removed() {
   local case_dir rc runner pgid
   case_dir=$(make_case detached-job-reap)
@@ -7360,6 +7460,8 @@ test_stop_leftovers_is_narrow
 test_worker_own_processes_do_not_hold_cleanup
 test_agent_outliving_its_pane_is_not_reported_as_interrupted
 test_command_under_the_agent_holds_cleanup
+test_claude_mcp_server_does_not_hold_cleanup
+test_codex_mcp_servers_do_not_hold_cleanup
 test_detached_job_is_stopped_and_its_records_removed
 test_lsof_absent_reaps_tmux_process_group
 test_lsof_absent_reports_the_group_work_it_interrupts

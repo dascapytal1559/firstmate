@@ -3,9 +3,10 @@
 # optionally acknowledge handled records,
 # annotate every unread line for validated signal status keys, surface unread
 # informational status lines, latest captain-facing statuses not covered by a
-# newer branch outcome, the captain calls waiting on the captain (WAITING FOR
+# newer branch outcome, what waits on the captain now (WAITING FOR
 # CAPTAIN), OPEN DECISIONS, captain-call record divergence, unread
-# review-board feedback (BOARD FEEDBACK), and on
+# review-board feedback (BOARD FEEDBACK), the captain's inbox notes nobody has
+# acknowledged yet with their age (INBOX WAITING), and on
 # a supervision-host home the supervision session's new and unprocessed
 # outcomes (BRANCH OUTCOMES), then, in a T3 turn, claim that turn's usage for
 # what it was about (claim_wake_usage), then assert liveness.
@@ -37,6 +38,7 @@
 #   unusable    queued rows too malformed to present, which a drain retires
 #               and reports
 #   unread      UNREAD STATUS lines
+#   inbox       INBOX WAITING notes
 #   backstop    STATUS OUTCOME BACKSTOP lines, omitted ones included
 #   captain     tasks with unprocessed captain outcomes, held-back rows included
 #   routine     unread visible routine outcomes
@@ -93,7 +95,7 @@ PREVIEW_ROUTINE=0
 PREVIEW_COMPLETE=1
 PRESENTATION_LOCK_TIMEOUT=${FM_STATUS_PRESENTATION_LOCK_TIMEOUT:-10}
 BRANCH_OUTCOMES_RC=0
-# This presentation's backlog hold counts (load_hold_counts).
+# This presentation's counted holds, boards, and landings (load_hold_counts).
 HOLD_COUNTS=
 HOLD_COUNTS_STATE=skipped
 # The tasks BRANCH OUTCOMES presented, oldest first, for claim_wake_usage.
@@ -255,6 +257,7 @@ write_preview_summary() {
   esac
   grep -q '^unread=' "$PREVIEW_STAGING" || printf 'unread=0\n' >> "$PREVIEW_STAGING" || return 1
   grep -q '^backstop=' "$PREVIEW_STAGING" || printf 'backstop=0\n' >> "$PREVIEW_STAGING" || return 1
+  grep -q '^inbox=' "$PREVIEW_STAGING" || printf 'inbox=0\n' >> "$PREVIEW_STAGING" || return 1
   {
     printf 'rows=%s\n' "$PREVIEW_ROWS"
     printf 'unusable=%s\n' "$PREVIEW_UNUSABLE"
@@ -567,70 +570,100 @@ EOF
   [ "$shown" -gt 0 ] || return 0
 }
 
-# Read this home's backlog holds once per presentation, by the one rule
+# Read what counts for each task once per presentation, by the one rule
 # bin/fm-hold-count-lib.sh owns, for WAITING FOR CAPTAIN and the snooze marks on
-# OPEN DECISIONS. Sets HOLD_COUNTS to its lines and HOLD_COUNTS_STATE to ok, to
-# unreadable when the backlog could not be read in time (FM_HOLD_COUNT_TIMEOUT
+# OPEN DECISIONS: bin/fm-hold-count.sh's lines, which carry the backlog's holds,
+# the review boards open to the captain, and the landings that need the
+# captain's word. Sets HOLD_COUNTS to its lines and HOLD_COUNTS_STATE to ok, to
+# unreadable when they could not be read in time (FM_HOLD_COUNT_TIMEOUT
 # seconds, default 20), or to skipped when the status logs are not this home's
 # own (state is not $FM_HOME/state), since another home's backlog says nothing
 # about them. Never fails the drain.
 load_hold_counts() {
-  local bound snapshot
+  local bound
   HOLD_COUNTS=
   HOLD_COUNTS_STATE=skipped
   [ "$STATE" = "$FM_HOME/state" ] || return 0
   bound=${FM_HOLD_COUNT_TIMEOUT:-20}
   case "$bound" in ''|*[!0-9]*|0) bound=20 ;; esac
   HOLD_COUNTS_STATE=unreadable
-  snapshot=$(fm_run_timed "$bound" env FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
-    "$SCRIPT_DIR/fm-fleet-snapshot.sh" --contribution-input 2>/dev/null) || return 0
-  HOLD_COUNTS=$(printf '%s\n' "$snapshot" | fm_hold_counts) || { HOLD_COUNTS=; return 0; }
+  HOLD_COUNTS=$(fm_run_timed "$bound" env FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
+    "$SCRIPT_DIR/fm-hold-count.sh" 2>/dev/null) || { HOLD_COUNTS=; return 0; }
   HOLD_COUNTS_STATE=ok
 }
 
-# The words for a snooze running to <until>: its date, no date, or a date that
-# has passed (a parked hold stays a snooze after its date until it is lifted).
+# The words for a snooze running to <until>: its date, or no date.
 snooze_mark() {  # <until-or-empty>
   if [ -z "$1" ]; then
     printf 'snoozed, no date'
-  elif [[ "$1" > "$(date +%Y-%m-%d)" ]]; then
-    printf 'snoozed until %s' "$1"
   else
-    printf 'snoozed, its date %s has passed' "$1"
+    printf 'snoozed until %s' "$1"
   fi
 }
 
-# Print the WAITING FOR CAPTAIN section: every captain call held in this home's
-# backlog that is due, by bin/fm-hold-count-lib.sh's rule - the same rule that
-# labels a live T3 worker's card "Waiting for captain" - with the task it was
-# raised for and any blocker it still waits behind. A call the captain put off
-# to a later date is not listed as waiting; one closing line names those with
-# their dates, so they stay in sight. Bounded and silent: nothing prints when no
-# captain call is held. A backlog that could not be read is said so, since the
-# snooze marks on OPEN DECISIONS are then missing too.
+# Print the WAITING FOR CAPTAIN section: everything that waits on the captain
+# now in this home, by bin/fm-hold-count-lib.sh's rule - the same rule that
+# labels a live T3 worker's card "Waiting for captain". That is every captain
+# call held in the backlog and due, with the task it was raised for; every park
+# the captain dated whose date has arrived; every review board a task holds
+# open to the captain; and every finished ship whose landing needs the
+# captain's word. A board or landing is listed only when no due call is already
+# listed for its task and the captain has not put the task off. Two closing
+# lines keep in sight what is not waiting: the calls and parks the captain put
+# off to a later date, with those dates, and the calls that wait behind
+# unfinished work, with that work. Bounded and silent: nothing prints when
+# nothing counts. Counts that could not be read are said so, since the snooze
+# marks on OPEN DECISIONS are then missing too.
 print_waiting_for_captain_section() {
   local kind task row origin until blockers title line output='' used=0 shown=0 omitted=0 bytes
-  local later='' item_bytes=220 global_bytes=3000 tab
+  local later='' behind='' due='' item_bytes=220 global_bytes=3000 tab
   if [ "$HOLD_COUNTS_STATE" = unreadable ]; then
-    printf 'WAITING FOR CAPTAIN: the backlog could not be read, so the captain calls are not listed here and OPEN DECISIONS carries no snooze marks; read them with bin/fm-tasks-axi.sh list.\n'
+    printf 'WAITING FOR CAPTAIN: what waits on the captain could not be read in time (the backlog, or a worker'"'"'s state behind it), so it is not listed here and OPEN DECISIONS carries no snooze marks; read the captain calls with bin/fm-tasks-axi.sh list.\n'
     return
   fi
   [ "$HOLD_COUNTS_STATE" = ok ] && [ -n "$HOLD_COUNTS" ] || return 0
   tab=$(printf '\t')
+  # The tasks a due call or a returned park already counts for, so a board or
+  # landing of the same task is not listed twice.
+  due=$(printf '%s\n' "$HOLD_COUNTS" | awk -F '\t' '$1 == "captain" || $1 == "back" { print $2 }')
   while IFS=$tab read -r kind task row origin until blockers title; do
-    [ "$task" = "$row" ] || continue
     case "$kind" in
-      dated)
-        later="$later${later:+, }$row until $until"
+      captain|back|behind|snoozed)
+        [ "$task" = "$row" ] || continue
+        ;;
+    esac
+    case "$kind" in
+      snoozed)
+        [ "$until" = - ] || later="$later${later:+, }$row until $until"
         continue
         ;;
-      captain) ;;
+      behind)
+        behind="$behind${behind:+, }$row behind $blockers"
+        continue
+        ;;
+      captain)
+        line=$row
+        [ "$origin" = - ] || line="$line (for $origin)"
+        line="$line: $title"
+        ;;
+      back)
+        line=$row
+        [ "$origin" = - ] || line="$line (for $origin)"
+        line="$line (parked until $until, now back): $title"
+        ;;
+      board|landing)
+        case "$due" in "$task"|"$task"$'\n'*|*$'\n'"$task"|*$'\n'"$task"$'\n'*) continue ;; esac
+        ! printf '%s\n' "$HOLD_COUNTS" | fm_hold_snoozed "$task" >/dev/null || continue
+        if [ "$kind" = board ]; then
+          line="$task: its review board is open to the captain ($row)"
+        elif [ "$title" = - ]; then
+          line="$task: finished, and landing it needs the captain's word"
+        else
+          line="$task: finished, and landing it needs the captain's word: $title"
+        fi
+        ;;
       *) continue ;;
     esac
-    line=$row
-    [ "$origin" = - ] || line="$line (for $origin)"
-    [ "$blockers" = - ] || line="$line (blocked by $blockers)"
-    line="$line: $title"
     fm_cap_line_var "$line" $((item_bytes - 1))
     line=$FM_LINE_CAP_LINE
     bytes=$(( ${#line} + 1 ))
@@ -645,8 +678,8 @@ print_waiting_for_captain_section() {
   done <<EOF
 $HOLD_COUNTS
 EOF
-  [ "$shown" -gt 0 ] || [ "$omitted" -gt 0 ] || [ -n "$later" ] || return 0
-  printf 'WAITING FOR CAPTAIN (captain calls held in the backlog and due, by the rule T3 labels Waiting for captain; a standing list, not new events, and a snoozed OPEN DECISIONS entry is never one of them):\n' || return 1
+  [ "$shown" -gt 0 ] || [ "$omitted" -gt 0 ] || [ -n "$later" ] || [ -n "$behind" ] || return 0
+  printf 'WAITING FOR CAPTAIN (what waits on the captain now, by the rule T3 labels Waiting for captain: calls held in the backlog and due, review boards open to the captain, and landings that need the captain'"'"'s word; a standing list, not new events, and a snoozed OPEN DECISIONS entry is never one of them):\n' || return 1
   [ "$shown" -gt 0 ] || [ "$omitted" -gt 0 ] || printf '(none due)\n' || return 1
   printf '%s' "$output" || return 1
   if [ "$omitted" -gt 0 ]; then
@@ -654,6 +687,10 @@ EOF
   fi
   if [ -n "$later" ]; then
     fm_cap_line_var "WAITING FOR CAPTAIN: put off by the captain, not waiting: $later" $((item_bytes * 3 - 1))
+    printf '%s\n' "$FM_LINE_CAP_LINE" || return 1
+  fi
+  if [ -n "$behind" ]; then
+    fm_cap_line_var "WAITING FOR CAPTAIN: behind unfinished work, not waiting: $behind" $((item_bytes * 3 - 1))
     printf '%s\n' "$FM_LINE_CAP_LINE" || return 1
   fi
 }
@@ -853,6 +890,60 @@ EOF
   printf 'BOARD FEEDBACK: read one with bin/fm-procevent-lavish.sh read <result-file> before deciding or cleaning up that task; a live worker acknowledges its own notes, and an orphaned round is acknowledged with bin/fm-procevent.sh handled <source-id> <round> once relayed.\n' || return 1
 }
 
+# Print INBOX WAITING: every note in the captain's inbox (bin/fm-inbox.sh) not
+# yet acknowledged, oldest first, each with how long it has waited. A note's
+# own check wake is presented once and can be acknowledged by an actor that
+# could not act on it (the away session holds a note that is main's work), so
+# this standing list, on every drain and session start's preview until the
+# note is acknowledged with bin/fm-inbox.sh drain --ack, is what keeps an
+# unhandled note in view. bin/fm-inbox.sh receipts owns which notes are
+# pending. Main's alone, like BRANCH OUTCOMES: the away branch may not act on
+# main's notes, so it is never told to acknowledge them. Bounded and silent
+# like BOARD FEEDBACK. A read failure prints one line saying so and returns 1,
+# which marks a preview incomplete but never changes a drain's exit status.
+print_inbox_waiting_section() {
+  local pending id age body line shown=0 omitted=0
+  local output='' used=0 bytes item_bytes=240 global_bytes=2000
+  [ "$ACTOR" = main ] || return 0
+  if ! command -v jq >/dev/null 2>&1 \
+    || ! pending=$(fm_run_timed 20 env FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-inbox.sh" receipts --all-pending 2>/dev/null) \
+    || ! pending=$(printf '%s' "$pending" | jq -r --argjson now "$(date +%s)" '
+    def ago: if . < 3600 then "\((. / 60) | floor) min"
+      elif . < 172800 then "\((. / 3600) | floor) h"
+      else "\((. / 86400) | floor) d" end;
+    [.pending[]? | select(.acknowledged != true)] | sort_by(.at) | .[] |
+    [.id, (($now - (.at | fromdateiso8601? // $now)) | if . < 0 then 0 else . end | ago),
+     ((.body // "") | gsub("[[:space:]]+"; " "))] | @tsv' 2>/dev/null); then
+    printf 'INBOX WAITING: the inbox could not be read; read it with bin/fm-inbox.sh list.\n'
+    return 1
+  fi
+  [ -n "$pending" ] || return 0
+  while IFS=$(printf '\t') read -r id age body; do
+    [ -n "$id" ] || continue
+    fm_cap_line_var "$id waiting $age: $body" $((item_bytes - 1))
+    line=$FM_LINE_CAP_LINE
+    bytes=$(( ${#line} + 1 ))
+    if [ $((used + bytes)) -gt "$global_bytes" ]; then
+      omitted=$((omitted + 1))
+      continue
+    fi
+    output="$output$line
+"
+    used=$((used + bytes))
+    shown=$((shown + 1))
+  done <<EOF
+$pending
+EOF
+  preview_count inbox $((shown + omitted))
+  [ "$shown" -gt 0 ] || [ "$omitted" -gt 0 ] || return 0
+  printf 'INBOX WAITING (notes in the captain'"'"'s inbox nobody has acknowledged, oldest first; a standing list shown on every drain until each is handled):\n' || return 1
+  printf '%s' "$output" || return 1
+  if [ "$omitted" -gt 0 ]; then
+    printf 'INBOX WAITING: %d more omitted (byte cap)\n' "$omitted" || return 1
+  fi
+  printf 'INBOX WAITING: read one with bin/fm-inbox.sh list, handle it, answer its submitter with bin/fm-inbox.sh reply <id> when it needs one, then acknowledge it with bin/fm-inbox.sh drain --ack <id>.\n' || return 1
+}
+
 # Print BRANCH OUTCOMES: what the supervision host's session recorded since
 # main last drained (docs/supervision-host.md "Captain outcomes"). Off Pi this
 # presentation is what the Pi branch's transcript entries are. It runs only for
@@ -881,7 +972,9 @@ EOF
 #     then acknowledge every presented outcome, settled and open alike.
 #   - Visible routine outcomes are listed once, for awareness, the way the Pi
 #     branch's routine notes reach main's transcript without a turn; silent
-#     routine outcomes never appear. The newest visible rows that fit a byte
+#     routine outcomes never appear. A main row (work the away session handed
+#     back, which also reached main as its own check wake) is listed the same
+#     way, marked as handed back. The newest visible rows that fit a byte
 #     cap are listed, and older visible rows collapse into a count, since
 #     bin/fm-branch-outcome.sh list keeps them all.
 # Once the section is printed, the store's read cursor advances through every
@@ -919,8 +1012,8 @@ print_branch_outcomes_section() {
           .count[$r.task] += 1
           | .lines += ["\($r.seq)\t\($r.task)\t[seq \($r.seq)\(if .count[$r.task] > 1 then ", newest of \(.count[$r.task]) for this task" else "" end), recorded \($r.recordedAgo) ago] \($r.task): \($r.summary | gsub("[\t\n\r]"; " "))"])
       | .lines[]' 2>/dev/null) \
-    || ! routine=$(printf '%s\n' "$rows" | jq -rs 'map(select(.unread and .verdict == "routine" and .silent != true)) | sort_by(.seq) | reverse | .[]
-      | "[seq \(.seq)] \(.task): \(.summary | gsub("[\t\n\r]"; " "))"' 2>/dev/null) \
+    || ! routine=$(printf '%s\n' "$rows" | jq -rs 'map(select(.unread and (.verdict == "routine" or .verdict == "main") and .silent != true)) | sort_by(.seq) | reverse | .[]
+      | "[seq \(.seq)] \(.task)\(if .verdict == "main" then " (handed back to main)" else "" end): \(.summary | gsub("[\t\n\r]"; " "))"' 2>/dev/null) \
     || case "$through" in ''|*[!0-9]*) true ;; *) false ;; esac; then
     printf 'BRANCH OUTCOMES SKIPPED: the outcome store could not be projected safely; nothing was marked read, so these outcomes are presented again on the next drain.\n' >&2
     return 1
@@ -1098,7 +1191,10 @@ print_status_sections() {
 
 print_status_presentation() {  # [<deduped-raw-rows>]
   local rows=${1:-} lock="$STATE/.status-presentation-lock" snapshot annotation_manifest fully_presented='' rc=0
-  local lock_rc holder_pid
+  local lock_rc holder_pid inbox_rc=0
+  # Ahead of the status sections and outside their lock, so neither a busy lock
+  # nor a home with no status logs hides a waiting note.
+  print_inbox_waiting_section || inbox_rc=1
   if fm_lock_acquire_wait_bounded "$lock" "$PRESENTATION_LOCK_TIMEOUT"; then
     :
   else
@@ -1125,6 +1221,7 @@ print_status_presentation() {  # [<deduped-raw-rows>]
   fi
   if [ "$rc" -eq 0 ] && [ -n "$snapshot" ]; then print_status_sections "$snapshot" "$fully_presented" || rc=1; fi
   fm_lock_release "$lock"
+  [ "$inbox_rc" -eq 0 ] || rc=1
   return "$rc"
 }
 

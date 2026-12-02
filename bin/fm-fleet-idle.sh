@@ -17,7 +17,8 @@
 # from its status log or a no-mistakes run - so the check stays cheap enough
 # to run on every worker event:
 #   - ship and scout: the endpoint is probed first where the backend can
-#     answer that (tmux, herdr, rex, t3code); a missing or dead endpoint has
+#     answer that (its state-verified answer in bin/fm-backend.sh's
+#     fm_backend_capability); a missing or dead endpoint has
 #     no session. Otherwise the semantic busy verdict from bin/fm-busy-lib.sh
 #     decides: busy counts, and unknown or unreadable counts as active, so a
 #     worker whose state cannot be read never lets the fleet read as idle.
@@ -25,7 +26,11 @@
 #     own work running: any process whose working directory is inside its
 #     recorded worktree, such as a background test run, a dev server, or a
 #     run it started, other than the agent itself, the agent's process
-#     group, and the agent's parents (such as a tmux pane's shell). Once the
+#     group, the agent's parents (such as a tmux pane's shell), and an MCP
+#     server a harness process started from its own configuration
+#     (fm_agent_mcp_server_pids in bin/fm-agent-process-lib.sh owns that
+#     test; it also covers a shared agent outside the worktree, such as
+#     Codex's app-server, whose servers run in the worker's worktree). Once the
 #     endpoint reads dead, the pane's own shells (its root shell and the
 #     shells in its foreground, as tmux, herdr, or rex report them) are not
 #     counted either, so the prompt left behind by an exited agent does not
@@ -90,20 +95,18 @@ task_verdict() {
     printf 'active no endpoint recorded'
     return 0
   fi
-  case "$backend" in
-    tmux|herdr|rex|t3code)
-      agent=$(fm_backend_agent_state "$backend" "$target" 2>/dev/null) || agent=unreadable
-      case "$agent" in
-        missing|dead) printf 'idle endpoint %s' "$agent"; return 0 ;;
-        alive) ;;
-        *)
-          [ "$kind" = secondmate ] && { printf 'idle secondmate endpoint %s' "${agent:-unreadable}"; return 0; }
-          printf 'active endpoint %s' "${agent:-unreadable}"
-          return 0
-          ;;
-      esac
-      ;;
-  esac
+  if fm_backend_capable "$backend" state-verified 2>/dev/null; then
+    agent=$(fm_backend_agent_state "$backend" "$target" 2>/dev/null) || agent=unreadable
+    case "$agent" in
+      missing|dead) printf 'idle endpoint %s' "$agent"; return 0 ;;
+      alive) ;;
+      *)
+        [ "$kind" = secondmate ] && { printf 'idle secondmate endpoint %s' "${agent:-unreadable}"; return 0; }
+        printf 'active endpoint %s' "${agent:-unreadable}"
+        return 0
+        ;;
+    esac
+  fi
   tail40=$(fm_backend_capture "$backend" "$target" 40 "fm-$id" 2>/dev/null) || tail40=''
   verdict=$(fm_busy_classify "$backend" "$target" "$harness" "$id" "$STATE" "$tail40" 2>/dev/null) \
     || verdict='unknown classify-failed'
@@ -167,12 +170,13 @@ cwd_table() {
 # running_work <worktrees-file> [pane-pids] [job-runner-pids]: for each
 # "<id><TAB><worktree>" line, print "<id><TAB><pid> <command>" for the first
 # process working inside that worktree that is not the agent, in the agent's
-# process group, one of the agent's parents, a shell among the space-separated
+# process group, one of the agent's parents, an MCP server a harness process
+# started, a shell among the space-separated
 # pane-pids of dead endpoints, or a detached job: a process at or under one of
 # the space-separated job-runner-pids whose runner's parent is init or a
 # systemd user manager. Returns 2 when processes cannot be listed.
 running_work() {
-  local wts=$1 panes=" ${2-} " runners=${3-} tmp candidates agents agent_groups skip_pids id pid ppid pgid comm
+  local wts=$1 panes=" ${2-} " runners=${3-} tmp candidates agents agent_groups skip_pids mcp_pairs='' id pid ppid pgid comm pcomm
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-fleet-idle.XXXXXX") || return 2
   if ! LC_ALL=C ps -axo pid=,ppid=,pgid=,comm= > "$tmp/ps" 2>/dev/null \
     || ! cwd_table > "$tmp/cwd" || [ ! -s "$tmp/cwd" ]; then
@@ -190,7 +194,7 @@ running_work() {
       for (id in wt) {
         w = wt[id]
         if (($2 == w || index($2, w "/") == 1) && ($1 in pp))
-          print id, $1, pp[$1], pg[$1], cm[$1]
+          print id, $1, pp[$1], pg[$1], cm[$1], cm[pp[$1]]
       }
     }
   ' "$wts" "$tmp/ps" "$tmp/cwd")
@@ -199,7 +203,7 @@ running_work() {
   agents=" $$"
   skip_pids=''
   agent_groups=" $(awk -v p="$$" '$1 == p { print $3 }' "$tmp/ps")"
-  while IFS=$'\t' read -r id pid ppid pgid comm; do
+  while IFS=$'\t' read -r id pid ppid pgid comm pcomm; do
     [ -n "$pid" ] || continue
     case "$(fm_agent_process_classify_name "$comm")" in
       agent)
@@ -207,10 +211,15 @@ running_work() {
         agent_groups="$agent_groups $pgid"
         ;;
       shell) case "$panes" in *" $pid "*) skip_pids="$skip_pids $pid" ;; esac ;;
+      *)
+        [ "$(fm_agent_process_classify_name "$pcomm")" != agent ] \
+          || mcp_pairs="$mcp_pairs$pid $ppid"$'\n'
+        ;;
     esac
   done <<EOF
 $candidates
 EOF
+  skip_pids="$skip_pids $(fm_agent_mcp_server_pids "$mcp_pairs" | tr '\n' ' ')"
   printf '%s\n' "$candidates" | awk -F '\t' -v agents="$agents" -v groups="$agent_groups" -v panes="$skip_pids" -v runners="$runners" '
     FILENAME == ARGV[1] {
       split($0, f, " "); parent[f[1]] = f[2]
