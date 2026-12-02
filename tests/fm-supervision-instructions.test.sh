@@ -22,6 +22,7 @@ test_t3_thread_alert_protocol_only_in_a_locked_t3_session() {
     out=$(T3CODE_THREAD_ID='mcp:test-thread' "$RENDER" --harness "$harness")
     assert_contains "$out" 'bin/fm-t3-worker-reply.sh' "$harness: a T3 session did not name the worker-reply reader"
     assert_contains "$out" 'thread-action:' "$harness: a T3 session did not learn the thread-action rules"
+    # shellcheck disable=SC2016 # the backticks are the rendered text, not a command
     assert_contains "$out" '`snoozed`' "$harness: a T3 session did not learn the snooze action"
     assert_not_contains "$out" 'Settled in T3' "$harness: a T3 session still learned a settle action"
     assert_not_contains "$out" 'unsettled' "$harness: a T3 session still learned an un-settle action"
