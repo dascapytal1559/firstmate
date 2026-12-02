@@ -289,8 +289,8 @@ test_model_selection_table() {
   [ "$out" = '{"instanceId":"codex","model":"gpt-5.6-sol","options":[{"id":"reasoningEffort","value":"xhigh"}]}' ] \
     || fail "codex effort should ride options id reasoningEffort, got '$out'"
   out=$(t3_selection grok grok-4.7-build-fast low)
-  [ "$out" = '{"instanceId":"grok","model":"grok-4.7-build-fast","options":[{"id":"reasoningEffort","value":"low"}]}' ] \
-    || fail "grok effort should ride options id reasoningEffort on the grok instance, got '$out'"
+  [ "$out" = '{"instanceId":"acpRegistry_grok_build","model":"grok-4.7-build-fast","options":[{"id":"reasoning_effort","value":"low"}]}' ] \
+    || fail "grok should run xAI's Grok CLI on the registry's grok-build agent, its effort on reasoning_effort, never the retired grok instance, got '$out'"
   out=$(t3_selection claude claude-sonnet-5 default)
   [ "$out" = '{"instanceId":"claudeAgent","model":"claude-sonnet-5"}' ] || fail "effort default must omit options, got '$out'"
   out=$(t3_selection claude default max)
@@ -1406,7 +1406,7 @@ test_spawn_grok_worker_rides_thread_channels() {
   expect_code 0 "$rc" "a grok scout on a T3 with per-thread facts should spawn"$'\n'"$out"
   assert_contains "$out" "spawned $id harness=grok kind=scout" "the spawn summary names the grok harness"
   [ "$(t3_dispatch_types)" = "t3_thread_launch t3_thread_send" ] || fail "spawn must launch then send the brief, got '$(t3_dispatch_types)'"
-  [ "$(t3_launch_field 'a.modelSelection')" = '{"instanceId":"grok","model":"grok-4.7-build-fast","options":[{"id":"reasoningEffort","value":"low"}]}' ] \
+  [ "$(t3_launch_field 'a.modelSelection')" = '{"instanceId":"acpRegistry_grok_build","model":"grok-4.7-build-fast","options":[{"id":"reasoning_effort","value":"low"}]}' ] \
     || fail "the launch must carry the grok selection, got '$(t3_launch_field 'a.modelSelection')'"
   [ "$(t3_launch_field 'a.environment.FM_TASK_ID')" = "$id" ] || fail "the thread environment must carry FM_TASK_ID"
   [ "$(t3_launch_field 'a.environment.FM_TASK_INBOX')" = "$CASE_DIR/state/$id.inbox" ] || fail "the thread environment must carry the steering inbox"
@@ -1508,14 +1508,14 @@ test_spawn_refuses_harness_without_a_channel_or_full_access() {
   assert_contains "$out" "does not advertise threadEnvironment" "the refusal names the missing capability"
   [ -z "$(t3_dispatch_types)" ] || fail "the refusal must come before any T3 mutation, got '$(t3_dispatch_types)'"
   [ "$(t3_log_line_of 'r.tool === "treehouse"')" -eq 0 ] || fail "the refusal must come before the slot is leased"
-  t3_world_set 'w.providers = [{ providerInstanceId: "grok", driverKind: "grok", constraints: [], runtimeModes: ["approval-required", "auto"], models: [{ id: "grok-4.7", options: [] }] }]'
+  t3_world_set 'w.providers = [{ providerInstanceId: "acpRegistry_grok_build", driverKind: "acpRegistry", agentId: "grok-build", constraints: [], runtimeModes: ["approval-required", "auto"], models: [{ id: "grok-4.7", options: [] }] }]'
   : > "$LOG"
   out=$(t3_worker_spawn "$id" grok --model grok-4.7); rc=$?
   expect_code 1 "$rc" "a grok worker on an instance without full-access must refuse"$'\n'"$out"
   assert_contains "$out" "not full-access" "the refusal names the missing full-access mode"
   [ -z "$(t3_dispatch_types)" ] || fail "the full-access refusal must come before any T3 mutation, got '$(t3_dispatch_types)'"
   [ "$(t3_log_line_of 'r.tool === "treehouse"')" -eq 0 ] || fail "the full-access refusal must come before the slot is leased"
-  t3_world_set 'w.providers = [{ providerInstanceId: "grok", driverKind: "grok", constraints: [], threadEnvironment: true, threadInstructions: false, models: [{ id: "grok-4.7", options: [] }] }]'
+  t3_world_set 'w.providers = [{ providerInstanceId: "acpRegistry_grok_build", driverKind: "acpRegistry", agentId: "grok-build", constraints: [], threadEnvironment: true, threadInstructions: false, models: [{ id: "grok-4.7", options: [] }] }]'
   : > "$LOG"
   out=$(t3_worker_spawn "$id" grok --model grok-4.7); rc=$?
   expect_code 1 "$rc" "a grok worker with an environment but no instructions channel must refuse"$'\n'"$out"

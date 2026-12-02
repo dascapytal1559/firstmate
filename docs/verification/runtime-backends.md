@@ -3060,9 +3060,43 @@ bin/fm-teardown.sh <id>
 | `opencode` | not launched | refused at spawn: the OpenCode 2.x instance, which runs one shared server for every thread, advertises `threadEnvironment: false` |
 | `cursor` | not launched | refused at spawn: T3's in-process `cursor` driver advertises `threadEnvironment: false`, which is why the row now runs the ACP registry's `cursor` agent, not yet checked live |
 
+The `grok` row ran on T3's Grok CLI driver, which T3 has since retired for Grok Build; `grok` now runs the registry's `grok-build` agent ([Grok on the registry's grok-build agent](#grok-on-the-registrys-grok-build-agent)).
 Each of the four instances advertised both channels, so spawn sent the environment and the channel statement with the thread launch; each scout's shell printed its own task id for `printenv FM_TASK_ID`, and each confirmed from its session instructions that the launch brief was first-party.
 `FM_HOME` was unset in every worker shell, as expected for a ship or scout worker.
 The same catalog lists a short set of models per instance with an `omittedModels` count, and its `search` argument returns every model whose id or label contains the text; this is why resolve-selection searches for an exact slug, such as Codex `gpt-5.6-luna` or OpenCode `kimi-code/k3`, that the short list leaves out.
+
+### Grok on the registry's grok-build agent
+
+Checked on 2026-12-02 on the captain's macOS arm64 T3 fork build with the Grok CLI `grok 1.0.98 (11c359439e88) [stable]` at `~/.local/bin/grok`, already signed in.
+The ACP registry listed `grok-build` as `@xai-official/grok@1.0.98` run with `agent stdio`.
+The instance in T3's `settings.json` was the one in [the T3 Code backend's provider table](../t3code-backend.md#provider-instances-and-models), with `commandPath` `~/.local/bin/grok`.
+Without `commandPath`, T3's own install of the registry package failed on the machine's npm `min-release-age=7`, and T3 reported it on the instance:
+
+```text
+ACP Registry install command '<home>/.vite-plus/bin/npm' exited with code 1: npm error code ETARGET
+npm error notarget No matching version found for @xai-official/grok@1.0.98 with a date before 11/25/2026, 5:55:08 PM.
+```
+
+With it, `orchestrator_capabilities` listed the instance as:
+
+```json
+{"providerInstanceId":"acpRegistry_grok_build","driverKind":"acpRegistry","displayName":"Grok Build","models":[{"id":"grok-4.7","label":"Grok 4.7","options":[{"id":"reasoning_effort","values":["xhigh","high","medium","low"],"default":"high"}]},{"id":"grok-4.7-build-fast","label":"Grok 4.7 Fast","options":[{"id":"reasoning_effort","values":["xhigh","high","medium","low"],"default":"high"}]}],"threadEnvironment":true,"threadInstructions":true,"agentId":"grok-build","canRunChildTask":true,"canRunCrossProviderChildTask":true,"constraints":[]}
+```
+
+The Grok CLI's own ACP `session/new` also listed `grok-4.6` and `grok-4.5`, the latter without `xhigh`, under the same `reasoning_effort` option (category `thought_level`).
+The resolver against that live T3:
+
+```sh
+FM_HOME=<home> node bin/fm-t3-mcp.mjs resolve-selection --harness grok --model grok-4.7 --effort high --root <project>
+```
+
+```json
+{"ok":true,"driverKind":"acpRegistry","selection":{"instanceId":"acpRegistry_grok_build","model":"grok-4.7","options":[{"id":"reasoning_effort","value":"high"}]},"threadEnvironment":true,"threadInstructions":true}
+```
+
+`--effort max` was refused: `option 'reasoning_effort' value 'max' is not one of xhigh, high, medium, low for model grok-4.7`.
+One T3 thread on that instance, `grok-4.7` at `reasoning_effort` `high`, asked for the latest posts of an X account; it called the Grok CLI's X search tool (thread items of type `web_search` titled `X search: from:xai`), and answered with post URLs that read back through the fxtwitter API.
+This proves the catalog, selection, and X search on this path, not a FirstMate spawn's per-thread environment, which still needs a spawned scout on the instance.
 
 ### Fresh session swap on real Claude
 

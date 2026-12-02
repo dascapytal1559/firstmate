@@ -61,7 +61,10 @@
 #     session's next park without --restart requests a take-over of its cycle
 #     rather than an ordinary attach; bin/fm-watch-arm.sh's --take-over header owns the
 #     conditions under which that restores a single owner and the fallback;
-#   - away (an away record exists): every close goes to the engine.
+#   - away (an away record exists): every close goes to the engine, except
+#     that while a row the engine handed back to main (verdict main, fork;
+#     bin/fm-branch-report.sh) is queued, the close goes to main with one
+#     supervision-host line naming those rows, and no engine turn runs.
 # Every turn that starts attended meets that rule again at its start, so a
 # close accepted away whose turn starts attended (the captain returned in
 # between) or an attended close whose task turned main-only while the
@@ -280,6 +283,7 @@ LAST_TURN=
 TURN_POSTURE=
 ENGINE_ERROR=0
 HEALTH_NOTE=
+HANDBACK_ROWS=
 GRANT_ACTIVE=0
 ARM_PID=
 ARM_OUT=
@@ -1068,6 +1072,7 @@ handle_wake() {  # <reason-lines>
   LAST_TURN=
   ENGINE_ERROR=0
   HEALTH_NOTE=
+  HANDBACK_ROWS=
   TURN_POSTURE=attended
   ! fm_afk_contract_away_present "$STATE" || TURN_POSTURE=away
   first=$(printf '%s\n' "$reason" | head -n 1)
@@ -1079,6 +1084,13 @@ handle_wake() {  # <reason-lines>
     case "$first" in heartbeat*) set -- --heartbeat ;; esac
     if ! scope=$(node "$SCRIPT_DIR/fm-branch-dispatch.mjs" scope "$@" --afk 2>/dev/null); then
       HANDLE_WHY="branch eligibility could not be computed"
+      return 1
+    fi
+    # A row the away session handed back (verdict main, fork) is main's own
+    # standing work: the close goes to main with everything queued beside it.
+    HANDBACK_ROWS=$(printf '%s\n' "$scope" | sed -n 's/^handback=//p')
+    if [ -n "$HANDBACK_ROWS" ]; then
+      HANDLE_WHY="handed back main's own work (wake rows $HANDBACK_ROWS)"
       return 1
     fi
   fi
@@ -1410,6 +1422,9 @@ while :; do
     elif [ "$RETURNED_LOOKUP_FAILED" -eq 1 ]; then
       exit_to_main "the away session could not take this wake: $HANDLE_WHY; this wake is yours, and the captain returned during its turn, but the recorded outcomes could not be verified" \
         "$(turn_outcome_lookup_warning)${HEALTH_NOTE:+$'\n'$HEALTH_NOTE}"
+    fi
+    if [ "$TURN_POSTURE" = away ] && [ -n "$HANDBACK_ROWS" ]; then
+      exit_to_main "the away session $HANDLE_WHY; this wake is yours: drain and act on it under the away posture" "$HEALTH_NOTE"
     fi
     if [ "$TURN_POSTURE" = away ]; then
       exit_to_main "the away session could not take this wake: $HANDLE_WHY; this wake is yours" "$HEALTH_NOTE"

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 250" font-family="sans-serif" font-size="13">
+  <rect width="720" height="250" fill="#fff"/>
+  <text x="20" y="28" font-weight="bold" font-size="15">Where a Grok worker runs inside T3 Code</text>
+  <text x="20" y="62" font-weight="bold">Earlier today</text>
+  <rect x="120" y="45" width="140" height="30" rx="5" fill="#eee" stroke="#999"/><text x="132" y="65">grok harness</text>
+  <line x1="260" y1="60" x2="300" y2="60" stroke="#999" stroke-width="2"/>
+  <rect x="300" y="45" width="190" height="30" rx="5" fill="#fff4d6" stroke="#c90"/><text x="312" y="65">ACP registry "cursor"</text>
+  <text x="505" y="58" fill="#a70">Grok Build's Cursor-based CLI:</text>
+  <text x="505" y="74" fill="#a70">needs a sign-in, X search unproven</text>
+  <text x="20" y="152" font-weight="bold">Now</text>
+  <rect x="120" y="135" width="140" height="30" rx="5" fill="#eee" stroke="#999"/><text x="132" y="155">grok harness</text>
+  <line x1="260" y1="150" x2="300" y2="150" stroke="#3a3" stroke-width="2"/>
+  <rect x="300" y="135" width="190" height="30" rx="5" fill="#e2f5e2" stroke="#3a3"/><text x="312" y="155">ACP registry "grok-build"</text>
+  <text x="505" y="140" fill="#3a3">xAI's Grok CLI, already signed in:</text>
+  <text x="505" y="156" fill="#3a3">grok-4.7 with effort, native X search,</text>
+  <text x="505" y="172" fill="#3a3">one process per thread</text>
+  <text x="20" y="222" fill="#555">Both agents belong to upstream T3 Code's Grok Build provider; T3 runs the Grok CLI already installed on the Mac.</text>
+</svg>

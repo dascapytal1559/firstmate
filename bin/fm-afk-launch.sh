@@ -69,12 +69,20 @@
 #
 # Usage:
 #   fm-afk-launch.sh enter [--words-file <path> | --words <text>]
+#                          [--journal-file <path>]...
 #                          [--expected-return <UTC ISO 8601>] [--spend <n>]
 #                              Write the away-posture record now, with no
 #                              separate confirmation, then print the entry
 #                              announcement and the read-back. With no words
 #                              while away it is a refresh; new words replace
 #                              the mandate. On Pi this is the whole entry.
+#                              --journal-file (fork) adds the night's journal
+#                              transcript to the words, so the away session's
+#                              mandate covers the journal's asks: the goodnight
+#                              words come first, then for each file, in the
+#                              order given, a blank line, one line naming it,
+#                              and its bytes verbatim, all recorded by
+#                              bin/fm-afk-contract.sh as one words block.
 #   fm-afk-launch.sh start     Capture the captain pane, then (unless the daemon
 #                              is already running) launch the daemon in a fresh
 #                              non-visible terminal for the detected backend and
@@ -386,8 +394,62 @@ fm_afk_launch_enter() {
         return 3 ;;
     esac
   fi
-  "$FM_AFK_CONTRACT_CMD" enter "$@" || return
+  local -a original=("$@") other_args=() journals=()
+  local words_file='' words='' words_given=0 composed rc
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --journal-file)
+        [ "$#" -gt 1 ] && [ -f "$2" ] && [ -r "$2" ] || {
+          fm_afk_launch_log "--journal-file requires a readable transcript file"
+          return 2
+        }
+        journals+=("$2"); shift 2 ;;
+      --words-file|--words)
+        [ "$#" -gt 1 ] || { other_args+=("$1"); shift; continue; }
+        words_given=$((words_given + 1))
+        if [ "$1" = --words-file ]; then words_file=$2; words=; else words=$2; words_file=; fi
+        shift 2 ;;
+      *) other_args+=("$1"); shift ;;
+    esac
+  done
+  if [ "${#journals[@]}" -eq 0 ]; then
+    "$FM_AFK_CONTRACT_CMD" enter ${original[@]+"${original[@]}"} || return
+    fm_afk_launch_host_engine_note
+    return
+  fi
+  [ "$words_given" -le 1 ] || { fm_afk_launch_log "pass the goodnight words once, with --words or --words-file"; return 2; }
+  # The goodnight words, then each journal verbatim, handed to the contract as
+  # one --words-file.
+  composed=$(mktemp "${TMPDIR:-/tmp}/fm-afk-words.XXXXXX") || return 1
+  if ! fm_afk_launch_compose_words "$composed" "$words_file" "$words" "${journals[@]}"; then
+    rm -f "$composed"
+    fm_afk_launch_log "the goodnight words or a journal transcript could not be read"
+    return 1
+  fi
+  "$FM_AFK_CONTRACT_CMD" enter --words-file "$composed" ${other_args[@]+"${other_args[@]}"}
+  rc=$?
+  rm -f "$composed"
+  [ "$rc" -eq 0 ] || return "$rc"
   fm_afk_launch_host_engine_note
+}
+
+# Write the goodnight words (a file, else text) and then each journal file to
+# <out>: before each journal, a line break if the text so far lacks one, a
+# blank line, and one line naming the file; the bytes themselves are copied.
+fm_afk_launch_compose_words() {  # <out> <words-file> <words> <journal>...
+  local out=$1 words_file=$2 words=$3 journal
+  shift 3
+  if [ -n "$words_file" ]; then cat "$words_file" > "$out" || return 1
+  else printf '%s' "$words" > "$out" || return 1
+  fi
+  for journal in "$@"; do
+    if [ -s "$out" ]; then
+      [ "$(tail -c 1 "$out" | od -An -tx1 | tr -d ' ')" = 0a ] || printf '\n' >> "$out" || return 1
+      printf '\n' >> "$out" || return 1
+    fi
+    printf "The night's voice journal, recorded before the goodnight, verbatim (%s):\n" "$(basename "$journal")" >> "$out" || return 1
+    cat "$journal" >> "$out" || return 1
+  done
 }
 
 # The command run inside the created terminal. Real launch runs the shared

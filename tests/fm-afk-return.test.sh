@@ -521,6 +521,35 @@ test_return_brief_points_at_the_drain_on_a_host_home_only() {
   pass "the return brief points at the drain for branch outcomes on a host home and leaves the read cursor to it, and a Pi home's brief is unchanged"
 }
 
+# A hand-back (verdict main) is counted and listed on its own, because the main
+# session already acted on it when its wake arrived (fork).
+test_return_brief_lists_hand_backs_to_main() {
+  local dir fakebin out f
+  dir="$TMP_ROOT/window-hand-back"
+  install_runner "$dir"
+  for f in fm-supervision-engine-lib.sh fm-session-lock-lib.sh fm-omp-process-lib.sh fm-harness.sh fm-cursor-lib.sh fm-gemini-lib.sh fm-hermes-process-lib.sh; do
+    cp "$ROOT/bin/$f" "$dir/bin/"
+  done
+  : > "$dir/home/config/supervision-host"
+  fakebin="$dir/fakebin"
+  mkdir -p "$fakebin"
+  ln -s /bin/bash "$fakebin/claude"
+  contract_in "$dir" enter --words 'watch the fleet' >/dev/null 2>&1 || fail "could not record the away posture"
+  outcome_in "$dir" append --task demo --verdict routine --summary 'restarted the stuck test run' >/dev/null \
+    || fail "could not seed the routine outcome"
+  outcome_in "$dir" append --task journal --verdict main --summary 'the journal note waits to be filed' >/dev/null \
+    || fail "could not seed the hand-back"
+  touch "$dir/home/state/.last-watcher-beat"
+  : > "$dir/home/state/.fake-drain"
+  # shellcheck disable=SC2016 # the single-quoted script expands in the harness shell
+  out=$(FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" FM_CONFIG_OVERRIDE="$dir/home/config" \
+    "$fakebin/claude" -c '"$0" begin 2>&1' "$dir/bin/fm-afk-return.sh") || fail "the return with a hand-back did not clear: $out"
+  assert_contains "$out" '2 outcome(s) handled by the away session (1 routine, 1 handed back to main, 0 escalated above)' \
+    "the brief must count the hand-back"
+  assert_contains "$out" '    - journal: the journal note waits to be filed' "the brief must list the hand-back"
+  pass "the return brief counts and lists the work handed back to the main session"
+}
+
 test_return_brief_all_silent_window_does_not_point_at_drain() {
   local dir fakebin out f
   dir="$TMP_ROOT/window-pointer-silent"
@@ -1398,6 +1427,7 @@ test_return_brief_lists_landed_work_awaiting_cleanup
 test_return_brief_leads_with_a_start_dropped_at_its_start_by_time
 test_return_brief_points_at_the_drain_on_a_host_home_only
 test_return_brief_all_silent_window_does_not_point_at_drain
+test_return_brief_lists_hand_backs_to_main
 test_return_keeps_catchup_gated_when_the_drain_cannot_record_outcomes
 test_return_brief_keeps_refresh_history
 test_malformed_posture_record_keeps_catchup_gated

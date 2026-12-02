@@ -2504,3 +2504,71 @@ The choices made:
 - A test for the return brief's dropped-start line had never run, passed by a stray line continuation as an argument to the test before it; it runs now.
 
 The evidence is new tests for the inbox list and its count at session start, for the warning and the named drop with the item a start waits on, for the return brief leading with a drop, and for the sizing account following the pipeline's launcher.
+
+## 92. Grok workers move to Grok Build (2 December 2026)
+
+![Where a Grok worker runs inside T3 Code: before, on T3's retired Grok CLI driver, refused; T3's own Grok Build driver is not used because it runs inside the T3 server; now, on the ACP registry's cursor agent, Grok Build's own CLI](media/grok-build-route.svg)
+
+> Oh, if it's a migration into a new thing, we should migrate with it
+
+Upstream T3 Code replaced its Grok CLI driver with Grok Build. FirstMate still sent its Grok workers to the old driver, so every Grok start inside T3 Code was refused, the X-search route included.
+
+What was built:
+
+- A Grok worker inside T3 Code now runs Grok Build's own CLI through the ACP registry's `cursor` agent, the same way Cursor workers already ran.
+- T3 Code's own Grok Build driver was not used: it runs inside the T3 Code server, so a thread cannot get the environment every FirstMate worker needs.
+- The routing list on the Bridge groups Grok Build's model names (such as `cursor-grok-4.5-high`) under Grok.
+
+The choices made:
+
+- The registry agent is added to T3 Code's settings by hand, because T3 Code hides it from its Add provider search. The old Grok entry stays, since it keeps terminal Grok usage on the Usage page.
+- Grok Build's model names carry their effort, so a Grok route sends no separate effort.
+- Grok's earlier live check inside T3 Code was on the retired driver; the new route is covered by the test suites until it is checked live after sign-in.
+
+The evidence is the updated adapter-table, model-selection, spawn and routing-list tests, run against a fake T3 Code catalog in today's shape.
+
+## 93. Grok workers run xAI's Grok CLI through Grok Build (2 December 2026)
+
+![Where a Grok worker runs inside T3 Code: earlier today on the ACP registry's cursor agent, Grok Build's Cursor-based CLI that needs a sign-in; now on its grok-build agent, xAI's Grok CLI, already signed in, with grok-4.7 and native X search](media/grok-cli-route.svg)
+
+The choice put after entry 92: use Grok Build's Cursor-based tool, which needs a sign-in and might search X, or xAI's own Grok tool through the same Grok Build connection, which needs no sign-in, searches X, and still follows upstream.
+The answer:
+
+> Yep sure
+
+What was built:
+
+- A Grok worker inside T3 Code now runs xAI's Grok CLI through the ACP registry's `grok-build` agent instead of its `cursor` agent.
+  Upstream T3 Code's Grok Build provider claims both agents, so this stays on upstream's own path.
+- The Grok CLI offers `grok-4.7` with an effort setting of low, medium, high, or extra high, so a Grok route keeps its model and effort, the X-search route included.
+- The routing list on the Bridge no longer has a separate grouping for Grok Build's `cursor-grok` model names.
+
+The choices made:
+
+- T3 Code runs the Grok CLI already installed and signed in on the Mac, through its own executable override for a registry agent.
+  Letting T3 Code install the registry's copy failed: the Mac's npm only accepts packages at least seven days old, and xAI publishes a new Grok CLI almost daily.
+- The earlier `cursor` instance was removed from T3 Code's settings, since nothing uses it now.
+
+The evidence is T3 Code listing `grok-4.7` on the new instance, FirstMate choosing it at high effort against the live T3 Code, one short T3 Code thread on it answering a question through its X search tool, and the updated adapter-table, model-selection, spawn and routing-list tests.
+
+## 94. The night's journal reaches main (2 December 2026)
+
+![A bedtime with a journal after these changes: the gate waits for the transcript, the asks are planned, the away words carry the journal, and main's own work wakes the main session overnight](media/night-handback.svg)
+
+> Yeah, I mostly agree. I think the exception is review stop waiting for upstream merges ... The rest seems good.
+
+That was the answer to the prevention proposals in entry 91's investigation, so the ones that change a standing rule or how away mode works are built here; reviews no longer waiting for merges is still being settled and is not.
+
+- **Hand-back.** The overnight supervisor gets a third verdict, `main`, for work that is the main session's own standing routine: a journal or other inbox note, or a recorded start that expired. It records the outcome and queues a check that only the main session takes, and while it waits every wake goes to the main session, which acts and goes back to sleep.
+- **The journal joins the away words.** The goodnight entry takes the night's journal transcript beside the goodnight line, both recorded verbatim, so the overnight supervisor's mandate covers asks like "use all my tokens".
+- **A home turn-end check.** A home can keep the main session's turn from ending while its own check refuses, a bounded number of times; this home uses it to keep the bedtime turn open while the journal is still being transcribed or its note is unread.
+- **The journal gate and the quota log** are this home's own scripts, beside the voice-journal pass and the hourly quota check: the gate starts the transcription and waits for the pass to exit, then prints the transcripts to read; the quota log now reads all three accounts and wakes FirstMate once per account-week when more than 15% is left with under a day to the reset.
+
+The choices made:
+
+- The gate waits on the transcription process's exit, an event, rather than polling for the note.
+- The hand-back row is never something the overnight supervisor can claim, so a wake cannot be swallowed the way the journal note was.
+- A refused turn end is bounded at three in a row, so a broken check can never hold the session.
+- The journal goes into the existing words record with one line naming it, rather than a new field, so nothing that reads the record had to change.
+
+The evidence is new tests for the hand-back's store row, wake, routing and host delivery, for the journal recorded with the words, and for the turn-end check's bounds and scope.
