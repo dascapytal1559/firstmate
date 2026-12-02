@@ -128,8 +128,22 @@ if [ ${#failures[@]} -eq 0 ]; then
       continue
     fi
     args=()
+    : > "$WORK/$project.pins"
     while IFS= read -r f; do
-      [ -n "$f" ] && args+=(-L "$clone/$f")
+      [ -n "$f" ] || continue
+      args+=(-L "$clone/$f")
+      case "${f##*/}" in
+        requirements*.txt)
+          # Each exact "name==version" line, as "<repo path>\t<name>\t<version>".
+          awk -v path="$f" '{
+              line = $0; sub(/#.*/, "", line); gsub(/[ \t\r]/, "", line); sub(/;.*/, "", line); sub(/\[.*\]/, "", line)
+              if (line !~ /^[A-Za-z0-9][A-Za-z0-9._-]*===?[^=<>!~,*]+$/) next
+              name = line; sub(/=.*/, "", name); name = tolower(name); gsub(/[-_.]+/, "-", name)
+              ver = line; sub(/^[^=]*===?/, "", ver)
+              print path "\t" name "\t" ver
+            }' "$clone/$f" >> "$WORK/$project.pins"
+          ;;
+      esac
     done < <(printf '%s\n' "$files" | grep -E "$LOCKFILES" | grep -v -E '(^|/)\.')
     [ ${#args[@]} -gt 0 ] || continue
     out="$WORK/$project.json"
@@ -150,7 +164,16 @@ if [ ${#failures[@]} -eq 0 ]; then
     scanned=$((scanned + 1))
     # One line per package version: ecosystem, name, version, findings. A
     # finding is one group of aliases for the same issue, written "id/alias".
-    jq -r '[.results[]?.packages[]? | select((.groups // []) | length > 0)
+    # A PyPI package read from a requirements file counts only when that file
+    # pins it exactly, since osv-scanner reads a ranged line as its bound.
+    # shellcheck disable=SC2016  # jq program.
+    jq -r --rawfile pins "$WORK/$project.pins" '
+           def norm: ascii_downcase | gsub("[-_.]+"; "-");
+           ($pins | split("\n") | map(select(. != "") | split("\t"))) as $exact
+           | [.results[]? | (.source.path // "") as $src | .packages[]? | select((.groups // []) | length > 0)
+            | select(($src | test("(^|/)requirements[^/]*\\.txt$") | not) or .package.ecosystem != "PyPI"
+                     or ((.package.name | norm) as $n | .package.version as $v
+                         | any($exact[]; . as $p | ($src | endswith("/" + $p[0])) and $p[1] == $n and $p[2] == $v)))
             | {e: .package.ecosystem, n: .package.name, v: .package.version,
                ids: [.groups[].ids | sort | join("/")]}]
            | group_by([.e, .n, .v])[]

@@ -147,7 +147,8 @@
 # Without --spend, entry records the home's fixed away worker limit: the first
 # line of config/away-worker-limit that is not blank or a `#` comment, one
 # positive integer, else FM_AFK_CONTRACT_SPEND_DEFAULT. A malformed file
-# refuses the entry with exit 2 naming the file, never guessed around
+# refuses an entry that writes an away record with exit 2 naming the file,
+# never guessed around; a refresh and a quiet entry never read it
 # (docs/configuration.md "Away worker limit"). An explicit --spend is the
 # captain's number and is recorded unchanged. The cap only refuses fresh
 # starts, so a limit below the count already working stops nothing.
@@ -513,8 +514,8 @@ fm_afk_contract_render_announcement() {  # <path>
 # --- subcommands ------------------------------------------------------------
 
 fm_afk_contract_parse_inputs() {  # <args...>; sets WORDS, EXPECTED_RETURN, SPEND
-  local words_file='' spend_given=0
-  WORDS=; EXPECTED_RETURN=-; SPEND=$FM_AFK_CONTRACT_SPEND_DEFAULT; FM_AFK_CONTRACT_SCALARS_GIVEN=0
+  local words_file=''
+  WORDS=; EXPECTED_RETURN=-; SPEND=$FM_AFK_CONTRACT_SPEND_DEFAULT; FM_AFK_CONTRACT_SCALARS_GIVEN=0; FM_AFK_CONTRACT_SPEND_GIVEN=0
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --words-file)
@@ -538,7 +539,7 @@ fm_afk_contract_parse_inputs() {  # <args...>; sets WORDS, EXPECTED_RETURN, SPEN
         [ "$#" -gt 1 ] || { fm_afk_contract_log '--spend requires a positive integer'; return 2; }
         case "$2" in ''|*[!0-9]*|0) fm_afk_contract_log "--spend must be a positive integer, got '$2'"; return 2 ;; esac
         SPEND=$2
-        spend_given=1
+        FM_AFK_CONTRACT_SPEND_GIVEN=1
         FM_AFK_CONTRACT_SCALARS_GIVEN=1
         shift 2 ;;
       --action|--object|--when|--stop|--grant|--grant=*)
@@ -556,7 +557,6 @@ fm_afk_contract_parse_inputs() {  # <args...>; sets WORDS, EXPECTED_RETURN, SPEN
     WORDS=$(cat "$words_file"; rc=$?; printf x; exit "$rc") || return 1
     WORDS=${WORDS%x}
   fi
-  [ "$spend_given" -eq 1 ] || SPEND=$(fm_afk_contract_configured_limit) || return 2
   return 0
 }
 
@@ -603,6 +603,9 @@ fm_afk_contract_cmd_enter() {
     fm_afk_contract_render_announcement "$record" || return 1
     fm_afk_contract_render_readback "$record"
     return
+  fi
+  if [ "$FM_AFK_CONTRACT_ENTRY_MODE" = away ] && [ "$FM_AFK_CONTRACT_SPEND_GIVEN" -eq 0 ]; then
+    SPEND=$(fm_afk_contract_configured_limit) || return 2
   fi
   now=$(fm_afk_contract_now_iso)
   now_epoch=$(date +%s)

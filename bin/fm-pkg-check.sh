@@ -132,6 +132,14 @@ uri() { jq -rn --arg s "$1" '$s | @uri'; }
 # one_object <file>: the file holds exactly one JSON object.
 one_object() { jq -e -s 'length == 1 and (.[0] | type == "object")' "$1" >/dev/null 2>&1; }
 
+# one_page <file>: an OSV answer with no further page to fetch.
+one_page() { jq -e '(.next_page_token // "") == ""' "$1" >/dev/null 2>&1; }
+
+# Every string the package supplies is shown and logged only as clean: control
+# characters (C0, DEL and C1) become spaces, and it is cut to 200 characters.
+CLEAN='def clean: tostring | explode | map(if . < 32 or (. >= 127 and . <= 159) then 32 else . end) | implode
+  | if length > 200 then .[:200] + "..." else . end;'
+
 flags=()
 flag() { flags+=("$1"); }
 line() { printf '%-15s %s\n' "$1:" "$2"; }
@@ -193,25 +201,21 @@ if [ ${#flags[@]} -eq 0 ] && [ "$eco" = npm ]; then
     picked_time=$(jq -r --arg v "$pick" '.time[$v] // empty' "$meta")
     # shellcheck disable=SC2016
     v=$(jq -c --arg v "$pick" '.versions[$v]' "$meta")
-    # The script text is the package's own: control characters become spaces
-    # and each script is cut to 200 characters before it is shown or logged.
-    installs=$(printf '%s' "$v" | jq -r '[(.scripts // {} | to_entries[] | select(.key | test("^(preinstall|install|postinstall)$"))
-        | (.value | tostring | explode | map(if . < 32 or . == 127 then 32 else . end) | implode
-           | if length > 200 then .[:200] + "..." else . end) as $s
-        | "\(.key): \($s)"),
+    installs=$(printf '%s' "$v" | jq -r "$CLEAN"'[(.scripts // {} | to_entries[] | select(.key | test("^(preinstall|install|postinstall)$"))
+        | "\(.key): \(.value | clean)"),
       (if .gypfile == true then "native build (binding.gyp)" else empty end)] | join("; ")')
     if [ -z "$installs" ] && [ "$(printf '%s' "$v" | jq -r '.hasInstallScript // false')" = true ]; then
       installs="install script declared"
     fi
-    publisher=$(printf '%s' "$v" | jq -r '._npmUser.name // empty')
+    publisher=$(printf '%s' "$v" | jq -r "$CLEAN"'._npmUser.name // empty | clean')
     # shellcheck disable=SC2016  # jq program.
-    previous_publisher=$(jq -r --arg v "$pick" '
+    previous_publisher=$(jq -r --arg v "$pick" "$CLEAN"'
       def key: split("+")[0] | split(".") | map(tonumber? // 0);
       ([.versions | keys[] | select(test("-") | not) | select(key < ($v | key))] | max_by(key)) as $p
-      | if $p == null then empty else (.versions[$p]._npmUser.name // empty) end' "$meta")
+      | if $p == null then empty else (.versions[$p]._npmUser.name // empty | clean) end' "$meta")
     maintainers=$(jq -r '.maintainers // [] | length' "$meta")
-    repo=$(printf '%s' "$v" | jq -r '(.repository | if type == "object" then .url elif type == "string" then . else empty end) // empty')
-    deprecated=$(printf '%s' "$v" | jq -r '.deprecated // empty')
+    repo=$(printf '%s' "$v" | jq -r "$CLEAN"'(.repository | if type == "object" then .url elif type == "string" then . else empty end) // empty | clean')
+    deprecated=$(printf '%s' "$v" | jq -r "$CLEAN"'.deprecated // empty | clean')
     provenance=$(printf '%s' "$v" | jq -r 'if .dist.attestations then "yes" else "no" end')
   fi
 elif [ ${#flags[@]} -eq 0 ]; then
@@ -221,7 +225,8 @@ elif [ ${#flags[@]} -eq 0 ]; then
     . as $doc
     | def up($v): [$doc.releases[$v][]? | .upload_time_iso_8601 | sub("\\.[0-9]+"; "") | (try fromdateiso8601 catch null)] | min;
       def usable($v): ($doc.releases[$v] // []) as $f | ($f | length) > 0 and ($f | all(.yanked | not));
-      def pre: test("(a|b|rc|dev)[0-9]*"; "i");
+      # A final or post release; every other spelling is a pre- or dev release.
+      def final: test("^([0-9]+!)?v?[0-9]+(\\.[0-9]+)*(([-_.]?(post|rev|r)[-_.]?[0-9]*)|-[0-9]+)?(\\+.*)?$"; "i");
       # PEP 440 order of a final or post release: epoch, release numbers
       # without trailing zeros, post number (-1 for none); local labels ignored.
       def key: ascii_downcase | split("+")[0]
@@ -233,9 +238,9 @@ elif [ ${#flags[@]} -eq 0 ]; then
            ($m.rel | split(".") | map(tonumber) | until(length <= 1 or .[-1] != 0; .[:-1])),
            (if $post == null then -1 elif $post == "" then 0 else ($post | tonumber) end)];
       if $want != "" then (if $doc.releases[$want] then $want else empty end)
-      elif $latest != "" and usable($latest) and ((up($latest) // 9e18) <= $cutoff) then $latest
+      elif $latest != "" and ($latest | final) and usable($latest) and ((up($latest) // 9e18) <= $cutoff) then $latest
       else
-        [$doc.releases | keys[] | select((pre | not) and usable(.)) | select((up(.) // 9e18) <= $cutoff)]
+        [$doc.releases | keys[] | select(final and usable(.)) | select((up(.) // 9e18) <= $cutoff)]
         | max_by(key) // empty
       end' "$meta")
   created=$(jq -r '[.releases[][]?.upload_time_iso_8601] | min // empty' "$meta")
@@ -248,15 +253,15 @@ elif [ ${#flags[@]} -eq 0 ]; then
       installs="no wheel: installing builds from source and runs its setup code"
     fi
     if [ "$(jq -r --arg v "$pick" '[.releases[$v][]? | .yanked] | any' "$meta")" = true ]; then
-      deprecated="yanked: $(jq -r --arg v "$pick" '[.releases[$v][]? | .yanked_reason // empty] | first // "no reason given"' "$meta")"
+      deprecated="yanked: $(jq -r --arg v "$pick" "$CLEAN"'[.releases[$v][]? | .yanked_reason // empty] | first // "no reason given" | clean' "$meta")"
     fi
-    publisher=$(jq -r '
-      ([.ownership.roles[]? | "\(.user) (\(.role | ascii_downcase))"] | join(", ")) as $own
+    publisher=$(jq -r "$CLEAN"'
+      ([.ownership.roles[]? | "\(.user | clean) (\(.role | clean | ascii_downcase))"] | join(", ")) as $own
       | if $own != "" then $own
-        else ([.info.author, .info.author_email, .info.maintainer, .info.maintainer_email] | map(select(. != null and . != "")) | join(", "))
+        else ([.info.author, .info.author_email, .info.maintainer, .info.maintainer_email] | map(select(. != null and . != "") | clean) | join(", "))
         end' "$meta")
-    repo=$(jq -r '[(.info.project_urls // {} | to_entries[] | select(.key | test("^(source|source code|repository|code|github|homepage)$"; "i")) | .value),
-      .info.home_page] | map(select(. != null and test("github\\.com|gitlab\\.com|codeberg\\.org|bitbucket\\.org"; "i"))) | first // empty' "$meta")
+    repo=$(jq -r "$CLEAN"'[(.info.project_urls // {} | to_entries[] | select(.key | test("^(source|source code|repository|code|github|homepage)$"; "i")) | .value),
+      .info.home_page] | map(select(type == "string" and test("github\\.com|gitlab\\.com|codeberg\\.org|bitbucket\\.org"; "i"))) | first // empty | clean' "$meta")
   fi
 fi
 
@@ -297,9 +302,9 @@ if [ -n "$pick" ]; then
   dd_repo='' dd_how=''
   if [ "$code" = 200 ]; then
     # Prefer a relation proven by provenance over one the package only states.
-    dd_pair=$(jq -r '[.relatedProjects[]? | select(.relationType == "SOURCE_REPO")]
+    dd_pair=$(jq -r "$CLEAN"'[.relatedProjects[]? | select(.relationType == "SOURCE_REPO")]
       | sort_by(if .relationProvenance == "UNVERIFIED_METADATA" then 1 else 0 end) | first
-      | if . == null then empty else "\(.projectKey.id)\t\(.relationProvenance // "")" end' "$dd")
+      | if . == null then empty else "\(.projectKey.id | clean)\t\(.relationProvenance // "" | clean)" end' "$dd")
     dd_repo=${dd_pair%%$'\t'*}
     dd_how=${dd_pair#*$'\t'}
   elif [ "$code" != 404 ]; then
@@ -361,8 +366,10 @@ if [ -n "$pick" ]; then
   body_p=$(jq -cn --arg n "$name" --arg e "$osv_eco" '{package: {name: $n, ecosystem: $e}}')
   code_v=$(post_json https://api.osv.dev/v1/query "$body_v" "$ov")
   code_p=$(post_json https://api.osv.dev/v1/query "$body_p" "$op")
+  osv_problem="could not read OSV (HTTP $code_v/$code_p)"
   # shellcheck disable=SC2016  # jq program.
   if [ "$code_v" = 200 ] && [ "$code_p" = 200 ] && one_object "$ov" && one_object "$op" \
+    && { one_page "$ov" && one_page "$op" || { osv_problem="could not read all of OSV's answer (it came in more than one page)"; false; }; } \
     && advisories=$(jq -r '[.vulns[]?.id | select(startswith("MAL-") | not)] | join(", ")' "$ov" 2>/dev/null) \
     && mal_here=$(jq -r '[.vulns[]?.id | select(startswith("MAL-"))] | join(", ")' "$ov" 2>/dev/null) \
     && mal_elsewhere=$(jq -r --slurpfile here "$ov" '[.vulns[]?.id | select(startswith("MAL-"))] - [$here[0].vulns[]?.id] | join(", ")' "$op" 2>/dev/null); then
@@ -383,7 +390,7 @@ if [ -n "$pick" ]; then
   else
     line advisories "unknown"
     line malware "unknown"
-    flag "could not read OSV (HTTP $code_v/$code_p)"
+    flag "$osv_problem"
     failed_lookup=1
   fi
 fi

@@ -666,6 +666,30 @@ test_entry_without_spend_records_the_home_limit() {
   pass "entry without --spend records config/away-worker-limit, else 4; a malformed file refuses; --spend still wins"
 }
 
+# A malformed config/away-worker-limit refuses only an entry that writes an
+# away record: a refresh of a standing record and a quiet entry never read it.
+test_a_malformed_limit_refuses_only_an_away_write() {
+  local home out rc
+  home=$(make_home limit-refresh)
+  contract "$home" enter --words 'night' --spend 3 >/dev/null 2>&1 || fail "entry failed"
+  mkdir -p "$home/config"
+  printf 'eighteen\n' > "$home/config/away-worker-limit"
+  out=$(contract "$home" enter 2>&1) || fail "a refresh with a malformed limit file failed: $out"
+  assert_contains "$out" 'a refresh leaves it untouched' "the refresh was not a refresh"
+  [ "$(contract "$home" field spend_max_concurrent_workers)" = 3 ] || fail "the refresh changed the recorded cap"
+  rc=0
+  out=$(contract "$home" enter --words 'new night' 2>&1) || rc=$?
+  [ "$rc" -eq 2 ] || fail "a replacement away record with a malformed limit file was not refused with 2 (rc=$rc): $out"
+  [ "$(contract "$home" words)" = night ] || fail "a refused replacement changed the recorded words"
+
+  home=$(make_home limit-quiet)
+  mkdir -p "$home/config"
+  printf 'eighteen\n' > "$home/config/away-worker-limit"
+  out=$(FM_AFK_MODE=quiet contract "$home" enter --words 'quiet night' 2>&1) || fail "a quiet entry with a malformed limit file failed: $out"
+  [ "$(contract "$home" mode)" = quiet ] || fail "the quiet entry did not record quiet mode"
+  pass "a malformed limit file refuses an away write but not a refresh or a quiet entry"
+}
+
 # The 1 Dec stall: nine task records held all nine slots overnight while none
 # was working. The count is working workers only: a worker stopped on a finished
 # report, a failure, its own open question or blocker, or a captain hold does
@@ -720,6 +744,7 @@ test_readback_renders_words_verbatim_with_the_record_scalars
 test_words_preserve_final_newline_shape
 test_enter_writes_a_v2_record_in_one_step_and_announces_hold_for_return
 test_entry_without_spend_records_the_home_limit
+test_a_malformed_limit_refuses_only_an_away_write
 test_live_workers_counts_only_working_workers
 test_retired_two_step_entry_is_refused_by_name
 test_enter_removes_a_legacy_proposal_without_promoting_it

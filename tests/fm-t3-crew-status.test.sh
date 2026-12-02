@@ -650,6 +650,28 @@ test_trouble_outranks_a_running_job() {
   pass "fm-t3-crew-status: a blocked worker or an open question reads Queued while its own job runs"
 }
 
+# A worker's own `paused [wait=job]` line (bin/fm-brief.sh tells a worker to
+# write it before ending a turn with a background shell or monitor running)
+# is a wait that ends by itself, the same reading bin/fm-park.sh makes, until
+# a T3 server restart ends the session and the worker has not answered.
+test_a_job_wait_pause_reads_waiting() {
+  local size
+  make_home job-wait-pause
+  worker_meta w1 scout
+  declares 'paused [wait=job] [at=1700000000]: watching the build monitor'
+  cards sync || fail "the pass should pass"
+  assert_equals "Waiting" "$(card_of)" "a worker waiting on its own background job read as firstmate's move"
+  size=$(wc -c < "$HOME_DIR/state/w1.status" | tr -d ' ')
+  printf 'offset=%s\n' "$size" > "$HOME_DIR/state/w1.t3-restart"
+  cards sync || fail "the pass should pass"
+  [ "$(card_of)" != Waiting ] || fail "a job wait a T3 server restart voided still read as the worker's own wait"
+  rm -f "$HOME_DIR/state/w1.t3-restart"
+  declares 'paused [at=1700000000]: thinking it over'
+  cards sync || fail "the pass should pass"
+  assert_equals "Queued" "$(card_of)" "a plain pause with no until time and no job read as a wait"
+  pass "fm-t3-crew-status: a worker's own job-wait pause reads Waiting, unless a T3 restart voided it, and a plain pause reads Queued"
+}
+
 # hold_kind <id> <parked|future> -> an open hold of that kind on the row.
 hold_kind() {
   (cd "$HOME_DIR" && tasks-axi hold "$1" --reason "held for the test" --kind "$2") >/dev/null \
@@ -1305,6 +1327,7 @@ test_a_scout_never_shows_testing
 test_declared_states_label_between_turns
 test_waiting_is_a_wait_that_ends_by_itself
 test_trouble_outranks_a_running_job
+test_a_job_wait_pause_reads_waiting
 test_decision_key_alone_is_firstmates_move
 test_finished_ship_follows_its_merge_posture
 test_merged_pr_no_longer_waits_for_the_captain

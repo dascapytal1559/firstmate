@@ -19,6 +19,7 @@ README.md            public overview and development notes
 .claude/mods/        Claude Code mods (function-hooks plugins), committed; Calm's module may load through CLAUDE_CODE_ENABLE_FUNCTION_HOOKS or tengu_plugin_hooks_modules, but activates only when CLAUDE_CODE_ENABLE_FUNCTION_HOOKS is exactly "1" and is otherwise a complete no-op (docs/calm.md)
 skills/              standalone public installer-facing skills, committed; not loaded by firstmate
 bin/                 helper scripts, committed; read each script's header before first use
+preferences/         the captain's shared preferences, committed (this fork): crew.md for firstmate and every worker, firstmate.md for firstmate alone, workers-howto.md for workers; bin/fm-brief.sh appends crew.md and workers-howto.md to ship and scout briefs and bin/fm-session-start.sh prints crew.md and firstmate.md; see FORK.md
 .env                 optional Relay pairing token (presence-gates section 14), mail-plane credentials (schema: docs/configuration.md "Mail plane"), and typed dispatch provider, model, and key settings (docs/configuration.md "Typed dispatch resolution"); LOCAL, gitignored
 config/crew-harness  crewmate harness override; LOCAL, gitignored; absent or "default" = same as firstmate. Inherited as the literal file: a concrete primary adapter value also controls a secondmate home's own crewmates (section 4)
 config/claude-permission-mode  optional worker permission posture; LOCAL, gitignored; schema and failover: docs/configuration.md "Claude permission mode" and "Persistent managed-policy failover"
@@ -31,6 +32,8 @@ config/worker-sizing.json  optional cost table and accounts for sizing each Clau
 config/secondmate-accounts/<id>/claude-account config/secondmate-accounts/<id>/pi-account  optional PRIMARY-home account pin for one local secondmate's own agent, in the worker account pin format; LOCAL, gitignored, not inherited; absent keeps the home-wide pin; see docs/configuration.md "Per-secondmate account pins"
 config/secondmate-accounts/<id>/omp-profile  optional PRIMARY-home omp profile name for one local omp secondmate's own agent (`omp --profile <name>`); LOCAL, gitignored, not inherited; absent adds no flag; see docs/configuration.md "Per-secondmate omp profile"
 config/crew-dispatch.json  optional crewmate dispatch profiles; LOCAL, gitignored; firstmate-maintained but human-editable natural-language rules that choose a per-task harness/model/effort profile (section 4). Inherited by secondmate homes
+config/away-worker-limit  optional count of workers this home keeps working at once while the captain is away (default 4), recorded as the away record's spend cap on entry; LOCAL, gitignored, not inherited; a malformed file refuses the away entry; bin/fm-afk-contract.sh "SPEND CAP" owns the count and docs/configuration.md "Away worker limit" the file
+config/turnend-check  optional executable that may refuse a Claude primary's turn end for a home-specific reason (this fork); LOCAL, gitignored, not inherited; absent means off; bin/fm-turnend-home-check.sh owns the contract and docs/configuration.md "Turn-end home check" the gate
 config/project-capacity  optional per-machine count of workers each named project admits at once, read from the root home by every local home; LOCAL, gitignored; see docs/configuration.md "Project capacity"
 config/secondmate-harness  primary-local secondmate runtime pins; see docs/configuration.md "Choose the secondmate harness" for schema, precedence, and inheritance
 config/lane-capacity  optional lane cap and limits for this home, read by bin/fm-capacity.sh and the opt-in that makes its watcher publish state/lane-capacity.json; LOCAL, gitignored, not inherited by secondmate homes; see docs/configuration.md "Lane capacity"
@@ -191,6 +194,7 @@ state/               runtime records and signals; gitignored
   lane-footprint.json  auto lane budget's per-lane footprint ledger, written only by bin/fm-capacity.sh --publish in auto mode, whose header owns the format
   .lane-vitals-host  cached Windows host view for the auto budget under WSL2 and on native Windows, written only by bin/fm-capacity.sh --publish; safe to delete
   .lane-admission.lock  bin/fm-spawn.sh's machine-wide lane admission lock in the local root home, taken only with admit-spawns; never touch
+  deferred-starts/   starts the away worker limit deferred: queue/<task> entries with their exact fm-spawn arguments, expired/<task> records of dropped starts with why, and their locks, plus state/deferred-start.check.sh while any entry exists; bin/fm-deferred-start.sh owns the format
   .last-watcher-beat watcher liveness beacon, touched at cycle start and bounded step boundaries; guard scripts read it (see docs/turnend-guard.md)
   .subsuper-* .supervise-daemon.*   sub-supervisor internals; never touch
 .no-mistakes/        local validation state and evidence; gitignored

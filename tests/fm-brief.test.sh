@@ -1451,7 +1451,7 @@ test_shared_preferences_reach_every_worker_brief() {
   mkdir -p "$root/preferences"
   # shellcheck disable=SC2016 # Literal text that must never expand at scaffold time.
   printf '%s\n' '# Task' '## How we talk' '- Crew line `$(id)`.' > "$root/preferences/crew.md"
-  printf '%s\n' '# Workers how-to' '- How-to line.' > "$root/preferences/workers-howto.md"
+  printf '%s\n' '# Workers how-to' '- How-to line.' '```sh' '#!/bin/sh' '# fenced comment' '```' '# After the fence' > "$root/preferences/workers-howto.md"
   printf '%s\n' '- Firstmate-only line.' > "$root/preferences/firstmate.md"
   for kind in ship scout; do
     if [ "$kind" = scout ]; then
@@ -1465,8 +1465,12 @@ test_shared_preferences_reach_every_worker_brief() {
     # shellcheck disable=SC2016 # Literal text.
     assert_grep '- Crew line `$(id)`.' "$brief" "$kind brief did not carry crew.md verbatim"
     assert_grep '- How-to line.' "$brief" "$kind brief did not carry the workers how-to"
+    [ "$(grep -c -x '# fenced comment' "$brief")" = 1 ] || fail "$kind brief shifted a '#' line inside a fenced block"
+    [ "$(grep -c -x '#!/bin/sh' "$brief")" = 1 ] || fail "$kind brief shifted a shebang inside a fenced block"
+    [ "$(grep -c -x '## After the fence' "$brief")" = 1 ] || fail "$kind brief did not shift a heading after the fence closed"
+    [ "$(grep -c -x '## Workers how-to' "$brief")" = 1 ] || fail "$kind brief did not shift the preferences heading"
     assert_no_grep 'Firstmate-only line' "$brief" "$kind brief carried firstmate's own preferences"
-    headings=$(grep '^# ' "$brief" | tail -n 2)
+    headings=$(grep '^# ' "$brief" | grep -v -x '# fenced comment' | tail -n 2)
     [ "$headings" = $'# Shared preferences\n# Home brief additions' ] \
       || fail "$kind preferences did not land just before the home's additions (got: $headings)"
     [ "$(grep -c -x '# Task' "$brief")" = 1 ] || fail "$kind preferences added a top-level heading of their own"

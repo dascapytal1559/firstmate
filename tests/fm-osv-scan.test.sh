@@ -195,6 +195,24 @@ test_a_briefing_line_is_not_hidden_by_a_longer_label() {
   pass "fm-osv-scan: a briefing line is matched by its whole label"
 }
 
+# osv-scanner reads a ranged requirements line such as "flask>=0.10" as its
+# lower bound; that version is a guess, so only exactly pinned lines count.
+test_only_exact_requirement_pins_are_logged() {
+  fresh
+  local req="$HOME_DIR/projects/tools/requirements-dev.txt"
+  printf 'flask>=0.10\nRequests[socks] == 2.0.0  # pinned\n' > "$req"
+  git -C "$HOME_DIR/projects/tools" -c user.name=t -c user.email=t@example.invalid commit -qam requirements
+  jq -cn --arg p "$req" '{results: [{source: {path: $p, type: "lockfile"}, packages: [
+      {package: {name: "flask", version: "0.10", ecosystem: "PyPI"}, groups: [{ids: ["PYSEC-2099-1"]}], vulnerabilities: []},
+      {package: {name: "requests", version: "2.0.0", ecosystem: "PyPI"}, groups: [{ids: ["PYSEC-2099-2"]}], vulnerabilities: []}]}]}' \
+    > "$FAKE_OSV_DIR/tools.json"
+  scan >/dev/null
+  expect_code 0 "$?" "the scan succeeds"
+  assert_no_grep "flask" "$LOG" "a ranged requirement was scanned at a guessed version"
+  assert_grep "| advisory | tools: PyPI requests@2.0.0 | nightly OSV scan: PYSEC-2099-2 | open |" "$LOG" "an exact pin is still scanned"
+  pass "fm-osv-scan: a ranged requirements line is never guessed at, an exact pin is scanned"
+}
+
 test_no_write_and_missing_scanner() {
   fresh
   report shop npm left-pad 1.0.0 GHSA-aaaa-bbbb-cccc > "$FAKE_OSV_DIR/shop.json"
@@ -231,5 +249,6 @@ fm_test_run \
   test_failures_are_reported_not_silent \
   test_a_night_with_only_failures_or_only_findings_is_briefed \
   test_a_briefing_line_is_not_hidden_by_a_longer_label \
+  test_only_exact_requirement_pins_are_logged \
   test_no_write_and_missing_scanner \
   test_the_homes_own_repository_is_scanned

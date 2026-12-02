@@ -50,7 +50,13 @@ test_index_matches_scan() {
   # A T3 Code record names its thread instead of a terminal.
   fm_write_meta "$state/golf.meta" window=sess:w6:p6 t3_thread_id=thread-golf kind=ship
   fm_write_meta "$state/hotel.meta" window=sess:w7:p7 terminal=term-hotel t3_thread_id=thread-hotel kind=ship
+  # Settled before the build, so each lookup below is answered by the index,
+  # not by the scan a same-second write would fall back to.
+  touch -t 200001010000 "$state"/*.meta
   fm_backend_meta_index_build "$state"
+  for target in sess:w1:p1 sess:w1:p2 term-bravo sess:w2:p3 sess:dup:p4 thread-golf sess:w6:p6 sess:w7:p7 term-hotel; do
+    fm_backend_meta_index_lookup "$target" "$state" || fail "indexed target $target was not answered by the index"
+  done
   for target in sess:w1:p1 sess:w1:p2 term-bravo sess:w2:p3 sess:dup:p4 sess:old:p9 thread-golf thread-hotel term-hotel nowhere; do
     want=$(scan_meta "$target" "$state")
     got=$(fm_backend_meta_for_window "$target" "$state")
@@ -87,7 +93,10 @@ test_index_falls_back_when_home_changes() {
   fm_write_meta "$state/alpha.meta" window=sess:w1:p1
   fm_write_meta "$state/bravo.meta" window=sess:w1:p2
   fm_write_meta "$other/zulu.meta" window=sess:w1:p1
+  touch -t 200001010000 "$state"/*.meta "$other"/*.meta
   fm_backend_meta_index_build "$state"
+  fm_backend_meta_index_lookup sess:w1:p1 "$state" || fail "an unchanged meta was not answered by the index"
+  fm_backend_meta_index_lookup sess:w1:p2 "$state" || fail "an unchanged meta was not answered by the index"
 
   # Rewritten after the build: the stale entry is rejected and the scan answers.
   fm_write_meta "$state/alpha.meta" window=sess:moved:p7
@@ -182,7 +191,10 @@ test_index_yields_to_earlier_changed_meta() {
   local state="$TMP_ROOT/earlier/state" want
   mkdir -p "$state"
   fm_write_meta "$state/bravo.meta" window=sess:w1:p1
+  touch -t 200001010000 "$state/bravo.meta"
   fm_backend_meta_index_build "$state"
+  fm_backend_meta_index_lookup sess:w1:p1 "$state" && [ "$FM_BACKEND_META_INDEX_HIT" = "$state/bravo.meta" ] \
+    || fail "the cached meta was not answered by the index before the earlier meta appeared"
   fm_write_meta "$state/alpha.meta" window=sess:w1:p1
   want=$(scan_meta sess:w1:p1 "$state")
   [ "$(fm_backend_meta_for_window sess:w1:p1 "$state")" = "$want" ] \
@@ -196,9 +208,19 @@ test_index_yields_to_earlier_changed_meta() {
 # A wake-and-rearm cycle builds the index, so the watcher's exit must drop the
 # stamp it created or every wake leaves one fm-meta-index.* file in TMPDIR.
 test_watcher_exit_removes_index_stamp() {
-  local dir pid left
+  local dir pid left real_mktemp
   dir=$(make_case stamp-cleanup)
   mkdir -p "$dir/tmp"
+  # A mktemp that records each index stamp it makes, so the test proves the
+  # watcher built its index before it exited, not merely that no stamp is left.
+  real_mktemp=$(command -v mktemp) || fail "mktemp is not on PATH"
+  cat > "$dir/fakebin/mktemp" <<SH
+#!/usr/bin/env bash
+out=\$('$real_mktemp' "\$@") || exit \$?
+case "\$out" in *fm-meta-index.*) printf '%s\\n' "\$out" >> '$dir/stamps.log' ;; esac
+printf '%s\\n' "\$out"
+SH
+  chmod +x "$dir/fakebin/mktemp"
   fm_write_meta "$dir/state/alpha.meta" window=sess:w1:p1 kind=ship
   append_wake "$dir/state" check stamp 'check: wake before the cycle ends' \
     || fail "could not append the wake"
@@ -207,7 +229,8 @@ test_watcher_exit_removes_index_stamp() {
     FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
     "$ROOT/bin/fm-watch.sh" > "$dir/watch.out" 2>&1 &
   pid=$!
-  wait_for_exit "$pid" 150 || true
+  wait_for_exit "$pid" 150 || fail "the watcher did not exit after its wake: $(cat "$dir/watch.out")"
+  [ -s "$dir/stamps.log" ] || fail "the watcher exited without building its index, so the cleanup was not exercised"
   left=$(find "$dir/tmp" -name 'fm-meta-index.*' 2>/dev/null)
   [ -z "$left" ] || fail "the watcher left its index stamp behind: $left"
   pass "a watcher exit leaves no index stamp in TMPDIR"

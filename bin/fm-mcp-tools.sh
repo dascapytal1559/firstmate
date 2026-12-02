@@ -152,6 +152,12 @@ origin() {
   printf '%s://%s' "${1%%://*}" "${authority##*@}"
 }
 
+# clean_text: stdin as one line with every control character a space, cut to
+# 200 characters, so server-supplied text cannot add or hide briefing lines.
+clean_text() {
+  jq -Rrs 'rtrimstr("\n") | explode | map(if . < 32 or (. >= 127 and . < 160) then 32 else . end) | implode | .[0:200]'
+}
+
 fingerprint() {
   jq -S -c '{instructions, tools}' "$1" | shasum -a 256 | cut -c1-12
 }
@@ -180,10 +186,12 @@ if [ "$action" = record ]; then
   jq -S --arg name "$name" --arg url "$url" --arg bearer "$bearer" --arg date "$(date +%F)" \
     '{name: $name, url: $url, bearer_file: $bearer, recorded: $date} + .' "$WORK/now.json" \
     > "$RECORDS/$name.json.tmp" && mv "$RECORDS/$name.json.tmp" "$RECORDS/$name.json" || exit 1
-  jq -r '"server: \(.server.name) \(.server.version)",
-         "instructions: \(if .instructions == "" then "(none)" else .instructions end)",
+  # shellcheck disable=SC2016  # jq program.
+  jq -r 'def visible: if (explode | any(. < 9 or (. > 10 and . < 32) or (. >= 127 and . < 160))) then tojson else . end;
+         "server: \(.server.name | visible) \(.server.version | visible)",
+         "instructions: \(if .instructions == "" then "(none)" else (.instructions | visible) end)",
          "tools: \(.tools | length)",
-         (.tools[] | "", "## \(.name)", .description)' "$RECORDS/$name.json"
+         (.tools[] | "", "## \(.name | visible)", (.description | visible))' "$RECORDS/$name.json"
   echo
   echo "recorded $RECORDS/$name.json ($(fingerprint "$RECORDS/$name.json"))"
   exit 0
@@ -240,8 +248,9 @@ for record in "$RECORDS"/*.json; do
       ;;
   esac
   if ! list_server "$url" "$bearer" "$WORK/now.json" 2> "$WORK/why"; then
-    line="- **MCP tool check failed for $name:** could not list its tools ($(head -1 "$WORK/why")), so a change would go unseen."
-    echo "fm-mcp-tools: $name: $(head -1 "$WORK/why")" >&2
+    why=$(head -1 "$WORK/why" | clean_text)
+    line="- **MCP tool check failed for $name:** could not list its tools ($why), so a change would go unseen."
+    echo "fm-mcp-tools: $name: $why" >&2
     status=1
     if [ "$write" = 1 ]; then briefing_line "$line" || status=1; else echo "would brief: $line"; fi
     continue
@@ -253,13 +262,15 @@ for record in "$RECORDS"/*.json; do
   changed=$((changed + 1))
   # shellcheck disable=SC2016  # jq program.
   diff=$(jq -r -n --slurpfile a "$record" --slurpfile b "$WORK/now.json" '
+    def clean: explode | map(if . < 32 or (. >= 127 and . < 160) then 32 else . end) | implode | .[0:80];
     ($a[0].tools | map({key: .name, value: .}) | from_entries) as $old
     | ($b[0].tools | map({key: .name, value: .}) | from_entries) as $new
     | [ (if $a[0].instructions != $b[0].instructions then "instructions changed" else empty end),
-        (($new | keys) - ($old | keys) | if length > 0 then "added " + join(", ") else empty end),
-        (($old | keys) - ($new | keys) | if length > 0 then "removed " + join(", ") else empty end),
-        ([$new | keys[] | select($old[.] != null and $old[.] != $new[.])] | if length > 0 then "changed " + join(", ") else empty end)
-      ] | join("; ")')
+        (($new | keys) - ($old | keys) | if length > 0 then "added " + (map(clean) | join(", ")) else empty end),
+        (($old | keys) - ($new | keys) | if length > 0 then "removed " + (map(clean) | join(", ")) else empty end),
+        ([$new | keys[] | select($old[.] != null and $old[.] != $new[.])] | if length > 0 then "changed " + (map(clean) | join(", ")) else empty end),
+        ($b[0].tools | map(.name) | if length != (unique | length) then "a tool name now repeats" else empty end)
+      ] | join("; ") | if . == "" then "tool list changed" else . end' | clean_text)
   what="$name ($(origin "$url")): tool list now $now, reviewed $was"
   if [ -n "$(fm_security_log_rows_containing "$name ($(origin "$url")): tool list now $now")" ]; then
     continue

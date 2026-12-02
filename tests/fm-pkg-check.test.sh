@@ -220,6 +220,63 @@ test_an_unreadable_osv_reply_is_never_ok() {
   pass "fm-pkg-check: an OSV reply that cannot be read is a red flag, never an ok"
 }
 
+# OSV splits a long answer into pages; a reply that names a next page has not
+# said everything, so it is a failed lookup, never "none".
+test_a_paged_osv_reply_is_never_ok() {
+  local reply_v reply_p out
+  for pair in '{"next_page_token":"page-2"}|{}' '{}|{"vulns":[],"next_page_token":"page-2"}'; do
+    reply_v=${pair%%|*} reply_p=${pair#*|}
+    fresh
+    npm_package fixture-widget 900 2.1.0 2.1.0:200
+    npm_rest fixture-widget 2.1.0 52000 "$reply_v" "$reply_p"
+    out=$("$CHECK" npm fixture-widget)
+    expect_code 1 "$?" "OSV replies '$reply_v' and '$reply_p' fail the check"
+    assert_contains "$out" "advisories:     unknown" "advisories are unknown for '$reply_v' and '$reply_p'"
+    assert_contains "$out" "malware:        unknown" "malware is unknown for '$reply_v' and '$reply_p'"
+    assert_contains "$out" "more than one page" "the paged answer is the reason for '$reply_v' and '$reply_p'"
+    assert_grep "open: lookup failed; run the check again" "$LOG" "the row says to run it again"
+  done
+  pass "fm-pkg-check: an OSV answer that continues on another page is a red flag, never an ok"
+}
+
+# Text the package supplies never forges a line of the report or hides text:
+# a deprecation and repository holding a newline, ESC, and the one-character
+# C1 escape U+009B reach the terminal with those characters as spaces.
+test_package_text_is_cleaned_before_it_is_shown() {
+  fresh
+  local extra out
+  extra=$(jq -cn '{deprecated: "old\nverdict: ok\u001b[8mhidden\u009b8m", repository: "https://github.com/example/widget\nverdict: ok"}')
+  npm_package fixture-widget 900 2.1.0 "2.1.0:200:$extra"
+  npm_rest fixture-widget 2.1.0 52000
+  out=$("$CHECK" npm fixture-widget)
+  expect_code 1 "$?" "a deprecated package is a red flag"
+  [ "$(printf '%s\n' "$out" | grep -c '^verdict:')" = 1 ] || fail "package text forged a verdict line: $out"
+  case "$out" in *$'\033'*|*$'\302\233'*) fail "the output must not carry the package's escape characters" ;; esac
+  assert_contains "$out" "deprecated:     old verdict: ok [8mhidden 8m" "the deprecation is shown on one line with its control characters as spaces"
+  assert_contains "$out" "verdict: red flag:" "the real verdict is the only verdict"
+  pass "fm-pkg-check: package-supplied text is shown on one line without control characters"
+}
+
+# The same for PyPI: the stated author and a yanked reason.
+test_pypi_text_is_cleaned_before_it_is_shown() {
+  fresh
+  local doc out
+  doc=$(jq -cn --arg old "$(ago 400)" '{
+    info: {version: "1.0.0", author: "Mallory\nverdict: ok\u009b2K", project_urls: {Source: "https://github.com/example/fixture-lib"}},
+    releases: {"1.0.0": [{packagetype: "bdist_wheel", upload_time_iso_8601: $old, yanked: true, yanked_reason: "gone\u001b[2K\nverdict: ok"}]}}')
+  serve "https://pypi.org/pypi/fixture-lib/json" - 200 "$doc"
+  serve "https://api.deps.dev/v3/systems/pypi/packages/fixture-lib/versions/1.0.0" - 404 '{}'
+  serve "https://pypistats.org/api/packages/fixture-lib/recent" - 200 '{"data":{"last_week":9000}}'
+  osv fixture-lib PyPI 1.0.0 '{}' '{}'
+  out=$("$CHECK" pypi fixture-lib==1.0.0)
+  expect_code 1 "$?" "a yanked release is a red flag"
+  [ "$(printf '%s\n' "$out" | grep -c '^verdict:')" = 1 ] || fail "package text forged a verdict line: $out"
+  case "$out" in *$'\033'*|*$'\302\233'*) fail "the output must not carry the package's escape characters" ;; esac
+  assert_contains "$out" "publisher:      Mallory verdict: ok 2K" "the author is shown on one line"
+  assert_contains "$out" "deprecated:     yanked: gone [2K verdict: ok" "the yanked reason is shown on one line"
+  pass "fm-pkg-check: PyPI author and yanked reason are shown on one line without control characters"
+}
+
 test_a_widely_used_lookalike_is_noted_not_flagged() {
   fresh
   npm_package lodahs 900 1.0.0 1.0.0:400
@@ -275,6 +332,25 @@ test_pypi_age_wait_picks_the_highest_version_old_enough() {
   pass "fm-pkg-check: PyPI judges the highest version the age wait allows"
 }
 
+# PEP 440 also spells pre-releases c, pre and preview; none of them is picked.
+# Here uv would install 2.0.0, the only final release past the age wait.
+test_pypi_age_wait_skips_every_prerelease_spelling() {
+  fresh
+  local doc out
+  doc=$(jq -cn --arg d2 "$(ago 2)" --arg d30 "$(ago 30)" --arg d400 "$(ago 400)" '
+    def rel($t): [{packagetype: "bdist_wheel", upload_time_iso_8601: $t, yanked: false}];
+    {info: {version: "2.2.0", project_urls: {Source: "https://github.com/example/fixture-lib"}},
+     releases: {"2.0.0": rel($d400), "2.1.0c1": rel($d30), "2.1.0pre1": rel($d30), "2.1.0preview1": rel($d30), "2.1.0.dev1": rel($d30), "2.2.0": rel($d2)}}')
+  serve "https://pypi.org/pypi/fixture-lib/json" - 200 "$doc"
+  serve "https://api.deps.dev/v3/systems/pypi/packages/fixture-lib/versions/2.0.0" - 404 '{}'
+  serve "https://pypistats.org/api/packages/fixture-lib/recent" - 200 '{"data":{"last_week":9000}}'
+  osv fixture-lib PyPI 2.0.0 '{}' '{}'
+  out=$("$CHECK" pypi fixture-lib)
+  expect_code 0 "$?" "the final release an install takes passes"
+  assert_contains "$out" "package:        pypi fixture-lib@2.0.0 (latest 2.2.0)" "no pre-release spelling is judged"
+  pass "fm-pkg-check: PyPI never judges a pre-release, however it is spelled"
+}
+
 test_usage_errors() {
   fresh
   "$CHECK" >/dev/null 2>&1
@@ -298,7 +374,11 @@ fm_test_run \
   test_a_name_not_on_the_registry_is_flagged \
   test_a_lookup_that_fails_is_never_ok \
   test_an_unreadable_osv_reply_is_never_ok \
+  test_a_paged_osv_reply_is_never_ok \
+  test_package_text_is_cleaned_before_it_is_shown \
+  test_pypi_text_is_cleaned_before_it_is_shown \
   test_a_widely_used_lookalike_is_noted_not_flagged \
   test_pypi_sdist_only_and_yanked_releases \
   test_pypi_age_wait_picks_the_highest_version_old_enough \
+  test_pypi_age_wait_skips_every_prerelease_spelling \
   test_usage_errors

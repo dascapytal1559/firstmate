@@ -474,6 +474,19 @@ test_start_by_and_spawn_flags_are_validated() {
     assert_not_contains "$out" "is neither this FirstMate repository" "--upstream-sync refused on $other"
     assert_contains "$out" "project capacity declaration is unreadable" "the start on $other did not reach the next gate"
   done
+  # At the away limit the refusal still comes first: nothing is recorded to
+  # run later, while an allowed project is deferred as usual.
+  working busy
+  away 1
+  rc=0
+  out=$(FM_SPAWN_NO_GUARD=1 spawn task-y "$TMP_ROOT/flags/other-project" claude --mode local-only --yolo off --upkeep --upstream-sync 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "--upstream-sync on another project at the away limit exited $rc, not 1: $out"
+  assert_contains "$out" "is neither this FirstMate repository nor t3code-fork" "--upstream-sync on another project at the away limit"
+  assert_absent "$(entry task-y)" "a refused --upstream-sync start was recorded to run later"
+  rc=0
+  out=$(FM_SPAWN_NO_GUARD=1 spawn task-z "$TMP_ROOT/flags/t3code-fork" claude --mode local-only --yolo off --upkeep --upstream-sync 2>&1) || rc=$?
+  [ "$rc" -eq 75 ] || fail "--upstream-sync on t3code-fork at the away limit exited $rc, not 75: $out"
+  assert_present "$(entry task-z)" "an allowed --upstream-sync start at the away limit was not recorded"
   out=$(spawn task-x --secondmate --start-by 07:00 2>&1) && fail "--start-by on a secondmate was accepted"
   assert_contains "$out" "--start-by applies to a fresh ship or scout start" "--start-by on a secondmate"
   pass "start-by times are read as the next local HH:MM or a future UTC time, and the new spawn flags are refused outside their use"

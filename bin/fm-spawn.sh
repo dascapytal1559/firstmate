@@ -1434,6 +1434,25 @@ if [ "$UPSTREAM_SYNC" -eq 1 ]; then
     exit 1
   }
 fi
+resolve_project_dir_arg() {
+  local path=$1
+  case "$path" in
+  projects/*) printf '%s/%s\n' "$PROJECTS" "${path#projects/}" ;;
+  *) printf '%s\n' "$path" ;;
+  esac
+}
+
+# Only FirstMate's and the T3 Code fork's own upstream merges carry the mark
+# (header), checked before the away worker limit can record the start.
+if [ "$UPSTREAM_SYNC" -eq 1 ]; then
+  UPSTREAM_SYNC_PROJ=
+  [ -z "${POS[1]:-}" ] || UPSTREAM_SYNC_PROJ=$(cd "$(resolve_project_dir_arg "${POS[1]}")" 2>/dev/null && pwd) || UPSTREAM_SYNC_PROJ=
+  if [ -z "$UPSTREAM_SYNC_PROJ" ] || { [ "$(basename "$UPSTREAM_SYNC_PROJ")" != t3code-fork ] &&
+    ! fm_role_self_repo "$UPSTREAM_SYNC_PROJ" "$FM_ROOT"; }; then
+    echo "error: --upstream-sync marks FirstMate's or the T3 Code fork's own nightly upstream merge; project ${UPSTREAM_SYNC_PROJ:-${POS[1]:-}} is neither this FirstMate repository nor t3code-fork" >&2
+    exit 1
+  fi
+fi
 # A parent-delivered carrier replaces this home's own resolution, so it is
 # refused unless it is a secondmate spawn carrying a strictly valid W3C value.
 # Nothing else may reach the pane's TRACEPARENT export.
@@ -4442,14 +4461,6 @@ resolved_existing_dir() {
   cd "$path" && pwd -P
 }
 
-resolve_project_dir_arg() {
-  local path=$1
-  case "$path" in
-  projects/*) printf '%s/%s\n' "$PROJECTS" "${path#projects/}" ;;
-  *) printf '%s\n' "$path" ;;
-  esac
-}
-
 path_is_ancestor_of() {
   local ancestor=$1 path=$2
   [ -n "$ancestor" ] || return 1
@@ -4634,13 +4645,6 @@ if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] &&
   git -C "$PROJ_ABS" rev-parse --git-dir >/dev/null 2>&1 &&
   ! git -C "$PROJ_ABS" rev-parse --verify --quiet HEAD >/dev/null 2>&1; then
   echo "error: spawn refused: project $PROJ_ABS has no commit yet (unborn HEAD), so there is nothing to branch a worktree from; make one commit in the project, for example 'git -C $PROJ_ABS commit --allow-empty -m \"chore: initial commit\"', then spawn again" >&2
-  exit 1
-fi
-# Only FirstMate's and the T3 Code fork's own upstream merges carry the mark
-# (header).
-if [ "$UPSTREAM_SYNC" -eq 1 ] && [ "$(basename "$PROJ_ABS")" != t3code-fork ] &&
-  ! fm_role_self_repo "$PROJ_ABS" "$FM_ROOT"; then
-  echo "error: --upstream-sync marks FirstMate's or the T3 Code fork's own nightly upstream merge; project $PROJ_ABS is neither this FirstMate repository nor t3code-fork" >&2
   exit 1
 fi
 # Project capacity admission (bin/fm-project-capacity-lib.sh owns the

@@ -28,8 +28,8 @@
 #   Waiting,             the worker, on a wait that ends by itself: it is not
 #   Waiting · 2 Dec      blocked and holds no open needs-decision, and a
 #                        detached job of its own is running, it is parked on
-#                        review, or its current status line is a pause whose
-#                        `until` time is still ahead. The date is the local day
+#                        review, or its current status line is a `[wait=job]`
+#                        pause or a pause whose `until` time is still ahead. The date is the local day
 #                        that time falls on, shown when it is a later day than
 #                        today.
 #   ☾︎ Scheduled,         nobody until then: a future hold counts and the worker
@@ -150,6 +150,7 @@ own_wait_open() {  # <worker> <state> <kind> <crew-state-line>
   ! grep -Fqx -- "$1" "$WORK/jobs" || return 0
   [ "$2" = paused ] || return 1
   case "$4" in 'state: paused · source: review-park'*) return 0 ;; esac
+  ! status_is_job_wait "$current" || return 0
   until=$(status_paused_until "$current") || return 1
   [ "$NOW" -lt "$until" ] || return 1
   day=$(perl -e 'my @t = localtime($ARGV[0]); printf("%04d-%02d-%02d", $t[5] + 1900, $t[4] + 1, $t[3])' "$until" 2>/dev/null) || day=

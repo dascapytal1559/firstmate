@@ -272,12 +272,14 @@ agent_idle() {  # <id>
   case "$verdict" in idle\ *) return 0 ;; *) return 1 ;; esac
 }
 
-# 0 when the worker's newest own declaration is a [wait=job] pause. The overdue
-# alert the supervisor writes for the lane, its answer, and captain-held lines
-# are not the worker's declarations and are read past.
+# 0 when the worker's newest own declaration is a [wait=job] pause that no
+# unanswered T3 server restart has voided. The overdue alert the supervisor
+# writes for the lane, its answer, and captain-held lines are not the worker's
+# declarations and are read past.
 job_wait_declared() {  # <id>
   local id=$1 line verb key tmp=$PARK_TMP/job-wait
   [ -f "$STATE/$id.status" ] || return 1
+  ! status_restart_unanswered "$STATE/$id.status" || return 1
   while IFS= read -r line || [ -n "$line" ]; do
     status_line_verb "$line" verb
     case "$verb" in

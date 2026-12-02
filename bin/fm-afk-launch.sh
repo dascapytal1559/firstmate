@@ -421,7 +421,8 @@ fm_afk_launch_enter() {
     return
   fi
   [ "$words_given" -le 1 ] || { fm_afk_launch_log "pass the goodnight words once, with --words or --words-file"; return 2; }
-  if [ "$words_given" -eq 0 ] && fm_afk_contract_present "$FM_AFK_LAUNCH_STATE"; then
+  if fm_afk_contract_present "$FM_AFK_LAUNCH_STATE" \
+    && { [ "$words_given" -eq 0 ] || ! fm_afk_launch_words_present "$words_file" "$words"; }; then
     fm_afk_launch_log "an away record already stands, so a journal with no words would replace its mandate; pass the goodnight words with --words or --words-file along with each --journal-file"
     return 2
   fi
@@ -443,6 +444,15 @@ fm_afk_launch_enter() {
 # Write the goodnight words (a file, else text) and then each journal file to
 # <out>: before each journal, a line break if the text so far lacks one, a
 # blank line, and one line naming the file; the bytes themselves are copied.
+fm_afk_launch_words_present() {  # <words-file> <words>
+  if [ -n "$1" ]; then
+    grep -q '[^[:space:]]' "$1" 2>/dev/null
+    return
+  fi
+  case "$2" in *[![:space:]]*) return 0 ;; esac
+  return 1
+}
+
 fm_afk_launch_compose_words() {  # <out> <words-file> <words> <journal>...
   local out=$1 words_file=$2 words=$3 journal
   shift 3

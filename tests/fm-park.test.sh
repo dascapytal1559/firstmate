@@ -715,6 +715,25 @@ test_park_refuses_a_job_wait_behind_supervisor_lines() {
   pass "park reads past supervisor lines to a job wait, and a later worker line ends it"
 }
 
+# A T3 server restart ends the worker's session, so its `paused [wait=job]`
+# line no longer holds the lane once the restart is unanswered
+# (bin/fm-t3-restart.sh writes <state>/<id>.t3-restart with the status log's
+# byte size then, and the watcher reads it the same way).
+test_park_reads_a_job_wait_a_t3_restart_voided() {
+  local w out rc size
+  w=$(make_world park-job-restart "$GH_URL")
+  gh_fixture "$w/gh.1.json"
+  printf 'state: done · source: run-step · pipeline done\n' > "$w/crew-state"
+  printf 'paused [wait=job] [at=1]: own job\n' > "$w/state/lane.status"
+  rc=0; out=$(run_park "$w" park lane 2>&1) || rc=$?
+  case "$rc:$out" in 1:*"declared a wait for its own running job"*) ;; *) fail "job wait before the restart: $rc $out" ;; esac
+  size=$(wc -c < "$w/state/lane.status" | tr -d ' ')
+  printf 'offset=%s\n' "$size" > "$w/state/lane.t3-restart"
+  rc=0; out=$(run_park "$w" park lane 2>&1) || rc=$?
+  [ "$rc" = 0 ] || fail "a job wait a T3 restart voided still held the lane: exit $rc: $out"
+  pass "park reads past a job wait a T3 server restart voided"
+}
+
 test_job_wait_tag_positions() {
   local jl
   for jl in 'paused [wait=job] [at=1]: x' 'paused [at=1] [wait=job]: x' 'paused [at=10:30] [wait=job]: x' 'paused: [wait=job] [at=1] x' 'paused [wait=job]'; do
@@ -1532,6 +1551,7 @@ fm_test_run \
   test_park_preflight_refusals_leave_the_agent_running \
   test_park_refuses_a_declared_wait_for_the_workers_own_job \
   test_park_refuses_a_job_wait_behind_supervisor_lines \
+  test_park_reads_a_job_wait_a_t3_restart_voided \
   test_job_wait_tag_positions \
   test_park_still_parks_a_done_pr_lane_and_a_paused_review_wait \
   test_repark_reuses_its_own_lease_and_refuses_a_foreign_one \

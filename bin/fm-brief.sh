@@ -462,6 +462,37 @@ read_brief_file() {
   [ -n "$(printf '%s' "$BRIEF_FILE_BODY" | tr -d '[:space:]')" ] || BRIEF_FILE_BODY=
 }
 
+# Push every ATX heading outside a fenced block one level down, reading fences
+# as bin/fm-brief-heading-lib.sh does, so a fenced '# comment' stays verbatim.
+shift_headings() {
+  awk '
+    {
+      scan = $0
+      spaces = 0
+      while (spaces < 3 && substr(scan, 1, 1) == " ") { scan = substr(scan, 2); spaces++ }
+      marker = substr(scan, 1, 1)
+      marker_len = 0
+      if (marker == "`" || marker == "~") {
+        while (substr(scan, marker_len + 1, 1) == marker) marker_len++
+      }
+      if (marker_len >= 3) {
+        rest = substr(scan, marker_len + 1)
+        if (!fenced) {
+          fenced = 1
+          fence_marker = marker
+          fence_len = marker_len
+        } else if (marker == fence_marker && marker_len >= fence_len && rest ~ /^[[:space:]]*$/) {
+          fenced = 0
+        }
+        print
+        next
+      }
+      if (!fenced && substr($0, 1, 1) == "#") $0 = "#" $0
+      print
+    }
+  '
+}
+
 PREFERENCES_BODY=
 BRIEF_INCLUDE_BODY=
 if [ "$KIND" != secondmate ]; then
@@ -470,7 +501,7 @@ if [ "$KIND" != secondmate ]; then
     # Shift the file's own headings below the brief's: the brief's machine-read
     # top-level headings stay its own.
     [ -z "$BRIEF_FILE_BODY" ] \
-      || PREFERENCES_BODY="$PREFERENCES_BODY${PREFERENCES_BODY:+$'\n\n'}$(printf '%s\n' "$BRIEF_FILE_BODY" | sed 's/^#/##/')"
+      || PREFERENCES_BODY="$PREFERENCES_BODY${PREFERENCES_BODY:+$'\n\n'}$(printf '%s\n' "$BRIEF_FILE_BODY" | shift_headings)"
   done
   read_brief_file "$CONFIG/brief-include.md"
   BRIEF_INCLUDE_BODY=$BRIEF_FILE_BODY

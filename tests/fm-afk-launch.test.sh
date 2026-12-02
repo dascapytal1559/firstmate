@@ -111,7 +111,7 @@ unit_enter_records_the_posture_in_one_step_without_a_daemon() {
 # naming it, as one words block; an unreadable transcript writes nothing, and
 # a journal with no words while a record stands is refused, leaving its words.
 unit_enter_records_the_journal_with_the_words() {
-  local st out rc expected
+  local st out out2 rc rc2 expected
   st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-journal.XXXXXX")
   mkdir -p "$st/state"
   printf 'ok im going to bed' > "$st/goodnight"
@@ -143,6 +143,19 @@ unit_enter_records_the_journal_with_the_words() {
     pass "enter: a journal with no words while away is refused and the recorded words stand"
   else
     fail "enter: a journal with no words while away was not refused cleanly (rc=$rc): $(FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" "$CONTRACT" words | od -c | head -20) $out"
+  fi
+  : > "$st/empty-goodnight"
+  out=$(FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" "$LAUNCH" enter --words '' \
+    --journal-file "$st/0401-voice-transcript-nemotron.md" 2>&1)
+  rc=$?
+  out2=$(FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" "$LAUNCH" enter --words-file "$st/empty-goodnight" \
+    --journal-file "$st/0401-voice-transcript-nemotron.md" 2>&1)
+  rc2=$?
+  if [ "$rc" -eq 2 ] && [ "$rc2" -eq 2 ] \
+    && [ "$(FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" "$CONTRACT" words; printf x)" = "$expected" ]; then
+    pass "enter: empty goodnight words with a journal while away are refused and the recorded words stand"
+  else
+    fail "enter: empty goodnight words with a journal while away were not refused cleanly (rc=$rc, rc2=$rc2): $(FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" "$CONTRACT" words | od -c | head -20) $out $out2"
   fi
   rm -rf "$st"
 }
