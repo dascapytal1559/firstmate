@@ -211,7 +211,7 @@ if [ ${#flags[@]} -eq 0 ] && [ "$eco" = npm ]; then
     publisher=$(printf '%s' "$v" | jq -r "$CLEAN"'._npmUser.name // empty | clean')
     # shellcheck disable=SC2016  # jq program.
     previous_publisher=$(jq -r --arg v "$pick" "$CLEAN"'
-      def key: split("+")[0] | split(".") | map(tonumber? // 0);
+      def key: split("+")[0] | split("-")[0] | split(".") | map(tonumber? // 0);
       ([.versions | keys[] | select(test("-") | not) | select(key < ($v | key))] | max_by(key)) as $p
       | if $p == null then empty else (.versions[$p]._npmUser.name // empty | clean) end' "$meta")
     maintainers=$(jq -r '.maintainers // [] | length' "$meta")

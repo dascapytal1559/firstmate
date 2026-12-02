@@ -246,7 +246,7 @@ for record in "$RECORDS"/*.json; do
   was=$(fingerprint "$record")
   now=$(fingerprint "$WORK/now.json")
   key="$name ($(origin "$url")): tool list now "
-  last=$(fm_security_log_rows_containing "$key" | tail -1 | sed -n 's/.*: tool list now \([0-9a-f]*\), reviewed \([0-9a-f]*\).*/\1 \2/p')
+  last=$(fm_security_log_rows_containing "| $key" | tail -1 | sed -n 's/.*: tool list now \([0-9a-f]*\), reviewed \([0-9a-f]*\).*/\1 \2/p')
   [ "$last" != "$now $was" ] || continue
   if [ "$was" = "$now" ]; then
     [ -n "$last" ] && [ "${last#* }" = "$was" ] || continue

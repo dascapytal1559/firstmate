@@ -163,6 +163,32 @@ test_every_change_is_logged_even_back_and_again() {
   pass "fm-mcp-tools: every change is logged, including a change back and the same change again"
 }
 
+# Two servers on one host whose names share a suffix keep their own history:
+# my-docs's rows never stand in for docs's last row, so docs going back to its
+# reviewed list after my-docs changed is still logged and briefed, once.
+test_a_server_reads_only_its_own_last_row() {
+  fresh
+  local reviewed second third rows
+  "$TOOL" record docs "$URL" >/dev/null
+  reviewed=$(cat "$FAKE_MCP_WORLD")
+  second=$(jq -cn --argjson c "$(tool publish 'Publish')" '{instructions: "Use search first.", tools: [$c]}')
+  third=$(jq -cn --argjson c "$(tool archive 'Archive')" '{instructions: "Use search first.", tools: [$c]}')
+  world "$second"
+  "$TOOL" record my-docs "$URL" >/dev/null
+  world "$third"
+  "$TOOL" >/dev/null
+  assert_equals 2 "$(grep -c 'mcp-change' "$LOG")" "each server's change is logged"
+  world "$reviewed"
+  rm -f "$BRIEFING"
+  "$TOOL" >/dev/null
+  assert_equals 4 "$(grep -c 'mcp-change' "$LOG")" "docs going back and my-docs changing are both logged"
+  assert_grep "- **MCP tool change on docs:** its tools and instructions are back to the reviewed list." "$BRIEFING" "docs going back was read against my-docs's row"
+  rows=$(grep -c 'mcp-change' "$LOG")
+  "$TOOL" >/dev/null
+  assert_equals "$rows" "$(grep -c 'mcp-change' "$LOG")" "an unchanged night logs nothing for either server"
+  pass "fm-mcp-tools: a server is compared with its own last row, not a like-named server's"
+}
+
 test_an_unreadable_server_is_a_failure() {
   fresh
   "$TOOL" record docs "$URL" >/dev/null
@@ -276,6 +302,7 @@ fm_test_run \
   test_record_lists_every_page_and_keeps_the_review \
   test_a_change_is_logged_once_and_the_record_stays \
   test_every_change_is_logged_even_back_and_again \
+  test_a_server_reads_only_its_own_last_row \
   test_an_unreadable_server_is_a_failure \
   test_server_text_cannot_hide_or_add_lines \
   test_the_bearer_token_is_sent_but_never_kept \

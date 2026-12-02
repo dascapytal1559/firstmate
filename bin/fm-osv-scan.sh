@@ -20,7 +20,9 @@
 # dependencies. Only the versions a file lists are checked (osv-scanner
 # --no-resolve), so an unpinned requirements line is never guessed at: a
 # PyPI package from a requirements file counts only when that file, or a file
-# it includes with -r or -c, pins it exactly.
+# it includes with -r or -c, pins it exactly. osv-scanner reads the packages of
+# a file included with -r but not those of a -c or --constraint file, so a
+# package pinned only in a constraints file is not scanned.
 # osv-scanner sends package names and versions to api.osv.dev, whose database
 # includes the OpenSSF malicious-packages list.
 #

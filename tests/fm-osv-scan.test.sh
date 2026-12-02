@@ -212,8 +212,7 @@ test_only_exact_requirement_pins_are_logged() {
       {package: {name: "markupsafe", version: "2.0.1", ecosystem: "PyPI"}, groups: [{ids: ["PYSEC-2099-3"]}], vulnerabilities: []},
       {package: {name: "jinja2", version: "3.0.0", ecosystem: "PyPI"}, groups: [{ids: ["PYSEC-2099-4"]}], vulnerabilities: []},
       {package: {name: "Django", version: "3.2.0", ecosystem: "PyPI"}, groups: [{ids: ["PYSEC-2099-5"]}], vulnerabilities: []},
-      {package: {name: "click", version: "7", ecosystem: "PyPI"}, groups: [{ids: ["PYSEC-2099-6"]}], vulnerabilities: []},
-      {package: {name: "urllib3", version: "1.26.0", ecosystem: "PyPI"}, groups: [{ids: ["PYSEC-2099-7"]}], vulnerabilities: []}]}]}' \
+      {package: {name: "click", version: "7", ecosystem: "PyPI"}, groups: [{ids: ["PYSEC-2099-6"]}], vulnerabilities: []}]}]}' \
     > "$FAKE_OSV_DIR/tools.json"
   scan >/dev/null
   expect_code 0 "$?" "the scan succeeds"
@@ -222,7 +221,6 @@ test_only_exact_requirement_pins_are_logged() {
   assert_grep "| advisory | tools: PyPI markupsafe@2.0.1 | nightly OSV scan: PYSEC-2099-3 | open |" "$LOG" "a hash-pinned line continued onto --hash lines was dropped"
   assert_grep "| advisory | tools: PyPI jinja2@3.0.0 | nightly OSV scan: PYSEC-2099-4 | open |" "$LOG" "a pin with an inline --hash was dropped"
   assert_grep "| advisory | tools: PyPI Django@3.2.0 | nightly OSV scan: PYSEC-2099-5 | open |" "$LOG" "a pin in a file included with -r was dropped"
-  assert_grep "| advisory | tools: PyPI urllib3@1.26.0 | nightly OSV scan: PYSEC-2099-7 | open |" "$LOG" "a pin in a constraints file was dropped"
   assert_no_grep "click" "$LOG" "a ranged line in an included file was scanned at a guessed version"
   pass "fm-osv-scan: a ranged requirements line is never guessed at, an exact pin is scanned"
 }

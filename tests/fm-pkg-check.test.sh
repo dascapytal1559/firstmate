@@ -146,6 +146,21 @@ test_the_age_wait_picks_the_newest_release_old_enough() {
   pass "fm-pkg-check: the version judged is the one the age wait would install"
 }
 
+# A pre-release comes before its own release, so the previous version of
+# 2.0.0-beta.1 is 1.9.0 even once 2.0.0 is published (semver precedence).
+test_a_prereleases_previous_publisher_comes_before_its_release() {
+  fresh
+  npm_package fixture-widget 900 2.0.0 '1.9.0:400:{"_npmUser":{"name":"alice"}}' \
+    '2.0.0-beta.1:300:{"_npmUser":{"name":"bob"}}' '2.0.0:200:{"_npmUser":{"name":"mallory"}}'
+  npm_rest fixture-widget 2.0.0-beta.1 52000
+  local out
+  out=$("$CHECK" npm fixture-widget@2.0.0-beta.1)
+  assert_contains "$out" "package:        npm fixture-widget@2.0.0-beta.1" "the named pre-release is judged"
+  assert_contains "$out" "bob (the previous version was published by alice)" "the release before the pre-release was not named as the previous one"
+  assert_not_contains "$out" "mallory" "the pre-release's own later release was taken as its previous version"
+  pass "fm-pkg-check: a pre-release's previous version is the release before it"
+}
+
 test_install_scripts_and_deprecation_are_flagged() {
   fresh
   npm_package fixture-native 900 1.2.0 '1.2.0:200:{"scripts":{"postinstall":"node-gyp rebuild"},"deprecated":"use fixture-native2"}'
@@ -370,6 +385,7 @@ fm_test_run \
   test_a_clean_package_is_ok_and_not_logged \
   test_a_lookalike_with_a_malware_entry_is_flagged_and_logged \
   test_the_age_wait_picks_the_newest_release_old_enough \
+  test_a_prereleases_previous_publisher_comes_before_its_release \
   test_install_scripts_and_deprecation_are_flagged \
   test_install_script_text_is_cleaned_and_capped \
   test_a_name_not_on_the_registry_is_flagged \
