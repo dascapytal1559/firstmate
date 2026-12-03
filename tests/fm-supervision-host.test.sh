@@ -75,7 +75,8 @@ test_attended_routine_wake_is_handled_on_the_engine_and_stays_off_main() {
 
 # The engine runs with every hook off, so the host runs the session-register
 # hook config/session-register names before each turn: under the woken task
-# and this home, never under the primary's own thread or task.
+# and this home, never under the primary's own thread. The primary carries no
+# task marker (every primary hook stands down under one), so none is modelled.
 test_engine_turn_registers_its_session_under_the_woken_task() {
   local home register session
   home=$(make_home register-session attended)
@@ -91,7 +92,7 @@ test_engine_turn_registers_its_session_under_the_woken_task() {
 SH
   chmod +x "$home/register-hook"
   printf '%s\n%s\n' "$home/register-hook" "$register" > "$home/config/session-register"
-  T3CODE_THREAD_ID=main-thread FM_TASK_ID=primary-task start_host "$home"
+  T3CODE_THREAD_ID=main-thread start_host "$home"
   wait_until 150 watcher_live "$home" || fail "register: the host never started a watcher cycle: $(cat "$home/host.out")"
   append_status "$home" 'step one'
   wait_until 250 handled_at_least "$home" 1 \
