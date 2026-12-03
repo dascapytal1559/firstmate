@@ -81,7 +81,8 @@ Repeat and edge cases:
   When the task already records its previous origin, replaying the earlier `answer --release` can remove that stamp, and normal work completion can retain the answer, but neither transition changes the stored origin: neither can certify the failed move's new origin.
   Re-running `hold` completes the move, and re-running the same `answer --release` also normalizes a release interrupted before its stamp was removed.
 - `--key` is refused unless that key is open in the status log it names, so a hold can never start out following a settled key.
-  Repeating an active hold without `--key` keeps its key while the key is still open, and drops it with a notice once it is not.
+  Repeating an active hold without `--key` keeps its key while the key is still open and the reason is unchanged, as in a deferral, and drops it with a notice otherwise: a new reason is a new call, so the old key can never end a call it was not placed for.
+  Name `--key` again to keep following the key under new words.
 - The reason may contain parentheses, semicolons, quotes, and line breaks.
   [`bin/fm-hold-reason-lib.sh`](../bin/fm-hold-reason-lib.sh) owns the storage encoding and compatibility rules; [`bin/fm-tasks-axi.sh --help`](../bin/fm-tasks-axi.sh) owns the public read commands and output contract.
 
@@ -281,7 +282,6 @@ The key and the task id differ, so without a recorded link nothing ties the hold
 `hold --key <key>` records that link durably on a `Captain hold key: <key> on <task>` body line.
 `<task>` names the status log that carries the key: the hold's `--origin` when it names one, otherwise the held task itself.
 The line lives only as long as its call: every path that ends a call strips it while restoring resolution-first ordering.
-
 `follow-keys` acts when that log closes the key with the resolve verb, whoever wrote the line - an `fm-send --resolve-key` answer or the worker's own `resolved` line:
 
 | Held row | Outcome |

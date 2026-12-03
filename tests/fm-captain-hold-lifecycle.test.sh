@@ -2801,6 +2801,39 @@ test_key_following_edges() {
   pass "closed keys are refused, re-holds keep their key, decision rows close, and terminal lines settle nothing"
 }
 
+# A re-hold that asks a different question is a new call, so it never inherits
+# the key the earlier call followed: resolving that old key must leave the new
+# call on the captain's waiting list. Naming the key again keeps the link.
+test_rehold_with_a_new_question_drops_the_old_key() {
+  local home id show err
+  home=$(make_home key-new-question)
+  id=sample-colour-work
+  start_worker_task "$home" "$id" 'needs-decision [key=sample-colour]: warm or cool sample colours'
+  run_captain "$home" hold "$id" --reason "warm or cool sample colours" --key sample-colour >/dev/null \
+    || fail "could not hold the worker's task for its key"
+  run_captain "$home" hold "$id" --reason "approve the sample budget" >/dev/null 2>"$home/err" \
+    || fail "could not re-hold the task for a new question"
+  err=$(cat "$home/err")
+  assert_contains "$err" "sample-colour" "dropping the old key was not reported"
+  show=$(tasks_in "$home" show "$id" --full)
+  assert_not_contains "$show" "Captain hold key:" "a re-hold for a new question inherited the old key"
+
+  printf 'resolved [key=sample-colour]: warm\n' >> "$home/state/$id.status"
+  run_captain "$home" follow-keys >/dev/null || fail "following keys failed"
+  show=$(tasks_in "$home" show "$id" --full)
+  assert_contains "$show" "held: yes" "the old key's resolution released a call it was not placed for"
+  assert_contains "$show" "hold_kind: captain" "the new call left the captain's waiting list"
+
+  start_worker_task "$home" sample-size-work 'needs-decision [key=sample-size]: small or large sample size'
+  run_captain "$home" hold sample-size-work --reason "small or large sample size" --key sample-size >/dev/null \
+    || fail "could not hold the second worker's task for its key"
+  run_captain "$home" hold sample-size-work --reason "small or large sample size, after the trial" \
+    --key sample-size >/dev/null || fail "could not re-hold with the key named again"
+  show=$(tasks_in "$home" show sample-size-work --full)
+  assert_contains "$show" "Captain hold key: sample-size on sample-size-work" "naming the key again did not keep it"
+  pass "a re-hold for a new question drops the old key, and naming the key again keeps it"
+}
+
 # --- record divergence ------------------------------------------------------
 
 run_drain() {  # <home>
@@ -3132,6 +3165,7 @@ test_resolving_a_key_through_chat_releases_its_hold
 test_resolving_a_key_by_a_worker_line_releases_its_hold
 test_a_followed_hold_carries_to_the_next_open_decision
 test_key_following_edges
+test_rehold_with_a_new_question_drops_the_old_key
 test_verify_resolves_a_hold_migrated_to_beads_notes
 test_verify_resolves_a_hold_migrated_under_the_configured_prefix
 test_marker_noted_row_wins_over_a_prefix_namesake

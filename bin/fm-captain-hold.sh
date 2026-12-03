@@ -65,9 +65,11 @@
 # the hold then follows it: the key must be open in the status log of
 # --origin when one is named, else of the held task itself, and is recorded on
 # a `Captain hold key: <key> on <task>` body line before the hold becomes
-# visible. Repeating an active hold without --key keeps its key while that key
-# is still open; a hold that never named a key follows nothing and ends only
-# by `answer`, `reconcile close`, or a PR policy.
+# visible. Repeating an active hold without --key keeps its key only while
+# that key is still open and the reason is unchanged (the same call, such as a
+# deferral); a new reason is a new call, so it drops the key rather than let
+# the old key end a call it was not placed for. A hold that never named a key
+# follows nothing and ends only by `answer`, `reconcile close`, or a PR policy.
 #
 # `follow-keys` settles every hold whose recorded key the status log now closes
 # with the resolve verb, however that line was written: a work item's hold
@@ -1349,7 +1351,8 @@ command_hold() {
   task_show_or_fail "$id" "task $id disappeared before recording its hold-set stamp"
   original_body=$(show_field "$show" body)
   # The key this hold follows (see "a hold follows its key" below): named
-  # here, or kept from an active hold of the same call while it stays open.
+  # here, or kept from an active hold of the same call - the same reason -
+  # while it stays open. A new reason is a new call that never inherits a key.
   if [ -n "$key" ]; then
     key_log=${origin:-$id}
     key_open_in_log "$key_log" "$key" \
@@ -1359,7 +1362,11 @@ command_hold() {
     if [ -n "$link" ]; then
       key=${link%% *}
       key_log=${link#* }
-      if ! key_open_in_log "$key_log" "$key"; then
+      if [ "$(show_field_value "$show" hold_reason)" != "$stored_reason" ]; then
+        printf 'fm-captain-hold: the hold on %s no longer follows key %s: its reason changed, so it is a new call; name --key %s again to keep following it\n' \
+          "$id" "$key" "$key" >&2
+        key=''
+      elif ! key_open_in_log "$key_log" "$key"; then
         printf 'fm-captain-hold: the hold on %s no longer follows key %s: it is not open in %s'"'"'s status log\n' \
           "$id" "$key" "$key_log" >&2
         key=''
