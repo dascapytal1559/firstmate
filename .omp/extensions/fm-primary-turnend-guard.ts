@@ -20,9 +20,9 @@
 // the Cursor precedent in docs/sessionstart-nudge.md. The first session_start
 // of the process is `startup` (or `resume` when the launch line named
 // --continue/-c or --resume/-r); a later session_start in the same process is
-// an in-process replacement (/new, /resume, /fork) and maps to `clear`, whose
-// wrapper contract re-emits the digest only when this lock owner already
-// completed a full startup; session_compact maps to `compact`.
+// an in-process replacement (/new, /resume, /fork) and maps to `clear`, which
+// the wrapper answers with the same full digest as a new session (redundant
+// but idempotent for /resume and /fork); session_compact maps to `compact`.
 // before_agent_start returning { message } was verified to reach model context
 // on omp 18.1.11 (the model quoted an injected marker back), so omp qualifies
 // for the Run tier.

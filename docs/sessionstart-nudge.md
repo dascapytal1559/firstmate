@@ -62,12 +62,12 @@ The run wrapper learns the source in one of two ways:
 - It takes `--source <name>` when the adapter knows the source natively.
 - Otherwise it reads the `source` field from a Claude/Codex-shaped JSON hook payload on stdin.
 
-A re-emit (`--reemit`) reprints a compact digest, with bulky sections as pointers to their files, for a process that already has the helm and lost only its context.
+A re-emit (`--reemit`) reprints a compact digest, with bulky sections as pointers to their files, for a process that already has the helm and has only compacted its context.
 
 | Source | Action | Why |
 | --- | --- | --- |
-| `startup`, `new` | Full digest | This is a true session start that has not taken the helm; Pi CLI continuations are refined to `resume` by the adapter before reaching this boundary. |
-| `clear`, `compact` | `--reemit` after a proven complete startup, otherwise full digest | This process normally has the helm and lost only its context, but an earlier hook may have been truncated after acquiring the lock. |
+| `startup`, `new`, `clear` | Full digest | Each leaves the session with no context, so each gets exactly what a new session gets; Pi CLI continuations are refined to `resume` by the adapter before reaching this boundary. |
+| `compact` | `--reemit` after a proven complete startup, otherwise full digest | This process normally has the helm and keeps a summary of its conversation, but an earlier hook may have been truncated after acquiring the lock. |
 | `resume`, `reload`, `fork` | Delegate to the nudge wrapper | Prior context is restored, so re-running is redundant when the lock is still ours and an instruction is enough when a new process resumed an old session. |
 | unreadable or unrecognized | Full digest | Taking the helm redundantly is cheap and idempotent; not taking it is the bug this tier exists to fix. |
 
@@ -77,6 +77,12 @@ This routing deliberately inverts the previous nudge matcher, which fired on `st
 
 - Compaction is covered where a tracked adapter delivers that source, because a compacted session has lost exactly the digest it needs.
 - Resume is excluded from the run because it restores that digest instead of losing it.
+
+### Why clear is a new session and compaction is not
+
+A clear drops the whole conversation, so the session after it starts as empty as a new one and gets the same full digest, with every section inline and the startup sweeps run again.
+A compaction keeps a summary of the conversation and often happens mid-task without anyone asking, so it keeps the small re-emit, which leaves it the room the compaction just freed instead of spilling a full digest to a saved file (see [Claude](#claude)).
+The first message after a clear is usually the captain's own rather than a session-start instruction, and the full digest already covers that turn: its WAKE QUEUE section, near the top, leads with the drain-first verdict, and AGENTS.md section 8 makes a session start drain before acting whatever the first message is.
 
 ### Lock and completion interlock
 
@@ -91,14 +97,14 @@ The full digest updates the completion record in this order:
 2. It clears the completion record.
 3. It republishes the lock owner's pid only after every stage completes.
 
-So `clear` or `compact` cannot skip startup sweeps after a truncated run.
+So `compact` cannot skip startup sweeps after a truncated run.
 
 `bin/fm-lock.sh` treats a lock as this session's own when it is owned through either of these:
 
 - The shared ancestry verdict.
 - A trusted same-session Claude id.
 
-So a proven `clear` or `compact` re-emit re-verifies ownership and proceeds.
+So a `clear` full digest or a proven `compact` re-emit in a session that already holds the lock re-verifies that ownership and proceeds, rather than being refused as a second session.
 A lock another live session took meanwhile still produces the ordinary read-only digest.
 
 The [`bin/fm-lock.sh` header](../bin/fm-lock.sh) owns claim-lock recovery and refusal behavior.
@@ -371,7 +377,7 @@ So the source is derived following the Cursor precedent:
 | The first start of the process, when the launch line carried `--continue`/`-c` or `--resume`/`-r` | `resume` |
 | A later in-process start (`/new`, `/resume`, `/fork`) | `clear` |
 
-A later in-process `clear` re-emits only when this lock owner completed a full startup.
+A later in-process `clear` gets the same full digest as a new session, which for an in-process `/resume` or `/fork` is redundant and idempotent, as on Cursor.
 `before_agent_start` message delivery was verified to reach model context on 18.1.11.
 
 ### Antigravity (agy)
@@ -415,7 +421,8 @@ It proves a fresh primary whose state directory cannot be created reports that o
 
 It proves the run wrapper's source routing end to end against a real `fm-session-start.sh`, including:
 
-- Completion-gated `--reemit` selection.
+- A `clear` getting the same full digest as a new session while keeping the lock it already holds.
+- Completion-gated `--reemit` selection for `compact`.
 - Resume delegation.
 - Pi CLI continuation classification.
 - An unrecognized source falling through to the full digest.

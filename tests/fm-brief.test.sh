@@ -1162,12 +1162,15 @@ test_scout_completion_write_exception_is_task_scoped() {
 
 # A scout brief offers the Lavish review loop for every compatible board version,
 # including older builds that use the legacy reply path; only a build that posts
-# replies on its own gets the live board's prompt acknowledgement.
+# replies on its own gets the live board's prompt acknowledgement. Every brief
+# that offers a board points at the one board design guide, which must exist.
 test_scout_lavish_line_follows_presentation_floor() {
   local base label version expect case_dir fakebin brief n=0
   local hosting='use the lavish-axi rule'
   local text_only='deliver your findings as a text report without Lavish'
   local live='post a short acknowledgement on the board with bin/fm-procevent-lavish.sh reply'
+  local guide="$ROOT/.agents/skills/review-board-design/SKILL.md"
+  [ -f "$guide" ] || fail "the review board design guide the scout brief names is missing"
   base=$(fm_test_base_path_sans "${FM_TEST_BASE_PATH:-/usr/bin:/bin:/usr/sbin:/sbin}" lavish-axi)
   while IFS='^' read -r label version expect; do
     [ -n "$label" ] || continue
@@ -1184,14 +1187,17 @@ test_scout_lavish_line_follows_presentation_floor() {
       assert_grep "$hosting" "$brief" "$label: scout brief did not offer the Lavish review loop"
       assert_grep "$live" "$brief" "$label: scout brief did not ask for a prompt acknowledgement on the board"
       assert_grep "--through <round>" "$brief" "$label: scout brief did not bound the re-arm to the rounds it answers"
+      assert_grep "read and follow \`$guide\`" "$brief" "$label: scout brief did not point the board at the design guide"
       assert_no_grep "$text_only" "$brief" "$label: scout brief withheld Lavish from a compatible build"
     elif [ "$expect" = hosting ]; then
       assert_grep "$hosting" "$brief" "$label: scout brief did not offer the Lavish review loop"
       assert_no_grep "$live" "$brief" "$label: scout brief asked an older Lavish for an interim reply it cannot post"
+      assert_grep "read and follow \`$guide\`" "$brief" "$label: scout brief did not point the board at the design guide"
       assert_no_grep "$text_only" "$brief" "$label: scout brief withheld Lavish from a compatible build"
     else
       assert_grep "$text_only" "$brief" "$label: scout brief did not ask for a text report"
       assert_no_grep "$hosting" "$brief" "$label: scout brief offered a below-floor Lavish"
+      assert_no_grep "$guide" "$brief" "$label: scout brief named the board design guide without a board"
     fi
   done <<'ROWS'
 lavish-axi at the board compatibility floor^0.1.77^hosting
@@ -1201,7 +1207,7 @@ lavish-axi above the reply feature floor^0.2.0^live
 lavish-axi below the board compatibility floor^0.1.76^text
 absent lavish-axi^absent^text
 ROWS
-  pass "fm-brief.sh: scout Lavish hosting follows the bootstrap lavish-axi floor"
+  pass "fm-brief.sh: scout Lavish hosting follows the bootstrap lavish-axi floor and names the board design guide"
 }
 
 # Scout and secondmate paths still scaffold well-formed briefs.

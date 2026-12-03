@@ -15,6 +15,9 @@ A home's own private preferences win where they conflict.
 ## How calls are made
 
 - On an open-ended ask, bring a concrete first draft with a recommendation and only the questions that block it.
+- Before proposing a new rule, a new direction, or a fix that is not small and easily undone or that sits on top of an earlier fix, check every fact it hinges on: the full report, the design or plan it changes, upstream's reason, the records and code, and his rules on the subject.
+  A few lookups (a file, a record, a command) happen before the reply; when checking needs more, a scout does it first.
+  Until the scout reports, offer only the worker's own recommendation, named as the worker's and checked against his rules, or the idea marked unchecked, naming the facts still open.
 - A call put to him carries his original words, where it came from, options a, b, c (one sentence each on what changes for him, then a short reason, no cost; the recommended one in bold), and, when it matters, what happens after he answers.
   Bold plain-question title; each part on its own line.
 - An optional suggestion goes only into a reply to a message of his, and is never raised again once answered.

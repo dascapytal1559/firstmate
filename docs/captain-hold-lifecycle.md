@@ -13,6 +13,7 @@ This document records the deterministic mechanism, structured surfaces, compatib
 | What is a captain call, and which subcommand does what? | [Mechanism](#mechanism) |
 | Why does cleanup of finished work leave a captain call open? | [Cleanup never closes a captain call](#cleanup-never-closes-a-captain-call) |
 | How does a keyed answer from chat or a board reach the call? | [Answer-time resolution](#answer-time-resolution) |
+| Why did a hold placed for a worker's blocker clear or move by itself? | [A hold follows its key](#a-hold-follows-its-key) |
 | How is a call closed when it stopped being a question? | [Reconcile](#reconcile-re-check-reality-never-a-blind-close) |
 | Why did a decision card disappear from the board? | [Card hygiene](#card-hygiene-a-landed-subject-is-not-a-live-call) |
 | Where does a hold appear in snapshots and Bearings? | [Structured read surfaces](#structured-read-surfaces) |
@@ -33,7 +34,7 @@ It never reads report bodies, review artifacts, terminal output, or chat.
 
 | Subcommand | What it does | Details |
 | --- | --- | --- |
-| `hold` | Creates or reuses a task and holds it for the captain. | [Creating a hold](#creating-a-hold-hold) |
+| `hold` | Creates or reuses a task and holds it for the captain, optionally for one keyed status decision or blocker (`--key`). | [Creating a hold](#creating-a-hold-hold) |
 | `answer` | Records the captain's exact words and resolves the call. | [Answering a call](#answering-a-call-answer) |
 | `complete` | Records the reviewed captain-held task ids in the originating task's metadata. | [Recording a reviewed inventory](#recording-a-reviewed-inventory-complete) |
 | `verify` | Read-only check that scout teardown runs before removing source state. | [Checking before scout teardown](#checking-before-scout-teardown-verify) |
@@ -42,6 +43,7 @@ It never reads report bodies, review artifacts, terminal output, or chat.
 | `bind`, `unbind`, `binding` | Record that a captured-answer source feeds the keyed-answer intake. | [Source bindings](#source-bindings) |
 | `reconcile-requests` | Internal intake that records a reconcile request from a board selection. | [Reconcile](#reconcile-re-check-reality-never-a-blind-close) |
 | `reconcile close`, `reconcile note`, `reconcile list` | Retire or list pending reconcile requests. | [Verifying and retiring a request](#verifying-and-retiring-a-request) |
+| `follow-keys` | Settles every hold whose recorded key the status log now reads resolved; `--on <task> <key>...` limits it to the holds following those keys in that task's log. | [A hold follows its key](#a-hold-follows-its-key) |
 | `diverged` | Read-only report of a call whose two records disagree. | [Record divergence](#record-divergence) |
 | `pr-policy`, `settle-pr` | Declare and apply opt-in forge settlement. | [PR settlement](#pr-settlement) |
 
@@ -56,6 +58,8 @@ It works in this order:
 4. It verifies the captain-hold annotations and timestamp.
 5. In a secondmate home, it publishes the verified hold to the parent channel.
 6. When `--origin` is supplied, it records the origin on the task, replacing any previous association only after the backend hold succeeds.
+
+With `--key`, step 2 also records the key the call follows, so a follower never sees the call held without it; [A hold follows its key](#a-hold-follows-its-key) owns that link.
 
 Publishing the stamp first ensures a snapshot cannot observe a newly captain-held task without the timestamp that defines its age.
 
@@ -76,6 +80,9 @@ Repeat and edge cases:
 - If an incomplete hold leaves a stamp above an earlier answer, the [completion durability boundary](#recording-a-reviewed-inventory-complete) applies.
   When the task already records its previous origin, replaying the earlier `answer --release` can remove that stamp, and normal work completion can retain the answer, but neither transition changes the stored origin: neither can certify the failed move's new origin.
   Re-running `hold` completes the move, and re-running the same `answer --release` also normalizes a release interrupted before its stamp was removed.
+- `--key` is refused unless that key is open in the status log it names, so a hold can never start out following a settled key.
+  Repeating an active hold without `--key` keeps its key while the key is still open and the reason is unchanged, as in a deferral, and drops it with a notice otherwise: a new reason is a new call, so the old key can never end a call it was not placed for.
+  Name `--key` again to keep following the key under new words.
 - The reason may contain parentheses, semicolons, quotes, and line breaks.
   [`bin/fm-hold-reason-lib.sh`](../bin/fm-hold-reason-lib.sh) owns the storage encoding and compatibility rules; [`bin/fm-tasks-axi.sh --help`](../bin/fm-tasks-axi.sh) owns the public read commands and output contract.
 
@@ -266,6 +273,39 @@ It reads only rows tagged `choice` and relays a card's declared close mode.
 It can never let freeform captain prose forge a task id or a mode.
 
 Trusted external process-event adapters intentionally expose no answer operation and cannot feed this authority-bearing intake; [`extension-bindings.md`](extension-bindings.md#trust-boundary) owns that boundary.
+
+## A hold follows its key
+
+A captain call is often one of a live worker's own keyed `needs-decision` or `blocked` lines, escalated by holding the worker's task.
+The key and the task id differ, so without a recorded link nothing ties the hold to the key: answering the key closed the status side while the hold kept its old reason, and the captain's waiting list kept a call that was already settled.
+
+`hold --key <key>` records that link durably on a `Captain hold key: <key> on <task>` body line.
+`<task>` names the status log that carries the key: the hold's `--origin` when it names one, otherwise the held task itself.
+The line lives only as long as its call: every path that ends a call strips it while restoring resolution-first ordering.
+`follow-keys` acts when that log closes the key with the resolve verb, whoever wrote the line - an `fm-send --resolve-key` answer or the worker's own `resolved` line:
+
+| Held row | Outcome |
+| --- | --- |
+| A work item, while its worker has another open `needs-decision` that no other call carries | The hold moves to the newest such decision, takes that decision's words as its reason, and follows its key. |
+| A work item with no such decision | The hold is released and the work continues. |
+| A decision-only row (kind `captain`) | The row closes. |
+
+Each outcome writes a resolution record under `Reconciliation evidence:` with mode `key-released` (a move or a release) or `key-closed`, naming the key, its log, the resolving line, and the settled call's hold-set stamp and occurrence, so it never reads as the captain's words, an interrupted settlement resumes without a second record, and a later call on the same key answered in the same words still records its own.
+A move writes the new call's stamp together with its new key, as its last step, so a move interrupted before then still resumes the settled call's record.
+In a secondmate home it publishes the matching parent-channel resolution, and a move also publishes the new call.
+
+Only the resolve verb ends a call.
+A `captain-held` close is the verified transfer to a durable call, and a terminal `done:` or `failed:` line clears the status fold without answering anything, so a call outlives the work that raised it.
+A hold that recorded no key follows nothing and ends only through `answer`, `reconcile close`, or a PR policy.
+The follower is not gated on the away posture, unlike `answer --release`: it records no captain answer, and the call it ends was already settled on the status side.
+
+It runs at the two places a key closes or is first seen closed:
+
+- `bin/fm-send.sh` runs it after a `--resolve-key` close, limited to the holds that follow the keys that send closed, so an answered call clears at answer time and an unrelated hold that cannot settle never fails the send.
+- `bin/fm-wake-drain.sh` runs it, bounded, before WAITING FOR CAPTAIN on every drain except the session-start preview; a worker's own `resolved` line wakes that drain, so the follow is event-driven for every writer.
+  The drain names each settled hold in a `CAPTAIN HOLDS FOLLOWED` section.
+
+Unlike the [divergence guard](#record-divergence), which closes nothing, the follower closes on an explicit link the hold recorded when it was placed, never on an inferred one.
 
 ## Reconcile: re-check reality, never a blind close
 
@@ -472,11 +512,11 @@ The fold went quiet, the durable record kept saying the captain owed an answer, 
 `bin/fm-captain-hold.sh diverged` is the read-only report of that state.
 `bin/fm-wake-drain.sh` prints it as a bounded `RECORD DIVERGENCE` section beside OPEN DECISIONS on every drain.
 
-It flags exactly one condition, where all of these hold:
+It flags a task that is still open and still carries the captain-hold annotations when either of these holds:
 
-- The task is still open.
-- The task still carries the captain-hold annotations.
 - The task's key was closed on the status side by the resolve verb, resolved through the collapsed identity (the key is the task id) or the legacy derived one.
+- The task recorded the key it follows (`hold --key`) and that key reads resolved in the status log it names.
+  The [follower](#a-hold-follows-its-key) normally settles such a call first, so one listed here is a follow that failed or a session-start preview read before any drain ran.
 
 It closes nothing, ever.
 A captain call closed wrongly leaves review entirely, so both reconciliation directions stay human-owned, and the printed hint names both.
@@ -562,6 +602,16 @@ The suite does not test the accepted merge-to-cleanup re-hold window or asynchro
   The backlog task, its hold, and the status log all survive the report unchanged, and the printed hint names both reconciliation directions.
 - The false-signal boundary holds.
   A captain call with no routed work item, a verified `captain-held` transfer, a still-open status decision, an already answered call, and an ordinary task whose keyed question was answered all stay silent.
+
+### Key-following coverage
+
+- `test_resolving_a_key_through_chat_releases_its_hold` reconstructs the stale sign-in call: a hold on the worker's own task for its keyed blocker is released at answer time by `fm-send --resolve-key`, with `key-released` evidence and no surviving key line or divergence.
+- `test_resolving_a_key_by_a_worker_line_releases_its_hold` drives the same release from the worker's own `resolved` line: `diverged` names the stale keyed hold, the drain settles and names it, and the divergence clears.
+- `test_a_followed_hold_carries_to_the_next_open_decision` moves the hold to the worker's other open decision with that decision's words, then releases it when that key is answered.
+- `test_rehold_with_a_new_question_drops_the_old_key` re-holds a keyed call with a new reason: the old key is dropped and reported, resolving it leaves the new call held, and naming the key again keeps the link.
+- `test_a_key_held_twice_and_answered_alike_records_both_calls` holds the same key, resolves it, holds it again and resolves it in the same words: each call records its own `key-released` settlement.
+- `test_resolve_key_follows_only_the_holds_it_closed` answers one worker's key through `fm-send --resolve-key` while an unrelated keyed hold cannot settle: the send succeeds and releases only its own hold, and the unrelated one stays for the drain.
+- `test_key_following_edges` covers the refusal of a key that is not open, an active re-hold keeping its key, a decision-only row closing once and idempotently, and a terminal worker line settling nothing.
 
 ### Completion and verification
 

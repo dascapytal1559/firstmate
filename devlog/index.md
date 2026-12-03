@@ -2572,3 +2572,89 @@ The choices made:
 - The journal goes into the existing words record with one line naming it, rather than a new field, so nothing that reads the record had to change.
 
 The evidence is new tests for the hand-back's store row, wake, routing and host delivery, for the journal recorded with the words, and for the turn-end check's bounds and scope.
+
+## 95. Review boards get designed pages (4 December 2026)
+
+![A sample review board built only from the new guide, on made-up data: its own type and colours, a ruler drawn from its subject, and the open calls written out in an "Open for you" list](media/designed-board-desktop.png)
+
+> take the clawed artifact style and sort of allowing it to have that maybe like free reign without the lavish um styles into the lavish board where we still get annotation, we still get the side panel chat or the like AI agent hookups, but we're just not we're just allowing artifacts in Claude's kind of default design skills. To dominate a bit more while still presenting the same information.
+
+A trial rebuilt four live review boards that way, as Lavish boards whose pages followed Claude's own page design, and he answered:
+
+> Yeah, these do look better to be honest. So let's drive this for now.
+
+Asked whether every review board should look like this, through one design guide that every board-building worker follows, he said yes.
+
+What was built:
+
+- **One guide, `review-board-design`,** an agent-only skill holding the rules in plain words, so a worker on any runtime can follow it: a look drawn from the board's subject (its own typefaces, a few colour tokens, one mark only that subject has), day and night through colour tokens, a layout that reads at phone width, desktop and phone or day and night pictures behind switches, a Full size button on every picture, and the open calls written out in an "Open for you" list instead of question forms.
+- **Every scout brief that offers a board points at it,** in the same line that tells the worker how to run the board, so no brief repeats the rules.
+
+The choices made:
+
+- The guide is the look the captain asked for, which is the first step of Lavish's own design order, so it replaces Lavish's Tailwind and DaisyUI fallback without changing Lavish.
+  Annotation, the conversation and rounds stay exactly as Lavish provides them.
+- A picture opens with a Full size button rather than a tap, because in Lavish a click on a picture annotates it; the full-size view is marked so Lavish does not annotate that instead.
+- Lavish runs a board without browser storage and treats fetching a file beside the page as another site, so the guide keeps everything a board needs inside the page.
+- Boards made from a fixed template, Bearings and page snapshots, keep their own look.
+
+![The same sample board at phone width in night: the switch bar stops sticking, the calls stack, and the pictures switch to their night versions](media/designed-board-phone-night.png)
+
+The evidence is the sample board above, written from the guide alone on made-up data and checked once in a headless browser at 1440 and 400 px wide, day and night: nothing ran wider than the screen, Full size opened and closed, and the switches worked.
+The brief tests now check that a scout brief offering a board names the guide, that the guide exists, and that a brief without Lavish does not name it.
+
+## 96. A clear is a new session (4 December 2026)
+
+![What a session gets when it opens: a new session and a /clear now both get the full startup summary, keep or take the lock, and drain waiting work first; a compaction keeps the short version](media/clear-is-a-new-session.svg)
+
+> The slash clear really depends on if slash clear is currently handled the same way the start new session does meaning like when I send a new message after a clear is it effectively the same as hitting the start a new session button? Ideally it should be the same, I think. Yeah, ideally it should be the same.
+>
+> Yes, do it.
+
+Before this, a session opened by a clear got a short startup summary with its bulky sections as file pointers, meant for a session that had only lost part of its context.
+A clear loses all of it, so it now gets exactly what a new session gets: the full summary with every section inline, and the startup sweeps run again.
+
+What was found on the way:
+
+- In T3 Code a `/clear` already starts a fresh agent process, which opens as an ordinary startup, so the captain's own clears there already got the full summary; the main home's sessions show no in-process clear since 12 November.
+  The short version was still what an in-process clear got: Claude Code's own `/clear`, Pi's `/new`, and omp's in-process `/new`, `/resume` and `/fork`.
+- The one remaining difference in T3 Code is the first message: the new-session button sends a note saying to drain waiting work first, while after a clear the captain's own message comes first.
+  The full summary already covers that turn: its waiting-work section leads with the drain-first line, and FirstMate's standing rule is to drain before acting at every session start, so no second instruction was added.
+
+The choices made:
+
+- A compaction keeps the short version: it keeps a summary of the conversation and often happens mid-task, and the full summary would spend the room the compaction just freed.
+- A session that already holds the lock keeps it through the full start rather than being refused as a second session, which the lock already handled for the short version.
+- omp's in-process `/resume` and `/fork` also map to a clear, so they now rerun the full start too; that is redundant but harmless, as it already is on Cursor.
+
+The evidence is a new test that a clear after a completed startup prints the same sections as a new session, inline, keeps the same lock owner, and leads its waiting-work section with the drain-first line; it fails on the old routing.
+
+## 97. A cleared question leaves the waiting list (4 December 2026)
+
+![The captain's waiting list through a worker's sign-in question: before, the sign-in call stayed listed after it was answered; after, it clears when answered and the next question takes its place](media/hold-follows-its-key.svg)
+
+On 3 December a voice-trial worker stopped on a one-time sign-in, and FirstMate held the worker's task for the captain with the reason "sign-in needed".
+The captain signed in, FirstMate answered the worker, and the worker went on to post a review board.
+The hold kept its sign-in reason, because nothing tied it to the worker's question, so the next session read it back and told the captain the sign-in was still needed.
+FirstMate proposed that clearing the question also clear or update its waiting-list line, and the captain agreed:
+
+> Yeah, I think that's a good idea then that you were able to def um identify the fault.
+
+What was built:
+
+- A hold for the captain can now name the worker question it exists for (`fm-captain-hold.sh hold --key`), and that link is recorded on the task when the hold is placed.
+- When that question is answered - by FirstMate's reply, by the worker itself, or any other way that writes its resolution - the hold is released so the work goes on, or, when the worker already has another question open, moves to that question with the worker's own words as its reason.
+  A call that is only a decision, with no work behind it, closes instead.
+- This happens at answer time and again on every supervision turn, so the waiting list is corrected before it is shown.
+- The existing check for two records of one call that disagree now also names a held task whose question is already answered, so an older or missed one is surfaced.
+
+The choices made:
+
+- Only an explicit resolution of the question ends the call.
+  A worker finishing its work does not, so a captain call still outlives the work that raised it.
+- A hold that names no question behaves as before and ends only on the captain's answer, a recorded reconciliation, or a PR policy.
+  Older holds that predate this have no link, so they are left as they are.
+- Holding the same task again keeps its link only when it asks the same question, as putting a call off to a later date does; a hold with a new question drops the old link, so answering the old question can never clear the new call.
+- Clearing a hold this way is recorded as evidence of the answered question, never as the captain's own words, and it is not held back while the captain is away, because it settles no new captain decision.
+
+The evidence is seven new regression tests that fail on the old code: the sign-in sequence answered through FirstMate, the same answered by the worker's own line with the disagreement check naming it until it clears, a hold moving to the worker's next question, a hold with a new question no longer following the old one, the same question held and answered alike twice recording each answer, an answer through FirstMate settling only its own hold while an unrelated one cannot settle, and the edge cases - an unanswered question refused, a re-hold of the same question keeping its link, a decision-only call closing once, and a finished worker settling nothing.
