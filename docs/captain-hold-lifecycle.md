@@ -43,7 +43,7 @@ It never reads report bodies, review artifacts, terminal output, or chat.
 | `bind`, `unbind`, `binding` | Record that a captured-answer source feeds the keyed-answer intake. | [Source bindings](#source-bindings) |
 | `reconcile-requests` | Internal intake that records a reconcile request from a board selection. | [Reconcile](#reconcile-re-check-reality-never-a-blind-close) |
 | `reconcile close`, `reconcile note`, `reconcile list` | Retire or list pending reconcile requests. | [Verifying and retiring a request](#verifying-and-retiring-a-request) |
-| `follow-keys` | Settles every hold whose recorded key the status log now reads resolved. | [A hold follows its key](#a-hold-follows-its-key) |
+| `follow-keys` | Settles every hold whose recorded key the status log now reads resolved; `--on <task> <key>...` limits it to the holds following those keys in that task's log. | [A hold follows its key](#a-hold-follows-its-key) |
 | `diverged` | Read-only report of a call whose two records disagree. | [Record divergence](#record-divergence) |
 | `pr-policy`, `settle-pr` | Declare and apply opt-in forge settlement. | [PR settlement](#pr-settlement) |
 
@@ -290,7 +290,8 @@ The line lives only as long as its call: every path that ends a call strips it w
 | A work item with no such decision | The hold is released and the work continues. |
 | A decision-only row (kind `captain`) | The row closes. |
 
-Each outcome writes a resolution record under `Reconciliation evidence:` with mode `key-released` (a move or a release) or `key-closed`, naming the key, its log, the resolving line, and the call's occurrence, so it never reads as the captain's words and an interrupted settlement resumes without a second record.
+Each outcome writes a resolution record under `Reconciliation evidence:` with mode `key-released` (a move or a release) or `key-closed`, naming the key, its log, the resolving line, and the settled call's hold-set stamp and occurrence, so it never reads as the captain's words, an interrupted settlement resumes without a second record, and a later call on the same key answered in the same words still records its own.
+A move writes the new call's stamp together with its new key, as its last step, so a move interrupted before then still resumes the settled call's record.
 In a secondmate home it publishes the matching parent-channel resolution, and a move also publishes the new call.
 
 Only the resolve verb ends a call.
@@ -300,7 +301,7 @@ The follower is not gated on the away posture, unlike `answer --release`: it rec
 
 It runs at the two places a key closes or is first seen closed:
 
-- `bin/fm-send.sh` runs it after a `--resolve-key` close, so an answered call clears at answer time.
+- `bin/fm-send.sh` runs it after a `--resolve-key` close, limited to the holds that follow the keys that send closed, so an answered call clears at answer time and an unrelated hold that cannot settle never fails the send.
 - `bin/fm-wake-drain.sh` runs it, bounded, before WAITING FOR CAPTAIN on every drain except the session-start preview; a worker's own `resolved` line wakes that drain, so the follow is event-driven for every writer.
   The drain names each settled hold in a `CAPTAIN HOLDS FOLLOWED` section.
 
@@ -607,6 +608,9 @@ The suite does not test the accepted merge-to-cleanup re-hold window or asynchro
 - `test_resolving_a_key_through_chat_releases_its_hold` reconstructs the stale sign-in call: a hold on the worker's own task for its keyed blocker is released at answer time by `fm-send --resolve-key`, with `key-released` evidence and no surviving key line or divergence.
 - `test_resolving_a_key_by_a_worker_line_releases_its_hold` drives the same release from the worker's own `resolved` line: `diverged` names the stale keyed hold, the drain settles and names it, and the divergence clears.
 - `test_a_followed_hold_carries_to_the_next_open_decision` moves the hold to the worker's other open decision with that decision's words, then releases it when that key is answered.
+- `test_rehold_with_a_new_question_drops_the_old_key` re-holds a keyed call with a new reason: the old key is dropped and reported, resolving it leaves the new call held, and naming the key again keeps the link.
+- `test_a_key_held_twice_and_answered_alike_records_both_calls` holds the same key, resolves it, holds it again and resolves it in the same words: each call records its own `key-released` settlement.
+- `test_resolve_key_follows_only_the_holds_it_closed` answers one worker's key through `fm-send --resolve-key` while an unrelated keyed hold cannot settle: the send succeeds and releases only its own hold, and the unrelated one stays for the drain.
 - `test_key_following_edges` covers the refusal of a key that is not open, an active re-hold keeping its key, a decision-only row closing once and idempotently, and a terminal worker line settling nothing.
 
 ### Completion and verification

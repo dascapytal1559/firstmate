@@ -2834,6 +2834,72 @@ test_rehold_with_a_new_question_drops_the_old_key() {
   pass "a re-hold for a new question drops the old key, and naming the key again keeps it"
 }
 
+# A worker re-opens the same key every round, and the captain may answer two
+# rounds in the same words. Each round is its own call, so the second answer
+# must record its own settlement rather than read as a retry of the first.
+test_a_key_held_twice_and_answered_alike_records_both_calls() {
+  local home id show records
+  home=$(make_home key-same-words)
+  id=sample-review-work
+  start_worker_task "$home" "$id" 'needs-decision [key=sample-review]: approve the sample board'
+  FM_CAPTAIN_HOLD_NOW=2026-07-14T12:00:00Z run_captain "$home" hold "$id" \
+    --reason "approve the sample board" --key sample-review >/dev/null \
+    || fail "could not hold the worker's task for the first round"
+  printf 'resolved [key=sample-review]: answered: approved\n' >> "$home/state/$id.status"
+  run_captain "$home" follow-keys >/dev/null || fail "following the first round's key failed"
+  show=$(tasks_in "$home" show "$id" --full)
+  assert_contains "$show" "held: no" "the first round's answer left the hold in place"
+
+  printf 'needs-decision [key=sample-review]: approve the sample board\n' >> "$home/state/$id.status"
+  FM_CAPTAIN_HOLD_NOW=2026-07-15T12:00:00Z run_captain "$home" hold "$id" \
+    --reason "approve the sample board" --key sample-review >/dev/null \
+    || fail "could not hold the worker's task for the second round"
+  printf 'resolved [key=sample-review]: answered: approved\n' >> "$home/state/$id.status"
+  run_captain "$home" follow-keys >/dev/null || fail "following the second round's key failed"
+  show=$(tasks_in "$home" show "$id" --full)
+  assert_contains "$show" "held: no" "the second round's answer left the hold in place"
+  records=$(printf '%s\n' "$show" | grep -o 'Resolution mode: key-released' | wc -l | tr -d ' ')
+  [ "$records" = 2 ] \
+    || fail "two calls on the same key answered alike recorded $records settlement(s), not 2: $show"
+  pass "a key held twice and answered in the same words records each call's settlement"
+}
+
+# fm-send follows only the holds placed for the keys it just closed. An
+# unrelated keyed hold that cannot settle is the drain's to retry; it must
+# never fail an answer that was delivered and closed, nor be blamed on it.
+test_resolve_key_follows_only_the_holds_it_closed() {
+  local home show
+  home=$(make_home key-send-scope)
+  install_send_tmux "$home"
+  start_worker_task "$home" sample-stuck-work 'blocked [key=sample-stuck]: sample approval needed'
+  run_captain "$home" hold sample-stuck-work --reason "Sample approval needed" --key sample-stuck >/dev/null \
+    || fail "could not hold the unrelated worker's task"
+  printf 'resolved [key=sample-stuck]: approved\n' >> "$home/state/sample-stuck-work.status"
+  start_worker_task "$home" sample-answer-work 'blocked [key=sample-go]: sample go needed'
+  run_captain "$home" hold sample-answer-work --reason "Sample go needed" --key sample-go >/dev/null \
+    || fail "could not hold the answered worker's task"
+  cat > "$home/fakebin/tasks-axi" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = unhold ] && [ "${2:-}" = sample-stuck-work ]; then
+  exit 91
+fi
+exec "$REAL_TASKS_AXI" "$@"
+EOF
+  chmod +x "$home/fakebin/tasks-axi"
+
+  REAL_TASKS_AXI="$TASKS_AXI_BIN" run_send "$home" sample-answer-work --resolve-key sample-go "go ahead" \
+    >/dev/null 2>"$home/send.err" \
+    || fail "an unrelated hold that cannot settle failed this answer: $(cat "$home/send.err")"
+  show=$(tasks_in "$home" show sample-answer-work --full)
+  assert_contains "$show" "held: no" "the answer did not release the hold placed for its key"
+  show=$(tasks_in "$home" show sample-stuck-work --full)
+  assert_contains "$show" "held: yes" "precondition: the unrelated hold settled although its release fails"
+  if run_captain "$home" follow-keys >/dev/null 2>&1; then
+    fail "the whole-home sweep hid the hold that cannot settle"
+  fi
+  pass "a resolve-key answer follows only the holds placed for its keys"
+}
+
 # --- record divergence ------------------------------------------------------
 
 run_drain() {  # <home>
@@ -3166,6 +3232,8 @@ test_resolving_a_key_by_a_worker_line_releases_its_hold
 test_a_followed_hold_carries_to_the_next_open_decision
 test_key_following_edges
 test_rehold_with_a_new_question_drops_the_old_key
+test_a_key_held_twice_and_answered_alike_records_both_calls
+test_resolve_key_follows_only_the_holds_it_closed
 test_verify_resolves_a_hold_migrated_to_beads_notes
 test_verify_resolves_a_hold_migrated_under_the_configured_prefix
 test_marker_noted_row_wins_over_a_prefix_namesake

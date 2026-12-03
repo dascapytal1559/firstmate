@@ -892,12 +892,15 @@ fm_send_feed_resolved_holds() { # <answer-text>
 
 # A captain hold placed for a status key this send just closed follows that key
 # (`hold --key`); bin/fm-captain-hold.sh's follow-keys owns what that means, so
-# it runs here, at answer time, once the closes are durable. The wake drain
-# runs the same follower, so a failure here is retried there.
+# it runs here, at answer time, once the closes are durable, for only the holds
+# that follow a key this send closed. The wake drain sweeps every keyed hold
+# with the same follower, so a failure here is retried there.
 fm_send_follow_hold_keys() {
   local err
+  local -a keys
   [ -n "$RESOLVE_STATUS_KEYS" ] || return 0
-  if ! err=$("$SCRIPT_DIR/fm-captain-hold.sh" follow-keys 2>&1 >/dev/null); then
+  read -r -a keys <<<"$RESOLVE_STATUS_KEYS"
+  if ! err=$("$SCRIPT_DIR/fm-captain-hold.sh" follow-keys --on "$RESOLVE_TASK_ID" "${keys[@]}" 2>&1 >/dev/null); then
     echo "error: the answer was delivered to $T and its decision closed, but a captain hold placed for it could not follow it: $(printf '%s' "$err" | tr '\n' ' ')- the next drain retries it; do not resend the answer." >&2
     return 1
   fi

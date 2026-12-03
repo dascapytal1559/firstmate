@@ -34,7 +34,7 @@
 #   fm-captain-hold.sh verify <origin-id>
 #   fm-captain-hold.sh open <task-id> [--include-origin] [--identity] [--distinguish-absent]
 #   fm-captain-hold.sh diverged
-#   fm-captain-hold.sh follow-keys [<task-id>]
+#   fm-captain-hold.sh follow-keys [<task-id> | --on <status-task> <key>...]
 #   fm-captain-hold.sh reconcile list
 #   fm-captain-hold.sh reconcile close <task-id> --evidence-file <path>
 #   fm-captain-hold.sh reconcile note <task-id> --note-file <path>
@@ -79,10 +79,12 @@
 # `key-closed` reconciliation evidence, never as the captain's words. It is
 # not gated on the away posture: it records no captain answer, and the call it
 # ends was already settled on the status side. bin/fm-send.sh runs it after a
-# --resolve-key close and bin/fm-wake-drain.sh before every presentation; with
-# a task id it settles that one task. A home with no backlog, or a state
-# directory that is not the home's own, has nothing to follow. See "a hold
-# follows the key it was placed for" beside follow_key_one below.
+# --resolve-key close, limited by --on to the holds that follow the keys that
+# send closed in its task's log, and bin/fm-wake-drain.sh runs the whole-home
+# sweep before every presentation; with a task id it settles that one task.
+# A home with no backlog, or a state directory that is not the home's own, has
+# nothing to follow. See "a hold follows the key it was placed for" beside
+# follow_key_one below.
 #
 # `answer` records the captain's exact words and resolves the call in the same
 # act. It requires a non-empty captain decision file of at most 8192 bytes.
@@ -1028,14 +1030,16 @@ key_open_in_log() {  # <status-task> <key>
 }
 
 # Replace whatever key line the body carries with the one for <key>, directly
-# below the leading hold-set stamp; an empty <key> only removes it.
-write_hold_key() {  # <task-id> <shown-body> <key-or-empty> <status-task>
+# below the leading hold-set stamp; an empty <key> only removes it. A
+# <new-hold-set> timestamp replaces the stamp in the same write.
+write_hold_key() {  # <task-id> <shown-body> <key-or-empty> <status-task> [new-hold-set]
   local id=$1 body=$2 key=$3 log=$4 stamp rest new_body tmp
   body=$(decode_shown_value "$body") \
     || fail "could not decode the existing body for $id"
   stamp=$(printf '%s\n' "$body" | sed -n 1p)
   [ -n "$(body_hold_set_timestamp "$body")" ] \
     || fail "task $id lost its hold-set stamp before its key was recorded"
+  [ -z "${5:-}" ] || stamp="Captain hold set: $5"
   rest=$(printf '%s\n' "$body" | sed 1d | awk '!/^Captain hold key: /' \
     | awk 'NF || started { started = 1; print }')
   new_body=$stamp
@@ -2634,12 +2638,13 @@ last_resolved_line() {  # <status-file> <key>
   printf '%s' "${last:0:500}"
 }
 
-# The evidence a key settlement records. The occurrence makes it unique per
-# call, so a retry recognizes its own interrupted record.
-set_key_evidence() {  # <task-id> <key> <status-task> <resolved-line> <occurrence>
+# The evidence a key settlement records. The settled call's hold-set stamp
+# makes it unique per call, so a retry recognizes its own interrupted record
+# and a later call on the same key, answered in the same words, never does.
+set_key_evidence() {  # <task-id> <key> <status-task> <resolved-line> <occurrence> <hold-set>
   DECISION_TEXT="Status key resolved: $2 in $3's status log
 Resolution line: $4
-Captain call: $1 occurrence $5"
+Captain call: $1 held since $6, occurrence $5"
   DECISION_DIGEST=$(sha256_text "$DECISION_TEXT")
 }
 
@@ -2687,8 +2692,8 @@ EOF
 }
 
 follow_key_one() {  # <task-id>
-  local id=$1 show state hold_kind body link key log status_file line count n mode recorded_mode resume=0
-  local target key2 note2 resolve policy
+  local id=$1 show state hold_kind body decoded link key log status_file line count n mode recorded_mode resume=0
+  local target key2 note2 resolve policy hold_set
   validate_slug task-id "$id"
   resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
   acquire_task_control_lock "$id"
@@ -2699,18 +2704,20 @@ follow_key_one() {  # <task-id>
   [ "$state" != "done" ] || return 0
   hold_kind=$(show_field_value "$show" hold_kind)
   body=$(show_field "$show" body)
-  link=$(body_hold_key "$(decode_shown_value "$body")")
+  decoded=$(decode_shown_value "$body")
+  link=$(body_hold_key "$decoded")
   [ -n "$link" ] || return 0
   key=${link%% *}
   log=${link#* }
   status_file="$STATE/$log.status"
   [ "$(status_key_closing_verb "$status_file" "$key")" = "$resolve" ] || return 0
   line=$(last_resolved_line "$status_file" "$key")
+  hold_set=$(body_hold_set_timestamp "$decoded")
   count=$(resolution_record_count "$body")
   recorded_mode=$(recorded_resolution_mode "$body" || true)
   case "$recorded_mode" in
     key-closed|key-released)
-      set_key_evidence "$id" "$key" "$log" "$line" "$count"
+      set_key_evidence "$id" "$key" "$log" "$line" "$count" "$hold_set"
       [ "$(recorded_decision_digest "$body" || true)" != "$DECISION_DIGEST" ] || resume=1
       ;;
   esac
@@ -2733,7 +2740,7 @@ follow_key_one() {  # <task-id>
     n=$((count + 1))
     mode='key-released'
     [ "$(show_field_value "$show" kind)" != captain ] || mode='key-closed'
-    set_key_evidence "$id" "$key" "$log" "$line" "$n"
+    set_key_evidence "$id" "$key" "$log" "$line" "$n" "$hold_set"
     write_resolution_record "$id" "$mode" "$body"
   fi
   # The call this PR policy was declared for has ended either way.
@@ -2743,14 +2750,12 @@ follow_key_one() {  # <task-id>
     key2=${target%%$'\t'*}
     note2=${target#*$'\t'}
     publish_parent_resolution_then_retire "$id" "$n" "key $key resolved"
-    task_show_or_fail "$id" "task $id disappeared while moving its hold"
-    write_hold_set_stamp "$id" "$(show_field "$show" body)" \
-      "${FM_CAPTAIN_HOLD_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" 0
     tasks_axi hold "$id" --reason "$(fm_hold_reason_encode "$note2")" --kind captain >/dev/null \
       || fail "could not move the hold on $id to key $key2"
     publish_parent_hold "$id" $((n + 1)) needs-decision "$note2"
     task_show_or_fail "$id" "task $id disappeared while moving its hold"
     write_hold_key "$id" "$(show_field "$show" body)" "$key2" "$log" \
+      "${FM_CAPTAIN_HOLD_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" \
       || fail "could not record key $key2 on $id"
     printf 'carried: %s (key %s resolved in %s; now follows %s)\n' "$id" "$key" "$log" "$key2"
     return 0
@@ -2766,9 +2771,22 @@ follow_key_one() {  # <task-id>
 }
 
 # With no argument, settle every keyed hold whose key is resolved, each in its
-# own process so one failure never stops the rest; with a task id, that one.
+# own process so one failure never stops the rest; with a task id, that one;
+# with --on, only the holds whose recorded key line names one of <key>s in
+# <status-task>'s log.
 command_follow_keys() {
-  local ids id data source=0 failed=0
+  local ids id data source=0 failed=0 on='' keys='' link
+  if [ "${1:-}" = --on ]; then
+    [ "$#" -ge 3 ] || { usage >&2; exit 2; }
+    on=$2
+    shift 2
+    validate_slug status-task "$on"
+    for id in "$@"; do
+      validate_slug key "$id"
+      keys="$keys$id"$'\n'
+    done
+    set --
+  fi
   [ "$#" -le 1 ] || { usage >&2; exit 2; }
   # The same one-home pairing `diverged` keeps: a key's status log and the held
   # task must belong to one home, so a state directory paired with another
@@ -2788,6 +2806,12 @@ command_follow_keys() {
   [ "$source" -eq 0 ] || fail "${FM_BACKLOG_TRANSITION_ERROR:-the backlog cannot be read}"
   ids=$(keyed_hold_candidates) || fail "could not list the captain holds that follow a key"
   for id in $ids; do
+    if [ -n "$on" ]; then
+      task_show "$id" || continue
+      link=$(body_hold_key "$(decode_shown_value "$(show_field "$TASK_SHOW_OUTPUT" body)")")
+      [ "${link#* }" = "$on" ] || continue
+      list_has_line "$keys" "${link%% *}" || continue
+    fi
     "$0" follow-keys "$id" </dev/null || failed=$((failed + 1))
   done
   [ "$failed" -eq 0 ]
