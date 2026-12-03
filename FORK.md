@@ -316,7 +316,8 @@ T3 Code fork half: [Auto clearing (cold clear)](https://github.com/dascapytal155
 ### Antigravity main in T3 Code
 
 FirstMate's own session can run on Antigravity (Gemini) in a T3 Code thread: it takes the session lock, each turn ends cleanly, and supervision keeps running between turns.
-Upstream supports Antigravity as a primary in its own terminal, where the Stop hook parks supervision in place, because Antigravity runs every hook synchronously and offers no asynchronous wake.
+Upstream supports Antigravity as a primary in its own terminal, where the Stop hook parks supervision in place by default, because Antigravity runs every hook synchronously.
+Upstream also offers an opt-in background rewaker there (`config/agy-async`, `bin/fm-agy-rewake.sh`), which sends wakes through the CLI's own local agent API; inside a T3 Code thread the fork's waiter below runs first, and the rewaker has not been tried there.
 In a T3 Code thread that park kept the thread's turn open, so T3 showed FirstMate thinking without end, delivered each wake inside that same turn, and, by its 15-minute quiet bound for Antigravity, would fail the turn and replace the agent.
 So inside a T3 Code thread the fork's Stop hook ends the turn at once and hands supervision to one detached waiter, the shape of upstream's asynchronous Codex park.
 When a real wake arrives, the waiter rings FirstMate's own thread with a Firstmate operational doorbell, which starts a fresh turn; a quiet fleet spends no turns.
@@ -325,13 +326,13 @@ The waiter never sends into a turn that is ending: a wake that closes while a St
 If T3 cannot take the message, the waiter keeps the wake and retries with growing waits for about 20 minutes, so a brief outage costs only a late wake.
 If it still gives up, FirstMate is unsupervised until the captain's next message in that session, whose turn end hands back the wake with a notice that the ring gave up and then falls back to upstream's park; a new session instead finds the wake in the durable queue at its start, without the notice.
 A live session has not yet shown that T3 reads the thread as running for as long as the Stop hook is open.
-T3 Code runs the Antigravity CLI under the name `antigravity`, which FirstMate now recognizes as Antigravity alongside `agy`.
+T3 Code runs the Antigravity CLI under the name `antigravity`, which upstream now also recognizes alongside `agy`; the fork keeps a reported path's letter case when matching that name, so the Antigravity editor app is never taken for the CLI.
 The Stop hook also records the captain's prompts and FirstMate's replies from the conversation's own transcript, so the [previous-dialog pointer](#pointer-to-the-previous-dialog) works after an Antigravity session.
 It needs a T3 Code build that passes the thread id to Antigravity's tools ([pingdotgg/t3code#36495](https://github.com/pingdotgg/t3code/pull/36495)), and the dialog record needs a home that runs the supervision host (`config/supervision-host`).
 Asked for by the captain on 2026-11-20; the ending-turn and failed-ring gaps were closed at the captain's request on 2026-11-22.
 Details: [`fm-agy-t3-ring.sh`](bin/fm-agy-t3-ring.sh) and [the Antigravity protocol](docs/supervision-protocols/agy.md).
 
-Upstream: none; upstream runs an Antigravity primary only in its own terminal.
+Upstream: none; upstream runs an Antigravity primary only in its own terminal, parked or with its opt-in rewaker.
 
 ### Alerts only when needed
 
