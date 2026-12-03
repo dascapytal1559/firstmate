@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="300" viewBox="0 0 960 300" font-family="-apple-system, Helvetica, Arial, sans-serif">
+  <rect width="960" height="300" fill="#ffffff"/>
+  <text x="24" y="34" font-size="20" font-weight="600" fill="#1f2328">A captain call that follows the worker's question</text>
+  <text x="24" y="58" font-size="14" fill="#57606a">Illustration. What the captain's waiting list shows at each step, before and after this change.</text>
+
+  <g font-size="13" fill="#1f2328">
+    <text x="24" y="96" font-weight="600" fill="#57606a">Worker</text>
+    <rect x="130" y="78" width="250" height="28" rx="6" fill="#f6f8fa" stroke="#d0d7de"/>
+    <text x="142" y="97">asks for a one-time sign-in</text>
+    <rect x="400" y="78" width="250" height="28" rx="6" fill="#f6f8fa" stroke="#d0d7de"/>
+    <text x="412" y="97">sign-in answered, work goes on</text>
+    <rect x="670" y="78" width="266" height="28" rx="6" fill="#f6f8fa" stroke="#d0d7de"/>
+    <text x="682" y="97">posts a review board to pick from</text>
+
+    <text x="24" y="156" font-weight="600" fill="#57606a">Before</text>
+    <rect x="130" y="138" width="250" height="28" rx="6" fill="#fff8c5" stroke="#d4a72c"/>
+    <text x="142" y="157">Waiting: sign-in needed</text>
+    <rect x="400" y="138" width="250" height="28" rx="6" fill="#ffebe9" stroke="#cf222e"/>
+    <text x="412" y="157">Waiting: sign-in needed (stale)</text>
+    <rect x="670" y="138" width="266" height="28" rx="6" fill="#ffebe9" stroke="#cf222e"/>
+    <text x="682" y="157">Waiting: sign-in needed (stale)</text>
+
+    <text x="24" y="216" font-weight="600" fill="#57606a">After</text>
+    <rect x="130" y="198" width="250" height="28" rx="6" fill="#fff8c5" stroke="#d4a72c"/>
+    <text x="142" y="217">Waiting: sign-in needed</text>
+    <rect x="400" y="198" width="250" height="28" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="412" y="217">nothing waiting - call cleared</text>
+    <rect x="670" y="198" width="266" height="28" rx="6" fill="#fff8c5" stroke="#d4a72c"/>
+    <text x="682" y="217">Waiting: pick from the board</text>
+  </g>
+
+  <text x="24" y="264" font-size="13" fill="#57606a">The hold records the question it was placed for, so answering that question releases it, or moves it to the question the worker raises next.</text>
+</svg>

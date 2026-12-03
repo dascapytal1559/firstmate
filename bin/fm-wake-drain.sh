@@ -4,7 +4,8 @@
 # annotate every unread line for validated signal status keys, surface unread
 # informational status lines, latest captain-facing statuses not covered by a
 # newer branch outcome, what waits on the captain now (WAITING FOR
-# CAPTAIN), OPEN DECISIONS, captain-call record divergence, unread
+# CAPTAIN) after settling captain holds whose recorded key was resolved
+# (CAPTAIN HOLDS FOLLOWED), OPEN DECISIONS, captain-call record divergence, unread
 # review-board feedback (BOARD FEEDBACK), the captain's inbox notes nobody has
 # acknowledged yet with their age (INBOX WAITING), and on
 # a supervision-host home the supervision session's new and unprocessed
@@ -787,6 +788,55 @@ EOF
   printf 'OPEN DECISIONS: <key> is the [key=...] printed before the verb; a token inside a note is prose, not a key.\n' || return 1
 }
 
+# Settle every captain hold whose recorded key the status log now reads
+# resolved (bin/fm-captain-hold.sh follow-keys owns the rule), before WAITING
+# FOR CAPTAIN is read, so a call the status side already settled never reaches
+# that list. A worker's own resolved line wakes this drain, which is what makes
+# the follow event-driven for every writer. A preview takes no action, so
+# session start only reports such a hold through RECORD DIVERGENCE. Bounded
+# like the divergence guard below, and never changes the drain's exit status:
+# a hold it could not settle stays visible in RECORD DIVERGENCE. Sets
+# FOLLOWED_HOLDS to the follower's outcome lines.
+FOLLOWED_HOLDS=
+follow_hold_keys() {
+  local bound
+  FOLLOWED_HOLDS=
+  [ "$PREVIEW" != true ] || return 0
+  bound=${FM_HOLD_FOLLOW_TIMEOUT:-20}
+  case "$bound" in ''|*[!0-9]*|0) bound=20 ;; esac
+  FOLLOWED_HOLDS=$(fm_run_timed "$bound" "$SCRIPT_DIR/fm-captain-hold.sh" follow-keys 2>/dev/null) || true
+}
+
+# Print the CAPTAIN HOLDS FOLLOWED section: each hold follow_hold_keys just
+# released, closed, or moved to the worker's next open decision. Silent when
+# none moved.
+print_followed_holds_section() {
+  local line shown=0 omitted=0 output='' used=0 bytes item_bytes=220 global_bytes=2000
+  [ -n "$FOLLOWED_HOLDS" ] || return 0
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    fm_cap_line_var "$line" $((item_bytes - 1))
+    line=$FM_LINE_CAP_LINE
+    bytes=$(( ${#line} + 1 ))
+    if [ $((used + bytes)) -gt "$global_bytes" ]; then
+      omitted=$((omitted + 1))
+      continue
+    fi
+    output="$output$line
+"
+    used=$((used + bytes))
+    shown=$((shown + 1))
+  done <<EOF
+$FOLLOWED_HOLDS
+EOF
+  [ "$shown" -gt 0 ] || [ "$omitted" -gt 0 ] || return 0
+  printf 'CAPTAIN HOLDS FOLLOWED (the status key each was held for was resolved, so the hold was released, closed, or moved to the worker'"'"'s next open decision; WAITING FOR CAPTAIN below already reflects it):\n' || return 1
+  printf '%s' "$output" || return 1
+  if [ "$omitted" -gt 0 ]; then
+    printf 'CAPTAIN HOLDS FOLLOWED: %d more omitted (byte cap)\n' "$omitted" || return 1
+  fi
+}
+
 # Print the RECORD DIVERGENCE section: every captain call whose two records
 # contradict each other - the status log says a key was resolved outright while
 # the task held for the captain is still open. Nothing here closes anything; the
@@ -843,7 +893,7 @@ EOF
   # captain ruled: a call can dissolve, or turn out to have been a question of
   # fact. Reconcile with what actually happened - never by closing on the
   # strength of this line.
-  printf 'RECORD DIVERGENCE: reconcile each one - record the captain'"'"'s own words with bin/fm-captain-hold.sh answer <task> --decision-file <path>, or re-open the status decision when that resolution was not the captain'"'"'s word.\n' || return 1
+  printf 'RECORD DIVERGENCE: reconcile each one - record the captain'"'"'s own words with bin/fm-captain-hold.sh answer <task> --decision-file <path>, or re-open the status decision when that resolution was not the captain'"'"'s word; a call held with --key that its follower could not settle retries with bin/fm-captain-hold.sh follow-keys <task>.\n' || return 1
 }
 
 # Print the BOARD FEEDBACK section: captain notes captured from a worker-owned
@@ -1153,10 +1203,12 @@ print_status_sections() {
     acknowledged=$(status_acknowledge_presented_snapshot "$STATE" "$snapshot" "$fully_presented") || return 1
   fi
   prepared=$(mktemp "$STATE/.status-presentation.prepared.XXXXXX") || return 1
+  follow_hold_keys
   load_hold_counts
   if ! {
     print_unread_status_section "$snapshot" \
       && print_status_outcome_backstop_section "$snapshot" \
+      && print_followed_holds_section \
       && print_waiting_for_captain_section \
       && print_open_decisions_section "$snapshot" \
       && print_record_divergence_section \

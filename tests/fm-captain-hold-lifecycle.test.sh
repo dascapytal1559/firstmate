@@ -2621,6 +2621,186 @@ test_origin_slug_validation_precedes_path_construction() {
   pass "completion and verification validate origins before constructing paths"
 }
 
+# --- a hold follows the key it was placed for --------------------------------
+
+# A fake tmux that accepts fm-send's doorbell, so a test can answer a worker
+# through the real chat channel without a terminal.
+install_send_tmux() {  # <home>
+  cat > "$1/fakebin/tmux" <<'SH'
+#!/usr/bin/env bash
+set -u
+case "${1:-}" in
+  send-keys)
+    shift
+    literal=0
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -t) shift 2 ;;
+        -l) literal=1; shift ;;
+        *) break ;;
+      esac
+    done
+    if [ "$literal" = 1 ]; then
+      printf '%s' "${1:-}" >> "$FM_SEND_LOG"
+    fi
+    exit 0 ;;
+  display-message)
+    for a in "$@"; do case "$a" in *cursor_y*) printf '1\n'; exit 0 ;; esac; done
+    printf 'fakepane\n'; exit 0 ;;
+  capture-pane) printf '╭────╮\n│    │\n╰────╯\n'; exit 0 ;;
+  list-windows) exit 0 ;;
+esac
+exit 0
+SH
+  chmod +x "$1/fakebin/tmux"
+}
+
+run_send() {  # <home> <fm-send args...>
+  local home=$1
+  shift
+  env PATH="$home/fakebin:$PATH" FM_ROOT_OVERRIDE="$home" FM_HOME="$home" \
+    FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
+    FM_CONFIG_OVERRIDE="$home/config" \
+    FM_SEND_LOG="$home/send.log" FM_SEND_SETTLE=0 \
+    "$ROOT/bin/fm-send.sh" "$@"
+}
+
+# A live worker's own task (kind ship) with its status log.
+start_worker_task() {  # <home> <id> <status-lines>
+  tasks_in "$1" add "$2" "Sample worker task $2" --kind ship --repo sample --start >/dev/null \
+    || fail "could not create worker task $2"
+  write_origin_meta "$1" "$2" ship
+  printf '%s\n' "$3" > "$1/state/$2.status"
+}
+
+# Reconstructs the stale sign-in call with synthetic names: a worker opened a
+# keyed blocker for a one-time sign-in, firstmate held the worker's own task for
+# the captain, and the answer closed the key through fm-send --resolve-key. The
+# key is not the task id, so before the hold recorded its key nothing tied the
+# two and the captain's waiting list kept a call that was already settled.
+test_resolving_a_key_through_chat_releases_its_hold() {
+  local home id show out
+  home=$(make_home key-chat-release)
+  install_send_tmux "$home"
+  id=sample-voice-trial
+  start_worker_task "$home" "$id" 'blocked [key=sample-signin]: one-time sample sign-in needed'
+  run_captain "$home" hold "$id" --reason "Sample one-time sign-in needed" --key sample-signin >/dev/null \
+    || fail "could not hold the worker task for its keyed blocker"
+  show=$(tasks_in "$home" show "$id" --full)
+  assert_contains "$show" "held: yes" "the keyed hold did not hold the task"
+  assert_contains "$show" "Captain hold key: sample-signin on $id" "the hold did not record the key it follows"
+
+  run_send "$home" "$id" --resolve-key sample-signin "signed in, carry on" >/dev/null 2>"$home/send.err" \
+    || fail "the chat answer failed: $(cat "$home/send.err")"
+  grep -F 'resolved [key=sample-signin]' "$home/state/$id.status" >/dev/null \
+    || fail "precondition: fm-send did not close the status key"
+  show=$(tasks_in "$home" show "$id" --full)
+  assert_contains "$show" "held: no" "resolving the key left its captain hold in place"
+  assert_contains "$show" "state: in_flight" "releasing the followed hold changed the work item's state"
+  assert_contains "$show" "Resolution mode: key-released" "the release recorded no evidence of the resolved key"
+  assert_contains "$show" "Reconciliation evidence:" "the key release was recorded as if the captain had spoken"
+  assert_not_contains "$show" "Captain hold key:" "the spent key link outlived its hold"
+  out=$(run_captain "$home" diverged)
+  [ -z "$out" ] || fail "a followed hold still reads as divergent: $out"
+  pass "resolving a hold's key through the chat channel releases the hold at answer time"
+}
+
+# The same release when the worker writes its own resolved line, and the
+# divergence report for a keyed hold whose key is already resolved: the report
+# names it while the hold is stale, and the next drain releases it.
+test_resolving_a_key_by_a_worker_line_releases_its_hold() {
+  local home id show out drain
+  home=$(make_home key-worker-release)
+  id=sample-signin-work
+  start_worker_task "$home" "$id" 'blocked [key=sample-login]: one-time sample login needed'
+  run_captain "$home" hold "$id" --reason "Sample login needed" --key sample-login >/dev/null \
+    || fail "could not hold the worker task for its keyed blocker"
+  printf 'resolved [key=sample-login]: the login worked, continuing\n' >> "$home/state/$id.status"
+
+  out=$(run_captain "$home" diverged) || fail "diverged failed on a keyed stale hold"
+  printf '%s\n' "$out" | grep -F "$id	$id	sample-login" >/dev/null \
+    || fail "the divergence report missed a held task whose recorded key is resolved: $out"
+
+  drain=$(run_drain "$home") || fail "the drain failed while following a resolved key"
+  assert_contains "$drain" "$id" "the drain did not report the hold it released"
+  assert_not_contains "$drain" "RECORD DIVERGENCE" "the drain reported a divergence it had already settled"
+  show=$(tasks_in "$home" show "$id" --full)
+  assert_contains "$show" "held: no" "a worker's resolved line left its captain hold in place"
+  assert_contains "$show" "Resolution mode: key-released" "the worker-line release recorded no evidence"
+  out=$(run_captain "$home" diverged)
+  [ -z "$out" ] || fail "the released hold still reads as divergent: $out"
+  pass "a worker's own resolved line releases the hold that followed its key, and divergence names it until then"
+}
+
+# When the same worker still has another open decision, the hold moves to it
+# with that decision's words as its reason instead of disappearing, and then
+# follows the new key the same way.
+test_a_followed_hold_carries_to_the_next_open_decision() {
+  local home id show
+  home=$(make_home key-carry)
+  install_send_tmux "$home"
+  id=sample-board-work
+  start_worker_task "$home" "$id" 'blocked [key=sample-access]: sample access approval needed'
+  run_captain "$home" hold "$id" --reason "Sample access approval needed" --key sample-access >/dev/null \
+    || fail "could not hold the worker task for its keyed blocker"
+  printf '%s\n' 'needs-decision [key=sample-board]: pick a sample voice on the review board' \
+    'resolved [key=sample-access]: access approved' >> "$home/state/$id.status"
+  run_captain "$home" follow-keys >/dev/null || fail "following the resolved key failed"
+  show=$(FM_HOME="$home" "$ROOT/bin/fm-tasks-axi.sh" show "$id" --full)
+  assert_contains "$show" "held: yes" "the hold vanished although another decision is open"
+  assert_contains "$show" 'hold_reason: "pick a sample voice on the review board"' \
+    "the carried hold did not take the open decision's words"
+  assert_contains "$show" "Captain hold key: sample-board on $id" "the carried hold does not follow the new key"
+  assert_contains "$show" "Resolution mode: key-released" "the settled first call left no record"
+
+  run_send "$home" "$id" --resolve-key sample-board "the second voice" >/dev/null 2>"$home/send.err" \
+    || fail "the chat answer to the carried decision failed: $(cat "$home/send.err")"
+  show=$(tasks_in "$home" show "$id" --full)
+  assert_contains "$show" "held: no" "answering the carried decision left the hold in place"
+  pass "a followed hold carries to the worker's next open decision and then follows that key"
+}
+
+# A key that is not open is refused, an active re-hold keeps its key, a
+# decision-only row created for a worker's key closes rather than lingering
+# unheld, and a terminal worker line that only clears the fold settles nothing,
+# because a captain call outlives the work that raised it.
+test_key_following_edges() {
+  local home id show err
+  home=$(make_home key-edges)
+  id=sample-scout-work
+  start_worker_task "$home" "$id" 'needs-decision [key=sample-scope]: narrow or wide sample scope'
+  if run_captain "$home" hold "$id" --reason "x" --key sample-missing >/dev/null 2>"$home/err"; then
+    fail "a hold was placed for a key that is not open"
+  fi
+  err=$(cat "$home/err")
+  assert_contains "$err" "sample-missing" "the refusal did not name the key"
+  run_captain "$home" hold sample-scope-call --title "Choose the sample scope" \
+    --reason "narrow or wide sample scope" --repo sample --origin "$id" --key sample-scope >/dev/null \
+    || fail "could not hold a decision row for the worker's key"
+  run_captain "$home" hold sample-scope-call --reason "narrow or wide sample scope" --until 2099-01-01 >/dev/null \
+    || fail "could not defer the keyed decision row"
+  show=$(tasks_in "$home" show sample-scope-call --full)
+  assert_contains "$show" "Captain hold key: sample-scope on $id" "an active re-hold dropped its key"
+
+  printf 'resolved [key=sample-scope]: the captain chose narrow\n' >> "$home/state/$id.status"
+  run_captain "$home" follow-keys >/dev/null || fail "following the resolved key failed"
+  show=$(tasks_in "$home" show sample-scope-call --full)
+  assert_contains "$show" "state: done" "a decision-only row outlived its resolved key"
+  assert_contains "$show" "Resolution mode: key-closed" "the decision row closed without evidence"
+  run_captain "$home" follow-keys >/dev/null || fail "a repeated follow was not idempotent"
+  [ "$(tasks_in "$home" show sample-scope-call --full | grep -c 'Resolution mode:')" = 1 ] \
+    || fail "a repeated follow recorded the settlement twice"
+
+  start_worker_task "$home" sample-finished-work 'needs-decision [key=sample-tone]: formal or casual sample tone'
+  run_captain "$home" hold sample-finished-work --reason "formal or casual sample tone" --key sample-tone >/dev/null \
+    || fail "could not hold the finished worker's task"
+  printf 'done: sample work complete\n' >> "$home/state/sample-finished-work.status"
+  run_captain "$home" follow-keys >/dev/null || fail "following keys failed on a terminal line"
+  show=$(tasks_in "$home" show sample-finished-work --full)
+  assert_contains "$show" "held: yes" "a terminal worker line settled a captain call"
+  pass "closed keys are refused, re-holds keep their key, decision rows close, and terminal lines settle nothing"
+}
+
 # --- record divergence ------------------------------------------------------
 
 run_drain() {  # <home>
@@ -2948,6 +3128,10 @@ test_chat_channel_feeds_the_same_keyed_answer_intake
 test_origin_slug_validation_precedes_path_construction
 test_status_resolution_over_an_open_hold_is_signalled
 test_legitimate_holds_produce_no_divergence_signal
+test_resolving_a_key_through_chat_releases_its_hold
+test_resolving_a_key_by_a_worker_line_releases_its_hold
+test_a_followed_hold_carries_to_the_next_open_decision
+test_key_following_edges
 test_verify_resolves_a_hold_migrated_to_beads_notes
 test_verify_resolves_a_hold_migrated_under_the_configured_prefix
 test_marker_noted_row_wins_over_a_prefix_namesake

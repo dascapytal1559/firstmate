@@ -21,7 +21,7 @@
 #
 # Usage:
 #   fm-captain-hold.sh hold <task-id> --reason <reason> \
-#     [--title <title>] [--repo <repo>] [--origin <origin-id>] [--until YYYY-MM-DD]
+#     [--title <title>] [--repo <repo>] [--origin <origin-id>] [--until YYYY-MM-DD] [--key <key>]
 #   fm-captain-hold.sh answer <task-id> --decision-file <path> [--release]
 #   fm-captain-hold.sh pr-policy <task-id> <PR-url> <merged|closed|terminal> <close|release>
 #   fm-captain-hold.sh settle-pr <task-id> <PR-url>
@@ -34,6 +34,7 @@
 #   fm-captain-hold.sh verify <origin-id>
 #   fm-captain-hold.sh open <task-id> [--include-origin] [--identity] [--distinguish-absent]
 #   fm-captain-hold.sh diverged
+#   fm-captain-hold.sh follow-keys [<task-id>]
 #   fm-captain-hold.sh reconcile list
 #   fm-captain-hold.sh reconcile close <task-id> --evidence-file <path>
 #   fm-captain-hold.sh reconcile note <task-id> --note-file <path>
@@ -58,8 +59,28 @@
 # `--until` records the captain's own deferral date through `tasks-axi hold
 # --until`, so a "revisit later" answer is stored as a date instead of a live
 # card. A live T3 worker's card shows the hold (bin/fm-t3-crew-status.sh),
-# and every hold, answer, reconcile close, and PR settlement brings that card
-# up to date.
+# and every hold, answer, reconcile close, key settlement, and PR settlement
+# brings that card up to date.
+# `--key` names the keyed status decision or blocker this call exists for, and
+# the hold then follows it: the key must be open in the status log of
+# --origin when one is named, else of the held task itself, and is recorded on
+# a `Captain hold key: <key> on <task>` body line before the hold becomes
+# visible. Repeating an active hold without --key keeps its key while that key
+# is still open; a hold that never named a key follows nothing and ends only
+# by `answer`, `reconcile close`, or a PR policy.
+#
+# `follow-keys` settles every hold whose recorded key the status log now closes
+# with the resolve verb, however that line was written: a work item's hold
+# moves to the newest other worker-raised needs-decision still open in that log
+# (its words become the reason) or is released, and a decision-only row (kind
+# captain) closes, each recording the resolved line as `key-released` or
+# `key-closed` reconciliation evidence, never as the captain's words. It is
+# not gated on the away posture: it records no captain answer, and the call it
+# ends was already settled on the status side. bin/fm-send.sh runs it after a
+# --resolve-key close and bin/fm-wake-drain.sh before every presentation; with
+# a task id it settles that one task. A home with no backlog, or a state
+# directory that is not the home's own, has nothing to follow. See "a hold
+# follows the key it was placed for" beside follow_key_one below.
 #
 # `answer` records the captain's exact words and resolves the call in the same
 # act. It requires a non-empty captain decision file of at most 8192 bytes.
@@ -226,7 +247,9 @@
 # hashes for the decision.
 #
 # `diverged` is the read-only guard over the seam between the two records of
-# one captain call. See "record divergence" beside command_diverged below.
+# one captain call. See "record divergence" beside command_diverged below. It
+# also reports a call whose recorded `--key` reads resolved, which only a
+# follow that failed or has not yet run leaves behind.
 #
 # With config/hold-pr-settle present, pr-policy declares which forge events
 # answer this particular hold. It adds the structured PR link and atomically
@@ -251,7 +274,7 @@
 #
 # Resolution records: the block written into the body names this script, the
 # decision digest, and a `Resolution mode:` of answered, released, repaired,
-# reconciled, forge-closed, or forge-released.
+# reconciled, forge-closed, forge-released, key-closed, or key-released.
 # Records written by the retired fm-decision-hold.sh (routed,
 # declined, answered, repaired) are recognized everywhere a record is read, so
 # nothing already closed needs rewriting.
@@ -619,13 +642,13 @@ resolution_block() {  # <mode>
   local label='Captain decision:'
   local selected='' lines
   case "$1" in
-    reconciled|forge-closed|forge-released) label='Reconciliation evidence:' ;;
+    reconciled|forge-closed|forge-released|key-closed|key-released) label='Reconciliation evidence:' ;;
   esac
   printf 'Resolution recorded by fm-captain-hold.\nDecision digest: %s\nResolution mode: %s\n\n%s\n%s\n' \
     "$DECISION_DIGEST" "$1" "$label" "$DECISION_TEXT"
   [ -f "$CONFIG/hold-answer-words" ] || return 0
   case "$1" in
-    reconciled|forge-closed|forge-released) return 0 ;;
+    reconciled|forge-closed|forge-released|key-closed|key-released) return 0 ;;
   esac
   # The leading newline lets one pattern find a marker that opens the text.
   lines=$'\n'$DECISION_TEXT
@@ -986,6 +1009,53 @@ write_hold_origin() {  # <task-id> <shown-body> <origin>
   rm -f -- "$tmp"
 }
 
+# The key a hold follows lives on its own `Captain hold key: <key> on <task>`
+# body line, where <task> names the status log that carries the key (the
+# hold's --origin when it named one, else the held task itself). The line
+# exists only while its call is open: every resolution path strips it when the
+# call ends (normalize_resolved_body), so a key line on an open captain hold
+# always belongs to the current call.
+body_hold_key() {  # <decoded-task-body>; prints "<key> <status-task>"
+  printf '%s\n' "$1" \
+    | sed -n 's/^Captain hold key: \([A-Za-z0-9._-][A-Za-z0-9._-]*\) on \([A-Za-z0-9._-][A-Za-z0-9._-]*\)$/\1 \2/p' \
+    | head -1
+}
+
+key_open_in_log() {  # <status-task> <key>
+  _fm_open_set_has "$(status_open_decisions "$STATE/$1.status")" "$2"
+}
+
+# Replace whatever key line the body carries with the one for <key>, directly
+# below the leading hold-set stamp; an empty <key> only removes it.
+write_hold_key() {  # <task-id> <shown-body> <key-or-empty> <status-task>
+  local id=$1 body=$2 key=$3 log=$4 stamp rest new_body tmp
+  body=$(decode_shown_value "$body") \
+    || fail "could not decode the existing body for $id"
+  stamp=$(printf '%s\n' "$body" | sed -n 1p)
+  [ -n "$(body_hold_set_timestamp "$body")" ] \
+    || fail "task $id lost its hold-set stamp before its key was recorded"
+  rest=$(printf '%s\n' "$body" | sed 1d | awk '!/^Captain hold key: /' \
+    | awk 'NF || started { started = 1; print }')
+  new_body=$stamp
+  [ -z "$key" ] || new_body=$(printf '%s\nCaptain hold key: %s on %s' "$stamp" "$key" "$log")
+  if [ -n "$rest" ]; then
+    new_body=$(printf '%s\n\n%s' "$new_body" "$rest")
+  fi
+  [ "$new_body" != "$body" ] || return 0
+  tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-captain-hold-key.XXXXXX") \
+    || fail "cannot stage the hold key"
+  if ! printf '%s\n' "$new_body" > "$tmp"; then
+    rm -f -- "$tmp"
+    fail "cannot stage the hold key for $id"
+  fi
+  if ! tasks_axi update "$id" --body-file "$tmp" >/dev/null; then
+    rm -f -- "$tmp"
+    printf 'fm-captain-hold: could not record the hold key on %s\n' "$id" >&2
+    return 1
+  fi
+  rm -f -- "$tmp"
+}
+
 # Best-effort restoration removes a refused hold attempt's stamp while
 # preserving the prior body; the new origin has not been published yet.
 # tasks-axi cannot write an empty body, and a task that began empty carries no
@@ -1189,6 +1259,7 @@ verify_entry_durable() {  # <origin-or-empty> <entry>; prints "<id> <how> <origi
 command_hold() {
   local id=${1:-} title='' reason='' repo='' origin='' until='' show state existing_title body='' hold_kind hold_set occurrence
   local existing_hold_kind='' existing_held='' preserve_hold_set=0 stored_reason original_body='' hold_status=0
+  local key='' key_log='' link
   [ "$#" -ge 1 ] || { usage >&2; exit 2; }
   shift
   while [ "$#" -gt 0 ]; do
@@ -1198,12 +1269,17 @@ command_hold() {
       --repo) shift; repo=${1:-} ;;
       --origin) shift; origin=${1:-} ;;
       --until) shift; until=${1:-} ;;
+      --key) shift; key=${1:-} ;;
       *) usage >&2; exit 2 ;;
     esac
     shift
   done
   validate_slug task-id "$id"
   [ -n "$reason" ] || fail "reason must not be empty"
+  if [ -n "$key" ]; then
+    validate_slug key "$key"
+    [ "${#key}" -le 128 ] || fail "key must be at most 128 characters: $key"
+  fi
   # bin/fm-hold-reason-lib.sh owns the storage constraint and reversible encoding.
   stored_reason=$(fm_hold_reason_encode "$reason") || fail "could not encode the hold reason"
   if [ -n "$origin" ]; then
@@ -1272,10 +1348,34 @@ command_hold() {
   fi
   task_show_or_fail "$id" "task $id disappeared before recording its hold-set stamp"
   original_body=$(show_field "$show" body)
+  # The key this hold follows (see "a hold follows its key" below): named
+  # here, or kept from an active hold of the same call while it stays open.
+  if [ -n "$key" ]; then
+    key_log=${origin:-$id}
+    key_open_in_log "$key_log" "$key" \
+      || fail "key $key is not an open keyed decision or blocker in $key_log's status log; a hold follows only an open key"
+  elif [ "$existing_hold_kind" = captain ]; then
+    link=$(body_hold_key "$(decode_shown_value "$original_body")")
+    if [ -n "$link" ]; then
+      key=${link%% *}
+      key_log=${link#* }
+      if ! key_open_in_log "$key_log" "$key"; then
+        printf 'fm-captain-hold: the hold on %s no longer follows key %s: it is not open in %s'"'"'s status log\n' \
+          "$id" "$key" "$key_log" >&2
+        key=''
+      fi
+    fi
+  fi
   write_hold_set_stamp "$id" "$(show_field "$show" body)" "$hold_set" "$preserve_hold_set"
   task_show_or_fail "$id" "task $id disappeared while recording its hold-set stamp"
   [ -n "$(body_hold_set_timestamp "$(show_field_value "$show" body)")" ] \
     || fail "task $id did not retain its hold-set stamp"
+  # Like the stamp, the key is recorded before the hold becomes visible, so a
+  # follower can never see this call held without the key it follows.
+  if ! write_hold_key "$id" "$(show_field "$show" body)" "$key" "$key_log"; then
+    restore_hold_body "$id" "$original_body" || true
+    fail "could not record the key task $id follows"
+  fi
   if [ -n "$until" ]; then
     tasks_axi hold "$id" --reason "$stored_reason" --kind captain --until "$until" >/dev/null \
       || hold_status=$?
@@ -1388,21 +1488,33 @@ close_answered() {  # <task-id> <release-0-or-1>
   fi
 }
 
-remove_interrupted_answer_stamp() {  # <task-id>
-  local id=$1 show body existing tmp
+# Restore resolution-first ordering once a call has ended: drop the leading
+# hold-set stamp and the key line the ended call followed. Idempotent, so an
+# exact retry finishes a normalization an earlier run left unfinished.
+normalize_resolved_body() {  # <task-id>
+  local id=$1 show body existing new_body tmp
   task_show_or_fail "$id" "task $id disappeared after closing"
   body=$(decode_shown_value "$(show_field "$show" body)") \
     || fail "could not decode the closed body for $id"
-  existing=$(body_hold_set_timestamp "$body")
-  [ -n "$existing" ] || return 0
-  body=${body#"Captain hold set: $existing"}
-  case "$body" in
-    $'\n\n'*) body=${body#$'\n\n'} ;;
-    $'\n'*) body=${body#$'\n'} ;;
+  new_body=$body
+  existing=$(body_hold_set_timestamp "$new_body")
+  if [ -n "$existing" ]; then
+    new_body=${new_body#"Captain hold set: $existing"}
+    case "$new_body" in
+      $'\n\n'*) new_body=${new_body#$'\n\n'} ;;
+      $'\n'*) new_body=${new_body#$'\n'} ;;
+    esac
+  fi
+  case $'\n'"$new_body" in
+    *$'\nCaptain hold key: '*)
+      new_body=$(printf '%s\n' "$new_body" | awk '!/^Captain hold key: /' \
+        | awk 'NF || started { started = 1; print }')
+      ;;
   esac
+  [ "$new_body" != "$body" ] || return 0
   tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-captain-hold-normalize.XXXXXX") \
     || fail "cannot stage the closed body for $id"
-  if ! printf '%s\n' "$body" > "$tmp" \
+  if ! printf '%s\n' "$new_body" > "$tmp" \
     || ! tasks_axi update "$id" --body-file "$tmp" >/dev/null; then
     rm -f -- "$tmp"
     fail "could not restore the resolution record ordering for $id"
@@ -1453,7 +1565,7 @@ command_answer() {
         || fail "task $id records this resolution with mode ${recorded_mode:-unknown}; it is not a captain-answer replay"
       [ "$release" = 0 ] \
         || fail "task $id records this answer with mode ${recorded_mode:-unknown}; --release cannot reopen a closed task"
-      remove_interrupted_answer_stamp "$id"
+      normalize_resolved_body "$id"
       if [ "$recorded_mode" = repaired ]; then
         publish_parent_resolution_then_retire "$id" $((occurrence - 1)) "answered (repaired)"
       else
@@ -1469,7 +1581,7 @@ command_answer() {
     [ "$hold_kind" = captain ] \
       || fail "task $id was never held for the captain; nothing to record an answer on"
     write_resolution_record "$id" repaired "$body"
-    remove_interrupted_answer_stamp "$id"
+    normalize_resolved_body "$id"
     task_show "$id" || fail "task $id disappeared while recording the answer"
     show=$TASK_SHOW_OUTPUT
     [ "$(show_field "$show" state)" = "done" ] || fail "recording the answer reopened closed task $id"
@@ -1498,7 +1610,7 @@ command_answer() {
       if ! close_answered "$id" "$release"; then
         fail "could not close answered captain-held task $id"
       fi
-      remove_interrupted_answer_stamp "$id"
+      normalize_resolved_body "$id"
       publish_parent_resolution_then_retire "$id" $((occurrence - 1)) "$outcome"
       printf '%s: %s\n' "$outcome" "$id"
       return 0
@@ -1507,7 +1619,7 @@ command_answer() {
     if ! close_answered "$id" "$release"; then
       fail "could not close answered captain-held task $id"
     fi
-    remove_interrupted_answer_stamp "$id"
+    normalize_resolved_body "$id"
     task_show "$id" || fail "task $id disappeared after closing"
     show=$TASK_SHOW_OUTPUT
     body_has_resolution_record "$(show_field "$show" body)" \
@@ -1524,7 +1636,7 @@ command_answer() {
       || fail "task $id records a different captain decision with mode ${recorded_mode:-unknown}"
     [ "$recorded_mode" = released ] && [ "$release" = 1 ] \
       || fail "task $id records this answer with mode ${recorded_mode:-unknown}; replay requires matching --release"
-    remove_interrupted_answer_stamp "$id"
+    normalize_resolved_body "$id"
     publish_parent_resolution_then_retire "$id" $((occurrence - 1)) released
     printf 'released: %s\n' "$id"
     return 0
@@ -2018,7 +2130,7 @@ Settlement policy: $(jq -r .on "$policy") -> $action"
   CARD_SYNC_DETACHED=1
   if [ "$action" = close ]; then close_answered "$id" 0
   else tasks_axi unhold "$id" >/dev/null; fi
-  remove_interrupted_answer_stamp "$id"
+  normalize_resolved_body "$id"
   publish_parent_hold "$id" "$occurrence" resolved "PR $event: $url ($action)"
   [ "$PARENT_HOLD_PUBLISHED" = 1 ] || fail "could not publish PR settlement for $id"
   reconcile_request_retire "$id"
@@ -2090,7 +2202,7 @@ reconcile_close() {
     [ "$(recorded_resolution_mode "$body" || true)" = reconciled ] \
       || fail "task $id was not closed by reconciliation"
     occurrence=$(resolution_record_count "$body")
-    remove_interrupted_answer_stamp "$id"
+    normalize_resolved_body "$id"
     publish_parent_hold "$id" "$occurrence" resolved reconciled
     [ "$PARENT_HOLD_PUBLISHED" = 1 ] \
       || fail "could not publish the reconciled captain-held task $id to its parent"
@@ -2110,7 +2222,7 @@ reconcile_close() {
     write_resolution_record "$id" reconciled "$body"
   fi
   close_answered "$id" 0 || fail "could not close reconciled captain-held task $id"
-  remove_interrupted_answer_stamp "$id"
+  normalize_resolved_body "$id"
   task_show_or_fail "$id" "task $id disappeared after closing"
   body_has_resolution_record "$(show_field "$show" body)" \
     || fail "captain-held task $id did not retain its durable resolution record"
@@ -2399,7 +2511,7 @@ list_has_line() {  # <newline-separated-list> <value>
 }
 
 command_diverged() {
-  local ids resolve f origin tokens id keys key show title
+  local ids resolve f origin tokens id keys key show title link reported=''
   [ "$#" -eq 0 ] || { usage >&2; exit 2; }
   # Both records must belong to the SAME home or the comparison is meaningless:
   # tasks-axi reads $FM_HOME's backlog, so a state dir pointed somewhere else
@@ -2440,6 +2552,7 @@ command_diverged() {
         # emitted field uses rather than being trusted to stay one clean line.
         title=$(sanitize_field "$(show_field_value "$show" title)")
         printf '%s\t%s\t%s\t%s\n' "$id" "$origin" "$key" "$title"
+        reported="$reported$id"$'\n'
         break
       done <<INNER
 $keys
@@ -2448,6 +2561,229 @@ INNER
 $ids
 EOF
   done
+  # A call that recorded the key it follows (`hold --key`) is divergent once
+  # that key reads resolved, whatever the key's name: the follower settles it
+  # at answer time and on every drain, so one listed here is one it could not
+  # settle, or one read before it ran.
+  for id in $(keyed_hold_candidates 2>/dev/null); do
+    list_has_line "$reported" "$id" && continue
+    task_show "$id" || continue
+    show=$TASK_SHOW_OUTPUT
+    [ "$(show_field "$show" state)" != "done" ] || continue
+    [ "$(show_field_value "$show" hold_kind)" = captain ] || continue
+    link=$(body_hold_key "$(decode_shown_value "$(show_field "$show" body)")")
+    [ -n "$link" ] || continue
+    key=${link%% *}
+    origin=${link#* }
+    [ "$(status_key_closing_verb "$STATE/$origin.status" "$key")" = "$resolve" ] || continue
+    title=$(sanitize_field "$(show_field_value "$show" title)")
+    printf '%s\t%s\t%s\t%s\n' "$id" "$origin" "$key" "$title"
+  done
+}
+
+# --- a hold follows the key it was placed for --------------------------------
+#
+# `hold --key` records which keyed status decision or blocker a call exists
+# for. That key ends the call: once the status log closes it with the resolve
+# verb - an fm-send --resolve-key answer, the worker's own `resolved` line, or
+# any other writer - `follow-keys` settles the hold with the resolved line as
+# reconciliation evidence. A work item moves its hold to the newest other
+# worker-raised `needs-decision` still open in the same log (the call the
+# worker now waits on), taking that decision's words as its reason, or is
+# released when none is open; a decision-only row (kind captain) closes. Only
+# the resolve verb settles: a `captain-held` close is the verified transfer to
+# a durable call, and a terminal `done:`/`failed:` line clears the fold without
+# answering anything, so neither ends a call. A hold that recorded no key is
+# never touched here. docs/captain-hold-lifecycle.md owns the semantics.
+
+# Open rows whose body records a followed key, one id per line. The listing
+# only nominates rows by their escaped body text; follow_key_one re-reads each.
+keyed_hold_candidates() {
+  local data listing
+  data=$(fm_backlog_data_absolute "$DATA") || return 1
+  listing=$(fm_backlog_row_list "$data" --fields hold_kind,body 2>/dev/null) || return 1
+  printf '%s\n' "$listing" | awk -F, '
+    /^  [A-Za-z0-9._-]+,/ {
+      row = $1
+      sub(/^ +/, "", row)
+      if ($2 == "done") next
+      if (index($0, "Captain hold key: ")) print row
+    }'
+}
+
+# The newest line in <status-file> that closes <key> with the resolve verb,
+# one sanitized line of at most 500 characters.
+last_resolved_line() {  # <status-file> <key>
+  local line verb k last='' resolve
+  resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in *"[key=$2]"*) ;; *) continue ;; esac
+    status_line_verb "$line" verb
+    [ "$verb" = "$resolve" ] || continue
+    _fm_decision_key "$line" '' k || continue
+    [ "$k" = "$2" ] && last=$line
+  done < "$1"
+  last=$(sanitize_field "$last")
+  printf '%s' "${last:0:500}"
+}
+
+# The evidence a key settlement records. The occurrence makes it unique per
+# call, so a retry recognizes its own interrupted record.
+set_key_evidence() {  # <task-id> <key> <status-task> <resolved-line> <occurrence>
+  DECISION_TEXT="Status key resolved: $2 in $3's status log
+Resolution line: $4
+Captain call: $1 occurrence $5"
+  DECISION_DIGEST=$(sha256_text "$DECISION_TEXT")
+}
+
+# 0 when another open captain call already carries <key> from <status-task>:
+# a row named by the key itself (the collapsed identity) or another row whose
+# recorded key line names the same key in the same log.
+key_followed_elsewhere() {  # <task-id> <status-task> <key>
+  local id=$1 log=$2 key=$3 other
+  if [ "$key" != "$id" ] && task_show "$key" \
+    && [ "$(show_field "$TASK_SHOW_OUTPUT" state)" != "done" ] \
+    && [ "$(show_field_value "$TASK_SHOW_OUTPUT" hold_kind)" = captain ]; then
+    return 0
+  fi
+  for other in $(keyed_hold_candidates); do
+    [ "$other" != "$id" ] || continue
+    task_show "$other" || continue
+    [ "$(show_field_value "$TASK_SHOW_OUTPUT" hold_kind)" = captain ] || continue
+    [ "$(body_hold_key "$(decode_shown_value "$(show_field "$TASK_SHOW_OUTPUT" body)")")" = "$key $log" ] \
+      && return 0
+  done
+  return 1
+}
+
+# The decision a work item's hold moves to: the newest worker-raised
+# `needs-decision` still open in <status-task>'s log, other than the resolved
+# key and not already carried by another call. Prints "<key>\t<note>".
+carry_target() {  # <task-id> <status-task> <resolved-key>
+  local id=$1 log=$2 resolved=$3 open line k verb note picked=''
+  open=$(status_own_open_decisions "$STATE/$log.status")
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    k=${line%%$'\t'*}
+    verb=${line#*$'\t'}; verb=${verb%%$'\t'*}
+    [ "$verb" = needs-decision ] && [ "$k" != "$resolved" ] || continue
+    key_followed_elsewhere "$id" "$log" "$k" && continue
+    picked=$line
+  done <<EOF
+$open
+EOF
+  [ -n "$picked" ] || return 1
+  k=${picked%%$'\t'*}
+  note=${picked#*$'\t'}; note=${note#*$'\t'}
+  ! is_blank "$note" || note="open decision $k in $log's status log"
+  printf '%s\t%s' "$k" "$note"
+}
+
+follow_key_one() {  # <task-id>
+  local id=$1 show state hold_kind body link key log status_file line count n mode recorded_mode resume=0
+  local target key2 note2 resolve policy
+  validate_slug task-id "$id"
+  resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
+  acquire_task_control_lock "$id"
+  require_tasks_axi
+  task_show "$id" || return 0
+  show=$TASK_SHOW_OUTPUT
+  state=$(show_field "$show" state)
+  [ "$state" != "done" ] || return 0
+  hold_kind=$(show_field_value "$show" hold_kind)
+  body=$(show_field "$show" body)
+  link=$(body_hold_key "$(decode_shown_value "$body")")
+  [ -n "$link" ] || return 0
+  key=${link%% *}
+  log=${link#* }
+  status_file="$STATE/$log.status"
+  [ "$(status_key_closing_verb "$status_file" "$key")" = "$resolve" ] || return 0
+  line=$(last_resolved_line "$status_file" "$key")
+  count=$(resolution_record_count "$body")
+  recorded_mode=$(recorded_resolution_mode "$body" || true)
+  case "$recorded_mode" in
+    key-closed|key-released)
+      set_key_evidence "$id" "$key" "$log" "$line" "$count"
+      [ "$(recorded_decision_digest "$body" || true)" != "$DECISION_DIGEST" ] || resume=1
+      ;;
+  esac
+  if [ "$hold_kind" != captain ]; then
+    # Released before its body was normalized: finish that, nothing else.
+    [ "$resume" = 1 ] && [ "$recorded_mode" = key-released ] || return 0
+    CREW_CARD_SYNC=1
+    CARD_SYNC_DETACHED=1
+    normalize_resolved_body "$id"
+    publish_parent_resolution_then_retire "$id" "$count" "key $key resolved"
+    printf 'released: %s (key %s resolved in %s)\n' "$id" "$key" "$log"
+    return 0
+  fi
+  CREW_CARD_SYNC=1
+  CARD_SYNC_DETACHED=1
+  if [ "$resume" = 1 ]; then
+    n=$count
+    mode=$recorded_mode
+  else
+    n=$((count + 1))
+    mode='key-released'
+    [ "$(show_field_value "$show" kind)" != captain ] || mode='key-closed'
+    set_key_evidence "$id" "$key" "$log" "$line" "$n"
+    write_resolution_record "$id" "$mode" "$body"
+  fi
+  # The call this PR policy was declared for has ended either way.
+  policy="$DATA/$id/hold-pr-policy.json"
+  rm -f -- "$policy"
+  if [ "$mode" = key-released ] && target=$(carry_target "$id" "$log" "$key"); then
+    key2=${target%%$'\t'*}
+    note2=${target#*$'\t'}
+    publish_parent_resolution_then_retire "$id" "$n" "key $key resolved"
+    task_show_or_fail "$id" "task $id disappeared while moving its hold"
+    write_hold_set_stamp "$id" "$(show_field "$show" body)" \
+      "${FM_CAPTAIN_HOLD_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" 0
+    tasks_axi hold "$id" --reason "$(fm_hold_reason_encode "$note2")" --kind captain >/dev/null \
+      || fail "could not move the hold on $id to key $key2"
+    publish_parent_hold "$id" $((n + 1)) needs-decision "$note2"
+    task_show_or_fail "$id" "task $id disappeared while moving its hold"
+    write_hold_key "$id" "$(show_field "$show" body)" "$key2" "$log" \
+      || fail "could not record key $key2 on $id"
+    printf 'carried: %s (key %s resolved in %s; now follows %s)\n' "$id" "$key" "$log" "$key2"
+    return 0
+  fi
+  if [ "$mode" = key-closed ]; then
+    close_answered "$id" 0 || fail "could not close captain-held task $id after its key resolved"
+  else
+    tasks_axi unhold "$id" >/dev/null || fail "could not release captain-held task $id after its key resolved"
+  fi
+  normalize_resolved_body "$id"
+  publish_parent_resolution_then_retire "$id" "$n" "key $key resolved"
+  printf '%s: %s (key %s resolved in %s)\n' "${mode#key-}" "$id" "$key" "$log"
+}
+
+# With no argument, settle every keyed hold whose key is resolved, each in its
+# own process so one failure never stops the rest; with a task id, that one.
+command_follow_keys() {
+  local ids id data source=0 failed=0
+  [ "$#" -le 1 ] || { usage >&2; exit 2; }
+  # The same one-home pairing `diverged` keeps: a key's status log and the held
+  # task must belong to one home, so a state directory paired with another
+  # home's backlog follows nothing rather than settling across homes.
+  [ "$STATE" = "$FM_HOME/state" ] || return 0
+  if [ "$#" -eq 1 ]; then
+    follow_key_one "$1"
+    return
+  fi
+  command -v tasks-axi >/dev/null 2>&1 || return 0
+  # A home with no backlog records no captain calls, so it has none to follow;
+  # a backlog that exists but cannot be read is a failure.
+  [ -d "$DATA" ] || [ -L "$DATA" ] || return 0
+  data=$(fm_backlog_data_absolute "$DATA") || fail "data directory cannot be resolved: $DATA"
+  fm_backlog_source_present "$data" "$DATA" || source=$?
+  [ "$source" -ne 1 ] || return 0
+  [ "$source" -eq 0 ] || fail "${FM_BACKLOG_TRANSITION_ERROR:-the backlog cannot be read}"
+  ids=$(keyed_hold_candidates) || fail "could not list the captain holds that follow a key"
+  for id in $ids; do
+    "$0" follow-keys "$id" </dev/null || failed=$((failed + 1))
+  done
+  [ "$failed" -eq 0 ]
 }
 
 # Still an open captain call? Exit 0 yes, 1 no, 2 cannot tell (see the header).
@@ -2596,6 +2932,7 @@ case "${1:-}" in
   verify) shift; command_verify "$@" ;;
   open) shift; command_open "$@" ;;
   diverged) shift; command_diverged "$@" ;;
+  follow-keys) shift; command_follow_keys "$@" ;;
   reconcile) shift; command_reconcile "$@" ;;
   pr-policy) shift; command_pr_policy "$@" ;;
   settle-pr) shift; command_settle_pr "$@" ;;

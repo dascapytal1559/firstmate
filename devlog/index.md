@@ -2628,3 +2628,32 @@ The choices made:
 - omp's in-process `/resume` and `/fork` also map to a clear, so they now rerun the full start too; that is redundant but harmless, as it already is on Cursor.
 
 The evidence is a new test that a clear after a completed startup prints the same sections as a new session, inline, keeps the same lock owner, and leads its waiting-work section with the drain-first line; it fails on the old routing.
+
+## 97. A cleared question leaves the waiting list (4 December 2026)
+
+![The captain's waiting list through a worker's sign-in question: before, the sign-in call stayed listed after it was answered; after, it clears when answered and the next question takes its place](media/hold-follows-its-key.svg)
+
+On 3 December a voice-trial worker stopped on a one-time sign-in, and FirstMate held the worker's task for the captain with the reason "sign-in needed".
+The captain signed in, FirstMate answered the worker, and the worker went on to post a review board.
+The hold kept its sign-in reason, because nothing tied it to the worker's question, so the next session read it back and told the captain the sign-in was still needed.
+FirstMate proposed that clearing the question also clear or update its waiting-list line, and the captain agreed:
+
+> Yeah, I think that's a good idea then that you were able to def um identify the fault.
+
+What was built:
+
+- A hold for the captain can now name the worker question it exists for (`fm-captain-hold.sh hold --key`), and that link is recorded on the task when the hold is placed.
+- When that question is answered - by FirstMate's reply, by the worker itself, or any other way that writes its resolution - the hold is released so the work goes on, or, when the worker already has another question open, moves to that question with the worker's own words as its reason.
+  A call that is only a decision, with no work behind it, closes instead.
+- This happens at answer time and again on every supervision turn, so the waiting list is corrected before it is shown.
+- The existing check for two records of one call that disagree now also names a held task whose question is already answered, so an older or missed one is surfaced.
+
+The choices made:
+
+- Only an explicit resolution of the question ends the call.
+  A worker finishing its work does not, so a captain call still outlives the work that raised it.
+- A hold that names no question behaves as before and ends only on the captain's answer, a recorded reconciliation, or a PR policy.
+  Older holds that predate this have no link, so they are left as they are.
+- Clearing a hold this way is recorded as evidence of the answered question, never as the captain's own words, and it is not held back while the captain is away, because it settles no new captain decision.
+
+The evidence is four new regression tests that fail on the old code: the sign-in sequence answered through FirstMate, the same answered by the worker's own line with the disagreement check naming it until it clears, a hold moving to the worker's next question, and the edge cases - an unanswered question refused, a re-hold keeping its link, a decision-only call closing once, and a finished worker settling nothing.
