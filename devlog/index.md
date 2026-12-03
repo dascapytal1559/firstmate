@@ -2572,3 +2572,33 @@ The choices made:
 - The journal goes into the existing words record with one line naming it, rather than a new field, so nothing that reads the record had to change.
 
 The evidence is new tests for the hand-back's store row, wake, routing and host delivery, for the journal recorded with the words, and for the turn-end check's bounds and scope.
+
+## 95. Review boards get designed pages (4 December 2026)
+
+![A sample review board built only from the new guide, on made-up data: its own type and colours, a ruler drawn from its subject, and the open calls written out in an "Open for you" list](media/designed-board-desktop.png)
+
+> take the clawed artifact style and sort of allowing it to have that maybe like free reign without the lavish um styles into the lavish board where we still get annotation, we still get the side panel chat or the like AI agent hookups, but we're just not we're just allowing artifacts in Claude's kind of default design skills. To dominate a bit more while still presenting the same information.
+
+A trial rebuilt four live review boards that way, as Lavish boards whose pages followed Claude's own page design, and he answered:
+
+> Yeah, these do look better to be honest. So let's drive this for now.
+
+Asked whether every review board should look like this, through one design guide that every board-building worker follows, he said yes.
+
+What was built:
+
+- **One guide, `review-board-design`,** an agent-only skill holding the rules in plain words, so a worker on any runtime can follow it: a look drawn from the board's subject (its own typefaces, a few colour tokens, one mark only that subject has), day and night through colour tokens, a layout that reads at phone width, desktop and phone or day and night pictures behind switches, a Full size button on every picture, and the open calls written out in an "Open for you" list instead of question forms.
+- **Every scout brief that offers a board points at it,** in the same line that tells the worker how to run the board, so no brief repeats the rules.
+
+The choices made:
+
+- The guide is the look the captain asked for, which is the first step of Lavish's own design order, so it replaces Lavish's Tailwind and DaisyUI fallback without changing Lavish.
+  Annotation, the conversation and rounds stay exactly as Lavish provides them.
+- A picture opens with a Full size button rather than a tap, because in Lavish a click on a picture annotates it; the full-size view is marked so Lavish does not annotate that instead.
+- Lavish runs a board without browser storage and treats fetching a file beside the page as another site, so the guide keeps everything a board needs inside the page.
+- Boards made from a fixed template, Bearings and page snapshots, keep their own look.
+
+![The same sample board at phone width in night: the switch bar stops sticking, the calls stack, and the pictures switch to their night versions](media/designed-board-phone-night.png)
+
+The evidence is the sample board above, written from the guide alone on made-up data and checked once in a headless browser at 1440 and 400 px wide, day and night: nothing ran wider than the screen, Full size opened and closed, and the switches worked.
+The brief tests now check that a scout brief offering a board names the guide, that the guide exists, and that a brief without Lavish does not name it.

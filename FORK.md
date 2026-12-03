@@ -465,6 +465,19 @@ Details: [crew-hosted review boards](docs/configuration.md#crew-hosted-lavish-re
 
 Upstream: none.
 
+### Designed review boards
+
+A review board a worker builds is a page designed for its own subject, the way Claude designs its own pages, and is still a Lavish board: annotation, the conversation and the worker on the other end are unchanged.
+Each board takes its own typefaces, its own colours in day and night, and one mark drawn from its subject.
+It reads on a phone, keeps desktop and phone or day and night pictures behind switches, opens a picture with a Full size button, and writes its open calls out plainly in an "Open for you" list instead of question forms.
+One short guide, [`review-board-design`](.agents/skills/review-board-design/SKILL.md), holds the rules in words any worker runtime can follow, and every scout brief that offers a board points the worker at it.
+Boards built from a fixed template, Bearings and `/lavish-url` snapshots, keep their own look.
+Upstream leaves a board's look to Lavish's own order: the look the user asked for, else the project's design system, else Tailwind with DaisyUI.
+The fork departs because the captain judged the designed boards better in a trial on four live boards; the guide is the look he asked for, the first step of Lavish's own order, so Lavish itself is untouched.
+Approved by the captain on 2026-12-04.
+
+Upstream: none.
+
 ### Local midnight
 
 A decision put off to a date comes back in Captain's Call at the start of that date where the captain is, not at UTC's midnight.
