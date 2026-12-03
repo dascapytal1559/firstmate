@@ -2602,3 +2602,29 @@ The choices made:
 
 The evidence is the sample board above, written from the guide alone on made-up data and checked once in a headless browser at 1440 and 400 px wide, day and night: nothing ran wider than the screen, Full size opened and closed, and the switches worked.
 The brief tests now check that a scout brief offering a board names the guide, that the guide exists, and that a brief without Lavish does not name it.
+
+## 96. A clear is a new session (4 December 2026)
+
+![What a session gets when it opens: a new session and a /clear now both get the full startup summary, keep or take the lock, and drain waiting work first; a compaction keeps the short version](media/clear-is-a-new-session.svg)
+
+> The slash clear really depends on if slash clear is currently handled the same way the start new session does meaning like when I send a new message after a clear is it effectively the same as hitting the start a new session button? Ideally it should be the same, I think. Yeah, ideally it should be the same.
+>
+> Yes, do it.
+
+Before this, a session opened by a clear got a short startup summary with its bulky sections as file pointers, meant for a session that had only lost part of its context.
+A clear loses all of it, so it now gets exactly what a new session gets: the full summary with every section inline, and the startup sweeps run again.
+
+What was found on the way:
+
+- In T3 Code a `/clear` already starts a fresh agent process, which opens as an ordinary startup, so the captain's own clears there already got the full summary; the main home's sessions show no in-process clear since 12 November.
+  The short version was still what an in-process clear got: Claude Code's own `/clear`, Pi's `/new`, and omp's in-process `/new`, `/resume` and `/fork`.
+- The one remaining difference in T3 Code is the first message: the new-session button sends a note saying to drain waiting work first, while after a clear the captain's own message comes first.
+  The full summary already covers that turn: its waiting-work section leads with the drain-first line, and FirstMate's standing rule is to drain before acting at every session start, so no second instruction was added.
+
+The choices made:
+
+- A compaction keeps the short version: it keeps a summary of the conversation and often happens mid-task, and the full summary would spend the room the compaction just freed.
+- A session that already holds the lock keeps it through the full start rather than being refused as a second session, which the lock already handled for the short version.
+- omp's in-process `/resume` and `/fork` also map to a clear, so they now rerun the full start too; that is redundant but harmless, as it already is on Cursor.
+
+The evidence is a new test that a clear after a completed startup prints the same sections as a new session, inline, keeps the same lock owner, and leads its waiting-work section with the drain-first line; it fails on the old routing.

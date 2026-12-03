@@ -273,23 +273,80 @@ test_run_startup_runs_the_full_digest() {
   pass "run wrapper: startup runs the full digest and never also nudges"
 }
 
-test_run_clear_and_compact_reemit() {
-  local root out source status
-  for source in clear compact; do
-    root="$TMP_ROOT/run-$source"
-    make_run_primary "$root"
-    run_hook "$root" --source startup </dev/null >/dev/null
-    assert_present "$root/state/.session-start-complete" \
-      "startup did not publish the completion proof needed by $source"
-    status=0
-    out=$(run_hook "$root" --source "$source" </dev/null) || status=$?
-    expect_code 0 "$status" "run wrapper $source"
-    assert_contains "$out" "$REEMIT_BANNER$root" "$source did not re-emit the digest"
-    assert_contains "$out" "are NOT repeated" "$source did not report the skipped startup sweeps"
-    assert_contains "$out" "Queued wakes ARE still drained" "$source did not preserve the wake-queue drain"
-    assert_not_contains "$out" "FIRSTMATE_OP" "a $source open also emitted the nudge instruction"
-  done
-  pass "run wrapper: clear and compact re-emit the digest without repeating startup sweeps"
+# The section and subsection headings a digest printed, in order: each is the
+# line directly above a full-width === or --- rule.
+digest_headings() {  # <digest>
+  printf '%s\n' "$1" | awk '
+    /^(=+|-+)$/ && length($0) >= 40 && previous != "" && previous !~ /^(=+|-+)$/ { print previous }
+    { previous = $0 }
+  '
+}
+
+# Appends one wake row to <root>'s durable queue through the production library.
+seed_wake() {  # <root> <key> <payload>
+  FM_STATE_OVERRIDE="$1/state" bash -c '. "$1"; fm_wake_append signal "$2" "$3"' \
+    _ "$ROOT/bin/fm-wake-lib.sh" "$2" "$3"
+}
+
+# A /clear leaves the session with no context at all, the same as a new
+# session, so it must get exactly what a new session gets: the full digest with
+# every section inline, the startup sweeps, and the wake-queue verdict that says
+# to drain first. The session already holds the lock, and must keep it rather
+# than be refused as a second session.
+test_run_clear_runs_the_same_full_startup_as_a_new_session() {
+  local root="$TMP_ROOT/run-clear" startup_out out status=0 lock_before
+  make_run_primary "$root"
+  printf '%s\n' 'CLEAR_PARITY_CAPTAIN_PREFERENCE' > "$root/data/captain.md"
+  # Queued before both opens, so the two digests preview the same queue: a
+  # session start previews it and leaves the drain to the turn.
+  seed_wake "$root" task-clear "done: queued before the clear" || fail "seed wake failed"
+  startup_out=$(run_hook "$root" --source startup </dev/null)
+  assert_present "$root/state/.session-start-complete" \
+    "the fixture startup did not complete, so the clear case below proves nothing"
+  lock_before=$(cat "$root/state/.lock")
+
+  out=$(run_hook "$root" --source clear </dev/null) || status=$?
+  expect_code 0 "$status" "run wrapper clear"
+  assert_contains "$out" "$FULL_BANNER$root" "clear did not run the full digest a new session gets"
+  assert_not_contains "$out" "$REEMIT_BANNER" "clear was routed to the context re-emit"
+  assert_not_contains "$out" "not reprinted in a context re-emit" "clear printed a section as a pointer"
+  assert_contains "$out" "CLEAR_PARITY_CAPTAIN_PREFERENCE" "clear did not print the context files inline"
+  [ "$(digest_headings "$out")" = "$(digest_headings "$startup_out")" ] \
+    || fail "clear did not print the same sections as a new session:
+--- startup ---
+$(digest_headings "$startup_out")
+--- clear ---
+$(digest_headings "$out")"
+
+  assert_contains "$out" "lock acquired: harness pid $lock_before" \
+    "clear did not keep the lock this session already held"
+  assert_not_contains "$out" "READ-ONLY SESSION" "clear was refused as a second session"
+  [ "$(cat "$root/state/.lock")" = "$lock_before" ] \
+    || fail "clear moved the lock from pid $lock_before to $(cat "$root/state/.lock")"
+  [ "$(cat "$root/state/.session-start-complete" 2>/dev/null)" = "$lock_before" ] \
+    || fail "clear's full startup did not republish completion for the lock owner"
+
+  assert_contains "$out" "1 waiting (1 queued wake" "clear's digest did not count the queued wake"
+  assert_contains "$out" "run bin/fm-wake-drain.sh now" "clear's digest dropped the instruction to drain first"
+  assert_not_contains "$out" "FIRSTMATE_OP" "a clear open also emitted the nudge instruction"
+  pass "run wrapper: clear runs the same full startup as a new session and keeps its own lock"
+}
+
+# A compaction keeps a summary of the conversation, so after a completed
+# startup it stays on the small re-emit rather than spending the room it freed.
+test_run_compact_reemits_after_a_completed_startup() {
+  local root="$TMP_ROOT/run-compact" out status=0
+  make_run_primary "$root"
+  run_hook "$root" --source startup </dev/null >/dev/null
+  assert_present "$root/state/.session-start-complete" \
+    "startup did not publish the completion proof needed by compact"
+  out=$(run_hook "$root" --source compact </dev/null) || status=$?
+  expect_code 0 "$status" "run wrapper compact"
+  assert_contains "$out" "$REEMIT_BANNER$root" "compact did not re-emit the digest"
+  assert_contains "$out" "are NOT repeated" "compact did not report the skipped startup sweeps"
+  assert_contains "$out" "Queued wakes ARE still drained" "compact did not preserve the wake-queue drain"
+  assert_not_contains "$out" "FIRSTMATE_OP" "a compact open also emitted the nudge instruction"
+  pass "run wrapper: compact re-emits the digest without repeating startup sweeps"
 }
 
 test_run_rebuild_forwards_source_to_drifted_instruction_refresh() {
@@ -346,22 +403,22 @@ test_run_compact_without_completion_refreshes_before_finishing_startup() {
   pass "run wrapper refreshes a compact even when startup completion is unproven"
 }
 
-test_run_clear_without_completion_finishes_startup() {
-  local root="$TMP_ROOT/run-clear-incomplete" out status=0
+test_run_compact_without_completion_finishes_startup() {
+  local root="$TMP_ROOT/run-compact-unproven" out status=0
   make_run_primary "$root"
-  out=$(run_hook "$root" --source clear </dev/null) || status=$?
-  expect_code 0 "$status" "run wrapper clear without completion proof"
+  out=$(run_hook "$root" --source compact </dev/null) || status=$?
+  expect_code 0 "$status" "run wrapper compact without completion proof"
   assert_contains "$out" "$FULL_BANNER$root" \
-    "clear skipped full startup when no completed startup could be proven"
+    "compact skipped full startup when no completed startup could be proven"
   assert_not_contains "$out" "$REEMIT_BANNER" \
-    "clear trusted lock ownership as proof that startup completed"
+    "compact trusted lock ownership as proof that startup completed"
   assert_present "$root/state/.session-start-complete" \
     "the recovery full startup did not publish completion proof"
-  pass "run wrapper: clear falls back to full startup when completion is unproven"
+  pass "run wrapper: compact falls back to full startup when completion is unproven"
 }
 
-test_run_clear_rejects_previous_owner_completion() {
-  local root="$TMP_ROOT/run-clear-previous-owner" out status=0 previous_pid
+test_run_compact_rejects_previous_owner_completion() {
+  local root="$TMP_ROOT/run-compact-previous-owner" out status=0 previous_pid
   make_run_primary "$root"
   sleep 0 &
   previous_pid=$!
@@ -369,15 +426,15 @@ test_run_clear_rejects_previous_owner_completion() {
   printf '%s\n' "$previous_pid" > "$root/state/.lock"
   printf '%s\n' "$previous_pid" > "$root/state/.session-start-complete"
 
-  out=$(run_hook "$root" --source clear </dev/null) || status=$?
-  expect_code 0 "$status" "run wrapper clear with previous owner completion"
+  out=$(run_hook "$root" --source compact </dev/null) || status=$?
+  expect_code 0 "$status" "run wrapper compact with previous owner completion"
   assert_contains "$out" "$FULL_BANNER$root" \
-    "clear treated a previous session's completion as current"
+    "compact treated a previous session's completion as current"
   assert_not_contains "$out" "$REEMIT_BANNER" \
-    "clear skipped startup sweeps completed only by a previous session"
+    "compact skipped startup sweeps completed only by a previous session"
   [ "$(cat "$root/state/.lock")" != "$previous_pid" ] \
     || fail "the recovery startup did not replace the previous session's stale lock"
-  pass "run wrapper: clear accepts completion only from the current harness"
+  pass "run wrapper: compact accepts completion only from the current harness"
 }
 
 test_pi_startup_classifies_cli_continuations() {
@@ -1129,11 +1186,12 @@ test_owned_lock_is_silent
 test_namespace_pid1_lock_holder_is_silent
 test_opencode_plugin_delivers_exact_nudge_once
 test_run_startup_runs_the_full_digest
-test_run_clear_and_compact_reemit
+test_run_clear_runs_the_same_full_startup_as_a_new_session
+test_run_compact_reemits_after_a_completed_startup
 test_run_rebuild_forwards_source_to_drifted_instruction_refresh
 test_run_compact_without_completion_refreshes_before_finishing_startup
-test_run_clear_without_completion_finishes_startup
-test_run_clear_rejects_previous_owner_completion
+test_run_compact_without_completion_finishes_startup
+test_run_compact_rejects_previous_owner_completion
 test_run_resume_delegates_to_the_nudge
 test_run_reads_source_from_the_hook_payload
 test_run_unknown_source_takes_the_helm

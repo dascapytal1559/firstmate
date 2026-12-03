@@ -233,7 +233,7 @@ probe_process_opens() {  # <harness> <version> <lab> <expect-resume> <cold-argv.
     || fail "$harness $version: a context-preserving reopen invoked no session-open hook at all"
   case "$source" in
     clear|compact)
-      fail "$harness $version: a context-preserving reopen reported source '$source', so the run tier would skip sweeps that never ran"
+      fail "$harness $version: a context-preserving reopen reported the context-reset source '$source', so the run tier would not route it as a reopen"
       ;;
   esac
   [ "$source" = "$expect_resume" ] \
@@ -285,7 +285,7 @@ probe_context_reset() {  # <harness> <version> <lab> <clear-command> <launch-arg
     || { capture "$session" >&2; fail "$harness $version: '$clear_cmd' fired no session-open event, so a context reset leaves the session blind"; }
   case "$reset" in
     clear|compact|new) : ;;
-    *) fail "$harness $version: '$clear_cmd' reported source '$reset', which the run tier would treat as a cold startup" ;;
+    *) fail "$harness $version: '$clear_cmd' reported source '$reset', not a context-reset source; refresh docs/verification/supervision.md before trusting the routing" ;;
   esac
   send_line "$session" "$ASK"
   wait_for_text "$session" "FMHOOKTOKEN-$reset-2-$LIVE_NONCE" \

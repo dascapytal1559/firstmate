@@ -24,10 +24,16 @@
 #             invocation retains the always-zero compatibility contract below.
 #
 # Source routing (see docs/sessionstart-nudge.md for the per-harness names):
-#   startup, new            full digest - this process has not taken the helm
-#   clear, compact          `--reemit` digest only when this lock owner recorded
+#   startup, new, clear     full digest. A clear leaves the session with no
+#                           context at all, exactly like a new session, so it
+#                           gets exactly what a new session gets; when this
+#                           process already holds the lock, fm-lock.sh confirms
+#                           it as its own rather than refusing a second session
+#   compact                 `--reemit` digest only when this lock owner recorded
 #                           a completed full startup; otherwise a full digest,
-#                           so a startup killed mid-sweep is finished first
+#                           so a startup killed mid-sweep is finished first. A
+#                           compaction keeps a summary of the conversation, so
+#                           the small re-emit leaves it the room it just freed
 #   resume, reload, fork    delegate to the nudge wrapper. Prior context is
 #                           restored on these, so re-running is redundant when
 #                           this process still holds the lock (the nudge stays
@@ -141,7 +147,7 @@ case "$SOURCE" in
   resume|reload|fork)
     exec "$SCRIPT_DIR/fm-sessionstart-nudge.sh"
     ;;
-  clear|compact)
+  compact)
     if session_start_completed; then
       "$SCRIPT_DIR/fm-session-start.sh" --reemit --source "$SOURCE" || true
     else
