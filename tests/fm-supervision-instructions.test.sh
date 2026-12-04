@@ -95,6 +95,43 @@ test_supervision_host_protocol_on_a_claude_home_unless_off() {
   pass "renderer adds the supervision-host protocol on a claude home unless config/supervision-host-off opts it out, leaving the claude block intact"
 }
 
+# A Claude home that loads the protocol core needs only the state: the core
+# files the session needs follow the host and T3 rules, and the state line says
+# what the block's state lines say.
+test_core_files_and_state_line() {
+  local home config sm out
+  home="$TMP_ROOT/core-home"
+  config="$TMP_ROOT/core-config"
+  mkdir -p "$home/state" "$config"
+  out=$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$config" "$RENDER" --harness claude --core-files)
+  assert_equals "$(printf '%s\n' docs/supervision-protocols/core/claude.md docs/supervision-protocols/core/supervision-host.md)" "$out" \
+    "a claude home running the host needs the claude and host cores"
+  out=$(T3CODE_THREAD_ID='mcp:test-thread' FM_HOME="$home" FM_CONFIG_OVERRIDE="$config" "$RENDER" --harness claude --core-files)
+  assert_contains "$out" "docs/supervision-protocols/core/t3-thread.md" "a locked T3 session also needs the T3 thread core"
+  out=$(T3CODE_THREAD_ID='mcp:test-thread' FM_HOME="$home" FM_CONFIG_OVERRIDE="$config" "$RENDER" --harness claude --core-files --read-only 1)
+  assert_not_contains "$out" "t3-thread" "a read-only T3 session does not get the T3 thread core"
+  sm="$TMP_ROOT/core-secondmate"
+  mkdir -p "$sm/bin"
+  printf 'mate\n' > "$sm/.fm-secondmate-home"
+  out=$(T3CODE_THREAD_ID='mcp:test-thread' FM_ROOT_OVERRIDE="$sm" FM_HOME="$home" FM_CONFIG_OVERRIDE="$config" "$RENDER" --harness claude --core-files)
+  assert_not_contains "$out" "t3-thread" "a secondmate home never gets the T3 thread core"
+  : > "$config/supervision-host-off"
+  out=$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$config" "$RENDER" --harness claude --core-files)
+  assert_equals "docs/supervision-protocols/core/claude.md" "$out" "a home with the host off needs only the claude core"
+  out=$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$config" "$RENDER" --harness claude --state-line)
+  assert_equals "SUPERVISION: this session holds the lock and owns supervision; away and quiet mode off; X mode off; supervision host off." "$out" \
+    "the state line names lock ownership, the modes and the host"
+  rm -f "$config/supervision-host-off"
+  out=$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$config" "$RENDER" --harness claude --state-line --afk 1 --afk-mode quiet --x-mode 1)
+  assert_contains "$out" "quiet mode on: load /quiet" "the state line names quiet mode and its skill"
+  assert_contains "$out" "X mode on: source" "the state line names X mode and its cadence file"
+  assert_contains "$out" "supervision host on." "the state line names the host"
+  out=$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$config" "$RENDER" --harness claude --state-line --read-only 1 --afk 1)
+  assert_contains "$out" "SUPERVISION: read-only session: do not drain" "a read-only state line says so first"
+  assert_contains "$out" "away mode on: load /afk" "the state line names away mode and its skill"
+  pass "the renderer names the core files a session needs and prints the state as one line"
+}
+
 # Each non-Pi arm owner gets the host protocol in its own terms, and only its
 # own terms; Grok's model-owned arm command becomes the host; a home with
 # config/supervision-host-off, or a non-Claude home without the file, renders exactly what
@@ -457,6 +494,7 @@ test_t3_thread_alert_protocol_only_in_a_locked_t3_session
 test_t3_thread_alert_protocol_never_in_a_secondmate_home
 test_supervision_host_protocol_on_a_claude_home_unless_off
 test_supervision_host_protocol_on_every_arm_owner
+test_core_files_and_state_line
 test_selected_harness_block_only
 test_unknown_fallback
 test_conditional_stanzas

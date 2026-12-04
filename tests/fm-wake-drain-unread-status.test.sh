@@ -352,8 +352,12 @@ test_weak_identity_still_presents_and_advances() {
     || fail "weak identity omitted unread status: $(cat "$out")"
   FM_STATUS_IDENTITY_READER="$reader" FM_STATE_OVERRIDE="$state" "$DRAIN" > "$second" \
     || fail "second drain failed with the platform-strength fallback identity"
-  grep -F 'release context attached' "$second" >/dev/null \
+  # OPEN DECISIONS still carries the note as the decision's newest state; only
+  # the UNREAD STATUS line must not come back.
+  grep -F 'weak note: release context attached' "$second" >/dev/null \
     && fail "weak identity did not advance the presented-status cursor"
+  grep -F 'weak [key=release] needs-decision: choose target - newest: note: release context attached' "$second" >/dev/null \
+    || fail "the still-open decision lost its newest state: $(cat "$second")"
   pass "fallback identity still presents and advances status state"
 }
 

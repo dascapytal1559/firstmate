@@ -1,0 +1,166 @@
+#!/usr/bin/env node
+// Shell-shape facts for the main session's rule check
+// (bin/fm-rule-pretool-check.sh).
+//
+// Given one shell command, this reports what it would actually RUN, not what it
+// merely mentions: a script named inside an echo, a grep pattern or a quoted
+// string is never reported, while one run through a prefix assignment, env,
+// exec, timeout, nohup, command, a `bash <script>` or `bash -c '...'` call, a
+// subshell, a brace group or a command substitution is. The shell tokenizer and
+// command-position analysis are imported from bin/fm-arm-command-policy.mjs,
+// the sole owner of firstmate's shell classification. This module never
+// evaluates, expands, sources, or runs any byte of the command.
+//
+// Usage: node fm-rule-command-policy.mjs --command '<cmd>'
+// Prints one TAB-separated fact per line, and nothing when there is none:
+//   invoked<TAB><fm-*.sh basename><TAB><flags>   a firstmate script run here;
+//                     flags is a comma list of help (a -h/--help argument),
+//                     secondmate (a --secondmate argument) and ack (an
+//                     --ack-through or --preview argument), or -
+//   drain-filtered<TAB><filter>   bin/fm-wake-drain.sh piped into a filter
+//                     (grep, egrep, fgrep, rg, head, tail, cut, sed, awk)
+//   guarded-pipe<TAB><script>    a guarded step (fm-merge-local.sh,
+//                     fm-teardown.sh, fm-pr-merge.sh) piped onward inside a
+//                     pipeline whose status then decides a && or || chain,
+//                     with no `set -o pipefail` earlier in the command
+//   skill-read<TAB><skill>      a file reader (cat, sed, head, tail, nl, less,
+//                     more, bat, awk) given a skill's SKILL.md under
+//                     .agents/skills/, .claude/skills/ or .codex/skills/, which
+//                     is how a harness without a skill tool loads one
+//   unparsed<TAB><reason>        the command could not be tokenized; callers
+//                     treat it as no fact (the checks are mistake guards and
+//                     never block what they cannot read)
+
+import { Lexer, splitProgram, commandPosition } from "./fm-arm-command-policy.mjs";
+import { fileURLToPath } from "node:url";
+
+const FILTERS = new Set(["grep", "egrep", "fgrep", "rg", "head", "tail", "cut", "sed", "awk"]);
+const GUARDED = new Set(["fm-merge-local.sh", "fm-teardown.sh", "fm-pr-merge.sh"]);
+const SHELLS = new Set(["bash", "sh", "zsh"]);
+const KEYWORDS = new Set(["if", "then", "else", "elif", "while", "until", "do", "!", "time"]);
+const READERS = new Set(["cat", "sed", "head", "tail", "nl", "less", "more", "bat", "awk"]);
+const SCRIPT_RE = /^fm-[A-Za-z0-9_.-]+\.sh$/;
+const SKILL_FILE_RE = /(?:^|\/)\.(?:agents|claude|codex)\/skills\/([A-Za-z0-9._-]+)\/SKILL\.md$/;
+
+function basename(value) {
+  const parts = String(value).split("/");
+  return parts[parts.length - 1];
+}
+
+function stripKeywords(tokens) {
+  let index = 0;
+  while (index < tokens.length && tokens[index].type === "word" && KEYWORDS.has(tokens[index].value)) index += 1;
+  return tokens.slice(index);
+}
+
+function flagsFor(args) {
+  const flags = [];
+  if (args.some((word) => word === "-h" || word === "--help")) flags.push("help");
+  if (args.includes("--secondmate")) flags.push("secondmate");
+  if (args.some((word) => word === "--ack-through" || word.startsWith("--ack-through=") || word === "--preview" || word.startsWith("--preview="))) flags.push("ack");
+  return flags;
+}
+
+// The script a node runs, with its arguments, and any `-c` payloads to analyze.
+function runOf(tokens) {
+  const position = commandPosition(stripKeywords(tokens));
+  const payloads = [...position.wrapperPayloads];
+  if (!position.command) return { name: "", args: [], payloads };
+  let name = basename(position.command.value);
+  let args = position.words.slice(position.index + 1).map((word) => word.value);
+  if (SHELLS.has(name)) {
+    let index = 0;
+    while (index < args.length && args[index].startsWith("-")) {
+      if (args[index] === "-c" || /^-[a-z]*c[a-z]*$/.test(args[index])) {
+        if (args[index + 1] !== undefined) payloads.push(args[index + 1]);
+        return { name: "", args: [], payloads };
+      }
+      index += 1;
+    }
+    if (index < args.length) {
+      name = basename(args[index]);
+      args = args.slice(index + 1);
+    }
+  }
+  return { name, args, payloads };
+}
+
+function setsPipefail(tokens) {
+  const words = tokens.filter((token) => token.type === "word").map((token) => token.value);
+  if (words[0] !== "set") return false;
+  for (let index = 1; index < words.length; index += 1) {
+    if (words[index] === "pipefail" && /^-[a-z]*o$/.test(words[index - 1] || "")) return true;
+  }
+  return false;
+}
+
+export function analyze(command, facts = [], depth = 0) {
+  if (depth > 12) return facts;
+  const lexed = new Lexer(command).tokenize();
+  if (lexed.error) {
+    if (depth === 0) facts.push(["unparsed", lexed.error]);
+    return facts;
+  }
+  const { nodes, separators } = splitProgram(lexed.tokens);
+  const runs = nodes.map(runOf);
+  let pipefail = false;
+  for (let index = 0; index < nodes.length; index += 1) {
+    const tokens = nodes[index];
+    const run = runs[index];
+    if (setsPipefail(stripKeywords(tokens))) pipefail = true;
+    if (SCRIPT_RE.test(run.name)) {
+      const flags = flagsFor(run.args);
+      facts.push(["invoked", run.name, flags.length ? flags.join(",") : "-"]);
+    }
+    if (READERS.has(run.name)) {
+      for (const word of run.args) {
+        const match = SKILL_FILE_RE.exec(word);
+        if (match) facts.push(["skill-read", match[1]]);
+      }
+    }
+    for (const payload of run.payloads) analyze(payload, facts, depth + 1);
+    for (const token of tokens) {
+      if (token.type === "group") analyze(token.content, facts, depth + 1);
+      if (token.type === "word") for (const substitution of token.subs) analyze(substitution.content, facts, depth + 1);
+    }
+    const piped = separators[index] === "|" || separators[index] === "|&";
+    if (piped && run.name === "fm-wake-drain.sh" && !flagsFor(run.args).includes("ack")) {
+      const next = runs[index + 1];
+      if (next && FILTERS.has(next.name)) facts.push(["drain-filtered", next.name]);
+    }
+    if (piped && GUARDED.has(run.name) && !pipefail) {
+      let end = index + 1;
+      while (end < nodes.length && (separators[end] === "|" || separators[end] === "|&")) end += 1;
+      if (separators[end] === "&&" || separators[end] === "||") facts.push(["guarded-pipe", run.name]);
+    }
+  }
+  return facts;
+}
+
+function invokedDirectly() {
+  return process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+}
+
+if (invokedDirectly()) {
+  const args = process.argv.slice(2);
+  let command = null;
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] === "--command" && index + 1 < args.length) {
+      command = args[index + 1];
+      index += 1;
+    } else if (args[index].startsWith("--command=")) {
+      command = args[index].slice("--command=".length);
+    }
+  }
+  if (command === null) {
+    process.stderr.write("usage: fm-rule-command-policy.mjs --command '<cmd>'\n");
+    process.exit(2);
+  }
+  const seen = new Set();
+  for (const fact of analyze(command)) {
+    const line = fact.join("\t");
+    if (seen.has(line)) continue;
+    seen.add(line);
+    process.stdout.write(`${line}\n`);
+  }
+}

@@ -37,6 +37,15 @@
             "command": "[ -z \"${FM_TASK_ID:-}\" ] || exit 0; [ -z \"${GROK_AGENT:-}${GROK_HOOK_EVENT:-}\" ] || exit 0; exec \"$CLAUDE_PROJECT_DIR\"/bin/fm-t3-main-pretool-check.sh --claude"
           }
         ]
+      },
+      {
+        "matcher": "Bash|Skill|Read|WebFetch|Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"${FM_TASK_ID:-}\" ] || exit 0; [ -z \"${GROK_AGENT:-}${GROK_HOOK_EVENT:-}\" ] || exit 0; exec \"$CLAUDE_PROJECT_DIR\"/bin/fm-rule-pretool-check.sh --claude"
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [

@@ -1169,6 +1169,24 @@ EOF
   printf '%s\n' "$current"
 }
 
+# What the task says now, beside its open decisions: the newest crew-declared
+# event (last_crew_status_line, so a supervisor's resolved or captain-held
+# annotation is never it) as "<verb>: <note>", or nothing when that event is
+# itself a needs-decision or blocked declaration, which the open set already
+# shows. A decision opened at round 0 of a review board whose worker has since
+# written "note: round 3 live" therefore reads at round 3. Point-in-time and
+# cursor-free, like status_open_decisions.
+status_open_decision_newest() {  # <status-file>
+  local line verb note
+  [ ! -L "$1" ] || return 0
+  line=$(last_crew_status_line "$1")
+  [ -n "$line" ] || return 0
+  status_line_verb "$line" verb
+  case "$verb" in needs-decision|blocked|'') return 0 ;; esac
+  status_line_note "$line" note
+  printf '%s: %s\n' "$verb" "$note"
+}
+
 # The subset of status_open_decisions the task raised about its own work: a
 # reserved-namespace key is raised by a supervisor library about the task (a
 # pending-reply escalation), a `remote-reply-continuity-` key is the parent's

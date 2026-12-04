@@ -67,7 +67,11 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-arm-pretool-check.sh` | Stable PreToolUse transport for the watcher-arm command policy (docs/arm-pretool-check.md) |
 | `fm-arm-command-policy.mjs` | Semantic owner of the watcher-arm PreToolUse policy (docs/arm-pretool-check.md)   |
 | `fm-subagent-pretool-check.sh` | Primary-home delegation-shape PreToolUse guard (docs/subagent-guard.md) |
-| `fm-supervision-instructions.sh` | Render the session-start primary-harness supervision block or the one-line repair instruction |
+| `fm-rule-pretool-check.sh` | Primary-home PreToolUse check for rules that moved behind a command: the skill gate (a gated command waits for its skill to load) and three command habits; `--self-test` runs at session start |
+| `fm-rule-command-policy.mjs` | Shell parsing behind `fm-rule-pretool-check.sh`: which firstmate scripts a command really runs, and the habits it breaks |
+| `fm-supervision-instructions.sh` | Render the session-start primary-harness supervision block or the one-line repair instruction; `--core-files` and `--state-line` serve a Claude home that loads the supervision core |
+| `fm-protocol-core-check.sh` | Check that each always-loaded supervision core file still matches the hash of the upstream protocol file it was derived from |
+| `fm-claude-local-lib.sh` | The one reader of a home's `CLAUDE.local.md` imports, for the session-start rules check and the startup budget |
 | `fm-home-seed.sh`        | Transactionally provision a local secondmate home and maintain `data/secondmates.md` |
 | `fm-remote-home-seed.sh` | Register and provision a whole secondmate home on an SSH-reachable host              |
 | `fm-remote-readiness-lib.sh` | Shared remote second-mate readiness gate: check and, when needed, repair then re-check through `fm-remote-doctor.sh` |

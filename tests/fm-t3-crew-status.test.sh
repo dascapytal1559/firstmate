@@ -1190,6 +1190,45 @@ test_the_read_out_lists_what_the_cards_show() {
   pass "fm-wake-drain.sh: the read-out lists the boards, landings, and calls the cards show as the captain's move"
 }
 
+# The waiting list states its totals, lists the landings and the boards first,
+# and never leaves a call out: past its byte budget a call is named without its
+# title. Session start's compact form carries the same totals and every name.
+test_the_read_out_states_totals_and_names_every_call() {
+  local out i first_call landing_at board_at
+  finished_unlanded_ship totals-cut-only-calls
+  second_worker w2 "mcp:aaaaaaaa-0000-4000-8000-000000000002" scout
+  printf 'done [at=1700000000]: report ready on the board\n' > "$HOME_DIR/state/w2.status"
+  arm_board w2
+  for i in $(seq -w 1 32); do
+    captain hold "call-$i" --title "Call $i asks the captain to choose between two long alternatives described at length here" \
+      --reason "pick one" --repo sample >/dev/null || fail "holding call-$i failed"
+  done
+  out=$(read_out)
+  assert_contains "$out" "WAITING FOR CAPTAIN: 32 calls, 1 board, 1 landing; every one is listed, landings and boards first" \
+    "the read-out states its totals"
+  assert_contains "$out" "w1: finished, and landing it needs the captain's word" "the landing is listed"
+  assert_contains "$out" "w2: its review board is open to the captain (lavish-board)" "the board is listed"
+  assert_contains "$out" "more, named without titles to keep this list short (bin/fm-tasks-axi.sh list shows the titles): " \
+    "the calls past the budget are named"
+  for i in $(seq -w 1 32); do
+    assert_contains "$out" "call-$i" "the read-out names call-$i"
+  done
+  landing_at=$(printf '%s\n' "$out" | grep -n "^w1: finished" | cut -d: -f1)
+  board_at=$(printf '%s\n' "$out" | grep -n "^w2: its review board" | cut -d: -f1)
+  first_call=$(printf '%s\n' "$out" | grep -n "^call-" | head -n 1 | cut -d: -f1)
+  [ -n "$first_call" ] && [ "$landing_at" -lt "$first_call" ] && [ "$board_at" -lt "$first_call" ] \
+    || fail "the landing and the board must come before the calls: $out"
+  out=$(home_env "$ROOT/bin/fm-wake-drain.sh" --preview "$HOME_DIR/preview.summary" --compact 2>/dev/null)
+  assert_contains "$out" "WAITING FOR CAPTAIN: 32 calls, 1 board, 1 landing (names only; titles in bin/fm-wake-drain.sh" \
+    "the compact form states the same totals"
+  assert_contains "$out" "  landings: w1" "the compact form names the landing"
+  assert_contains "$out" "  boards: w2 (lavish-board)" "the compact form names the board"
+  assert_contains "$out" "  calls: call-01, call-02" "the compact form names the calls"
+  assert_contains "$out" "call-31, call-32" "the compact form names every call"
+  assert_not_contains "$out" "Call 01 asks" "the compact form leaves the titles to the drain"
+  pass "fm-wake-drain.sh: the waiting list states its totals and names every landing, board and call"
+}
+
 test_unreadable_status_log_leaves_the_card() {
   finished_scout unreadable-log
   arm_board
@@ -1340,6 +1379,7 @@ test_open_board_is_the_captains_move
 test_open_board_precedence
 test_captain_hold_dated_ahead_is_snoozed
 test_the_read_out_lists_what_the_cards_show
+test_the_read_out_states_totals_and_names_every_call
 test_unreadable_status_log_leaves_the_card
 test_unreadable_turn_leaves_the_card
 test_older_t3_breaks_nothing

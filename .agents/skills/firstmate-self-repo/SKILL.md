@@ -18,6 +18,8 @@ Absent any explicit grant, a home runs as firstmate **user/operator**.
 It may install, run, update, reconfigure, and locally repair firstmate, and its ordinary project work flows through the registered delivery modes unchanged.
 What it may never do on its own is publish to firstmate's upstream: no pushed branch, no pull request, no issue, no comment, no fork, no review.
 
+Ship shared tracked changes through this repo's no-mistakes pipeline and PR path, with the same merge authority as any other project.
+
 Role is **never inferred**.
 GitHub identity, forge permissions, the name or URL of `origin` or any other remote, repository ownership, authentication state, environment variables, and CI context all say nothing about role; the only inputs are the explicit local grants below.
 

@@ -215,6 +215,39 @@ test_over_long_decision_note_is_capped_with_a_marker() {
   pass "an over-long open decision is cut to its per-item budget with the shared truncation marker"
 }
 
+# A decision reads at its newest state: a board decision opened at round 0
+# whose worker has since reported round 3 shows round 3, in the full drain and
+# in session start's compact preview.
+test_open_decision_reads_at_its_newest_state() {
+  local dir state out line
+  dir=$(make_case newest-state)
+  state="$dir/state"
+  out="$dir/drain.out"
+  printf 'needs-decision [key=board-review]: round 0 board live for the summary page\n' > "$state/board-task.status"
+  printf 'note: round 3 boards live\n' >> "$state/board-task.status"
+  printf 'resolved [key=other]: an unrelated answer\n' >> "$state/board-task.status"
+  printf 'needs-decision [key=api-shape]: pick REST or RPC\n' > "$state/plain-task.status"
+
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" || fail "drain failed over a decision with a newer state"
+  line=$(grep -F 'board-task [key=board-review]' "$out")
+  [ "$line" = 'board-task [key=board-review] needs-decision: round 0 board live for the summary page - newest: note: round 3 boards live' ] \
+    || fail "the decision did not read at its newest state: $line"
+  grep -Fx 'plain-task [key=api-shape] needs-decision: pick REST or RPC' "$out" >/dev/null \
+    || fail "a decision with nothing newer gained a newest clause: $(cat "$out")"
+
+  FM_STATE_OVERRIDE="$state" "$DRAIN" --preview "$dir/preview.summary" --compact > "$out" \
+    || fail "the compact preview failed"
+  grep -F "OPEN DECISIONS: 2 (each at its newest state; answer one with bin/fm-send.sh <task> --resolve-key <key> '<answer>')" "$out" >/dev/null \
+    || fail "the compact preview did not count the open decisions: $(cat "$out")"
+  grep -Fx '  board-task [board-review]: note: round 3 boards live' "$out" >/dev/null \
+    || fail "the compact preview did not show the decision at its newest state: $(cat "$out")"
+  grep -Fx '  plain-task [api-shape]: pick REST or RPC' "$out" >/dev/null \
+    || fail "the compact preview did not show the opening note when nothing is newer: $(cat "$out")"
+  grep -F 'unrelated answer' "$out" >/dev/null && fail "the compact preview printed status lines the drain owns: $(cat "$out")"
+  grep -q '^rows=' "$dir/preview.summary" || fail "the compact preview wrote no summary file"
+  pass "an open decision reads at its newest state in the drain and in the compact preview"
+}
+
 # backlog_home <case> -> echoes a case directory that is also a firstmate home
 # with an empty tasks-axi markdown backlog, so the drain reads its holds.
 backlog_home() {
@@ -378,6 +411,7 @@ test_captain_held_call_with_an_open_hold_appears
 test_dated_park_and_blocked_call_are_told_apart
 test_unreadable_backlog_is_disclosed
 test_buried_decision_still_surfaces
+test_open_decision_reads_at_its_newest_state
 test_over_long_decision_note_is_capped_with_a_marker
 test_explicit_resolution_closes_it
 test_later_unrelated_terminal_line_does_not_close_it

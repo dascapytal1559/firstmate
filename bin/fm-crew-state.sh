@@ -211,7 +211,10 @@
 #      proven historical head, or kind=scout): fall back to the recorded
 #      backend's pane busy state, then the resolved status declaration
 #      when its verb maps to a recognized run-state. Decision-only events such as
-#      `resolved` never become current state or detail.
+#      `resolved` never become current state or detail. An open decision read
+#      this way ends its detail with `newest: <verb>: <note>` when the task has
+#      written a later event of its own (status_open_decision_newest), so a
+#      review board opened at round 0 reads at its current round.
 #   5. Missing meta or torn-down worktree: report unknown · none. If no run is
 #      attributed to this crew, a dead endpoint also reports unknown · none rather
 #      than trusting a stale status log. On tmux, herdr, and rex, which own a
@@ -1661,7 +1664,13 @@ if [ -n "$LOG_VERB" ]; then
       ;;
   esac
   if [ "$LOG_STATE" != unknown ]; then
-    emit "$LOG_STATE" status-log "$(status_line_note "$LOG_LINE")"
+    # An open decision reads at its newest state: what the task wrote after
+    # opening it (status_open_decision_newest owns which line that is).
+    LOG_NEWEST=
+    case "$LOG_VERB" in
+      needs-decision|blocked) LOG_NEWEST=$(status_open_decision_newest "$LOG") ;;
+    esac
+    emit "$LOG_STATE" status-log "$(status_line_note "$LOG_LINE")${LOG_NEWEST:+${SEP}newest: $LOG_NEWEST}"
   fi
 fi
 

@@ -8,6 +8,13 @@ metadata:
 
 # Session-start recovery
 
+These lines moved word for word from `AGENTS.md` section 3.
+
+- Its header is the single owner of composed commands, ordering, and digest contents.
+- `bin/fm-supervision-instructions.sh` renders the emitted supervision block from `docs/supervision-protocols/`.
+
+An `ABSENT` captain, shared-captain, secondmate, or learnings file means the firstmate repo's built-in defaults, no shared captain preferences, no registered secondmates, or no captured learnings; rebuild an absent or stale project registry from the clones before dispatch.
+
 The digest itself makes no external-network call and never waits for one.
 Every network check a session start owes - GitHub auth, secondmate recovery, secondmate convergence, pending handoff delivery, and project clone refresh - runs off the digest's blocking path in a bounded worker owned by `bin/fm-startup-network.sh` and is reported in the digest's own `NETWORK CHECKS` section.
 The locked startup inactive-outcome scan joins that worker so a slow local current-state read cannot block the digest; its findings use the ordinary durable wake queue.
@@ -39,6 +46,11 @@ The locked startup inactive-outcome scan joins that worker so a slow local curre
 7. **Context digest and next step** - last of the bulk sections, the full contents of `data/projects.md`, `data/secondmates.md`, the shared preferences (`preferences/crew.md`, `preferences/firstmate.md`) and `config/brief-include.md` when present, `data/captain.md`, `data/captain-shared.md`, and `data/learnings.md`, each clearly delimited, followed by the closing reminder.
    A file that does not exist prints an explicit `ABSENT` marker, never confused with an empty-but-present file: absence is meaningful (`captain.md` absent means use the firstmate repo's built-in defaults, `projects.md` absent means rebuild it from the clones under `projects/`, etc.).
    The closing reminder points back to the emitted supervision block and preserves only the lock, afk, Relay, and read-once reminders.
+
+On Claude, a home whose `CLAUDE.local.md` imports its rule files and the supervision core gets a short summary in place of steps 4, 5 and 7, because those files already load with every request.
+Its first lines confirm the rule files (`RULES`), the supervision state (`SUPERVISION`), the away posture and the network checks; then come the wake-queue verdict, compact `WAITING FOR CAPTAIN` and `OPEN DECISIONS` sections with their totals and names, and `WORK UNDER WAY` grouped by each task's newest status line.
+Read a pointed file or run the named command only when the turn needs it: the full drain lists the waiting calls with titles, and `bin/fm-crew-state.sh <id>` gives one task's current state.
+A `RULES` line saying `CLAUDE.local.md` is not complete names each gap, and the full digest follows it, rule files and full supervision protocol included; report the gap, since that file is the home's own.
 
 Bootstrap detects first, and a tool that FirstMate's or T3 Code's upstream prescribes is installed without asking; tell the captain once it is in.
 Any other install, and every upgrade, waits for the captain's approval in the current session.

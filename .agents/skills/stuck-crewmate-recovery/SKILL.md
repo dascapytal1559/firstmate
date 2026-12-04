@@ -46,11 +46,13 @@ When the T3 server does not advertise approval responses, the helper refuses and
 
 ## A worker stopped by a usage limit
 
+Work never stops for an account limit: work a limit has stopped moves at once to another subscription with room; otherwise a running worker stays where it started.
 A worker stopped by a provider usage limit (a `check: usage-limit:` wake, or a failed T3 run titled "Usage limit reached") is never routine: work does not stop for an account limit.
 Move it at once to an account that passes the captain's account rules with `bin/fm-usage-limit.sh move <id> --instance <instance>`, and when no account qualifies, escalate it to the captain with the account and reset time; `bin/fm-usage-limit.sh resume <instance>` rings every worker still stopped on an account once the captain says it was reset.
 
 ## Session-start reconciliation for a dead ordinary direct report
 
+For an ordinary direct report whose endpoint is dead or metadata has no window, load `stuck-crewmate-recovery` and preserve the recorded worktree and unlanded work while reconciling ownership.
 This procedure covers ordinary `kind=ship` and `kind=scout` direct reports.
 Load `secondmate-provisioning` instead for `kind=secondmate` recovery.
 
@@ -96,6 +98,8 @@ It is one instance serving every lane and home, so a restart kills other lanes' 
 Only positive socket refusal or absence is a daemon-down finding; escalate that finding, or a failed run record that names a daemon error, to the captain.
 
 ## Live-endpoint escalation
+
+- `bin/fm-classify-lib.sh` owns the distinction between declared `paused:` waits and `blocked:` events needing firstmate action; `bin/fm-brief.sh` owns worker declaration instructions.
 
 Escalate in order:
 

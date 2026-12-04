@@ -1,0 +1,8 @@
+# Project settings Codex reads from a trusted firstmate home.
+#
+# Codex cuts project instructions (AGENTS.md) at project_doc_max_bytes, 32,768
+# bytes by default, and the cut drops the contract's tail without a word.
+# bin/fm-startup-memory-budget.sh channels keeps AGENTS.md under 32,000 bytes and
+# its test fails above that; this raised limit is the second guard, so a
+# contract that slips past the ceiling still loads whole.
+project_doc_max_bytes = 65536

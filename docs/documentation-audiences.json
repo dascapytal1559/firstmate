@@ -736,6 +736,26 @@
     {
       "path": ".agents/skills/validation-supervision/SKILL.md",
       "audience": "agent-runtime"
+    },
+    {
+      "path": ".agents/skills/knowledge-routing/SKILL.md",
+      "audience": "agent-runtime"
+    },
+    {
+      "path": ".agents/skills/task-dispatch/SKILL.md",
+      "audience": "agent-runtime"
+    },
+    {
+      "path": "docs/supervision-protocols/core/claude.md",
+      "audience": "agent-runtime"
+    },
+    {
+      "path": "docs/supervision-protocols/core/supervision-host.md",
+      "audience": "agent-runtime"
+    },
+    {
+      "path": "docs/supervision-protocols/core/t3-thread.md",
+      "audience": "agent-runtime"
     }
   ]
 }

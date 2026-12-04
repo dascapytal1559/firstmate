@@ -13,6 +13,17 @@ Load this before changing firstmate's shared, tracked material, as defined by `A
 It exists because `AGENTS.md` grew from 585 to 958 lines between its last two restructures, entirely from conditional detail added inline instead of routed to its right home.
 Applying the rules below on every change is what keeps that from happening again.
 
+Ship shared tracked changes through this repo's no-mistakes pipeline and PR path, with the same merge authority as any other project.
+
+## Maintaining AGENTS.md
+
+These lines moved word for word from the closing section of `AGENTS.md`.
+
+Keep this file for knowledge useful to almost every future agent session in this project.
+Do not repeat what the codebase already shows; point to the authoritative file, skill, command, or doc.
+Prefer rewriting or pruning existing entries over appending new ones.
+When updating this file, preserve every safety boundary and keep the always-loaded contract concise.
+
 ## Knowledge-placement decision tree
 
 Before writing a new fact anywhere in this repo, ask where it belongs, in this order.

@@ -330,9 +330,92 @@ test_primary_budget_converges_with_exact_reread_and_safe_failures() {
   pass "budget propagation converges through config push with exact rereads, absence, and safe rejection"
 }
 
+# Each startup channel is measured against its own ceiling, from a code root of
+# its own (FM_ROOT_OVERRIDE), so the real repository's files never move.
+test_channels_measure_each_startup_channel_against_its_ceiling() {
+  local root="$TMP_ROOT/channels" out rc
+  mkdir -p "$root/data" "$root/docs"
+  awk 'BEGIN { for (i = 0; i < 400; i++) printf "contract line %04d padding padding pad\n", i }' > "$root/AGENTS.md"
+  out=$(FM_ROOT_OVERRIDE="$root" FM_HOME="$root" "$BUDGET" channels) || fail "a contract within its ceiling should pass: $out"
+  assert_contains "$out" "channel=contract file=AGENTS.md bytes=$(wc -c < "$root/AGENTS.md" | tr -d ' ') ceiling_bytes=32000 status=within" \
+    "the contract was not measured in bytes"
+  assert_contains "$out" "channel=always-loaded file=CLAUDE.local.md chars=0 ceiling_chars=22000 status=absent" \
+    "a home without CLAUDE.local.md was not reported absent"
+  assert_contains "$out" "channel=startup-summary target_chars=6000 ceiling_chars=9000 status=not-measured" \
+    "an unmeasured summary was not said to be one"
+
+  awk 'BEGIN { for (i = 0; i < 100; i++) printf "r" }' > "$root/data/captain.md"
+  printf 'rules\n' > "$root/docs/core.md"
+  printf '# local\n@data/captain.md\n@docs/core.md\n' > "$root/CLAUDE.local.md"
+  out=$(FM_ROOT_OVERRIDE="$root" FM_HOME="$root" "$BUDGET" channels) || fail "imports within the ceiling should pass: $out"
+  assert_contains "$out" "channel=always-loaded file=CLAUDE.local.md chars=145 ceiling_chars=22000 status=within" \
+    "the always-loaded channel did not count CLAUDE.local.md and its imports"
+  assert_contains "$out" "import=data/captain.md chars=100" "an import was not counted"
+  assert_contains "$out" "import=docs/core.md chars=6" "an import was not listed"
+  # A two-byte character counts once where a UTF-8 locale exists, and never
+  # more than its bytes where none does.
+  printf 'é%.0s' $(seq 1 100) > "$root/data/captain.md"
+  out=$(FM_ROOT_OVERRIDE="$root" FM_HOME="$root" "$BUDGET" channels | sed -n 's/^import=data\/captain.md chars=//p')
+  [ -n "$out" ] && [ "$out" -ge 100 ] && [ "$out" -le 200 ] || fail "100 two-byte characters measured as '$out'"
+
+  printf '@data/absent.md\n' >> "$root/CLAUDE.local.md"
+  set +e
+  out=$(FM_ROOT_OVERRIDE="$root" FM_HOME="$root" "$BUDGET" channels)
+  rc=$?
+  set -e
+  expect_code 1 "$rc" "a missing import should fail the channels check"
+  assert_contains "$out" "import=data/absent.md missing" "a missing import was not named"
+
+  printf '# local\n@data/captain.md\n' > "$root/CLAUDE.local.md"
+  awk 'BEGIN { for (i = 0; i < 1000; i++) printf "standing rule %04d padding padding\n", i }' > "$root/data/captain.md"
+  set +e
+  out=$(FM_ROOT_OVERRIDE="$root" FM_HOME="$root" "$BUDGET" channels)
+  rc=$?
+  set -e
+  expect_code 1 "$rc" "rule files over 22,000 characters should fail"
+  assert_contains "$out" "ceiling_chars=22000 status=over" "rule files over their ceiling were not reported over"
+
+  rm -f "$root/CLAUDE.local.md"
+  awk 'BEGIN { for (i = 0; i < 7000; i++) printf "x" }' > "$root/summary.txt"
+  out=$(FM_ROOT_OVERRIDE="$root" FM_HOME="$root" "$BUDGET" channels --summary "$root/summary.txt") \
+    || fail "a summary over its target but within its ceiling should pass: $out"
+  assert_contains "$out" "channel=startup-summary chars=7000 target_chars=6000 ceiling_chars=9000 status=over-target" \
+    "a summary above its target was not flagged"
+  set +e
+  out=$(awk 'BEGIN { for (i = 0; i < 9001; i++) printf "x" }' | FM_ROOT_OVERRIDE="$root" FM_HOME="$root" "$BUDGET" channels --summary -)
+  rc=$?
+  set -e
+  expect_code 1 "$rc" "a summary over 9,000 characters should fail"
+  assert_contains "$out" "chars=9001 target_chars=6000 ceiling_chars=9000 status=over" "an oversized summary was not reported over"
+
+  awk 'BEGIN { for (i = 0; i < 32001; i++) printf "x" }' > "$root/AGENTS.md"
+  set +e
+  out=$(FM_ROOT_OVERRIDE="$root" FM_HOME="$root" "$BUDGET" channels)
+  rc=$?
+  set -e
+  expect_code 1 "$rc" "a contract over 32,000 bytes should fail"
+  assert_contains "$out" "channel=contract file=AGENTS.md bytes=32001 ceiling_bytes=32000 status=over" \
+    "a contract over its ceiling was not reported over"
+  pass "channels: the contract, the always-loaded rules, and a summary are each measured against their own ceiling"
+}
+
+# The tracked contract itself must stay under Codex's cut (project_doc_max_bytes,
+# 32,768 bytes by default), with room to spare: a contract that grows past
+# 32,000 bytes fails here before a session ever loses its tail.
+test_the_contract_stays_under_its_ceiling() {
+  local out
+  out=$("$BUDGET" channels | grep '^channel=contract ') || true
+  case "$out" in
+    *status=within) pass "AGENTS.md is within its 32,000-byte ceiling ($out)" ;;
+    *) fail "AGENTS.md is over its 32,000-byte ceiling: move conditional detail to the skill that loads at its moment ($out)" ;;
+  esac
+}
+
 test_primary_bootstrap_materializes_visible_default
 test_safe_parser_rejects_ambiguous_and_unsafe_values
 test_budget_accounting_reports_all_three_files_and_safe_failure
 test_primary_budget_converges_with_exact_reread_and_safe_failures
+test_channels_measure_each_startup_channel_against_its_ceiling
+test_the_contract_stays_under_its_ceiling
 
 echo '# all fm-startup-memory-budget tests passed'

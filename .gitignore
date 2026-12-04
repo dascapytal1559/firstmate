@@ -12,5 +12,7 @@ __pycache__/
 .env
 config/
 .claude/settings.local.json
+# A home's own always-loaded rule imports for Claude (bin/fm-claude-local-lib.sh).
+/CLAUDE.local.md
 
 .tools/

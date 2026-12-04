@@ -583,8 +583,9 @@ Upstream: none.
 How the captain likes work done travels with the fork: anyone who clones it gets the same preferences, read by FirstMate and every worker, and later refinements arrive with an update.
 Three short files in `preferences/` hold them: [`crew.md`](preferences/crew.md) for FirstMate and every worker, [`firstmate.md`](preferences/firstmate.md) for FirstMate alone, and [`workers-howto.md`](preferences/workers-howto.md), the workers' step-by-step sheet.
 Session start prints the first two just before `data/captain.md`, with the home's own `config/brief-include.md`, and every ship and scout brief carries `crew.md` and the how-to sheet just before the home's own additions.
+On Claude, a home whose `CLAUDE.local.md` imports them loads them with every request instead, and session start then prints a short summary ([Configuration](docs/configuration.md#startup-channels)).
 The test for what lives there is whether a line is tied to the captain's projects, people, machines, or accounts: if it is, it stays private in the home, and the private files win where the two conflict.
-`AGENTS.md` section 6 routes a new preference by that same test.
+The `knowledge-routing` skill routes a new preference by that same test.
 A change under `preferences/` counts as an instruction change, so the re-read notice a second mate gets after an update names the folder beside `AGENTS.md` (`bin/fm-secondmate-nudge-lib.sh`).
 A copy without the folder reads as it did before.
 Upstream keeps every captain preference private to one home ([VISION.md](VISION.md#scope): "everything personal - preferences, projects, records, credentials - stays private to the home that owns it"), and its route for a shareable default is a starter file under `docs/examples/`, which is copied once and never refined.
@@ -600,7 +601,7 @@ Seven of upstream's standing rules read differently here, each changed where ups
 Everything else in those rules stands, the limits on force, discarding work, destructive steps, and red merges included.
 
 - **Routine steps** ([AGENTS.md](AGENTS.md) section 9): FirstMate does the routine steps of work already asked for without asking, and tells the captain; upstream also needs no approval but keeps such steps out of sight, because it reports outcomes, not mechanics.
-- **Account limits** ([AGENTS.md](AGENTS.md) section 4 and the `quota-array-dispatch` skill): work a limit has stopped moves at once to another subscription with room, other running workers stay where they started, and new work starts on the account whose allowance expires soonest; upstream ranks a subscription's accounts by `spendPriority`, keeps the one chosen at the start, and reports a tight choice rather than moving on.
+- **Account limits** (the `stuck-crewmate-recovery` and `quota-array-dispatch` skills): work a limit has stopped moves at once to another subscription with room, other running workers stay where they started, and new work starts on the account whose allowance expires soonest; upstream ranks a subscription's accounts by `spendPriority`, keeps the one chosen at the start, and reports a tight choice rather than moving on.
 - **New projects** (the `project-management` skill): a new project is registered to land its own finished, green work unless the captain says otherwise; upstream leaves that off until the captain turns it on, because autonomy "exists only as an explicit grant, never as a default".
 - **Going live** ([AGENTS.md](AGENTS.md) sections 1 and 7): after landing, FirstMate runs each project's declared go-live (a command where one exists, otherwise its runbook), only where that project's rules grant it and only those steps, and reports say whether work is landed or also live; upstream lets FirstMate run a project operation only when the captain approves that one in the moment, with no standing authority, because the first mate stays free to command by never doing the work itself.
 - **The captain's own copy** ([AGENTS.md](AGENTS.md) sections 1 and 8): after every landing FirstMate also fast-forwards the captain's own copy of the project, and stops and says so if that copy is off its default branch, dirty in the way, or diverged; upstream refreshes only FirstMate's clone, because FirstMate reads projects and never changes them.
@@ -659,5 +660,25 @@ This fork changes four things:
 
 Approved by the captain on 2026-12-02 ("Yeah, I mostly agree"), answering the prevention proposals of that day's breakdown investigation.
 Details: [Postures](docs/pi-supervision-branch.md#while-the-record-exists) and [turn-end home check](docs/configuration.md#turn-end-home-check-configturnend-check).
+
+Upstream: none.
+
+### A lean contract
+
+Every FirstMate session starts with less to read, and a rule that binds only at one moment loads at that moment.
+Two weeks of recorded sessions showed most of the always-loaded text going unused in most sessions while every request paid for it, so the fork changes four things:
+
+- **The contract.** Lines of `AGENTS.md` that bind only in one situation moved, word for word, into the skill that loads in that situation (`task-dispatch` and `knowledge-routing` are new), and the contract keeps each trigger.
+  A line that moved whole conflicts with its deletion when upstream changes it, so the nightly merge sees every such change and updates the skill's copy.
+  The contract stays under 32,000 bytes, below the 32,768 bytes at which Codex cuts project instructions; a test fails above that, and the tracked `.codex/config.toml` raises the cut as a second guard.
+- **A check at the command.** A primary home's PreToolUse check, `bin/fm-rule-pretool-check.sh`, refuses a brief, spawn, promotion, landing, merge or cleanup once when its skill has not been loaded in the session, and refuses three command habits: reading the wake drain through a filter, a pipe before `&&` after a guarded step, and the page reader on an X post.
+  It tests itself at every session start and says what is not enforced when that test fails.
+- **Rules loaded with every request.** A Claude home's own `CLAUDE.local.md` imports its rule files and the supervision core under `docs/supervision-protocols/core/`, the part of each protocol a session needs on every turn; each core file records the hash of the upstream protocol file it came from, and a test fails when that file changes.
+  Session start checks the imports and then prints a summary of about 3,000 characters instead of the full digest, with the lines a session relies on in its first 2,000; on any gap it names the gap and prints the full digest.
+  Other harnesses, and a home without the file, keep the full digest.
+- **What waits, in full.** The waiting list states its totals and names every landing, board and call, and an open decision reads at its task's newest status line, in the wake drain, in `bin/fm-crew-state.sh` and in the summary.
+
+Upstream keeps every rule in its contract and prints every rule file at every session start.
+Details: [Startup channels](docs/configuration.md#startup-channels) and [session-start recovery](.agents/skills/session-start-recovery/SKILL.md).
 
 Upstream: none.

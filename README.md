@@ -52,6 +52,7 @@ Outside T3 Code:
 - [Overnight starts](FORK.md#overnight-starts): the away worker limit counts only working workers and is a fixed number per home, a start it refuses runs by itself once a worker stops, and nightly upstream merges land overnight; a start dropped at its deadline is named, with why.
 - [Inbox notes stay in view](FORK.md#inbox-notes-stay-in-view): an inbox note nobody has acknowledged is listed with its age at every queue read and session start.
 - [The night's journal reaches main](FORK.md#the-nights-journal-reaches-main): the overnight supervisor hands the main session's own work back to it at once, the night's journal joins the away words, and a home can keep a turn from ending until its own check passes.
+- [A lean contract](FORK.md#a-lean-contract): each session starts with less to read, a rule that binds at one moment loads at that moment, and a Claude home's session start is a short summary.
 
 Details and pictures: [FORK.md](FORK.md). The rest of this README is upstream's.
 

@@ -3193,6 +3193,30 @@ test_newest_open_decision_supplies_the_reported_detail() {
   pass "the most recently opened decision supplies the reported state and detail"
 }
 
+test_open_decision_reads_at_its_newest_state() {
+  reset_fakes
+  local d out
+  d=$(new_case decision-newest-state)
+  make_repo_on_branch "$d/wt" fm/task
+  make_fakebin "$d" >/dev/null
+  arm_idle_record "$d/state" task
+  fm_write_meta "$d/state/task.meta" "window=fm:fm-task" "worktree=$d/wt" "kind=ship" "harness=claude"
+  printf 'needs-decision [key=board-review]: round 0 board live\n' > "$d/state/task.status"
+  out=$(run_crew_state "$d" task)
+  assert_contains "$out" "round 0 board live" "the opening line supplies the detail"
+  assert_not_contains "$out" "newest:" "a decision with nothing after it has no newer state"
+  printf 'note: round 3 boards live\nresolved [key=other]: an unrelated answer\n' >> "$d/state/task.status"
+  out=$(run_crew_state "$d" task)
+  assert_contains "$out" "state: parked" "a later note leaves the decision open"
+  assert_contains "$out" "round 0 board live" "the opening line still names the decision"
+  assert_contains "$out" "newest: note: round 3 boards live" "the decision reads at the task's newest own event"
+  printf 'needs-decision [key=board-review]: round 4 board live\n' >> "$d/state/task.status"
+  out=$(run_crew_state "$d" task)
+  assert_contains "$out" "round 4 board live" "a reopened decision supplies its own detail"
+  assert_not_contains "$out" "newest:" "a decision line that is itself newest adds nothing"
+  pass "an open decision reads at its newest state: the task's latest own event after it opened"
+}
+
 test_single_owner_terminal_declaration_supersedes_stale_decision() {
   reset_fakes
   local d kind opener terminal out key expected
@@ -6858,6 +6882,7 @@ test_ordinary_blocked_over_live_run_keeps_plain_superseded
 test_genuine_daemon_down_reports_blocked
 test_secondmate_open_block_survives_unrelated_append
 test_newest_open_decision_supplies_the_reported_detail
+test_open_decision_reads_at_its_newest_state
 test_single_owner_terminal_declaration_supersedes_stale_decision
 test_latest_status_preserves_legacy_completions
 test_latest_status_subshell_work_does_not_grow_with_history

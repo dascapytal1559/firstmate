@@ -2723,6 +2723,144 @@ EOF
   pass "the real Codex SessionStart hook chain renders the Codex supervision protocol"
 }
 
+# --- the summary (Claude with CLAUDE.local.md) --------------------------------
+
+# make_summary_fleet <root> <home> <fakebin>: a home whose CLAUDE.local.md loads
+# its rule files and the supervision core, at the size of a real fleet: 14 task
+# records (2 working, 7 finished, 4 open decisions, 1 with no status yet), 28
+# captain calls in the backlog, 25 projects, and rule files far larger than the
+# summary may be. Needs the real tasks-axi and node.
+make_summary_fleet() {
+  local root=$1 home=$2 fakebin=$3 i id
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  ln -sf "$(command -v node)" "$fakebin/node"
+  ln -sf "$(command -v tasks-axi)" "$fakebin/tasks-axi"
+  cat > "$fakebin/tmux" <<'SH'
+#!/usr/bin/env bash
+case "${1:-}" in
+  display-message) printf '%%1\n'; exit 0 ;;
+  list-windows) for i in 01 02 03 04 05 06 07 08 09 10 11 12 13 14; do printf 'task-%s\n' "$i"; done; exit 0 ;;
+esac
+exit 1
+SH
+  chmod +x "$fakebin/tmux"
+  mkdir -p "$root/preferences" "$root/docs/supervision-protocols/core"
+  cp "$ROOT"/docs/supervision-protocols/core/*.md "$root/docs/supervision-protocols/core/"
+  awk 'BEGIN { for (i = 0; i < 200; i++) printf "preference line %04d about how calls are made\n", i }' > "$root/preferences/firstmate.md"
+  awk 'BEGIN { for (i = 0; i < 100; i++) printf "crew line %04d about how workers behave\n", i }' > "$root/preferences/crew.md"
+  awk 'BEGIN { for (i = 0; i < 300; i++) printf "captain rule %04d padding padding padding\n", i }' > "$home/data/captain.md"
+  awk 'BEGIN { for (i = 0; i < 100; i++) printf "learning line %04d padding padding padding\n", i }' > "$home/data/learnings.md"
+  printf '# This home'"'"'s standing rules\n\n@%s\n@preferences/firstmate.md\n@preferences/crew.md\n@%s\n@docs/supervision-protocols/core/claude.md\n@docs/supervision-protocols/core/supervision-host.md\n' \
+    "$home/data/captain.md" "$home/data/learnings.md" > "$root/CLAUDE.local.md"
+  printf -- '- brief line for every worker\n' > "$home/config/brief-include.md"
+  for i in $(seq -w 1 25); do
+    printf -- '- project-%s [local-only] - a registered project with a one-line summary (added 2026-07-01)\n' "$i"
+  done > "$home/data/projects.md"
+  fm_test_tasks_toml "$home/.tasks.toml"
+  printf '## In flight\n\n## Queued\n\n## Done\n' > "$home/data/backlog.md"
+  for i in $(seq -w 1 28); do
+    FM_HOME="$home" PATH="$fakebin:$BASE_PATH" "$ROOT/bin/fm-captain-hold.sh" hold "call-$i" \
+      --title "Captain call $i about a choice between two designs" --reason "pick one" --repo s >/dev/null \
+      || fail "holding call-$i failed"
+  done
+  for i in 01 02 03 04 05 06 07 08 09 10 11 12 13 14; do
+    id="task-$i"
+    printf 'kind=ship\nwindow=fm-sess:%s\nbackend=tmux\n' "$id" > "$home/state/$id.meta"
+    case "$i" in
+      01|02) printf 'working: building the change for %s\n' "$id" > "$home/state/$id.status" ;;
+      03|04|05|06|07|08|09) printf 'working: started\ndone: ready in branch fm/%s at abc1234\n' "$id" > "$home/state/$id.status" ;;
+      10) printf 'needs-decision [key=board-review]: round 0 board live for %s\nnote: round 3 boards live\n' "$id" > "$home/state/$id.status" ;;
+      11|12|13) printf 'needs-decision [key=pick]: choose the layout for %s\n' "$id" > "$home/state/$id.status" ;;
+      14) ;;
+    esac
+  done
+}
+
+# Offset just past the end of the first line starting with <prefix>, or empty.
+line_end_offset() {  # <text> <prefix>
+  printf '%s' "$1" | LC_ALL=C awk -v p="$2" 'index($0, p) == 1 { print used + length($0); found = 1; exit } { used += length($0) + 1 } END { if (!found) print "" }'
+}
+
+assert_summary_shape() {  # <summary> <label>
+  local out=$1 label=$2 prefix end
+  [ "${#out}" -le 9000 ] || fail "$label: the summary is ${#out} characters, over the 9000-character failure line"
+  for prefix in 'RULES: loaded with every request from CLAUDE.local.md' 'SUPERVISION: ' 'AWAY: ' 'NETWORK CHECKS: ' 'WAKE QUEUE: '; do
+    end=$(line_end_offset "$out" "$prefix")
+    [ -n "$end" ] || fail "$label: no line starts with '$prefix': $out"
+    [ "$end" -le 2000 ] || fail "$label: the '$prefix' line ends at character $end, past the first 2000"
+  done
+  assert_not_contains "$out" "READ-ONCE CONTRACT" "$label: the summary printed the read-once contract"
+  assert_not_contains "$out" "NEXT STEP" "$label: the summary printed the closing reminder"
+  assert_not_contains "$out" "captain rule 0000" "$label: the summary printed a rule file the session already loads"
+  assert_not_contains "$out" "brief line for every worker" "$label: the summary printed the worker additions"
+  assert_not_contains "$out" "Mode: Claude Stop-hook-owned supervision." "$label: the summary printed the full supervision protocol"
+}
+
+test_summary_fits_its_budget_at_a_realistic_fleet() {
+  local rec root home fakebin out reemit
+  command -v tasks-axi >/dev/null 2>&1 || { pass "skip: tasks-axi not found"; return; }
+  command -v node >/dev/null 2>&1 || { pass "skip: node not found"; return; }
+  rec=$(new_world summary-fleet)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_summary_fleet "$root" "$home" "$fakebin"
+
+  out=$(FM_FAKE_HARNESS_PID=$$ run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_summary_shape "$out" "a session start"
+  assert_contains "$out" "RULES: loaded with every request from CLAUDE.local.md: $home/data/captain.md, preferences/firstmate.md, preferences/crew.md, $home/data/learnings.md, supervision core (claude, supervision-host). All 6 files found." \
+    "the rules line did not confirm every import"
+  assert_contains "$out" "SUPERVISION: this session holds the lock and owns supervision" "the state line is missing"
+  assert_contains "$out" "WAITING FOR CAPTAIN: 28 calls, 0 boards, 0 landings" "the waiting list did not state its totals"
+  assert_contains "$out" "OPEN DECISIONS: 4 (each at its newest state" "open decisions were not counted"
+  assert_contains "$out" "  task-10 [board-review]: note: round 3 boards live" "a decision did not read at its newest state"
+  assert_contains "$out" "WORK UNDER WAY: 14 task records (not 14 in progress)" "the live-state split is missing"
+  assert_contains "$out" "  working (2): task-01, task-02" "working tasks were not grouped"
+  assert_contains "$out" "  finished, waiting for cleanup or landing (7):" "finished tasks were not grouped"
+  assert_contains "$out" "  open decision (4): task-10, task-11, task-12, task-13" "open decisions were not grouped"
+  assert_contains "$out" "  no status yet (1): task-14" "a task with no status was not named"
+  assert_not_contains "$out" "endpoint dead" "a live endpoint was reported dead"
+  assert_contains "$out" "PROJECTS: 25 registered" "the project count is missing"
+  [ "${#out}" -le 6000 ] || printf '# note: summary is %s characters, above its 6000-character target\n' "${#out}"
+
+  reemit=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_FAKE_HARNESS_PID=$$ PATH="$fakebin:$BASE_PATH" \
+    env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT \
+    "$SESSION_START" --reemit --source compact)
+  assert_summary_shape "$reemit" "a compact re-emit"
+  assert_contains "$reemit" "SESSION START (CONTEXT RE-EMIT)" "the re-emit did not say it is one"
+  assert_contains "$reemit" "WAITING FOR CAPTAIN: 28 calls" "the re-emit dropped the waiting list"
+  pass "the summary is ${#out} characters at a realistic fleet (re-emit ${#reemit}), with every state line in its first 2000"
+}
+
+test_summary_falls_back_to_the_full_digest_loudly() {
+  local rec root home fakebin out
+  command -v tasks-axi >/dev/null 2>&1 || { pass "skip: tasks-axi not found"; return; }
+  command -v node >/dev/null 2>&1 || { pass "skip: node not found"; return; }
+  rec=$(new_world summary-fallback)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_summary_fleet "$root" "$home" "$fakebin"
+  grep -v 'core/supervision-host.md' "$root/CLAUDE.local.md" > "$root/CLAUDE.local.md.new"
+  printf '@data/missing-rules.md\n' >> "$root/CLAUDE.local.md.new"
+  mv "$root/CLAUDE.local.md.new" "$root/CLAUDE.local.md"
+
+  out=$(FM_FAKE_HARNESS_PID=$$ run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_contains "$out" "RULES: CLAUDE.local.md is not complete for this session" "a gap did not print the loud rules line"
+  assert_contains "$out" "it imports data/missing-rules.md, which does not exist" "a missing import was not named"
+  assert_contains "$out" "it does not import docs/supervision-protocols/core/supervision-host.md, which this session needs" \
+    "a missing core file was not named"
+  assert_contains "$out" "captain rule 0299" "the fallback did not print the rule files in full"
+  assert_contains "$out" "Mode: Claude Stop-hook-owned supervision." "the fallback did not print the full supervision protocol"
+  assert_contains "$out" "READ-ONCE CONTRACT" "the fallback did not print the full digest"
+
+  out=$(FM_FAKE_HARNESS_PID=$$ run_named_harness_session_start codex "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_not_contains "$out" "RULES: " "another harness checked a file only Claude loads"
+  assert_contains "$out" "captain rule 0299" "another harness did not get the rule files in full"
+  pass "an incomplete CLAUDE.local.md, or another harness, gets the full digest, and the gap is named"
+}
+
 # --- context re-emit (--reemit) ----------------------------------------------
 
 test_reemit_fits_the_hook_output_cap_and_points_to_bulky_sections() {
@@ -3909,6 +4047,8 @@ test_portable_timeout_escalates_term_resistant_process
 test_runtime_bound_leaves_a_healthy_digest_untouched
 test_runtime_bound_leaves_harness_ancestry_headroom
 test_codex_sessionstart_hook_chain_selects_the_codex_protocol
+test_summary_fits_its_budget_at_a_realistic_fleet
+test_summary_falls_back_to_the_full_digest_loudly
 test_reemit_skips_startup_sweeps_but_keeps_the_wake_drain
 test_reemit_fits_the_hook_output_cap_and_points_to_bulky_sections
 test_reemit_bounds_a_large_wake_preview_under_the_hook_output_cap
