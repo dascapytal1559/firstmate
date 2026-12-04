@@ -448,9 +448,7 @@ pane_readable() {  # <target>
 # reports its own session status and there is no shell in front of the agent
 # to misread.
 crew_busy_verdict() {  # <target>
-  local tail40
-  tail40=$(fm_backend_capture "$TASK_BACKEND" "$1" 40 "$EXPECTED_LABEL" 2>/dev/null) || tail40=''
-  fm_busy_classify "$TASK_BACKEND" "$1" "$HARNESS" "$ID" "$STATE" "$tail40"
+  fm_busy_classify_captured "$TASK_BACKEND" "$1" "$HARNESS" "$ID" "$STATE" "$EXPECTED_LABEL"
 }
 
 # --- no-mistakes run lookup (authoritative when a run matches this branch) --

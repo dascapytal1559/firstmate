@@ -760,6 +760,28 @@ fm_session_start_endpoint_read() {  # <backend> <target> [expected-label]
   ' _ "$SCRIPT_DIR/fm-backend.sh" "$backend" "$target" "$label"
 }
 
+# fm_session_start_busy_read <meta-file> <id>: whether a live worker's turn is
+# running right now, by the same busy reading bin/fm-crew-state.sh reports as
+# "harness busy": bin/fm-busy-lib.sh's fm_busy_classify_captured, the one owner
+# of the semantic busy contract. Only an exact busy verdict counts; idle,
+# unknown, a failed read, and a read past the endpoint bound all answer no, so
+# nothing is promoted to working on a guess. Bounded and crash-isolated like
+# the endpoint read above, for the same reason.
+fm_session_start_busy_read() {  # <meta-file> <id>
+  local meta=$1 id=$2 backend target harness verdict
+  backend=$(fm_backend_of_meta "$meta")
+  target=$(fm_backend_target_of_meta "$meta")
+  [ -n "$target" ] || target=$(fm_meta_get "$meta" window)
+  harness=$(fm_meta_get "$meta" harness)
+  # shellcheck disable=SC2016  # Positional parameters expand inside the child bash, not here.
+  verdict=$(fm_run_timed "$ENDPOINT_TIMEOUT" bash -c '
+    . "$1"; . "$2"; . "$3"
+    fm_busy_classify_captured "$4" "$5" "$6" "$7" "$8" "fm-$7"
+  ' _ "$SCRIPT_DIR/fm-tmux-lib.sh" "$SCRIPT_DIR/fm-backend.sh" "$SCRIPT_DIR/fm-busy-lib.sh" \
+    "$backend" "$target" "$harness" "$id" "$STATE" 2>/dev/null) || return 1
+  [ "${verdict%% *}" = busy ]
+}
+
 hash_file_sha256() {
   local file=$1 digest
   [ -f "$file" ] || return 1
@@ -968,6 +990,7 @@ print_work_under_way() {
   local live=0 live_finished=0 alive
   local working='' finished='' deciding='' blocked='' paused='' failed='' fresh='' other='' mates='' dead='' unreadable=''
   local paused_verb=${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}
+  local captain_held_verb=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}
   for meta in "$STATE"/*.meta; do
     [ -f "$meta" ] || continue
     total=$((total + 1))
@@ -997,18 +1020,31 @@ print_work_under_way() {
     fi
     live=$((live + alive))
     status="$STATE/$id.status"
-    if [ ! -f "$status" ]; then
-      fresh="$fresh$id
-"
-      continue
-    fi
-    line=$(status_current_line "$status" "$kind")
+    line=''
+    [ ! -f "$status" ] || line=$(status_current_line "$status" "$kind")
     verb=$(status_line_verb "$line")
-    [ "$verb" != "done" ] || live_finished=$((live_finished + alive))
+    # A live worker whose newest line says nothing about what it is doing is
+    # running when its endpoint is busy: a freshly spawned worker has not
+    # written its first line yet, and a note or a closed decision is no stop.
+    # The same busy reading as bin/fm-crew-state.sh; an idle worker keeps the
+    # group its line names.
+    case "$verb" in
+      ''|working|done|needs-decision|blocked|failed|"$paused_verb"|"$captain_held_verb") ;;
+      *) verb=other ;;
+    esac
+    if [ "$alive" -eq 1 ]; then
+      case "$verb" in
+        ''|other) ! fm_session_start_busy_read "$meta" "$id" || verb=working ;;
+      esac
+    fi
     case "$verb" in
       working) working="$working$id
 " ;;
-      done) finished="$finished$id
+      done|"$captain_held_verb")
+        # A captain-held line hands the call to another record and the worker
+        # stops there: it waits for cleanup like finished work.
+        live_finished=$((live_finished + alive))
+        finished="$finished$id
 " ;;
       needs-decision) deciding="$deciding$id
 " ;;
@@ -1017,6 +1053,8 @@ print_work_under_way() {
       failed) failed="$failed$id
 " ;;
       "$paused_verb") paused="$paused$id
+" ;;
+      '') fresh="$fresh$id
 " ;;
       *) other="$other$id
 " ;;

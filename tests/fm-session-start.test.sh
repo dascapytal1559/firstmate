@@ -2843,6 +2843,83 @@ EOF
   pass "the summary is ${#out} characters at a realistic fleet (re-emit ${#reemit}), with every state line in its first 2000"
 }
 
+# Arm a task's busy record, as its harness's own hooks would: <state> <id> <busy|idle>.
+arm_summary_busy_record() {
+  local state=$1 id=$2 verdict=$3 gen event=stop
+  [ "$verdict" != busy ] || event=user-prompt-submit
+  gen=$("$ROOT/bin/fm-busy-event.sh" arm "$state" "$id")
+  "$ROOT/bin/fm-busy-event.sh" apply "$state" "$id" "$verdict" --gen "$gen" \
+    --source claude-hook --event "$event"
+}
+
+# The names in the summary's "<label> (<n>): ..." line, or nothing.
+summary_group_line() {  # <summary> <label>
+  printf '%s\n' "$1" | grep -E "^  $2 \\(" || true
+}
+
+test_summary_groups_a_live_worker_by_what_it_is_doing() {
+  local rec root home fakebin out i id state running group
+  command -v tasks-axi >/dev/null 2>&1 || { pass "skip: tasks-axi not found"; return; }
+  command -v node >/dev/null 2>&1 || { pass "skip: node not found"; return; }
+  rec=$(new_world summary-grouping)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_summary_fleet "$root" "$home" "$fakebin"
+  state="$home/state"
+  for i in 01 02 03 04 05 06 07 08 09 10 11 12 13 14; do
+    printf 'harness=claude\n' >> "$state/task-$i.meta"
+  done
+  # 01: spawned, busy, no first status line yet - running.
+  rm -f "$state/task-01.status"
+  arm_summary_busy_record "$state" task-01 busy
+  # 02: no status line and an idle turn - still no status yet.
+  rm -f "$state/task-02.status"
+  arm_summary_busy_record "$state" task-02 idle
+  # 03: no status line and no busy record at all - nothing says it is running.
+  rm -f "$state/task-03.status"
+  # 04: the call was handed to another record, so the worker is finished.
+  printf 'working: started\ncaptain-held [key=captain-hold] [at=1]: tracked by another-task\n' > "$state/task-04.status"
+  arm_summary_busy_record "$state" task-04 idle
+  # 05: a progress note as its newest line, busy - running.
+  printf 'working: started\nnote: round 2 under way\n' > "$state/task-05.status"
+  arm_summary_busy_record "$state" task-05 busy
+  # 06: the same note on an idle turn - the line names no state, so it stays other.
+  printf 'working: started\nnote: round 2 under way\n' > "$state/task-06.status"
+  arm_summary_busy_record "$state" task-06 idle
+  # 07: a status file with no line in it is no status yet, not "other".
+  : > "$state/task-07.status"
+  arm_summary_busy_record "$state" task-07 idle
+  # 08: a closed decision whose worker is mid-turn - running.
+  printf 'needs-decision [key=pick]: choose\nresolved [key=pick]: go with A\n' > "$state/task-08.status"
+  arm_summary_busy_record "$state" task-08 busy
+
+  out=$(FM_FAKE_HARNESS_PID=$$ run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_contains "$out" "  working (3): task-01, task-05, task-08" "busy workers with no declared state were not counted as working"
+  group=$(summary_group_line "$out" 'working')
+  assert_contains "$group" "task-01" "a busy worker with no status line yet is not working"
+  assert_contains "$group" "task-05" "a busy worker whose newest line is a note is not working"
+  assert_contains "$group" "task-08" "a busy worker whose decision was resolved is not working"
+  for id in task-02 task-03 task-04 task-06 task-07; do
+    assert_not_contains "$group" "$id" "$id is not busy yet was counted as working"
+  done
+  group=$(summary_group_line "$out" 'finished, waiting for cleanup or landing')
+  assert_contains "$group" "task-04" "a worker whose call went to another record is not with the finished work"
+  group=$(summary_group_line "$out" 'no status yet')
+  for id in task-02 task-03 task-07 task-14; do
+    assert_contains "$group" "$id" "$id is not under no status yet"
+  done
+  assert_contains "$out" "  other status (1): task-06" "an idle worker with a note was not left under other status"
+  assert_contains "$out" "the number running): 14, of which 2 finished" "the live count or its finished share is wrong"
+  # Every live worker sits in exactly one group, and the live count is their sum.
+  running=$(printf '%s\n' "$out" | awk '
+    /^  (working|finished, waiting for cleanup or landing|open decision|blocked|paused|failed|no status yet|other status) \(/ {
+      match($0, /\([0-9]+\)/); total += substr($0, RSTART + 1, RLENGTH - 2) }
+    END { print total + 0 }')
+  [ "$running" -eq 14 ] || fail "the groups add up to $running, not the 14 live workers: $out"
+  pass "a busy worker with no declared state counts as working, a handed-over call counts as finished, and the groups add up to the live count"
+}
+
 test_summary_falls_back_to_the_full_digest_loudly() {
   local rec root home fakebin out
   command -v tasks-axi >/dev/null 2>&1 || { pass "skip: tasks-axi not found"; return; }
@@ -4058,6 +4135,7 @@ test_runtime_bound_leaves_a_healthy_digest_untouched
 test_runtime_bound_leaves_harness_ancestry_headroom
 test_codex_sessionstart_hook_chain_selects_the_codex_protocol
 test_summary_fits_its_budget_at_a_realistic_fleet
+test_summary_groups_a_live_worker_by_what_it_is_doing
 test_summary_falls_back_to_the_full_digest_loudly
 test_reemit_skips_startup_sweeps_but_keeps_the_wake_drain
 test_reemit_fits_the_hook_output_cap_and_points_to_bulky_sections

@@ -687,6 +687,7 @@ Two weeks of recorded sessions showed most of the always-loaded text going unuse
   Session start checks the imports and then prints a summary of about 3,000 characters instead of the full digest, with the lines a session relies on in its first 2,000; on any gap it names the gap and prints the full digest.
   Other harnesses, and a home without the file, keep the full digest.
 - **What waits, in full.** The waiting list states its totals and names every landing, board and call, and an open decision reads at its task's newest status line, in the wake drain, in `bin/fm-crew-state.sh` and in the summary.
+- **What is running.** The summary's work-under-way groups read a live worker whose endpoint is busy as working even before its first status line, or when its newest line is only a note or a closed decision, using the same busy reading as `bin/fm-crew-state.sh`; a worker whose call was handed to another record is grouped with finished work, and the groups add up to the live-worker count.
 
 Upstream keeps every rule in its contract and prints every rule file at every session start.
 Details: [Startup channels](docs/configuration.md#startup-channels) and [session-start recovery](.agents/skills/session-start-recovery/SKILL.md).

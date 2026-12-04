@@ -1346,6 +1346,19 @@ fm_busy_classify_meta() {  # <meta-file> <id> <state-dir> [tail40]
   fm_busy_classify "$backend" "$target" "$harness" "$id" "$state" "$tail40"
 }
 
+# fm_busy_classify_captured: the verdict for a task whose endpoint answered,
+# classified over a freshly captured 40-line tail. The tail is captured
+# unconditionally, not only for the harnesses whose busy read is rendered, so
+# the launch-prompt and launch-auth backstops see the same screen the
+# classifier does. This is the one read behind bin/fm-crew-state.sh's busy
+# state and the session-start summary's working count. Requires fm-backend.sh
+# to be sourced.
+fm_busy_classify_captured() {  # <backend> <target> <harness> <id> <state-dir> [expected-label]
+  local backend=$1 target=$2 harness=$3 id=$4 state=$5 label=${6-} tail40
+  tail40=$(fm_backend_capture "$backend" "$target" 40 "$label" 2>/dev/null) || tail40=''
+  fm_busy_classify "$backend" "$target" "$harness" "$id" "$state" "$tail40"
+}
+
 # fm_busy_verdict_is_busy: the boolean activity guard over one classify
 # verdict, for a caller that also reports the verdict it acted on. T3 native
 # uncertainty returns 0 to defer the caller's action until idle is proven.
