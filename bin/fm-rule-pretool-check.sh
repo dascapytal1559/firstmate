@@ -16,8 +16,9 @@
 # Rule-file gate (main session and task workers). A change to a rule file goes
 # through the home's rules runbook, the captain-rules skill, so an Edit, Write,
 # MultiEdit or NotebookEdit of a rule file, or a shell command that writes one
-# (see the writes fact in bin/fm-rule-command-policy.mjs), is refused every
-# time until that skill has been loaded in the session. A command that both
+# (see the writes fact in bin/fm-rule-command-policy.mjs; a glob there counts
+# when it matches an existing rule file), is refused every time until that
+# skill has been loaded in the session. A command that both
 # loads the skill and writes a rule file is refused: the skill was not read when
 # the write was composed. The gate acts only when the home (FM_HOME) has
 # .agents/skills/captain-rules/SKILL.md, so a copy without the runbook is never
@@ -419,12 +420,29 @@ mark() {  # <skill>
   return 0
 }
 
+# The first rule file a glob target expands to. Only pathname expansion runs
+# (compgen -G), on a path resolve_target already cleared of $ and `.
+glob_rule_file() {  # <physical glob>
+  local file
+  while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    file=$(canonical_path "$file") || continue
+    is_rule_file "$file" && { printf '%s' "$file"; return 0; }
+  done <<EOF
+$(compgen -G "$1" 2>/dev/null)
+EOF
+  return 1
+}
+
 # Refuse a write to a rule file while the runbook is not loaded.
 rule_gate() {  # <path as written> <cwd>
   local target shown
   rule_gate_active || return 0
   target=$(resolve_target "$1" "$2") || return 0
-  is_rule_file "$target" || return 0
+  if ! is_rule_file "$target"; then
+    case "$target" in *[\*\?\[]*) ;; *) return 0 ;; esac
+    target=$(glob_rule_file "$target") || return 0
+  fi
   [ -e "$MARKS/$RULES_SKILL" ] && return 0
   shown=$target
   case "$shown" in "$FM_HOME"/*) shown=${shown#"$FM_HOME"/} ;; esac
@@ -488,8 +506,12 @@ case "$CMD" in
   *SKILL.md*) WANT=1 ;;
   *fm-*) [ "$WORKER" -eq 1 ] || WANT=1 ;;
 esac
-if [ "$WANT" -eq 0 ] && rule_gate_active && command_names_rule_file "$CMD"; then
-  WANT=1
+# A glob or brace form can reach a rule file without naming it.
+if [ "$WANT" -eq 0 ] && rule_gate_active; then
+  case "$CMD" in
+    *[\*\?\[\{]*) WANT=1 ;;
+    *) ! command_names_rule_file "$CMD" || WANT=1 ;;
+  esac
 fi
 [ "$WANT" -eq 1 ] || exit 0
 command -v node >/dev/null 2>&1 || exit 0

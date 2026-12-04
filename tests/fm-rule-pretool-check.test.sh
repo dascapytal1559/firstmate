@@ -281,6 +281,32 @@ test_shell_writes_to_rule_files_are_gated() {
   pass "a shell command that writes a rule file is refused until the runbook is loaded, and reading one never is"
 }
 
+# A shell reaches a rule file without spelling its path: a glob or brace form
+# the shell expands, a >| redirection, or a relative path after a cd (the
+# subshell form workers are told to use). Each is a write the gate covers, and
+# none of these forms refuses a file that is not a rule file.
+test_shell_forms_that_reach_a_rule_file_are_gated() {
+  local home="$TMP_ROOT/rules-shell-forms" cmd
+  make_rules_home "$home"
+  for cmd in 'sed -i s/a/b/ data/capt*' 'sed -i s/a/b/ data/*.md' 'sed -i s/a/b/ data/captain.m?' \
+    'sed -i s/a/b/ data/{captain,notes}.md' 'echo x >| data/captain.md' \
+    '(cd data && sed -i s/a/b/ captain.md)' "(cd $home/data && echo x > captain.md)" 'cd data; echo x >> captain.md' \
+    'bash -c "cd data && echo x > captain.md"'; do
+    home_call "$home" "$(shell_payload s1 "$home" "$cmd")"
+    expect_code 2 "$RC" "a shell form that reaches a rule file must be refused: $cmd"
+    assert_contains "$OUT" '[rule-file] data/captain.md is a rule file' "the refusal must name the file the form reaches: $cmd"
+  done
+  home_call "$home" "$(shell_payload s1 "$home" 'sed -i s/a/b/ pref*/crew.md')"
+  expect_code 2 "$RC" "a glob that names no rule file's folder must still be refused"
+  assert_contains "$OUT" '[rule-file] preferences/crew.md is a rule file' "the refusal must name the tracked preferences file"
+  for cmd in 'sed -i s/a/b/ data/n*.md' 'cat data/*.md' 'echo x >| data/notes.md' '(cd /tmp && echo x > data/captain.md)' \
+    '(cd data) && echo x > captain.md' 'cd data/archived; echo x > captain.md' 'rm -f /tmp/fm-rule-none-*'; do
+    home_call "$home" "$(shell_payload s1 "$home" "$cmd")"
+    expect_code 0 "$RC" "a form that reaches no rule file must pass: $cmd"
+  done
+  pass "a glob, brace, >| or cd form that reaches a rule file is refused, and one that reaches another file is not"
+}
+
 test_rule_file_list_is_the_tracked_default_plus_the_home_list() {
   local home="$TMP_ROOT/rules-list" out root
   make_rules_home "$home"
@@ -367,6 +393,7 @@ fm_test_run \
   test_acts_only_in_a_primary_home \
   test_rule_file_edit_is_refused_every_time_until_the_runbook_loads \
   test_shell_writes_to_rule_files_are_gated \
+  test_shell_forms_that_reach_a_rule_file_are_gated \
   test_rule_file_list_is_the_tracked_default_plus_the_home_list \
   test_excluded_file_is_not_gated \
   test_rule_file_gate_needs_the_runbook_in_the_home \
