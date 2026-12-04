@@ -489,6 +489,16 @@ Details: [`fm-fleet-snapshot.sh`](bin/fm-fleet-snapshot.sh) and [open-decision r
 
 Upstream: none.
 
+### Quick report list
+
+Bearings lists a home's past reports in a fraction of a second instead of seconds.
+Upstream's fleet snapshot starts several programs for each `data/<id>/report.md` it finds, which took about 5.4 seconds on a home with 1,156 reports before Bearings chose any to show.
+The fork collects the same list in one pass, with the same name match, depth, symlink handling, order and error reporting, and gives byte-for-byte the same output.
+Approved by the captain on 2026-12-04.
+Details: [`fm-fleet-snapshot.sh`](bin/fm-fleet-snapshot.sh).
+
+Upstream: none.
+
 ### Reported landings
 
 A `local-only` worker's ready report names the commit it reports, and exactly that commit lands: the next stage of a long task, a revision, or a rebase each land on their own report, and a commit no report names never lands.
