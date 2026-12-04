@@ -89,6 +89,7 @@ No question forms, choice cards or prompt controls on the page, and not Lavish's
 
 - Give each call, proposal, fix and figure a stable `id` named for what it is (`call-direction`, `fix-v1`), kept across rounds, so a note names exactly what it is on.
   Each id appears once in the whole document, and an earlier round's panel stays in the page behind `hidden` rather than being removed, so a note on it still names it.
+  When an item appears in more than one round's panel, such as a settled call carried forward, the newest panel's copy keeps the plain id and each earlier copy takes its round as a suffix (`call-direction-r1`).
 - The board is one full HTML document with its pictures beside it, linked by relative path with no leading `/`.
 - Lavish runs the board in a sandbox without same-origin, so browser storage throws and a `fetch` of a sibling file is cross-origin.
   Keep what the page needs inside it, load pictures, audio and fonts through their own elements, and wrap any storage in `try`/`catch` so the page renders without it.
