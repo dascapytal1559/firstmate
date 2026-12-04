@@ -359,21 +359,6 @@ emit_ship_status_done() {  # [extra-detail]
   emit blocked status-log "$reason"
 }
 
-map_log_state() {  # <line>
-  if status_is_paused "$1"; then
-    echo paused
-    return
-  fi
-  case "$(status_line_verb "$1")" in
-    working)        echo working ;;
-    needs-decision) echo parked ;;
-    blocked)        echo blocked ;;
-    done)           echo "done" ;;
-    failed)         echo failed ;;
-    *)              echo unknown ;;
-  esac
-}
-
 LOG_LINE=$(status_current_line "$LOG" "$KIND")
 LOG_VERB=$(status_line_verb "$LOG_LINE")
 
@@ -397,7 +382,7 @@ if [ -n "$REMOTE_HOST" ]; then
   case "$REMOTE_STATE" in
     alive)
       if [ -n "$LOG_VERB" ]; then
-        LOG_STATE=$(map_log_state "$LOG_LINE")
+        LOG_STATE=$(status_line_state "$LOG_LINE")
         if [ "$LOG_STATE" != unknown ]; then
           emit "$LOG_STATE" status-log "$(status_line_note "$LOG_LINE")${SEP}remote endpoint alive on $REMOTE_HOST"
         fi
@@ -1503,7 +1488,7 @@ if [ "$HAVE_RUN" = 1 ]; then
       # its gate or its blocker first hand; a record the dead instrument left
       # behind is the weaker witness, so the log answers and the unverified
       # record is reported as the reason rather than replacing it.
-      LOG_TIP_STATE=$(map_log_state "$LOG_LINE")
+      LOG_TIP_STATE=$(status_line_state "$LOG_LINE")
       if [ -n "$RUN_DEAD_DAEMON" ]; then
         emit "$LOG_TIP_STATE" status-log "$(status_line_note "$LOG_LINE")${SEP}${RUN_DEAD_DAEMON}${SELECTED_RUN_ID:+${SEP}run: $SELECTED_RUN_ID}"
       fi
@@ -1643,14 +1628,15 @@ fi
 # resolved: must never become the current state or leak its resolution prose as the
 # detail. Skipping it lets a just-resolved idle crew (typically a secondmate, which
 # has no busy check above) fall through to the idle default instead of rendering
-# `unknown` with the resolution note as `doing`. map_log_state is the single owner of
-# the verb->state mapping (including the configurable paused verb), so reusing its
+# `unknown` with the resolution note as `doing`. status_line_state
+# (bin/fm-classify-lib.sh) is the single owner of the verb->state mapping
+# (including the configurable paused verb), so reusing its
 # `unknown` verdict as the "not a state" test needs no second verb list here.
 if [ -n "$LOG_VERB" ]; then
   if [ "$LOG_VERB" = "done" ]; then
     emit_ship_status_done
   fi
-  LOG_STATE=$(map_log_state "$LOG_LINE")
+  LOG_STATE=$(status_line_state "$LOG_LINE")
   # A working or paused claim made inside a T3 session that a server restart
   # ended describes nothing current until the crew answers its restart
   # doorbell (status_restart_unanswered, bin/fm-t3-restart.sh).

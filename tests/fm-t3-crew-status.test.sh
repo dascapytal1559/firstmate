@@ -137,7 +137,7 @@ updates() {
   t3_fake_calls t3_thread_update | wc -l | tr -d ' '
 }
 
-turn_is() {  # <running|settled|failed>
+turn_is() {  # <running|waiting|settled|failed>
   FM_T3_ID=$THREAD FM_T3_TURN=$1 t3_fake_set '
 const t = w.threads[process.env.FM_T3_ID];
 const turn = process.env.FM_T3_TURN;
@@ -648,6 +648,57 @@ test_trouble_outranks_a_running_job() {
   assert_equals "Queued" "$(card_of)" "an open question is firstmate's move though the worker's job still runs"
   stop_job
   pass "fm-t3-crew-status: a blocked worker or an open question reads Queued while its own job runs"
+}
+
+# T3 reads a thread `waiting` when the worker's turn has ended while a
+# background job it started still runs, and wakes the worker when that job
+# ends: a wait that ends by itself, with no status line needed, under the same
+# precedence as every other own wait. Only a running turn clears it.
+test_a_waiting_thread_reads_waiting() {
+  make_home t3-waiting
+  worker_meta w1 scout
+  declares 'working [at=1700000000]: driving the simulator check'
+  turn_is waiting
+  home_env "$ROOT/bin/fm-crew-state.sh" w1 > "$HOME_DIR/crew-state"
+  assert_grep "state: working · source: pane" "$HOME_DIR/crew-state" "this case must be a thread crew-state counts busy"
+  cards sync || fail "the pass should pass"
+  assert_equals "Waiting" "$(card_of)" "a thread T3 holds waiting on the worker's background job reads Waiting"
+  turn_is running
+  cards sync || fail "the pass should pass"
+  assert_equals "" "$(card_of)" "a running turn clears it so T3 shows its own Working"
+  turn_is waiting
+  rm -f "$HOME_DIR/state/w1.status"
+  cards sync || fail "the pass should pass"
+  assert_equals "Waiting" "$(card_of)" "the wait needs no status line"
+  declares 'blocked [at=1700000000]: need the staging creds'
+  cards sync || fail "the pass should pass"
+  assert_equals "Queued" "$(card_of)" "a blocked worker is firstmate's move though T3 holds it waiting"
+  declares 'needs-decision [key=layout] [at=1700000000]: which layout'
+  cards sync || fail "the pass should pass"
+  assert_equals "Queued" "$(card_of)" "an open question is firstmate's move though T3 holds it waiting"
+  declares 'failed [at=1700000000]: the reproduction does not hold'
+  cards sync || fail "the pass should pass"
+  assert_equals "Failed" "$(card_of)" "a failure reads Failed though T3 holds it waiting"
+  declares 'working [at=1700000000]: driving the simulator check'
+  inbox_message >/dev/null || fail "could not write an inbox message"
+  cards sync || fail "the pass should pass"
+  assert_equals "" "$(card_of)" "a pending steer takes Waiting off before the turn starts"
+  rm -f "$HOME_DIR/state/w1.inbox/"*.msg
+  captain hold w1 --reason "pick the layout" >/dev/null || fail "hold should succeed"
+  assert_equals "$WAITING" "$(card_of)" "a call for the captain outranks the wait"
+  answer w1 --release || fail "the release should succeed"
+  assert_equals "Waiting" "$(card_of)" "the release puts the worker's own wait back"
+  turn_is settled
+  cards sync || fail "the pass should pass"
+  assert_equals "Queued" "$(card_of)" "once the job's end wakes the worker and its turn settles, the card is as before"
+
+  make_home t3-waiting-run
+  in_a_run
+  run_is running
+  turn_is waiting
+  cards sync || fail "the pass should pass"
+  assert_equals "$TESTING" "$(card_of)" "an active run outranks the waiting thread"
+  pass "fm-t3-crew-status: a thread T3 holds waiting reads Waiting under the usual precedence, and only a running turn clears it"
 }
 
 # A worker's own `paused [wait=job]` line (bin/fm-brief.sh tells a worker to
@@ -1250,13 +1301,13 @@ test_unreadable_turn_leaves_the_card() {
   make_home unread-turn
   turn_is failed
   FM_T3_ID=$THREAD t3_fake_set 'w.threads[process.env.FM_T3_ID].statusLabel = "Unchanged"'
-  jq -n --arg t "$THREAD" '{cards: [{thread: $t, between: "Waiting", working: ""}]}' > "$HOME_DIR/cards.json"
+  jq -n --arg t "$THREAD" '{cards: [{thread: $t, between: "Waiting", waiting: "Waiting", working: ""}]}' > "$HOME_DIR/cards.json"
   # shellcheck disable=SC2016 # Positional parameters expand in the child shell.
   out=$(home_env bash -c '. "$1/bin/fm-backend.sh" && fm_backend_source t3code && fm_backend_t3code_mcp crew-status --file "$2"' \
     _ "$ROOT" "$HOME_DIR/cards.json") || fail "the pass should succeed: $out"
   assert_equals '"left"' "$(printf '%s' "$out" | jq '.cards[0].outcome')" "the card is left"
   assert_equals "Unchanged" "$(card_of)" "a turn that cannot be read changes no card"
-  jq -n --arg t "$THREAD" --arg w "$WAITING" '{cards: [{thread: $t, between: $w, working: $w}]}' > "$HOME_DIR/cards.json"
+  jq -n --arg t "$THREAD" --arg w "$WAITING" '{cards: [{thread: $t, between: $w, waiting: $w, working: $w}]}' > "$HOME_DIR/cards.json"
   # shellcheck disable=SC2016 # Positional parameters expand in the child shell.
   home_env bash -c '. "$1/bin/fm-backend.sh" && fm_backend_source t3code && fm_backend_t3code_mcp crew-status --file "$2"' \
     _ "$ROOT" "$HOME_DIR/cards.json" >/dev/null || fail "the second pass should succeed"
@@ -1368,6 +1419,7 @@ test_declared_states_label_between_turns
 test_waiting_is_a_wait_that_ends_by_itself
 test_trouble_outranks_a_running_job
 test_a_job_wait_pause_reads_waiting
+test_a_waiting_thread_reads_waiting
 test_decision_key_alone_is_firstmates_move
 test_finished_ship_follows_its_merge_posture
 test_merged_pr_no_longer_waits_for_the_captain

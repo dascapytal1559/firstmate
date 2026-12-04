@@ -26,12 +26,15 @@
 #                        whatever park or schedule counts, so a broken worker
 #                        never looks calm.
 #   Waiting,             the worker, on a wait that ends by itself: it is not
-#   Waiting · 2 Dec      blocked and holds no open needs-decision, and a
-#                        detached job of its own is running, it is parked on
-#                        review, or its current status line is a `[wait=job]`
-#                        pause or a pause whose `until` time is still ahead. The date is the local day
-#                        that time falls on, shown when it is a later day than
-#                        today.
+#   Waiting · 2 Dec      blocked and holds no open needs-decision, and T3
+#                        reads its thread waiting (its turn ended while a
+#                        background job it started still runs, and T3 wakes
+#                        it when that job ends), a detached job of its own is
+#                        running, it is parked on review, or its current
+#                        status line is a `[wait=job]` pause or a pause whose
+#                        `until` time is still ahead. The date is the local
+#                        day that time falls on, shown when it is a later day
+#                        than today.
 #   Parked               nobody: the captain set it aside in the parked pile
 #                        (a park counts) and the worker is not blocked. A park
 #                        has no date.
@@ -51,8 +54,9 @@
 #   none                 while the worker works, so T3 shows its own Working,
 #                        and when crew-state reads the worker unknown with no
 #                        park or schedule counting.
-# The worker works while T3 reads its thread busy or while its steering inbox
-# holds an unhandled message, as when the captain's reply has just landed. A
+# The worker works while T3 reads its thread preparing, queued, starting, or
+# running, or while its steering inbox holds an unhandled message, as when the
+# captain's reply has just landed; a thread T3 reads waiting is between turns. A
 # run crew-state cannot read, a status log that cannot be read, or a turn T3
 # cannot report where the label depends on it, leaves the card as it is. A
 # date reads as the day and month, with the year when it is not this year.
@@ -139,27 +143,30 @@ counts() {  # <kind> <worker>
 }
 
 # Whether the worker's own wait is still open: it is not blocked and holds no
-# open needs-decision, and a detached job of its own is running, it is parked on
-# review, or its current status line is a pause whose `until` time is still
-# ahead. Sets WAIT_DAY to the local date that time falls on when it is a later
-# day than today, else to nothing.
-own_wait_open() {  # <worker> <state> <kind> <crew-state-line>
+# open needs-decision, and T3 reads its thread waiting (<thread-waiting> 1), a
+# detached job of its own is running, it is parked on review, or its current
+# status line is a pause whose `until` time is still ahead. Sets WAIT_DAY to
+# the local date that time falls on when it is a later day than today, else to
+# nothing.
+own_wait_open() {  # <worker> <state> <kind> <crew-state-line> <thread-waiting>
   local current until day
   WAIT_DAY=
   [ "$2" != blocked ] || return 1
   current=$(status_current_line "$STATE/$1.status" "$3")
   [ "$(status_line_verb "$current")" != needs-decision ] || return 1
   ! grep -Fqx -- "$1" "$WORK/jobs" || return 0
-  [ "$2" = paused ] || return 1
-  case "$4" in 'state: paused · source: review-park'*) return 0 ;; esac
-  ! status_is_job_wait "$current" || return 0
-  until=$(status_paused_until "$current") || return 1
-  [ "$NOW" -lt "$until" ] || return 1
-  day=$(perl -e 'my @t = localtime($ARGV[0]); printf("%04d-%02d-%02d", $t[5] + 1900, $t[4] + 1, $t[3])' "$until" 2>/dev/null) || day=
-  case "$day" in
-    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) [[ ! "$day" > "$TODAY" ]] || WAIT_DAY=$day ;;
-  esac
-  return 0
+  if [ "$2" = paused ]; then
+    case "$4" in 'state: paused · source: review-park'*) return 0 ;; esac
+    ! status_is_job_wait "$current" || return 0
+    if until=$(status_paused_until "$current") && [ "$NOW" -lt "$until" ]; then
+      day=$(perl -e 'my @t = localtime($ARGV[0]); printf("%04d-%02d-%02d", $t[5] + 1900, $t[4] + 1, $t[3])' "$until" 2>/dev/null) || day=
+      case "$day" in
+        [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) [[ ! "$day" > "$TODAY" ]] || WAIT_DAY=$day ;;
+      esac
+      return 0
+    fi
+  fi
+  [ "$5" = 1 ]
 }
 
 # A label and the date it runs to, as the card shows it.
@@ -171,9 +178,10 @@ dated_label() {  # <label> <YYYY-MM-DD or empty>
 
 # The label for <worker> between turns, or - to leave its card. <run> is the
 # run's label: Testing, - when the run cannot be read, or empty. <line> is
-# crew-state's reading.
-between_label() {  # <worker> <state> <run> <line>
-  local worker=$1 state=$2 run=$3 line=$4 log="$STATE/$1.status" meta="$STATE/$1.meta"
+# crew-state's reading. <thread-waiting> is 1 for the label the card takes
+# while T3 reads the thread waiting, else 0.
+between_label() {  # <worker> <state> <run> <line> <thread-waiting>
+  local worker=$1 state=$2 run=$3 line=$4 waiting=$5 log="$STATE/$1.status" meta="$STATE/$1.meta"
   local kind set_aside=0 until='' listening=0 when
   if counts captain "$worker"; then
     printf 'Waiting for captain'
@@ -185,11 +193,21 @@ between_label() {  # <worker> <state> <run> <line>
       return
     fi
   fi
-  # crew-state itself read the thread busy: the worker works, and the pass that
-  # follows its turn's end reads what it then declares.
-  case "$line" in 'state: working · source: pane'*) return ;; esac
   kind=$(fm_meta_get "$meta" kind)
   kind=${kind:-ship}
+  # crew-state answered from the thread, and it counts T3's waiting as busy.
+  # For the between-turns label a busy thread means the worker works, and the
+  # pass that follows its turn's end reads what it then declares; for the
+  # waiting label the worker's state is what its status log declares.
+  case "$line" in
+    'state: '*' · source: pane'*)
+      if [ "$waiting" = 1 ]; then
+        state=$(status_line_state "$(status_current_line "$log" "$kind")")
+      elif [ "${line#state: working }" != "$line" ]; then
+        return
+      fi
+      ;;
+  esac
   ! fm_hold_set_aside "$worker" < "$WORK/holds" || set_aside=1
   if grep -Fqx -- "$worker" "$WORK/boards" && fm_board_counts "$worker" "$line" < "$WORK/holds"; then
     listening=1
@@ -200,7 +218,7 @@ between_label() {  # <worker> <state> <run> <line>
     printf '%s' "$run"
   elif [ "$state" = failed ]; then
     printf 'Failed'
-  elif own_wait_open "$worker" "$state" "$kind" "$line"; then
+  elif own_wait_open "$worker" "$state" "$kind" "$line" "$waiting"; then
     dated_label Waiting "$WAIT_DAY"
   elif [ "$state" != blocked ] && counts parked "$worker"; then
     printf 'Parked'
@@ -240,7 +258,7 @@ publish() {  # <cards-file>
 
 # One pass: every live T3 ship and scout's wanted labels, sent in one session.
 sync_pass() {
-  local meta worker thread line state run working between pids='' n=0
+  local meta worker thread line state run working between waiting pids='' n=0
   : > "$WORK/workers.tsv"
   for meta in "$STATE"/*.meta; do
     [ -e "$meta" ] || continue
@@ -283,11 +301,16 @@ sync_pass() {
       *) run='' ;;
     esac
     working=$run
-    between=$(between_label "$worker" "$state" "$run" "$line")
-    ! fm_task_inbox_has_unhandled "$STATE" "$worker" || between=$working
+    between=$(between_label "$worker" "$state" "$run" "$line" 0)
+    waiting=$(between_label "$worker" "$state" "$run" "$line" 1)
+    if fm_task_inbox_has_unhandled "$STATE" "$worker"; then
+      between=$working
+      waiting=$working
+    fi
     jq -cn --arg worker "$worker" --arg thread "$thread" \
-      --argjson between "$(json_label "$between")" --argjson working "$(json_label "$working")" \
-      '{worker: $worker, thread: $thread, between: $between, working: $working}'
+      --argjson between "$(json_label "$between")" --argjson waiting "$(json_label "$waiting")" \
+      --argjson working "$(json_label "$working")" \
+      '{worker: $worker, thread: $thread, between: $between, waiting: $waiting, working: $working}'
   done < "$WORK/workers.tsv" | jq -s '{cards: .}' > "$WORK/cards.json" \
     || { echo "t3-crew-status: the crew cards could not be staged"; return 1; }
   publish "$WORK/cards.json"
@@ -330,7 +353,7 @@ case "$VERB" in
   clear)
     thread=$(worker_thread "$2") || exit 0
     [ -n "$thread" ] || exit 0
-    jq -n --arg worker "$2" --arg thread "$thread" '{cards: [{worker: $worker, thread: $thread, between: "", working: ""}]}' \
+    jq -n --arg worker "$2" --arg thread "$thread" '{cards: [{worker: $worker, thread: $thread, between: "", waiting: "", working: ""}]}' \
       > "$WORK/cards.json" || exit 1
     publish "$WORK/cards.json" || {
       echo "t3-crew-status: could not clear the status of $2's card before cleanup"

@@ -460,30 +460,36 @@ test_crew_status() {
     printf '{"cards":%s}\n' "$1" > "$TMP_ROOT/cards.json"
     mcp crew-status --file "$TMP_ROOT/cards.json"
   }
-  crew_cards "[{\"thread\":\"$thread\",\"between\":\"Testing\",\"working\":\"Testing\"},{\"thread\":\"$other\",\"between\":\"Ready\",\"working\":\"\"}]"
+  crew_cards "[{\"thread\":\"$thread\",\"between\":\"Testing\",\"waiting\":\"Testing\",\"working\":\"Testing\"},{\"thread\":\"$other\",\"between\":\"Ready\",\"waiting\":\"Ready\",\"working\":\"\"}]"
   expect_code 0 "$RC" "labelling should succeed: $ERR"
   assert_equals 'set set' "$(field "$OUT" cards.0.outcome) $(field "$OUT" cards.1.outcome)" "both cards are set"
   assert_equals 'Testing Ready' "$(field "$OUT" cards.0.label) $(field "$OUT" cards.1.label)" "each to its own label"
   assert_equals 1 "$(t3_fake_calls t3_environment_read | wc -l | tr -d ' ')" "every card goes through one session"
-  crew_cards "[{\"thread\":\"$thread\",\"between\":\"Testing\",\"working\":\"Testing\"}]"
+  crew_cards "[{\"thread\":\"$thread\",\"between\":\"Testing\",\"waiting\":\"Testing\",\"working\":\"Testing\"}]"
   assert_equals unchanged "$(field "$OUT" cards.0.outcome)" "a repeat changes nothing"
   assert_equals 2 "$(t3_fake_calls t3_thread_update | wc -l | tr -d ' ')" "a repeat makes no update call"
 
   FM_T3_ID=$other t3_fake_set 'const t = w.threads[process.env.FM_T3_ID]; t.status = "running"; t.activeRunId = "run-x";'
-  crew_cards "[{\"thread\":\"$other\",\"between\":\"Ready\",\"working\":\"\"}]"
+  crew_cards "[{\"thread\":\"$other\",\"between\":\"Ready\",\"waiting\":\"Ready\",\"working\":\"\"}]"
   assert_equals cleared "$(field "$OUT" cards.0.outcome)" "a worker at work gets its working label, here none"
+  FM_T3_ID=$other t3_fake_set 'const t = w.threads[process.env.FM_T3_ID]; t.status = "waiting"; t.activeRunId = null;'
+  crew_cards "[{\"thread\":\"$other\",\"between\":\"Queued\",\"waiting\":\"Waiting\",\"working\":\"\"}]"
+  assert_equals 'set Waiting' "$(field "$OUT" cards.0.outcome) $(field "$OUT" cards.0.label)" "a thread T3 holds waiting on a background job gets its waiting label"
+  FM_T3_ID=$other t3_fake_set 'const t = w.threads[process.env.FM_T3_ID]; t.status = "running"; t.activeRunId = "run-x";'
+  crew_cards "[{\"thread\":\"$other\",\"between\":\"Queued\",\"waiting\":\"Waiting\",\"working\":\"\"}]"
+  assert_equals cleared "$(field "$OUT" cards.0.outcome)" "only a running turn clears the waiting label"
   FM_T3_ID=$other t3_fake_set 'w.threads[process.env.FM_T3_ID].pendingRequestCount = 1'
-  crew_cards "[{\"thread\":\"$other\",\"between\":\"Waiting\",\"working\":\"\"}]"
+  crew_cards "[{\"thread\":\"$other\",\"between\":\"Waiting\",\"waiting\":\"Waiting\",\"working\":\"\"}]"
   assert_equals 'set Waiting' "$(field "$OUT" cards.0.outcome) $(field "$OUT" cards.0.label)" "a pending request is between turns"
   FM_T3_ID=$other t3_fake_set 'const t = w.threads[process.env.FM_T3_ID]; t.pendingRequestCount = 0; t.status = "failed"; t.activeRunId = null;'
-  crew_cards "[{\"thread\":\"$other\",\"between\":\"Ready\",\"working\":\"\"}]"
+  crew_cards "[{\"thread\":\"$other\",\"between\":\"Ready\",\"waiting\":\"Ready\",\"working\":\"\"}]"
   assert_equals 'left Waiting' "$(field "$OUT" cards.0.outcome) $(field "$OUT" cards.0.label)" "a turn it cannot read leaves the card"
-  crew_cards "[{\"thread\":\"$other\",\"between\":null,\"working\":null}]"
+  crew_cards "[{\"thread\":\"$other\",\"between\":null,\"waiting\":null,\"working\":null}]"
   assert_equals left "$(field "$OUT" cards.0.outcome)" "null leaves the card whatever the turn"
   assert_equals 0 "$(t3_fake_calls t3_thread_update | grep -c '"action":"rename"')" "a label never renames"
 
   t3_fake_set 'w.statusLabelAnswers = "something else"'
-  crew_cards "[{\"thread\":\"$thread\",\"between\":\"\",\"working\":\"\"},{\"thread\":\"thread-missing\",\"between\":\"Testing\",\"working\":\"Testing\"}]"
+  crew_cards "[{\"thread\":\"$thread\",\"between\":\"\",\"waiting\":\"\",\"working\":\"\"},{\"thread\":\"thread-missing\",\"between\":\"Testing\",\"waiting\":\"Testing\",\"working\":\"Testing\"}]"
   expect_code 0 "$RC" "a failed card is reported per card: $ERR"
   assert_equals failed "$(field "$OUT" cards.0.outcome)" "a label T3 does not answer with is unproven"
   assert_equals status_label_unproven "$(field "$OUT" cards.0.error.code)" "the failure names the unproven label"
@@ -491,17 +497,19 @@ test_crew_status() {
   t3_fake_set 'delete w.statusLabelAnswers'
 
   FM_T3_ID="$thread" t3_fake_set 'w.threads[process.env.FM_T3_ID].statusLabel = "Testing"; w.threads[process.env.FM_T3_ID].archived = true'
-  crew_cards "[{\"thread\":\"$thread\",\"between\":\"Testing\",\"working\":\"Testing\"}]"
+  crew_cards "[{\"thread\":\"$thread\",\"between\":\"Testing\",\"waiting\":\"Testing\",\"working\":\"Testing\"}]"
   assert_equals 'cleared' "$(field "$OUT" cards.0.outcome)$(field "$OUT" cards.0.label)" "an archived thread has no card, so it always loses the label"
 
   t3_fake_set 'delete w.statusLabels'
   # An older T3 carries no labels at all.
   FM_T3_ID="$thread" t3_fake_set 'w.threads[process.env.FM_T3_ID].archived = false; for (const t of Object.values(w.threads)) delete t.statusLabel;'
-  crew_cards "[{\"thread\":\"$thread\",\"between\":\"Testing\",\"working\":\"Testing\"},{\"thread\":\"$other\",\"between\":\"\",\"working\":\"\"}]"
+  crew_cards "[{\"thread\":\"$thread\",\"between\":\"Testing\",\"waiting\":\"Testing\",\"working\":\"Testing\"},{\"thread\":\"$other\",\"between\":\"\",\"waiting\":\"\",\"working\":\"\"}]"
   expect_code 0 "$RC" "a T3 without the label is no failure: $ERR"
   assert_equals 'unsupported unchanged' "$(field "$OUT" cards.0.outcome) $(field "$OUT" cards.1.outcome)" "only setting a label is unsupported there"
-  crew_cards '[{"thread":"x","between":7,"working":""}]'
+  crew_cards '[{"thread":"x","between":7,"waiting":"","working":""}]'
   expect_code 2 "$RC" "a malformed card is a usage error"
+  crew_cards '[{"thread":"x","between":"","working":""}]'
+  expect_code 2 "$RC" "a card with no waiting label is a usage error"
   mcp state --thread "$thread"
   expect_code 0 "$RC" "the label stays out of the capability gate: $ERR"
   pass "fm-t3-mcp crew-status: every card in one session, proven, and harmless on a repeat, a gone thread, or an older T3"

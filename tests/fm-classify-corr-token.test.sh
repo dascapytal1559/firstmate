@@ -329,11 +329,10 @@ test_consumer_verdicts_read_through_the_token() {
 }
 
 test_daemon_and_crew_state_case_arms_read_through_the_token() {
-  # Two consumers switch on the verb STRING rather than on a helper, so they
-  # cannot be proven through status_is_*: bin/fm-supervise-daemon.sh matches
+  # Two consumers switch on the verb STRING: bin/fm-supervise-daemon.sh matches
   # working|resolved|captain-held to take the transient-stale path instead of
-  # the terminal one, and bin/fm-crew-state.sh's map_log_state maps each verb to
-  # a run state, falling through to "unknown" on anything else.
+  # the terminal one, and bin/fm-classify-lib.sh's status_line_state maps each
+  # verb to a run state, falling through to "unknown" on anything else.
   #
   # Before this fix a correlated line matched no arm of either: a correlated
   # working line was escalated as terminally stale, and every correlated line
@@ -346,12 +345,17 @@ test_daemon_and_crew_state_case_arms_read_through_the_token() {
     [ "$(status_line_verb "$verb [key=k]: note")" = "$verb" ] \
       || fail "the daemon transient-stale arm regressed for an untokened $verb"
   done
-  for verb in working needs-decision blocked 'done' failed; do
-    [ "$(status_line_verb "$verb corr=$CORR: note")" = "$verb" ] \
-      || fail "map_log_state would still read a correlated $verb as unknown"
-    [ "$(status_line_verb "$verb: note")" = "$verb" ] \
-      || fail "map_log_state regressed for an untokened $verb"
+  local pair state
+  for pair in working:working needs-decision:parked blocked:blocked done:done failed:failed paused:paused; do
+    verb=${pair%%:*}
+    state=${pair#*:}
+    [ "$(status_line_state "$verb corr=$CORR: note")" = "$state" ] \
+      || fail "status_line_state does not read a correlated $verb as $state"
+    [ "$(status_line_state "$verb: note")" = "$state" ] \
+      || fail "status_line_state regressed for an untokened $verb"
   done
+  [ "$(status_line_state "resolved corr=$CORR [key=k]: settled")" = unknown ] \
+    || fail "status_line_state read a decision-closing line as a state"
 
   # The same arms must stay closed to prose and to a malformed token, or a
   # stuck worker could dodge a stale escalation by writing one.

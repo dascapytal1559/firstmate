@@ -2727,3 +2727,28 @@ The choices made:
 - Parks made by hand before this have no record of whether they were a call or work, so a one-time `--was call|work` records it rather than guessing. Once the ten such rows were converted on 4 December the option was removed, and a park written outside the command is now warned of in `list` and refused rather than repaired.
 
 The evidence is a new test suite for the pile and new cases in six existing suites: the wrapper refusals, Bearings counting and never listing, the waiting list and session-start summary marking and counting, answering and archiving a parked call, cleanup and an interrupted cleanup keeping it parked, the return brief counting it, and the cards reading Parked and Scheduled.
+
+## 100. A worker waiting on its own job says Waiting (5 December 2026)
+
+![A worker's card while its own background job runs: Working, then before this change only T3's dashed circle and a timer, now the word Waiting](media/t3-waiting-thread-card.svg)
+
+On 5 December the captain looked at two worker cards on the T3 phone app, the shared screen check and the bottom-bar scout, which showed only T3's grey dashed circle and a timer, with no word.
+T3 read both threads as `waiting`: each worker's turn had ended while a background job it started (its turn on the shared simulator lock) was still running, and T3 wakes the worker when that job ends.
+FirstMate counted T3's `waiting` as working and took its label off, so the card said nothing.
+Offered the existing `Waiting` label, which already means a wait that ends by itself, he agreed:
+
+> Yeah, okay, so waiting is it, sounds like it's waiting. That's the status we should add.
+
+What was built:
+
+- A worker whose thread T3 reads `waiting` now carries `Waiting`, with no status line needed.
+- Only a turn that is actually preparing, queued, starting, or running clears the label so T3 shows its own Working.
+- The usual order still holds: a call for the captain, an active test run, and a failure each outrank it, and a worker that wrote `blocked:` or an open question still reads `Queued`.
+
+The choices made:
+
+- The card picks the label from T3's own read of the thread at the moment it changes the card, so FirstMate hands T3 a third label per card, for a waiting thread, beside the ones for between turns and for working.
+- Supervision still counts a waiting thread as busy, since nobody needs to act and T3 wakes the worker itself; only the card tells the two apart.
+- The map from a status line's verb to a worker's state now lives in one shared place, used both by the worker-state reader and by the card for a waiting thread, rather than in two copies.
+
+The evidence is new cases in the card suite (a waiting thread reads Waiting, a running turn clears it, a blocker, an open question, a failure, a pending message, a captain call, and an active test run each win as before) and in the T3 bridge suite (the waiting label is picked only for a waiting thread, and a card without one is refused).

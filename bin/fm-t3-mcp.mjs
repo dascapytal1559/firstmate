@@ -328,15 +328,19 @@
 //     tool the verb needs.
 //   fm-t3-mcp.mjs crew-status --file <json-file>
 //     One pass of bin/fm-t3-crew-status.sh over the crew cards, in one
-//     session. <json-file> is {cards: [{thread, between, working}]}: the
-//     status label a card should carry while its worker is between turns and
-//     while it works, "" for none, or null to leave the card as it is; other
-//     fields are ignored. Each thread is read once. It is working while T3 is
-//     preparing, queueing, starting, or running a turn with no pending
-//     request, and between turns when idle, completed, interrupted,
-//     cancelled, rolled back, or holding a pending request (the busy and idle
-//     split of fm_backend_t3code_state_row); a failed or unrecognized status
-//     leaves the card when the two labels differ. The label changes through
+//     session. <json-file> is {cards: [{thread, between, waiting, working}]}:
+//     the status label a card should carry while its worker is between turns,
+//     while T3 holds its thread waiting, and while it works, "" for none, or
+//     null to leave the card as it is; other fields are ignored. Each thread
+//     is read once. It is working while T3 is preparing, queueing, starting,
+//     or running a turn with no pending request; waiting while T3 reads it
+//     waiting with no pending request (the turn ended while a background job
+//     the worker started still runs, and T3 wakes the worker when it ends);
+//     and between turns when idle, completed, interrupted, cancelled, rolled
+//     back, or holding a pending request. fm_backend_t3code_state_row counts
+//     waiting as busy, since nobody needs to act; only the card tells it
+//     apart. A failed or unrecognized status leaves the card when the three
+//     labels differ. The label changes through
 //     t3_thread_update only when that changes it, so a repeat is harmless,
 //     T3 keeps the label's start time, and a retry after a lost reply lands on
 //     the same label; T3's reply must name the new label. A label is display
@@ -2459,7 +2463,8 @@ async function pinCoordinator(flags) {
   return { ok: true, pinned: true, threadId };
 }
 
-const CREW_WORKING = new Set(["preparing", "queued", "starting", "running", "waiting"]);
+const CREW_WORKING = new Set(["preparing", "queued", "starting", "running"]);
+const CREW_WAITING = "waiting";
 const CREW_BETWEEN = new Set(["idle", "completed", "interrupted", "cancelled", "rolled_back"]);
 
 // The label <card> wants on thread <t>: a string, null for none, or
@@ -2467,8 +2472,9 @@ const CREW_BETWEEN = new Set(["idle", "completed", "interrupted", "cancelled", "
 function crewCardLabel(t, card) {
   if (t.archived === true || Boolean(t.archivedAt)) return null;
   let want;
-  if (card.between === card.working) want = card.between;
+  if (card.between === card.working && card.waiting === card.working) want = card.between;
   else if ((t.pendingRequestCount ?? 0) > 0 || CREW_BETWEEN.has(t.status)) want = card.between;
+  else if (t.status === CREW_WAITING) want = card.waiting;
   else if (CREW_WORKING.has(t.status)) want = card.working;
   if (want === null || want === undefined) return undefined;
   return want === "" ? null : want;
@@ -2503,8 +2509,8 @@ async function crewStatus(flags) {
     usage(`--file is not readable JSON: ${err.message}`);
   }
   const labelOk = (v) => v === null || typeof v === "string";
-  if (!Array.isArray(input?.cards) || !input.cards.every((c) => typeof c?.thread === "string" && labelOk(c.between) && labelOk(c.working))) {
-    usage("--file needs cards[], each {thread, between, working} with a label, \"\", or null");
+  if (!Array.isArray(input?.cards) || !input.cards.every((c) => typeof c?.thread === "string" && labelOk(c.between) && labelOk(c.waiting) && labelOk(c.working))) {
+    usage("--file needs cards[], each {thread, between, waiting, working} with a label, \"\", or null");
   }
   const { session } = await verifiedSession(flags);
   const cards = [];

@@ -360,6 +360,26 @@ status_is_paused() {  # <status-line>
   [ "$verb" = "${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}" ]
 }
 
+# The run state a status line declares: paused, working, parked
+# (needs-decision), blocked, done, failed, or unknown for anything else, a
+# decision-closing resolved: line included. The one verb-to-state map, read by
+# bin/fm-crew-state.sh for its status-log state and by bin/fm-t3-crew-status.sh
+# for a card whose thread T3 holds waiting.
+status_line_state() {  # <status-line>
+  if status_is_paused "$1"; then
+    echo paused
+    return
+  fi
+  case "$(status_line_verb "$1")" in
+    working)        echo working ;;
+    needs-decision) echo parked ;;
+    blocked)        echo blocked ;;
+    done)           echo "done" ;;
+    failed)         echo failed ;;
+    *)              echo unknown ;;
+  esac
+}
+
 # 0 if a status line's leading verb is the verified captain-held transfer verb.
 # The same pure verb read as status_is_paused, and the discriminator a supervisor
 # needs once a declared wait has already been recognized: the two declarations get
