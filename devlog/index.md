@@ -2724,6 +2724,6 @@ The choices made:
 - A park without a date never comes back by a date, even one written around the command, so an old dated park stays in the pile rather than reappearing.
 - A call brought back from the pile starts its waiting time again, because he raised it that day; keeping the old time would make it read as old and skip the Captain's Call.
 - The command is not called `fm-park.sh`, because that name is upstream's command for a ship waiting on review.
-- Parks made by hand before this have no record of whether they were a call or work, so a one-time `--was call|work` records it rather than guessing.
+- Parks made by hand before this have no record of whether they were a call or work, so a one-time `--was call|work` records it rather than guessing. Once the ten such rows were converted on 4 December the option was removed, and a park written outside the command is now warned of in `list` and refused rather than repaired.
 
 The evidence is a new test suite for the pile and new cases in six existing suites: the wrapper refusals, Bearings counting and never listing, the waiting list and session-start summary marking and counting, answering and archiving a parked call, cleanup and an interrupted cleanup keeping it parked, the return brief counting it, and the cards reading Parked and Scheduled.

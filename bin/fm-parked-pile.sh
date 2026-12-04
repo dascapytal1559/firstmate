@@ -10,7 +10,7 @@
 # as it does any held one. docs/configuration.md "Parked" describes the pile.
 #
 # Usage:
-#   fm-parked-pile.sh park <id> --words "<his words>" [--was call|work]
+#   fm-parked-pile.sh park <id> --words "<his words>"
 #   fm-parked-pile.sh unpark <id>
 #   fm-parked-pile.sh list
 #
@@ -38,9 +38,8 @@
 # captain (outside, load, firstmate's own later), so that unpark always gives
 # back exactly what was parked: lift that hold first if he means to set the item
 # aside. A row already parked with its record is left as it is. A row parked
-# without one (by hand, before this script owned parking) takes it with --was,
-# which says what it was, since that can no longer be read from the row; --was
-# is refused on any other row.
+# without one, by a bare tasks-axi outside this script, is refused: what it was
+# can no longer be read from the row, so it is never guessed at.
 #
 # unpark gives back what was parked. A call is held for the captain again
 # through bin/fm-captain-hold.sh hold with its own reason, which keeps its origin
@@ -49,15 +48,15 @@
 # Captain's Call); only then is its body line removed, so the body is never left
 # empty. Work is unheld and may start. An unpark interrupted after the call came
 # back leaves a line on a row that is no longer parked, which means nothing, and
-# a second unpark removes it. A parked row with no record is refused, naming the
-# --was repair.
+# a second unpark removes it. A parked row with no record is refused for the same reason.
 #
 # list prints the pile oldest first, one line per item:
 #   <id>  parked <YYYY-MM-DD>, <n> d ago  <call|work>  <title>: <his words>
 # read from bin/fm-fleet-snapshot.sh, the projection Bearings and the waiting
-# list read, so the pile it prints is the count Bearings shows for this home. An
-# item with no record reads "no record" and shows its hold reason, so a park made
-# by hand is never missed.
+# list read, so the pile it prints is the count Bearings shows for this home. A
+# parked row with no record is not in the pile: a warning line after the pile
+# names it and its hold reason, so a park made around this script is never
+# silently missed.
 #
 # Writes go to this home's backlog through bin/fm-backlog-transition-lib.sh,
 # under the per-task control lock bin/fm-captain-hold.sh also takes. After a park
@@ -209,13 +208,12 @@ hold_parked() {  # <id> <stored-reason>
 }
 
 command_park() {
-  local id=${1:-} his_words='' was='' line rest
+  local id=${1:-} his_words='' was line rest
   [ "$#" -ge 1 ] || usage
   shift
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --words) [ "$#" -ge 2 ] || usage; his_words=$2; shift ;;
-      --was) [ "$#" -ge 2 ] || usage; was=$2; shift ;;
       *) usage ;;
     esac
     shift
@@ -223,7 +221,6 @@ command_park() {
   validate_id "$id"
   [ -n "$(printf '%s' "$his_words" | tr -d '[:space:]')" ] || fail "--words must carry the captain's words"
   case "$his_words" in *$'\n'*|*$'\r'*) fail "--words must be one line" ;; esac
-  case "$was" in ''|call|work) ;; *) usage ;; esac
   line="Parked: $(now_utc): $his_words"
   lock_task "$id"
   read_row "$id"
@@ -231,13 +228,11 @@ command_park() {
   [ "$ROW_KIND" != idea ] || fail "$id is an idea, which already never starts and never waits on the captain"
   if [ "$ROW_HOLD_KIND" = parked ]; then
     if reason_is_record || body_has_record; then
-      [ -z "$was" ] || fail "$id is already parked with its record; --was repairs only a park made by hand"
       printf 'already parked: %s\n' "$id"
       return 0
     fi
-    [ -n "$was" ] || fail "$id was parked by hand, with no record of what it was; say which with --was call or --was work"
+    fail "$id is parked with no record of what it was (a bare tasks-axi park, outside this script), so it cannot be given back exactly; lift that hold with tasks-axi directly and park it again with its record"
   else
-    [ -z "$was" ] || fail "--was repairs only a park made by hand; $id is not parked"
     case "$ROW_HOLD_KIND" in
       captain) was=call ;;
       '') was=work ;;
@@ -278,7 +273,7 @@ command_unpark() {
     return 0
   fi
   body_has_record \
-    || fail "$id was parked by hand, with no record of what it was; record it once with bin/fm-parked-pile.sh park $id --words '<his words>' --was call|work, then unpark it"
+    || fail "$id is parked with no record of what it was (a bare tasks-axi park, outside this script), so it cannot be given back exactly; lift that hold with tasks-axi directly"
   reason=$ROW_REASON
   # bin/fm-captain-hold.sh takes this same control lock.
   unlock_task
@@ -306,16 +301,16 @@ command_list() {
       | (.hold_reason // "") as $reason
       | (if ($reason | test($re)) and ($reason | test("\n") | not) then ($reason | record) + {what: "work"}
          else ([.body_lines[]? | select(test($re)) | record] | last) as $line
-         | if $line != null then $line + {what: "call"}
-           else {at: null, words: $reason, what: "no record"} end
+         | if $line != null then $line + {what: "call"} else null end
          end) as $park
-      | {id, title: (.title // ""), what: $park.what, at: $park.at, words: ($park.words | gsub("\\s+"; " "))} ]
-    | sort_by(.at // "")
-    | "Parked: \(length)" + (if length > 0 then " (oldest first; bin/fm-parked-pile.sh unpark <id> brings one back)" else "" end),
-      (.[] | "\(.id)  "
-        + (if .at == null then "parked ?"
-           else "parked \(.at[0:10]), \((($now | fromdateiso8601) - (.at | fromdateiso8601)) / 86400 | floor) d ago" end)
-        + "  \(.what)  \(.title): \(.words)")'
+      | {id, title: (.title // ""), reason: $reason, park: $park} ] as $rows
+    | [ $rows[] | select(.park != null)
+        | {id, title, what: .park.what, at: .park.at, words: (.park.words | gsub("\\s+"; " "))} ] as $pile
+    | [ $rows[] | select(.park == null) ] as $strays
+    | ($pile | sort_by(.at)) as $sorted
+    | "Parked: \($sorted | length)" + (if ($sorted | length) > 0 then " (oldest first; bin/fm-parked-pile.sh unpark <id> brings one back)" else "" end),
+      ($sorted[] | "\(.id)  parked \(.at[0:10]), \((($now | fromdateiso8601) - (.at | fromdateiso8601)) / 86400 | floor) d ago  \(.what)  \(.title): \(.words)"),
+      ($strays[] | "warning: \(.id) is parked with no record of what it was, so it is not in the pile above: \(.title): \(.reason | gsub("\\s+"; " "))")'
 }
 
 case "${1:-}" in

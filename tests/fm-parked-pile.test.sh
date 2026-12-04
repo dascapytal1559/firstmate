@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Tests for bin/fm-parked-pile.sh, the one owner of the captain's parked pile:
 # a park keeps a call's question and never carries a date, unpark gives back
-# exactly what was parked, list prints the pile, and a park made by hand is
-# named and repaired rather than guessed at.
+# exactly what was parked, list prints the pile, and a park written around the
+# script is named and refused rather than guessed at.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -153,7 +153,7 @@ test_park_refuses_what_it_cannot_give_back() {
   rc=0; run_pile "$home" park finished --words "x" 2>/dev/null || rc=$?
   expect_code 1 "$rc" "park of a closed row"
   rc=0; run_pile "$home" park plain --words "x" --was work 2>/dev/null || rc=$?
-  expect_code 1 "$rc" "--was on a row nobody parked"
+  expect_code 2 "$rc" "the removed --was option"
   rc=0; run_pile "$home" park plain --words "  " 2>/dev/null || rc=$?
   expect_code 1 "$rc" "park with no words"
   rc=0; run_pile "$home" park plain --words "$(printf 'two\nlines')" 2>/dev/null || rc=$?
@@ -166,12 +166,12 @@ test_park_refuses_what_it_cannot_give_back() {
   pass "park refuses what unpark could not give back exactly"
 }
 
-# A park written around this script - by hand before it owned parking, or by
-# a bare tasks-axi with a date - is never guessed at: list names it, unpark
-# refuses it, and --was records what it was. Its date never brings it back.
-test_a_hand_made_park_is_named_and_repaired() {
+# A park written around this script - by a bare tasks-axi, with or without a
+# date - is never guessed at: list names it in a warning, and park and unpark
+# refuse it. Its date never brings it back.
+test_a_stray_park_is_named_and_refused() {
   local home rc
-  home=$(make_home park-by-hand)
+  home=$(make_home park-stray)
   tasks_in "$home" add tally "Tally board" --kind scout --repo sample >/dev/null || fail "fixture"
   tasks_in "$home" hold tally --kind parked --reason "Snoozed in T3" --until 2020-01-01 >/dev/null || fail "fixture"
   make_call "$home" cap
@@ -179,29 +179,25 @@ test_a_hand_made_park_is_named_and_repaired() {
 
   PATH="$home/fakebin:$PATH" FM_HOME="$home" "$ROOT/bin/fm-hold-count.sh" > "$home/counts" \
     || fail "fm-hold-count failed"
-  assert_grep "$(printf 'parked\ttally\t')" "$home/counts" "a dated park written by hand is not counted as parked"
-  assert_no_regex "^(captain|put-off)	tally	" "$home/counts" "a dated park came back on its date"
+  assert_grep "$(printf 'parked\ttally\t')" "$home/counts" "a dated stray park is not counted as parked"
+  assert_no_regex "^(captain|put-off)	tally	" "$home/counts" "a dated stray park came back on its date"
   run_wrapper "$home" ready > "$home/ready.out" || fail "ready failed"
 
   run_pile "$home" list > "$home/list.out" || fail "list failed"
-  assert_grep "tally  parked ?  no record  Tally board: Snoozed in T3" "$home/list.out" "list did not name the hand-made work park"
-  assert_grep "cap  parked ?  no record" "$home/list.out" "list did not name the hand-made call park"
-  rc=0; run_pile "$home" unpark tally 2> "$home/err" || rc=$?
-  expect_code 1 "$rc" "unpark of a hand-made park"
-  assert_grep "--was call|work" "$home/err" "the refusal did not name the repair"
-  rc=0; run_pile "$home" park tally --words "snooze the tally board" 2> "$home/err" || rc=$?
-  expect_code 1 "$rc" "park of a hand-made park without --was"
-
-  run_pile "$home" park tally --words "snooze the tally board" --was work >/dev/null || fail "--was work failed"
-  run_pile "$home" park cap --words "lets park this" --was call >/dev/null || fail "--was call failed"
-  assert_equals - "$(shown "$home" tally hold_until)" "the repair kept the hand-made date"
-  run_pile "$home" unpark tally >/dev/null || fail "unpark after --was work failed"
-  assert_equals no "$(shown "$home" tally held)" "repaired work did not come back unheld"
-  run_pile "$home" unpark cap >/dev/null 2>"$home/unpark-cap.err" || fail "unpark after --was call failed"
-  assert_equals captain "$(shown "$home" cap hold_kind)" "a repaired call did not come back as a call"
-  run_wrapper "$home" show cap > "$home/show.out" || fail "could not show the repaired call"
-  assert_grep 'hold_reason: "Snoozed in T3 by the captain"' "$home/show.out" "a repaired call lost its reason"
-  pass "a park made by hand is named, refused, and repaired with --was"
+  assert_grep "Parked: 0" "$home/list.out" "a stray park was counted into the pile"
+  assert_grep "warning: tally is parked with no record of what it was" "$home/list.out" "list did not warn of the stray work park"
+  assert_grep "warning: cap is parked with no record of what it was" "$home/list.out" "list did not warn of the stray call park"
+  assert_no_regex "no record  " "$home/list.out" "list still prints the removed no-record pile line"
+  for id in tally cap; do
+    rc=0; run_pile "$home" unpark "$id" 2> "$home/err" || rc=$?
+    expect_code 1 "$rc" "unpark of a stray park ($id)"
+    assert_grep "no record of what it was" "$home/err" "the unpark refusal did not say why"
+    rc=0; run_pile "$home" park "$id" --words "snooze it" 2> "$home/err" || rc=$?
+    expect_code 1 "$rc" "park of a stray park ($id)"
+    assert_grep "no record of what it was" "$home/err" "the park refusal did not say why"
+  done
+  assert_equals parked "$(shown "$home" tally hold_kind)" "a refused park changed the stray hold"
+  pass "a stray park is warned of in list and refused by park and unpark"
 }
 
 test_list_prints_the_pile_oldest_first() {
@@ -231,5 +227,5 @@ fm_test_run \
   test_unpark_gives_back_the_call \
   test_park_and_unpark_work \
   test_park_refuses_what_it_cannot_give_back \
-  test_a_hand_made_park_is_named_and_repaired \
+  test_a_stray_park_is_named_and_refused \
   test_list_prints_the_pile_oldest_first
