@@ -392,7 +392,9 @@ test_return_brief_composes_from_record_store_and_held_set() {
   (cd "$dir/home" && tasks-axi add fix-windows 'Fix the windows lane' --file data/backlog.md >/dev/null \
     && tasks-axi hold fix-windows --reason 'awaiting the captain on the merge' --kind captain --file data/backlog.md >/dev/null \
     && tasks-axi add set-aside 'A call he parked' --file data/backlog.md >/dev/null \
-    && tasks-axi hold set-aside --reason 'Parked: 2026-07-01T00:00:00Z: not now' --kind parked --file data/backlog.md >/dev/null) \
+    && tasks-axi hold set-aside --reason 'Parked: 2026-07-01T00:00:00Z: not now' --kind parked --file data/backlog.md >/dev/null \
+    && tasks-axi add dated-park 'A park with a past date' --file data/backlog.md >/dev/null \
+    && tasks-axi hold dated-park --reason 'Parked: 2026-07-01T00:00:00Z: someday' --kind parked --until 2020-01-01 --file data/backlog.md >/dev/null) \
     || fail "could not seed the held backlog"
   contract_in "$dir" enter --words $'merge the windows fix when green, then cut a prerelease\nif the install deadlocks abort the competing run' >/dev/null 2>&1 || fail "could not confirm the away-posture record"
   # Two live blockers, one on a task with a captain-verdict outcome and one on a
@@ -464,7 +466,8 @@ test_return_brief_composes_from_record_store_and_held_set() {
   assert_contains "$out" 'awaiting the captain on the merge' "the hold reason was not listed"
   assert_contains "$out" 'tasks[1]{' "the held listing's count still included the parked item"
   assert_not_contains "$out" 'set-aside' "the return brief brought up an item the captain parked"
-  assert_contains "$out" '  2 item(s) parked, not listed until you ask for the pile' "the return brief did not count the parked pile"
+  assert_contains "$out" '  3 item(s) parked, not listed until you ask for the pile' "the return brief did not count the whole parked pile, a park whose date has passed included"
+  assert_not_contains "$out" 'dated-park' "the return brief brought up a park whose date has passed"
   assert_not_contains "$out" 'the parked work asks' "the return brief brought up the open decision of work the captain parked"
   assert_not_contains "$out" 'shelved question' "the return brief brought up the decision a parked call follows"
   assert_contains "$out" 'other [key=pick] needs your decision: choose the target' "the open decision was not listed under waiting on you"
@@ -479,6 +482,23 @@ test_return_brief_composes_from_record_store_and_held_set() {
   assert_contains "$out" 'firstmate-actionable blocker: fix-windows [key=token]' "a captain outcome incorrectly exempted an open blocker"
   grep -F "$(printf 'contract\t')" "$gate" >/dev/null || fail "the gate did not retain the posture-record window"
   grep -F "$(printf 'evidence\thealth\t')" "$gate" >/dev/null || fail "the gate did not retain the health snapshot"
+
+  # A backlog snapshot that cannot be read cannot tell a parked decision from
+  # an open one: the brief lists none of them, says so, and keeps catch-up
+  # gated until a reread succeeds.
+  mv "$dir/bin/fm-fleet-snapshot.sh" "$dir/bin/fm-fleet-snapshot.sh.real"
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$dir/bin/fm-fleet-snapshot.sh"
+  chmod +x "$dir/bin/fm-fleet-snapshot.sh"
+  set +e
+  out=$(run_return "$dir" check)
+  rc=$?
+  set -e
+  mv "$dir/bin/fm-fleet-snapshot.sh.real" "$dir/bin/fm-fleet-snapshot.sh"
+  [ "$rc" -eq 3 ] || fail "an unreadable snapshot should keep catch-up gated (rc=$rc): $out"
+  assert_contains "$out" "open decisions unavailable: the holds in $dir/home/data/backlog.md could not be read" "the unreadable snapshot was not disclosed"
+  assert_not_contains "$out" 'shelved question' "an unreadable snapshot brought up the decision a parked call follows"
+  assert_not_contains "$out" 'the parked work asks' "an unreadable snapshot brought up the open decision of parked work"
+  assert_contains "$out" 'held set unreadable' "an unreadable snapshot did not hold the gate"
 
   # Remediate both blockers; the check re-renders the same brief from the
   # archived record and clears.

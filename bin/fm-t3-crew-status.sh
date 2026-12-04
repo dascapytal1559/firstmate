@@ -263,6 +263,7 @@ publish() {  # <cards-file>
 # One pass: every live T3 ship and scout's wanted labels, sent in one session.
 sync_pass() {
   local meta worker thread line declared working between waiting pids='' n=0
+  rm -f -- "$WORK"/*.declared
   : > "$WORK/workers.tsv"
   for meta in "$STATE"/*.meta; do
     [ -e "$meta" ] || continue

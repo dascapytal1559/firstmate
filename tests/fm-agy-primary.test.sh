@@ -799,7 +799,25 @@ test_session_lock_agy_delegate_requires_secret_and_opt_in() {
     fail "agy delegate: without config/agy-async the delegation must not exist, even with the secret"
   fi
   kill "$owner" 2>/dev/null; wait "$owner" 2>/dev/null
-  pass "session-lock: agy host delegate requires config/agy-async and the registration secret, never the discoverable owner pid and identity alone"
+
+  # agy 1.5.20's Homebrew wrapper runs the CLI as a process named antigravity
+  # (docs/verification/agy.md), which owns the session just the same.
+  cp "$FAKE_AGY" "$FAKEBIN/antigravity"
+  "$FAKEBIN/antigravity" -c 'exec sleep 60' &
+  owner=$!
+  for i in $(seq 1 50); do
+    bash -c '. "$1/bin/fm-wake-lib.sh"; . "$1/bin/fm-session-lock-lib.sh"; fm_harness_pid_alive "$2"' _ "$ROOT" "$owner" && break
+    sleep 0.1
+  done
+  identity=$(bash -c '. "$1/bin/fm-wake-lib.sh"; fm_pid_identity "$2"' _ "$ROOT" "$owner")
+  [ -n "$identity" ] || fail "agy delegate: could not read the antigravity owner identity"
+  printf '%s\n' "$owner" > "$dir/state/.lock"
+  (umask 077; printf 'conversation=c-1\nlock_pid=%s\ndelegate_secret=%s\n' "$owner" "$secret" > "$dir/state/.agy-rewake-channel")
+  : > "$dir/config/agy-async"
+  agy_delegate_owned "$dir" "$owner" "$identity" 8<<<"$secret" \
+    || fail "agy delegate: an owner process named antigravity must delegate ownership like one named agy"
+  kill "$owner" 2>/dev/null; wait "$owner" 2>/dev/null
+  pass "session-lock: agy host delegate requires config/agy-async and the registration secret, never the discoverable owner pid and identity alone, and accepts an owner named agy or antigravity"
 }
 
 test_turnend_guard_agy_bounded_repair_nag() {

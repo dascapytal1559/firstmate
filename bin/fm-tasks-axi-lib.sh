@@ -268,26 +268,20 @@ fm_tasks_axi_backend_available() {
 # Copy `tasks-axi ready` output from stdin to stdout without its idea rows, keeping
 # the count and the row table's length true and naming how many were dropped. Any
 # other text passes through unchanged. The optional argument lists parked row ids,
-# one per line: those rows are left out too, since a date written around the
-# parked pile would otherwise list one as ready, and they are never named.
+# one per line: those rows are left out too, from the ready table, where a date
+# written around the parked pile would otherwise list one, and from the held
+# table --include-held adds, so they are never named.
 fm_tasks_axi_ready_without_ideas() {  # [<parked-ids>]
   FM_READY_PARKED_IDS=${1:-} awk '
     BEGIN { n = split(ENVIRON["FM_READY_PARKED_IDS"], ids, "\n"); for (i = 1; i <= n; i++) if (ids[i] != "") skip[ids[i]] = 1 }
     { line[NR] = $0 }
     END {
-      for (i = 1; i <= NR && !header; i++) {
-        if (line[i] ~ /^ready\[[0-9]+\]\{.*\}:$/) header = i
+      for (i = 1; i <= NR; i++) {
+        if (!header && line[i] ~ /^ready\[[0-9]+\]\{.*\}:$/) header = i
+        if (!held && line[i] ~ /^held\[[0-9]+\]\{.*\}:$/) held = i
       }
-      if (header) {
-        fields = line[header]
-        sub(/^[^{]*\{/, "", fields)
-        sub(/\}:$/, "", fields)
-        columns = split(fields, name, ",")
-        for (i = 1; i <= columns; i++) {
-          if (name[i] == "kind") kind = i
-          if (name[i] == "id") id = i
-        }
-      }
+      kind = column(header, "kind")
+      id = column(header, "id")
       last = header
       if (kind && id) {
         for (i = header + 1; i <= NR && line[i] ~ /^[[:space:]]/; i++) {
@@ -299,6 +293,15 @@ fm_tasks_axi_ready_without_ideas() {  # [<parked-ids>]
           last = i
         }
       }
+      held_id = column(held, "id")
+      if (held_id) {
+        for (i = held + 1; i <= NR && line[i] ~ /^[[:space:]]/; i++) {
+          split(line[i], cell, ",")
+          sub(/^[[:space:]]+/, "", cell[held_id])
+          if (cell[held_id] in skip) { drop[i] = 1; held_dropped++ }
+          else held_rows++
+        }
+      }
       for (i = 1; i <= NR; i++) {
         if (ideas && i == last + 1) note()
         if (i in drop) continue
@@ -307,9 +310,21 @@ fm_tasks_axi_ready_without_ideas() {  # [<parked-ids>]
           if (rows) { sub(/^ready\[[0-9]+\]/, "ready[" rows "]", line[i]); print line[i] }
           else print "ready: 0 unblocked queued tasks"
         }
+        else if (held_dropped && i == held) {
+          if (held_rows) { sub(/^held\[[0-9]+\]/, "held[" held_rows "]", line[i]); print line[i] }
+        }
         else print line[i]
       }
       if (ideas && last == NR) note()
+    }
+    function column(at, field,   fields, name, count, i) {
+      if (!at) return 0
+      fields = line[at]
+      sub(/^[^{]*\{/, "", fields)
+      sub(/\}:$/, "", fields)
+      count = split(fields, name, ",")
+      for (i = 1; i <= count; i++) if (name[i] == field) return i
+      return 0
     }
     function note() {
       printf "ideas: %d left out, never dispatchable (bin/fm-tasks-axi.sh list --state queued --kind idea)\n", ideas
@@ -319,10 +334,10 @@ fm_tasks_axi_ready_without_ideas() {  # [<parked-ids>]
 
 # Copy a `tasks-axi list` listing that requested hold_kind from stdin to stdout
 # without the captain's parked rows, keeping the count and the row table's
-# length true, and name how many were left out on a `parked: <n> left out`
-# line after the rows: the parked pile is only counted, never named, until the
-# captain asks for it (docs/configuration.md "Parked"). With `count`, print
-# only that number; with `ids`, only the parked rows' ids, one per line, for
+# length true: the parked pile is only counted, never named, until the captain
+# asks for it (docs/configuration.md "Parked"), and the caller states that
+# count once over all its listings. With `count`, print only that number; with
+# `ids`, only the parked rows' ids, one per line, for
 # fm_tasks_axi_ready_without_ideas. A listing without a hold_kind column passes
 # through unchanged.
 fm_tasks_axi_list_without_parked() {  # [count|ids]
@@ -339,13 +354,11 @@ fm_tasks_axi_list_without_parked() {  # [count|ids]
       $header = $i;
       last;
     }
-    my ($kept, $parked, $last, %drop, @ids) = (0, 0, -1);
+    my ($kept, $parked, %drop, @ids) = (0, 0);
     if (defined $column) {
-      $last = $header;
       for (my $i = $header + 1; $i <= $#lines && $lines[$i] =~ /^  (.*)\n?$/; $i++) {
         my @fields = $1 =~ /("(?:[^"\\]|\\.)*"|[^,]+)/g;
         if (($fields[$column] // "") eq "parked") { $drop{$i} = 1; $parked++; push @ids, $fields[0] } else { $kept++ }
-        $last = $i;
       }
     }
     if ($mode eq "count") { print "$parked\n"; exit }
@@ -361,7 +374,6 @@ fm_tasks_axi_list_without_parked() {  # [count|ids]
       } else {
         print $lines[$i];
       }
-      print "parked: $parked left out, not named until the captain asks for the pile (bin/fm-parked-pile.sh list)\n" if $i == $last;
     }
   ' "${1:-}"
 }

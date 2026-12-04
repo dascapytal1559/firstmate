@@ -540,15 +540,18 @@ A date he names is not a park: a call put off to a date is a captain hold with `
 
 [`bin/fm-parked-pile.sh`](../bin/fm-parked-pile.sh) is the only writer, and its header owns the record:
 
-- `park <id> --words "<his words>"` holds a captain call or unheld work with kind `parked` and no date, keeping a call's question, origin and key as they were and recording when and in his words.
+- `park <id> --words "<his words>"` holds a captain call or unheld work with kind `parked` and no date, keeping a call's question, origin and key as they were and recording when and in his words, which must be one line of printable text.
 - `unpark <id>` gives back exactly what was parked: a call waits on the captain again from today, and work is free to start.
+  A park made around this script carries no record of what it was, so `unpark` refuses it until `--as call` (held for the captain again, its hold reason as the question) or `--as work` (free to start) says which.
 - `list` prints the pile, oldest first.
 
 The rest of FirstMate reads a parked row as follows:
 
-- [`bin/fm-tasks-axi.sh`](../bin/fm-tasks-axi.sh) refuses `hold --kind parked`, and `hold`, `start` or `unhold` of a parked row, each naming the pile's command, and its `ready` leaves parked rows out.
+- [`bin/fm-tasks-axi.sh`](../bin/fm-tasks-axi.sh) refuses `hold --kind parked`, and `hold`, `start` or `unhold` of a parked row, each naming the pile's command, and its `ready` leaves parked rows out, from the held group of `--include-held` too.
+- Dispatch reads a parked row as held whatever date it carries, so `bin/fm-spawn.sh` never starts one.
 - Bearings leaves parked rows out of Charted Next and shows only their count, and the waiting list, the return brief, and session start's backlog listing and compact decisions list never name one, nor an open decision that a parked task or call stands for, and the return brief and session start's backlog listing count them; a parked hold never comes back by a date, even one written around the pile.
-- [`bin/fm-captain-hold.sh`](../bin/fm-captain-hold.sh) accepts a parked call in the completion gate and answers it directly, so he can archive or decide it without bringing it back first; a parked call's key or PR policy settles it as it would an active call, and its PR policy survives `unpark`.
+- [`bin/fm-captain-hold.sh`](../bin/fm-captain-hold.sh) accepts a parked call in the completion gate and answers it directly, so he can archive or decide it without bringing it back first; a parked call's key or PR policy settles it as it would an active call, except that a released key never takes it off the pile (carried to the worker's next decision, it stays parked with that question; with none, it stays parked as it was), and its PR policy survives `unpark`.
+- The waiting list sets a task aside only when its own row is parked or put off; a parked call it raised hides that call alone, not its landing or review board.
 - Cleanup keeps a parked call open on the pile, and a park with no record too, since it may be a call; parked work whose worker finished is closed with its park lifted, so it shows as landed and is never started again.
 - A T3 card reads `Parked`.
 

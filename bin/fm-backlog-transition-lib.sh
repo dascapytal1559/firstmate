@@ -496,6 +496,9 @@ fm_backlog_row_probe() {  # <data-dir> <id>
   if [ "$state" = queued ] && [ "$kind" = idea ]; then
     state=idea
   fi
+  # A park never comes back by a date, so a parked row reads held whatever date
+  # tasks-axi was given (docs/configuration.md "Parked").
+  [ "$hold_kind" != parked ] || held=yes
   FM_BACKLOG_ROW_STATE="$state ${held:-no} ${blocked:-no}"
   case "$hold_kind" in
     ''|'"-"'|-) FM_BACKLOG_ROW_HOLD_KIND= ;;

@@ -194,7 +194,7 @@
 #     hold_kind/hold_reason and blocked_by. Those are the rows AGENTS.md
 #     sections 7 and 10 make actionable at startup, so they are never bounded
 #     away. The one exception is the captain's parked pile: both renderers
-#     leave a parked row out and only count it (docs/configuration.md
+#     leave a parked row out and count the whole pile once (docs/configuration.md
 #     "Parked"; fm_tasks_axi_list_without_parked).
 #   - Only the plain queued (dispatchable-now) listing is bounded, by
 #     FM_SESSION_START_QUEUED_LIMIT, default 20. Anything it omits is disclosed
@@ -702,7 +702,8 @@ print_backlog_tasks_axi_compact() {
   elif ! parked=$(tasks-axi list --file "$path" --state queued --fields hold_kind 2>&1); then
     err=$parked
   else
-    parked=$(printf '%s\n' "$parked" | fm_tasks_axi_list_without_parked ids)
+    parked=$( { printf '%s\n' "$in_flight" | fm_tasks_axi_list_without_parked ids
+      printf '%s\n' "$parked" | fm_tasks_axi_list_without_parked ids; } | sort -u)
     printf 'compact backlog listing (tasks-axi; done rows omitted; every in-flight, held, and blocked row shown in full except the parked pile, which is only counted; ready queued bounded to %s; task bodies omitted)\n' \
       "$QUEUED_LIMIT"
     printf '\nin flight:\n'
@@ -713,6 +714,8 @@ print_backlog_tasks_axi_compact() {
     printf '%s\n' "$blocked" | fm_tasks_axi_list_without_parked | fm_hold_reason_decode_stream | strip_axi_help
     printf '\nready queued (dispatchable now):\n'
     print_ready_queued_bounded "$(printf '%s\n' "$ready" | fm_tasks_axi_ready_without_ideas "$parked")"
+    [ -z "$parked" ] || printf '\nparked: %s left out, not named until the captain asks for the pile (bin/fm-parked-pile.sh list)\n' \
+      "$(printf '%s\n' "$parked" | grep -c .)"
     return 0
   fi
   printf 'tasks-axi compact listing failed; falling back to title-line rendering.\n'

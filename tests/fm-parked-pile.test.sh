@@ -36,6 +36,11 @@ shown() {  # <home> <id> <field>
   esac
 }
 
+# A row's hold reason as the wrapper shows it, decoded.
+reason_of() {  # <home> <id>
+  run_wrapper "$1" show "$2" | sed -n 's/^  hold_reason: //p' | jq -r .
+}
+
 # A body's non-blank lines other than the hold-set stamp, sorted: what a call
 # carries apart from its hold lifecycle stamp and blank-line layout.
 body_facts() {  # <body>
@@ -131,6 +136,9 @@ test_park_and_unpark_work() {
   assert_equals "" "$(shown "$home" radar-key body)" "the park wrote into the work's body"
   run_wrapper "$home" ready > "$home/ready.out" || fail "ready failed"
   assert_no_grep "radar-key" "$home/ready.out" "parked work reads as ready"
+  run_wrapper "$home" ready --include-held > "$home/ready.out" || fail "ready --include-held failed"
+  assert_no_grep "radar-key" "$home/ready.out" "ready --include-held named parked work in its held group"
+  assert_no_grep "drop it for now" "$home/ready.out" "ready --include-held printed the park's words"
 
   run_pile "$home" unpark radar-key > "$home/unpark.out" || fail "unpark of work failed"
   assert_grep "unparked: radar-key (work, free to start)" "$home/unpark.out" "unpark did not free the work"
@@ -165,6 +173,9 @@ test_park_refuses_what_it_cannot_give_back() {
   expect_code 1 "$rc" "park with no words"
   rc=0; run_pile "$home" park plain --words "$(printf 'two\nlines')" 2>/dev/null || rc=$?
   expect_code 1 "$rc" "park with words on two lines"
+  rc=0; run_pile "$home" park plain --words "$(printf 'later\tmaybe')" 2> "$home/err" || rc=$?
+  expect_code 1 "$rc" "park with a tab in his words"
+  assert_grep "one line of printable text" "$home/err" "the control-character refusal did not say why"
   rc=0; run_pile "$home" park missing --words "x" 2>/dev/null || rc=$?
   expect_code 1 "$rc" "park of a row that does not exist"
   rc=0; run_pile "$home" unpark plain 2>/dev/null || rc=$?
@@ -175,7 +186,7 @@ test_park_refuses_what_it_cannot_give_back() {
 
 # A park written around this script - by a bare tasks-axi, with or without a
 # date - is never guessed at: list names it in a warning, and park and unpark
-# refuse it. Its date never brings it back.
+# refuse it until unpark --as says what it was. Its date never brings it back.
 test_a_stray_park_is_named_and_refused() {
   local home rc
   home=$(make_home park-stray)
@@ -193,6 +204,8 @@ test_a_stray_park_is_named_and_refused() {
   assert_no_grep "tally" "$home/ready.out" "a stray park listed as ready once its date passed"
   assert_grep "free" "$home/ready.out" "ready left out unheld work"
   assert_grep "count: 1" "$home/ready.out" "ready did not count only the dispatchable work"
+  run_wrapper "$home" ready --include-held > "$home/ready.out" || fail "ready --include-held failed"
+  assert_no_regex "tally|cap|Snoozed" "$home/ready.out" "ready --include-held named a stray park"
 
   run_pile "$home" list > "$home/list.out" || fail "list failed"
   assert_grep "Parked: 0" "$home/list.out" "a stray park was counted into the pile"
@@ -206,20 +219,37 @@ test_a_stray_park_is_named_and_refused() {
     rc=0; run_pile "$home" park "$id" --words "snooze it" 2> "$home/err" || rc=$?
     expect_code 1 "$rc" "park of a stray park ($id)"
     assert_grep "no record of what it was" "$home/err" "the park refusal did not say why"
-    assert_grep "bin/fm-captain-hold.sh hold $id --reason" "$home/err" "the refusal did not name the way back for a call"
-    assert_grep "tasks-axi unhold $id" "$home/err" "the refusal did not name the way back for work"
+    assert_grep "bin/fm-parked-pile.sh unpark $id --as call" "$home/err" "the refusal did not name the way back for a call"
+    assert_grep "or --as work" "$home/err" "the refusal did not name the way back for work"
+    assert_no_grep "tasks-axi unhold" "$home/err" "the refusal sent the user to a bare tasks-axi"
   done
   assert_equals parked "$(shown "$home" tally hold_kind)" "a refused park changed the stray hold"
+  rc=0; run_pile "$home" unpark cap --as later 2>/dev/null || rc=$?
+  expect_code 2 "$rc" "unpark --as with neither call nor work"
 
-  # The way back the refusal names for a call keeps its question: held for the
-  # captain again with it, it parks as the call it was.
-  run_captain "$home" hold cap --reason "Pick a direction for the board" >/dev/null \
-    || fail "the call could not be held for the captain again"
+  # The way back the refusal names: --as work frees work to start, and --as
+  # call holds a call for the captain again with its hold reason as the
+  # question, after which it parks as the call it was.
+  run_pile "$home" unpark tally --as work > "$home/unpark.out" || fail "unpark --as work failed: $(cat "$home/unpark.out")"
+  assert_grep "unparked: tally (work, free to start)" "$home/unpark.out" "unpark --as work did not free the work"
+  assert_equals - "$(shown "$home" tally hold_kind)" "the stray work kept a hold"
+  run_wrapper "$home" ready > "$home/ready.out" || fail "ready failed"
+  assert_grep "tally" "$home/ready.out" "the stray work is not free to start after unpark --as work"
+  FM_CAPTAIN_HOLD_NOW=2026-12-05T08:00:00Z run_pile "$home" unpark cap --as call > "$home/unpark.out" \
+    || fail "unpark --as call failed: $(cat "$home/unpark.out")"
+  assert_grep "unparked: cap (call, waiting on the captain)" "$home/unpark.out" "unpark --as call did not bring the call back"
+  assert_equals captain "$(shown "$home" cap hold_kind)" "the stray call did not come back as a captain call"
+  assert_equals "Snoozed in T3 by the captain" "$(reason_of "$home" cap)" \
+    "the stray call did not come back with its hold reason as the question"
   run_pile "$home" park cap --words "later" > "$home/park.out" || fail "the recovered call could not be parked"
   assert_grep "parked: cap (call)" "$home/park.out" "the recovered stray did not park as a call"
-  assert_equals "Pick a direction for the board" "$(run_wrapper "$home" show cap | sed -n 's/^  hold_reason: //p' | jq -r .)" \
+  assert_equals "Snoozed in T3 by the captain" "$(reason_of "$home" cap)" \
     "the recovered call did not keep its question"
-  pass "a stray park is warned of in list and refused by park and unpark, which name the way back"
+  rc=0; run_pile "$home" unpark cap --as work 2> "$home/err" || rc=$?
+  expect_code 1 "$rc" "unpark --as of a park with its record"
+  assert_grep "unpark it without --as" "$home/err" "the --as refusal on a recorded park did not say why"
+  assert_equals parked "$(shown "$home" cap hold_kind)" "a refused --as took a recorded call off the pile"
+  pass "a stray park is warned of in list and refused by park and unpark until unpark --as names what it was"
 }
 
 # A parked call still follows the key it was placed for: once that key reads
@@ -243,6 +273,58 @@ test_a_parked_call_settles_when_its_key_resolves() {
   run_pile "$home" list > "$home/list.out" || fail "list failed"
   assert_equals "Parked: 0" "$(cat "$home/list.out")" "the settled call stayed on the pile"
   pass "a parked call settles when its key resolves, and diverged names it until then"
+}
+
+# A work item held for the captain on its worker's key, then parked.
+make_keyed_work_call() {  # <home> <id> <status-lines>
+  printf '%s' "$3" > "$1/state/origin-$2.status"
+  tasks_in "$1" add "$2" "Voice pen build" --kind ship --repo sample >/dev/null || fail "could not add $2"
+  run_captain "$1" hold "$2" --reason "Pick a pen (A or B)" --origin "origin-$2" --key pick >/dev/null \
+    || fail "could not hold $2 for the captain"
+  run_pile "$1" park "$2" --words "lets park this" >/dev/null || fail "could not park $2"
+}
+
+# A released key never takes a parked item off the pile, which only the
+# captain's word does: released with no other decision open, it stays parked
+# as it was, and follows no key any more.
+test_a_parked_item_stays_parked_when_its_key_is_released() {
+  local home out
+  home=$(make_home park-key-released)
+  make_keyed_work_call "$home" pen 'needs-decision [key=pick] [at=1]: pick a or b
+'
+  printf 'resolved [key=pick]: the worker picked a\n' >> "$home/state/origin-pen.status"
+  run_captain "$home" follow-keys > "$home/follow.out" || fail "follow-keys failed: $(cat "$home/follow.out")"
+  assert_grep "settled: pen" "$home/follow.out" "follow-keys did not report the settled parked item"
+  assert_equals parked "$(shown "$home" pen hold_kind)" "a released key took the item off the pile"
+  assert_equals "Pick a pen (A or B)" "$(reason_of "$home" pen)" "a released key changed the parked question"
+  assert_no_grep "Captain hold key:" <(shown "$home" pen body) "the parked item still follows its released key"
+  run_pile "$home" list > "$home/list.out" || fail "list failed"
+  grep -Eq '^pen  parked .*  call  Voice pen build: lets park this$' "$home/list.out" || fail "the item left the pile: $(cat "$home/list.out")"
+  out=$(run_captain "$home" diverged) || fail "diverged failed"
+  assert_equals "" "$out" "the settled item still reads as divergent"
+  run_captain "$home" follow-keys > "$home/follow.out" || fail "a second follow-keys failed"
+  assert_equals parked "$(shown "$home" pen hold_kind)" "a second follow-keys took the item off the pile"
+  pass "a parked item stays parked as it was when its key is released"
+}
+
+# Released while the worker waits on another decision, the parked item carries
+# that decision as its question and follows its key, and stays parked.
+test_a_parked_item_stays_parked_when_its_key_carries() {
+  local home
+  home=$(make_home park-key-carried)
+  make_keyed_work_call "$home" pen 'needs-decision [key=pick] [at=1]: pick a or b
+needs-decision [key=ink] [at=2]: pick an ink, blue or black
+'
+  printf 'resolved [key=pick]: the worker picked a\n' >> "$home/state/origin-pen.status"
+  run_captain "$home" follow-keys > "$home/follow.out" || fail "follow-keys failed: $(cat "$home/follow.out")"
+  assert_grep "carried: pen" "$home/follow.out" "follow-keys did not carry the parked item"
+  assert_equals parked "$(shown "$home" pen hold_kind)" "a carried key took the item off the pile"
+  assert_equals "pick an ink, blue or black" "$(reason_of "$home" pen)" \
+    "the parked item did not carry the worker's next question"
+  assert_grep "Captain hold key: ink on origin-pen" <(shown "$home" pen body) "the parked item does not follow the next key"
+  run_pile "$home" list > "$home/list.out" || fail "list failed"
+  grep -Eq '^pen  parked .*  call  Voice pen build: lets park this$' "$home/list.out" || fail "the carried item left the pile: $(cat "$home/list.out")"
+  pass "a parked item carried to its worker's next decision stays parked with that question"
 }
 
 test_list_prints_the_pile_oldest_first() {
@@ -274,4 +356,6 @@ fm_test_run \
   test_park_refuses_what_it_cannot_give_back \
   test_a_stray_park_is_named_and_refused \
   test_a_parked_call_settles_when_its_key_resolves \
+  test_a_parked_item_stays_parked_when_its_key_is_released \
+  test_a_parked_item_stays_parked_when_its_key_carries \
   test_list_prints_the_pile_oldest_first

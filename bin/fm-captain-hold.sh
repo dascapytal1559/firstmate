@@ -79,7 +79,10 @@
 # captain) closes, each recording the resolved line as `key-released` or
 # `key-closed` reconciliation evidence, never as the captain's words. A call
 # the captain parked settles the same way, since nothing is left for him to
-# decide, and `diverged` reports one it could not settle. It is
+# decide, except that a released key never takes it off his pile: a parked work
+# item carried to a new decision stays parked with that decision as its
+# question, and one released stays parked as it was. `diverged` reports a
+# parked call it could not settle. It is
 # not gated on the away posture: it records no captain answer, and the call it
 # ends was already settled on the status side. bin/fm-send.sh runs it after a
 # --resolve-key close, limited by --on to the holds that follow the keys that
@@ -2641,8 +2644,10 @@ EOF
 # the resolve verb settles: a `captain-held` close is the verified transfer to
 # a durable call, and a terminal `done:`/`failed:` line clears the fold without
 # answering anything, so neither ends a call. A hold that recorded no key is
-# never touched here. A parked call (bin/fm-parked-pile.sh) is settled exactly
-# as an active one is. docs/captain-hold-lifecycle.md owns the semantics.
+# never touched here. A parked call (bin/fm-parked-pile.sh) is settled as an
+# active one is, except that a released key leaves it parked: carried, it stays
+# parked with the new decision as its question; released, it stays parked as it
+# was. docs/captain-hold-lifecycle.md owns the semantics.
 
 # Open rows whose body records a followed key, one id per line. The listing
 # only nominates rows by their escaped body text; follow_key_one re-reads each.
@@ -2787,7 +2792,7 @@ follow_key_one() {  # <task-id>
     key2=${target%%$'\t'*}
     note2=${target#*$'\t'}
     publish_parent_resolution_then_retire "$id" "$n" "key $key resolved"
-    tasks_axi hold "$id" --reason "$(fm_hold_reason_encode "$note2")" --kind captain >/dev/null \
+    tasks_axi hold "$id" --reason "$(fm_hold_reason_encode "$note2")" --kind "$hold_kind" >/dev/null \
       || fail "could not move the hold on $id to key $key2"
     publish_parent_hold "$id" $((n + 1)) needs-decision "$note2"
     task_show_or_fail "$id" "task $id disappeared while moving its hold"
@@ -2799,12 +2804,16 @@ follow_key_one() {  # <task-id>
   fi
   if [ "$mode" = key-closed ]; then
     close_answered "$id" 0 || fail "could not close captain-held task $id after its key resolved"
-  else
+  elif [ "$hold_kind" != parked ]; then
     tasks_axi unhold "$id" >/dev/null || fail "could not release captain-held task $id after its key resolved"
   fi
   normalize_resolved_body "$id"
   publish_parent_resolution_then_retire "$id" "$n" "key $key resolved"
-  printf '%s: %s (key %s resolved in %s)\n' "${mode#key-}" "$id" "$key" "$log"
+  if [ "$mode" = key-released ] && [ "$hold_kind" = parked ]; then
+    printf 'settled: %s (key %s resolved in %s; it stays parked)\n' "$id" "$key" "$log"
+  else
+    printf '%s: %s (key %s resolved in %s)\n' "${mode#key-}" "$id" "$key" "$log"
+  fi
 }
 
 # With no argument, settle every keyed hold whose key is resolved, each in its

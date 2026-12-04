@@ -2324,7 +2324,8 @@ EOF
 
 # The captain's parked pile is never named at session start, only counted
 # (docs/configuration.md "Parked"): neither listing renderer shows a parked
-# row, and each says how many it left out.
+# row, and each counts the whole pile once, a park whose date has passed and an
+# in-flight one included.
 test_backlog_compact_leaves_the_parked_pile_out() {
   local rec root home fakebin out
   command -v tasks-axi >/dev/null 2>&1 || { pass "skip: tasks-axi not found"; return; }
@@ -2344,7 +2345,10 @@ EOF
     && tasks-axi add shelved 'Shelved, with a comma' --file data/backlog.md >/dev/null \
     && tasks-axi hold shelved --reason 'Parked: 2026-07-01T00:00:00Z: not now, later' --kind parked --file data/backlog.md >/dev/null \
     && tasks-axi add stray 'Snoozed with a date' --file data/backlog.md >/dev/null \
-    && tasks-axi hold stray --reason 'Snoozed in T3' --kind parked --until 2020-01-01 --file data/backlog.md >/dev/null) \
+    && tasks-axi hold stray --reason 'Snoozed in T3' --kind parked --until 2020-01-01 --file data/backlog.md >/dev/null \
+    && tasks-axi add underway 'Parked while underway' --file data/backlog.md >/dev/null \
+    && tasks-axi start underway --file data/backlog.md >/dev/null \
+    && tasks-axi hold underway --reason 'Parked: 2026-07-01T00:00:00Z: pause it' --kind parked --file data/backlog.md >/dev/null) \
     || fail "could not seed the backlog"
   (cd "$home" && tasks-axi ready --file data/backlog.md) | grep -q '^  stray,' \
     || fail "fixture: a park dated in the past is not ready by tasks-axi itself, so this case proves nothing"
@@ -2354,14 +2358,16 @@ EOF
   assert_contains "$out" "tasks[1]{id,state,kind,repo,title,blocked_by,hold_kind,hold_reason}:" "the held listing still counted the parked row"
   assert_not_contains "$out" "shelved" "the session start named an item the captain parked"
   assert_not_contains "$out" "stray" "the session start listed a dated park as ready work"
-  assert_contains "$out" "parked: 1 left out, not named until the captain asks for the pile (bin/fm-parked-pile.sh list)" \
-    "the held listing did not count the parked pile"
+  assert_not_contains "$out" "underway" "the session start named in-flight work the captain parked"
+  assert_contains "$out" "parked: 3 left out, not named until the captain asks for the pile (bin/fm-parked-pile.sh list)" \
+    "the listing did not count the whole parked pile once"
+  [ "$(printf '%s\n' "$out" | grep -c '^parked: ')" = 1 ] || fail "the listing counted the parked pile more than once: $out"
 
   printf '%s\n' manual > "$home/config/backlog-backend"
   out=$(run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
   assert_contains "$out" "- [ ] waiting-call - A call, still waiting" "the manual listing lost a call still waiting"
   assert_not_contains "$out" "shelved" "the manual listing named an item the captain parked"
-  assert_contains "$out" "(2 parked item(s) left out, not named until the captain asks for the pile)" \
+  assert_contains "$out" "(3 parked item(s) left out, not named until the captain asks for the pile)" \
     "the manual listing did not count the parked pile"
   pass "the startup backlog leaves the parked pile out and only counts it"
 }

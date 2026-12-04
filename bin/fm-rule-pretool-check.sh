@@ -300,6 +300,28 @@ EOF
   return 1
 }
 
+# Whether <cwd> is a rule file's folder or below it, where a relative path
+# reaches a rule file without naming that folder.
+cwd_in_rule_folder() {  # <cwd>
+  local physical pattern dir prefix
+  local -a parts globs
+  [ -n "$1" ] || return 1
+  physical=$(canonical_path "$1") || return 1
+  load_rule_patterns
+  IFS=/ read -r -a parts <<<"$physical"
+  while IFS= read -r pattern; do
+    [ -n "$pattern" ] || continue
+    dir=${pattern%/*}
+    IFS=/ read -r -a globs <<<"$dir"
+    [ "${#parts[@]}" -ge "${#globs[@]}" ] || continue
+    prefix=$(IFS=/; printf '%s' "${parts[*]:0:${#globs[@]}}")
+    matches_pattern "$prefix" "$dir" && return 0
+  done <<EOF
+$RULE_PATTERNS
+EOF
+  return 1
+}
+
 # A path as the session wrote it, made absolute and physical, or nothing when it
 # holds an expansion this check cannot resolve.
 resolve_target() {  # <path> <cwd>
@@ -529,11 +551,12 @@ case "$CMD" in
   *SKILL.md*) WANT=1 ;;
   *fm-*) [ "$WORKER" -eq 1 ] || WANT=1 ;;
 esac
-# A glob or brace form can reach a rule file without naming it.
+# A glob or brace form can reach a rule file without naming it, and so can a
+# relative path from inside a rule file's folder.
 if [ "$WANT" -eq 0 ] && rule_gate_active; then
   case "$CMD" in
     *[\*\?\[\{]*) WANT=1 ;;
-    *) ! command_names_rule_file "$CMD" || WANT=1 ;;
+    *) ! { command_names_rule_file "$CMD" || cwd_in_rule_folder "$CWD"; } || WANT=1 ;;
   esac
 fi
 [ "$WANT" -eq 1 ] || exit 0

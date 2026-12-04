@@ -112,9 +112,11 @@ fm_hold_put_off() {  # <task> [<key>]
 }
 
 # fm_hold_set_aside <task>: read fm_hold_counts lines on stdin; exit 0 when the
-# captain parked the task or put it off, so nothing about it waits on him now.
+# captain parked the task's own row or put it off, so nothing about it waits on
+# him now. A call raised for the task that he parked or put off sets aside that
+# call only, not the task's other business.
 fm_hold_set_aside() {  # <task>
-  awk -F '\t' -v task="$1" '$2 == task && ($1 == "parked" || $1 == "put-off") { found = 1; exit } END { exit !found }'
+  awk -F '\t' -v task="$1" '$2 == task && $3 == task && ($1 == "parked" || $1 == "put-off") { found = 1; exit } END { exit !found }'
 }
 
 # fm_hold_scheduled <task> [<today>]: read fm_hold_counts lines on stdin; exit 0

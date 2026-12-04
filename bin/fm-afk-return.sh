@@ -540,7 +540,7 @@ scan_landed_awaiting_cleanup() {  # -> <task>\t<url> rows
 
 render_return_brief() {  # <evidence-file> <blockers-file> <since-epoch> <drain-ok>
   local evidence=$1 blockers=$2 since=$3 drain_ok=$4 now record superseded superseded_at archive_dir stamp dropped why
-  local tag task key summary count routine routine_visible captain handed handed_part visible_outcomes live held_err last verb rows status url drained=0 pointer held parked holds
+  local tag task key summary count routine routine_visible captain handed handed_part visible_outcomes live held_err last verb rows status url drained=0 pointer held queued parked holds snapshot holds_ok
   now=$(date +%s)
   # Where main processes outcomes through the drain's BRANCH OUTCOMES section
   # (the supervision host off Pi, docs/supervision-host.md "Captain outcomes"),
@@ -612,24 +612,39 @@ EOF
   # (docs/configuration.md "Parked"): neither its rows nor the open decisions
   # a parked task or call stands for.
   parked=0
-  if held=$(fm_backlog_row_list "$DATA" --state held --fields hold_reason,hold_until,hold_kind 2>&1); then
+  if ! held=$(fm_backlog_row_list "$DATA" --state held --fields hold_reason,hold_until,hold_kind 2>&1); then
+    HELD_READ_FAILED=1
+    held_err=$held
+  elif ! queued=$(fm_backlog_row_list "$DATA" --state queued --fields hold_kind 2>&1); then
+    HELD_READ_FAILED=1
+    held_err=$queued
+  else
     held=$(printf '%s\n' "$held" | strip_axi_help)
-    parked=$(printf '%s\n' "$held" | fm_tasks_axi_list_without_parked count)
+    parked=$( { printf '%s\n' "$held" | fm_tasks_axi_list_without_parked ids
+      printf '%s\n' "$queued" | fm_tasks_axi_list_without_parked ids; } | sort -u | grep -c . || true)
     held=$(printf '%s\n' "$held" | fm_tasks_axi_list_without_parked | grep -E '^(tasks\[|  )' || true)
     if [ -n "$held" ]; then
       count=$((count + 1))
       printf '  held in the backlog:\n'
       printf '%s\n' "$held" | fm_hold_reason_decode_stream | sed 's/^/    /'
     fi
-  else
-    held_err=$(printf '%s' "$held" | head -1 | clean_field)
+  fi
+  if [ "$HELD_READ_FAILED" -eq 1 ]; then
+    held_err=$(printf '%s' "$held_err" | head -1 | clean_field)
     count=$((count + 1))
-    HELD_READ_FAILED=1
     printf '  held listing unavailable: %s: %s; catch-up stays gated\n' "$HELD_READ_PATH" "$held_err"
   fi
-  holds=$(FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" FM_STATE_OVERRIDE="$STATE" \
-    "$SCRIPT_DIR/fm-fleet-snapshot.sh" --contribution-input 2>/dev/null | fm_hold_counts 2>/dev/null) || holds=
+  holds_ok=1
+  if ! snapshot=$(FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" FM_STATE_OVERRIDE="$STATE" \
+    "$SCRIPT_DIR/fm-fleet-snapshot.sh" --contribution-input 2>/dev/null) \
+    || ! holds=$(printf '%s\n' "$snapshot" | fm_hold_counts 2>/dev/null); then
+    count=$((count + 1))
+    HELD_READ_FAILED=1
+    holds_ok=0
+    printf '  open decisions unavailable: the holds in %s could not be read, so the parked ones cannot be left out; catch-up stays gated\n' "$HELD_READ_PATH"
+  fi
   for meta in "$STATE"/*.meta; do
+    [ "$holds_ok" = 1 ] || break
     [ -f "$meta" ] || continue
     task=$(basename "$meta"); task=${task%.meta}
     status="$STATE/$task.status"

@@ -355,6 +355,25 @@ test_rule_file_patterns_match_one_folder_like_rule_files() {
   pass "the gate and --rule-files agree: a pattern's * never crosses a folder or reaches a dot file"
 }
 
+# A relative path from inside a rule file's folder never names that folder,
+# and the session's working directory survives between commands, so a write
+# from there is judged like one that names the folder.
+test_relative_write_inside_a_rule_folder_is_gated() {
+  local home="$TMP_ROOT/rules-inside-folder" cmd
+  make_rules_home "$home"
+  mkdir -p "$home/preferences/drafts"
+  for cmd in "sed -i '' s/r/x/ crew.md" 'echo x >> crew.md'; do
+    home_call "$home" "$(shell_payload s1 "$home/preferences" "$cmd")"
+    expect_code 2 "$RC" "a relative write from inside the rule folder must be refused: $cmd"
+    assert_contains "$OUT" '[rule-file] preferences/crew.md is a rule file' "the refusal must name the file: $cmd"
+  done
+  home_call "$home" "$(shell_payload s1 "$home/preferences/drafts" 'echo x >> ../crew.md')"
+  expect_code 2 "$RC" "a relative write from a folder below the rule folder must be refused"
+  home_call "$home" "$(shell_payload s1 "$home/preferences" 'echo x >> notes.txt')"
+  expect_code 0 "$RC" "a write to a file no pattern matches must pass from inside the rule folder"
+  pass "a relative write from inside a rule file's folder, or below it, is refused"
+}
+
 test_rule_file_list_is_the_tracked_default_plus_the_home_list() {
   local home="$TMP_ROOT/rules-list" out root
   make_rules_home "$home"
@@ -444,6 +463,7 @@ fm_test_run \
   test_shell_forms_that_reach_a_rule_file_are_gated \
   test_home_variable_spellings_are_gated \
   test_rule_file_patterns_match_one_folder_like_rule_files \
+  test_relative_write_inside_a_rule_folder_is_gated \
   test_rule_file_list_is_the_tracked_default_plus_the_home_list \
   test_excluded_file_is_not_gated \
   test_rule_file_gate_needs_the_runbook_in_the_home \

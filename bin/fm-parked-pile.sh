@@ -11,7 +11,7 @@
 #
 # Usage:
 #   fm-parked-pile.sh park <id> --words "<his words>"
-#   fm-parked-pile.sh unpark <id>
+#   fm-parked-pile.sh unpark <id> [--as call|work]
 #   fm-parked-pile.sh list
 #
 # THE RECORD. The row's backlog hold is the only place a park lives: hold kind
@@ -40,10 +40,11 @@
 # It refuses a closed row, an idea, and a row held for anything other than the
 # captain (outside, load, firstmate's own later), so that unpark always gives
 # back exactly what was parked: lift that hold first if he means to set the item
-# aside. A row already parked with its record is left as it is. A row parked
-# without one, by a bare tasks-axi outside this script, is refused: what it was
-# can no longer be read from the row, so it is never guessed at, and the refusal
-# names the way back for a call and for work.
+# aside. His words must be one line of printable text, so the record reads the
+# same to every reader. A row already parked with its record is left as it is.
+# A row parked without one, by a bare tasks-axi outside this script, is refused:
+# what it was can no longer be read from the row, so it is never guessed at, and
+# the refusal names unpark --as as the way back.
 #
 # unpark gives back what was parked. A call is held for the captain again
 # through bin/fm-captain-hold.sh hold with its own reason, which keeps its origin
@@ -52,7 +53,10 @@
 # Captain's Call); only then is its body line removed, so the body is never left
 # empty. Work is unheld and may start. An unpark interrupted after the call came
 # back leaves a line on a row that is no longer parked, which means nothing, and
-# a second unpark removes it. A parked row with no record is refused for the same reason.
+# a second unpark removes it. A parked row with no record is refused unless
+# --as says what it was: `--as call` holds it for the captain again with its
+# hold reason as the question, as a call comes back; `--as work` unholds it.
+# --as is refused on a park with its record, which already says what it was.
 #
 # list prints the pile oldest first, one line per item:
 #   <id>  parked <YYYY-MM-DD>, <n> d ago  <call|work>  <title>: <his words>
@@ -214,7 +218,7 @@ hold_parked() {  # <id> <stored-reason>
 
 # The way back for a park made with no record, which may hold a call or work.
 stray_way_back() {  # <id>
-  printf "if it is his call, hold it for him again with its question, bin/fm-captain-hold.sh hold %s --reason '<the question and its options>'; if it is work, lift the hold with a bare tasks-axi unhold %s; then park it here again if he still means it set aside" "$1" "$1"
+  printf "bring it back with bin/fm-parked-pile.sh unpark %s --as call if it is his call (held for him again, its hold reason as the question) or --as work if it is work (free to start), then park it here again if he still means it set aside" "$1"
 }
 
 command_park() {
@@ -230,7 +234,7 @@ command_park() {
   done
   validate_id "$id"
   [ -n "$(printf '%s' "$his_words" | tr -d '[:space:]')" ] || fail "--words must carry the captain's words"
-  case "$his_words" in *$'\n'*|*$'\r'*) fail "--words must be one line" ;; esac
+  case "$his_words" in *[[:cntrl:]]*) fail "--words must be one line of printable text" ;; esac
   line="Parked: $(now_utc): $his_words"
   lock_task "$id"
   read_row "$id"
@@ -263,8 +267,17 @@ command_park() {
 }
 
 command_unpark() {
-  local id=${1:-} reason
-  [ "$#" -eq 1 ] || usage
+  local id=${1:-} as='' reason
+  [ "$#" -ge 1 ] || usage
+  shift
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --as) [ "$#" -ge 2 ] || usage; as=$2; shift ;;
+      *) usage ;;
+    esac
+    shift
+  done
+  case "$as" in ''|call|work) ;; *) usage ;; esac
   validate_id "$id"
   lock_task "$id"
   read_row "$id"
@@ -276,13 +289,16 @@ command_unpark() {
     fi
     fail "$id is not parked"
   fi
-  if reason_is_record; then
+  if [ -n "$as" ] && { reason_is_record || body_has_record; }; then
+    fail "$id is parked with its record, which already says what it was; unpark it without --as"
+  fi
+  if reason_is_record || [ "$as" = work ]; then
     fm_backlog_mutate "$DATA" unhold "$id" || fail "could not unpark $id: ${FM_BACKLOG_TRANSITION_ERROR:-unhold failed}"
     CARD_SYNC=1
     printf 'unparked: %s (work, free to start)\n' "$id"
     return 0
   fi
-  body_has_record \
+  body_has_record || [ "$as" = call ] \
     || fail "$id is parked with no record of what it was (a bare tasks-axi park, outside this script), so it cannot be given back exactly; $(stray_way_back "$id")"
   reason=$ROW_REASON
   # bin/fm-captain-hold.sh takes this same control lock.
@@ -309,7 +325,7 @@ command_list() {
     [ .backlog.records[]
       | select(.structured and .state != "done" and .hold_kind == "parked")
       | (.hold_reason // "") as $reason
-      | (if ($reason | test($re)) and ($reason | test("\n") | not) then ($reason | record) + {what: "work"}
+      | (if ($reason | test($re)) and ($reason | test("[[:cntrl:]]") | not) then ($reason | record) + {what: "work"}
          else ([.body_lines[]? | select(test($re)) | record] | last) as $line
          | if $line != null then $line + {what: "call"} else null end
          end) as $park

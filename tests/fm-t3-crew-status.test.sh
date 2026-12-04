@@ -765,6 +765,41 @@ test_a_waiting_thread_follows_crew_states_reading() {
   pass "fm-t3-crew-status: a thread T3 holds waiting reads at crew-state's reading of the worker's declarations"
 }
 
+# A sync request that arrives mid-pass runs a second pass in the same process;
+# that pass reads every worker afresh. Here a fake jq starts w1's no-mistakes
+# run and asks for one more pass just as the first pass stages its cards, so
+# the second pass's first reading comes from the run, not the pane.
+test_a_repeat_pass_reads_a_waiting_thread_afresh() {
+  local real_jq
+  make_home t3-repeat-pass
+  in_a_run
+  declares 'working [at=1700000000]: polling the board'
+  turn_is waiting
+  real_jq=$(command -v jq)
+  cat > "$HOME_DIR/fakebin/jq" <<SH
+#!/usr/bin/env bash
+case "\$*" in
+  *'{cards: .}'*)
+    if [ -e "$HOME_DIR/flip" ]; then
+      rm -f "$HOME_DIR/flip"
+      head=\$(git -C "$HOME_DIR/copy" rev-parse HEAD)
+      printf 'run:\n  id: "01RUN"\n  branch: fm/w1\n  status: running\n  head: "%s"\n  pr: ""\n  findings: none\n' "\$head" > "$HOME_DIR/run"
+      : > "$HOME_DIR/state/.t3-crew-status.again"
+    fi
+    ;;
+esac
+exec "$real_jq" "\$@"
+SH
+  chmod +x "$HOME_DIR/fakebin/jq"
+  cards sync || fail "the pass should pass"
+  assert_equals "Waiting" "$(card_of)" "a working claim on a waiting thread reads as the thread's own wait"
+  : > "$HOME_DIR/flip"
+  cards sync || fail "the passes should pass"
+  [ ! -e "$HOME_DIR/flip" ] || fail "the first pass never staged its cards"
+  assert_equals "$TESTING" "$(card_of)" "the repeat pass kept the first pass's reading of a waiting thread"
+  pass "fm-t3-crew-status: a repeat pass in one process reads a waiting thread afresh"
+}
+
 # A worker's own `paused [wait=job]` line (bin/fm-brief.sh tells a worker to
 # write it before ending a turn with a background shell or monitor running)
 # is a wait that ends by itself, the same reading bin/fm-park.sh makes, until
@@ -1306,6 +1341,33 @@ test_the_read_out_lists_what_the_cards_show() {
   pass "fm-wake-drain.sh: the read-out lists the boards, landings, and calls the cards show as the captain's move"
 }
 
+# A park follows what the captain parked: parking a call a worker raised sets
+# that call aside, not the worker's own landing or board, which still wait on
+# him on the card and in the read-out, while the parked call is never named.
+test_a_parked_call_leaves_its_workers_landing_and_board() {
+  local out
+  finished_unlanded_ship parked-call-landing
+  captain hold w1-call --title "Which pen" --reason "pick a pen" --origin w1 --repo sample >/dev/null \
+    || fail "a captain hold should succeed"
+  home_env "$ROOT/bin/fm-parked-pile.sh" park w1-call --words "not now" >/dev/null || fail "parking the call failed"
+  cards sync || fail "the pass should pass"
+  assert_equals "$WAITING" "$(card_of)" "a parked call hid its worker's landing on the card"
+  out=$(read_out)
+  assert_contains "$out" "w1: finished, and landing it needs the captain's word" "a parked call hid its worker's landing from the read-out"
+  assert_not_contains "$out" "w1-call" "the read-out named the parked call"
+
+  finished_scout parked-call-board
+  arm_board
+  captain hold w1-call --title "Which pen" --reason "pick a pen" --origin w1 --repo sample >/dev/null \
+    || fail "a captain hold should succeed"
+  home_env "$ROOT/bin/fm-parked-pile.sh" park w1-call --words "not now" >/dev/null || fail "parking the call failed"
+  cards sync || fail "the pass should pass"
+  assert_equals "$WAITING" "$(card_of)" "a parked call hid its worker's open board on the card"
+  out=$(read_out)
+  assert_contains "$out" "w1: its review board is open to the captain (lavish-board)" "a parked call hid its worker's board from the read-out"
+  pass "fm-t3-crew-status: a parked call sets aside only itself, never its worker's landing or board"
+}
+
 # The waiting list states its totals, lists the landings and the boards first,
 # and never leaves a call out: past its byte budget a call is named without its
 # title. Session start's compact form carries the same totals and every name.
@@ -1486,6 +1548,7 @@ test_a_job_wait_pause_reads_waiting
 test_a_waiting_thread_reads_waiting
 test_a_waiting_thread_keeps_the_captains_move
 test_a_waiting_thread_follows_crew_states_reading
+test_a_repeat_pass_reads_a_waiting_thread_afresh
 test_decision_key_alone_is_firstmates_move
 test_finished_ship_follows_its_merge_posture
 test_merged_pr_no_longer_waits_for_the_captain
@@ -1499,6 +1562,7 @@ test_open_board_is_the_captains_move
 test_open_board_precedence
 test_captain_hold_dated_ahead_is_scheduled
 test_the_read_out_lists_what_the_cards_show
+test_a_parked_call_leaves_its_workers_landing_and_board
 test_the_read_out_states_totals_and_names_every_call
 test_unreadable_status_log_leaves_the_card
 test_unreadable_turn_leaves_the_card
