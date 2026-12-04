@@ -351,6 +351,20 @@ test_open_decision_carries_its_time() {
     || fail "the compact preview did not carry the decision's time: $(cat "$out")"
   grep -Fx '  unstamped [api-shape]: pick REST or RPC' "$out" >/dev/null \
     || fail "the compact preview gave an unstamped decision a time: $(cat "$out")"
+
+  # Two open decisions with no later event: each shows its own opening note,
+  # so the newer one's time must not dress the 13-day-old one as fresh.
+  printf 'needs-decision [key=old-pick] [at=%s]: choose the old layout\n' "$((now - 13 * 86400))" > "$state/two.status"
+  printf 'needs-decision [key=new-pick] [at=%s]: choose the new layout\n' "$at" >> "$state/two.status"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" || fail "drain failed over two open decisions"
+  grep -Fx "two [key=new-pick] needs-decision, last update $when, 14 h ago: choose the new layout" "$out" >/dev/null \
+    || fail "the newest decision lost its own time: $(cat "$out")"
+  grep -Fx 'two [key=old-pick] needs-decision: choose the old layout' "$out" >/dev/null \
+    || fail "an older decision took a newer decision's time: $(cat "$out")"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" --preview "$dir/preview.summary" --compact > "$out" \
+    || fail "the compact preview failed over two open decisions"
+  grep -Fx '  two [old-pick]: choose the old layout' "$out" >/dev/null \
+    || fail "the compact preview gave an older decision a newer decision's time: $(cat "$out")"
   pass "each open decision says when its task last reported, in the drain and in the compact preview"
 }
 

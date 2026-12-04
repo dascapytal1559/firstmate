@@ -2824,6 +2824,7 @@ EOF
   assert_contains "$out" "  no status yet (1): task-14" "a task with no status was not named"
   assert_not_contains "$out" "endpoint dead" "a live endpoint was reported dead"
   assert_contains "$out" "PROJECTS: 25 registered" "the project count is missing"
+  assert_contains "$out" "WORKER ADDITIONS: config/brief-include.md" "the summary must point at the worker additions it leaves out"
   [ "${#out}" -le 6000 ] || printf '# note: summary is %s characters, above its 6000-character target\n' "${#out}"
   saved="$home/state/.session-start-last.txt"
   [ -f "$saved" ] || fail "the session start did not save what it printed"

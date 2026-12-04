@@ -769,13 +769,12 @@ print_waiting_compact() {  # <calls> <boards> <landings> <landing-names> <board-
 }
 
 # The words for when a task last reported, for an OPEN DECISIONS entry: its
-# newest crew status line's [at=] stamp as local day and time and how long ago,
-# like "last update 3 Dec 01:39, 14 h ago". Nothing when that line carries no
-# stamp, so an old line is never dressed as new.
-decision_update_words() {  # <status-file> <now-epoch>
-  local line at age when ago
-  [ ! -L "$1" ] || return 0
-  line=$(last_crew_status_line "$1")
+# newest crew status line's [at=] stamp (<line>, last_crew_status_line) as
+# local day and time and how long ago, like "last update 3 Dec 01:39, 14 h
+# ago". Nothing when that line carries no stamp, so an old line is never
+# dressed as new.
+decision_update_words() {  # <newest-crew-line> <now-epoch>
+  local line=$1 at age when ago
   at=$(status_line_at_epoch "$line") || return 0
   when=$(date -r "$at" '+%e %b %H:%M' 2>/dev/null || date -d "@$at" '+%e %b %H:%M' 2>/dev/null) || return 0
   age=$(($2 - at))
@@ -823,7 +822,7 @@ print_open_decisions_section() {
   local snapshot=${1:-} open task key verb note line item_bytes=220 global_bytes=4000
   local output='' used=0 shown=0 omitted=0 bytes mark waiting='' set_aside='' tab
   local newest newest_task='' newest_value='' compact_bytes=1500
-  local update update_value='' now n_set_aside=0
+  local update update_value='' now n_set_aside=0 newest_line newest_key=''
 
   if [ -n "$snapshot" ]; then
     open=$(scan_open_decisions_snapshot "$STATE" "$snapshot") || return 1
@@ -864,10 +863,18 @@ EOF
     if [ "$task" != "$newest_task" ]; then
       newest_task=$task
       newest_value=$(status_open_decision_newest "$STATE/$task.status")
-      update_value=$(decision_update_words "$STATE/$task.status" "$now")
+      newest_line=
+      [ -L "$STATE/$task.status" ] || newest_line=$(last_crew_status_line "$STATE/$task.status")
+      update_value=$(decision_update_words "$newest_line" "$now")
+      # When that newest line is itself a decision, an entry shows its own
+      # opening note, so the time is only that entry's: another open decision
+      # of the task shows no time rather than a newer one's.
+      newest_key=
+      [ -n "$newest_value" ] || _fm_decision_key "$newest_line" default newest_key || newest_key=
     fi
     newest=$newest_value
     update=$update_value
+    [ -n "$newest" ] || [ "$key" = "$newest_key" ] || update=
     if [ "$PREVIEW_COMPACT" = true ]; then
       line="  $task [$key]${update:+ $update}: ${newest:-$note}"
       fm_cap_line_var "$line" 199

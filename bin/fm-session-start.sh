@@ -267,9 +267,10 @@
 # state with the time of that state), the count of live workers and the work
 # under way grouped by each task's newest status line with dead endpoints
 # named, the ready rows, the previous dialog, and the registries as counts and
-# pointers. The read-once contract, backlog and status listings, worker
-# additions, rule files, full supervision protocol and closing reminder are
-# left out, because the session already has them or reads them by pointer. A
+# pointers, the worker additions (config/brief-include.md) among them. The
+# read-once contract, backlog and status listings, rule files, full
+# supervision protocol and closing reminder are left out, because the session
+# already has them or reads them by pointer. A
 # compact re-emit takes the same path. The summary aims at 6,000 characters and its test fails above
 # 9,000 (bin/fm-startup-memory-budget.sh channels owns the ceilings).
 # When any check fails, the RULES line names each gap and the full digest
@@ -1136,6 +1137,8 @@ EOF
   else
     printf 'PROJECTS: data/projects.md is absent; session-start-recovery owns rebuilding it.\n'
   fi
+  [ ! -f "$CONFIG/brief-include.md" ] \
+    || printf "WORKER ADDITIONS: config/brief-include.md (in every worker's instructions; read it before writing one that touches it).\n"
 }
 
 # The away posture, after its label: the record (bin/fm-afk-contract.sh) and
