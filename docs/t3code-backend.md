@@ -151,6 +151,10 @@ Writing a reference needs no T3 call: the thread is the one T3 names in each age
 - A backlog item added with `fm-tasks-axi.sh add` keeps the reference of the turn that queued it, and its first launch sends that one, whatever turn launches it, such as a recovery wake after a restart.
 - A steer through `fm-send.sh` keeps the reference in the steer's inbox record, and every doorbell for that record sends it, so a re-ring binds to the turn that wrote the steer; T3 moves the worker only when that turn was typed.
 - A note written with `fm-inbox.sh note` keeps the writer's own thread and time, and the wake about the note claims it.
+- A note the captain types on a review board passes no T3 thread, so it carries the browser the captain typed it in instead, `{"userAgent": "<user agent>"}`, which T3's `typedIn` takes and reads the way it reads the browser of a message typed in T3, so the work after the note counts to that device.
+  [`bin/fm-procevent-lavish.sh`](../bin/fm-procevent-lavish.sh) `typed-in` finds it, from the round's last typed note (a pick alone is a click and carries none); a worker's board round keeps it in the round's inbox record as `typed-in=`, which every doorbell for that record sends, and the wake about a round on one of Firstmate's own boards claims it.
+  Upstream Lavish does not record a note's browser: a local change to its server keeps the request's user agent on each queued note as `user_agent`, which an upgrade overwrites.
+  Once a home has seen a typed note carry one, a typed round without one is logged to `state/board-note-devices.log`, and the nightly check below raises it.
 - A condition-then-action follow-up armed with `fm-procevent-when.sh arm` keeps the arming turn's reference in its spec as `from_thread=`, and the wake that reports its fired result claims it.
 - A wake about a task claims with that task's own thread and no time, so the wake turn counts where the task counts now, re-roots included.
 - A landing keeps the landed task's thread as the latest landed origin, and a [clean restart](#clean-restart) sends it where T3's restart request declares `fromThread`, since a restart installs landed work.
@@ -168,6 +172,7 @@ Some work has no typed message behind it: FirstMate's own wake turns start from 
 Firstmate tells T3 where they come from with the fork's `t3_usage_claim` (the fork's `fork/README.md` "Phone vs computer split" owns how Usage counts a claim), through [`bin/fm-t3-usage-claim.sh`](../bin/fm-t3-usage-claim.sh), which owns each claim's exact rule:
 
 - **Wake turns.** The wake drain claims its turn, naming the thread alone so T3 picks the turn running now, for the presented wakes in order until T3 binds one: a task's own thread (a status line, a stale worker, an inactive outcome, a merge, an open decision, an arrived captain hold, a usage limit, a relayed supervision outcome, or a BRANCH OUTCOMES task), or the reference an inbox note or a captured condition-then-action follow-up recorded.
+  A round on one of Firstmate's own review boards offers the browser its last typed note was typed in.
   T3 refuses a thread whose work counts to no device, and the next wake gets its turn.
 - **Turns that file a voice journal.** The drain claims the wake turn of a voice journal's inbox note for the phone, and an agent filing a journal in any other turn runs `bin/fm-t3-usage-claim.sh turn --device phone`, so the journal and every worker launched from that turn count as journal work.
   T3 counts the claimed turn as journal work even when the captain typed it, keeping the device it was typed on.
@@ -191,7 +196,7 @@ Two kinds of session cannot inherit them, and Firstmate supplies them:
 - **Engine sessions.** The supervision host's engine runs with every hook off, so the host runs the hook that `config/session-register` names ([configuration](configuration.md#session-register-configsession-register)) before each engine turn, under the woken task, or under nothing for a wake about no task, which Usage counts to the computer.
   Each turn registers again, so a resumed conversation splits across its turns' tasks.
 
-A nightly check raises a backlog item for any of the previous day's usage still without device evidence, and for any of that day's failed claims, since a wake that fails to name its turn reads as upkeep: [`bin/fm-usage-labels-check.sh`](../bin/fm-usage-labels-check.sh).
+A nightly check raises a backlog item for any of the previous day's usage still without device evidence, for any of that day's failed claims, since a wake that fails to name its turn reads as upkeep, and for any typed board round that carried no browser: [`bin/fm-usage-labels-check.sh`](../bin/fm-usage-labels-check.sh).
 
 [`configuration.md`](configuration.md#task-metadata) owns the task metadata fields, and its [task-selector contract](configuration.md#task-selectors) owns routing to the recorded thread.
 

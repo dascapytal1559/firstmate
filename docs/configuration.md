@@ -3498,6 +3498,7 @@ The adapter's `live-steer` command is that decision.
 - With an older compatible Lavish the board keeps one round per listener: the runner stops after each round, the worker's re-arm starts the next listener, and `reply` refuses.
 
 The note reaches the worker as an ordinary steer, so how soon a busy worker reads it is a property of its runtime.
+On a T3 Code worker that steer also carries the browser the captain typed the round in, so the work after it counts to that device ([`t3code-backend.md`](t3code-backend.md#where-work-comes-from)).
 A T3 Code worker running Claude receives a steer sent mid-turn at its next tool call, while a tmux, Herdr, or other terminal worker sees it when its harness takes queued input; [`verification/runtime-backends.md`](verification/runtime-backends.md) records the measurements.
 
 **Post an agent reply**

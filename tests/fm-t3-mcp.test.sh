@@ -1945,7 +1945,65 @@ test_usage_claim_process_incident() {
   pass "fm-t3-mcp usage-claim --process incident: counts to the computer as incident work, proven by T3's answer, refused locally where T3 lacks it"
 }
 
+# --typed-in carries the browser a review-board note was typed in: on a send
+# and on a claim, only where T3 declares typedIn, and a browser T3 counts to
+# no device is the origin's refusal, so callers send again without it.
+test_typed_in_rides_send_and_claim() {
+  local project thread iphone mac
+  iphone='{"userAgent":"Mozilla/5.0 (iPhone; CPU iPhone OS 19_1 like Mac OS X) Mobile/15E148 Safari/604.1"}'
+  mac='{"userAgent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/142.0.0.0 Safari/537.36"}'
+  printf note > "$TMP_ROOT/note.txt"
+  printf refused > "$TMP_ROOT/refused.txt"
+  fresh_case typed-in '{"causedBy":true,"fromThread":true,"usageClaims":true,"typedIn":true}'
+  FM_WAKE=1 t3_coordinator "$(iso_in -60)"
+  mcp project-ensure --root "$TMP_ROOT/proj"
+  project=$(field "$OUT" projectId)
+  mcp launch --project "$project" --title crew --model-selection "$SEL" --worktree "$WT"
+  thread=$(field "$OUT" threadId)
+  mcp send --thread "$thread" --message-file "$TMP_ROOT/note.txt" --client-request-id req-t1 --typed-in "$iphone"
+  expect_code 0 "$RC" "a send typed in a browser succeeds: $ERR"
+  assert_equals "$iphone" "$(field "$(t3_fake_calls t3_thread_send | tail -1)" typedIn)" "the send carries the browser untouched"
+  assert_equals "$iphone" "$(field "$OUT" typedIn)" "and the result says it was sent"
+  assert_equals "" "$(field "$(t3_fake_calls t3_thread_send | tail -1)" fromThread)" "with no reference beside it"
+  mcp send --thread "$thread" --message-file "$TMP_ROOT/refused.txt" --client-request-id req-t2 --typed-in '{"userAgent":"curl/8.7.1"}'
+  expect_code 3 "$RC" "a browser T3 counts to no device fails the send"
+  assert_equals origin_refused "$(field "$OUT" error.code)" "typed as a refused origin, so the doorbell sends again without it"
+  assert_equals 0 "$(t3_fake_items "$thread" refused)" "and the refused message was not taken"
+  mcp send --thread "$thread" --message-file "$TMP_ROOT/note.txt" --client-request-id req-t3 --typed-in "$iphone" --from-thread '{"threadId":"coord"}'
+  expect_code 2 "$RC" "a browser beside a reference is invalid use"
+  mcp send --thread "$thread" --message-file "$TMP_ROOT/note.txt" --client-request-id req-t4 --typed-in '{"userAgent":"x","at":"now"}'
+  expect_code 2 "$RC" "a typed-in value names nothing but the browser"
+  mcp send --thread "$thread" --message-file "$TMP_ROOT/note.txt" --client-request-id req-t5 --typed-in '{"userAgent":""}'
+  expect_code 2 "$RC" "an empty browser is invalid use"
+  mcp launch --project "$project" --title crew --model-selection "$SEL" --worktree "$WT" --typed-in "$iphone"
+  expect_code 2 "$RC" "a launch takes no typed-in value"
+  mcp usage-claim --turn coord --typed-in "$mac"
+  expect_code 0 "$RC" "a claim typed in a browser succeeds: $ERR"
+  assert_equals computer "$(field "$OUT" device)" "counting to that browser's device"
+  assert_equals "$mac" "$(field "$(t3_fake_calls t3_usage_claim | tail -n 1)" typedIn)" "sent as T3's typedIn"
+  mcp usage-claim --turn coord --typed-in '{"userAgent":"Googlebot/2.1"}'
+  expect_code 3 "$RC" "a claim whose browser is on no device is refused"
+  assert_equals origin_refused "$(field "$OUT" error.code)" "as a refused origin, so the drain tries its next wake"
+  mcp usage-claim --turn coord --typed-in "$mac" --device phone
+  expect_code 2 "$RC" "a browser beside a device is invalid use"
+  fresh_case typed-in-undeclared '{"causedBy":true,"fromThread":true,"usageClaims":true}'
+  FM_WAKE=1 t3_coordinator "$(iso_in -60)"
+  mcp project-ensure --root "$TMP_ROOT/proj"
+  project=$(field "$OUT" projectId)
+  mcp launch --project "$project" --title crew --model-selection "$SEL" --worktree "$WT"
+  thread=$(field "$OUT" threadId)
+  mcp send --thread "$thread" --message-file "$TMP_ROOT/note.txt" --client-request-id req-t6 --typed-in "$iphone"
+  expect_code 0 "$RC" "a T3 without typedIn takes the send without it: $ERR"
+  assert_equals "" "$(field "$(t3_fake_calls t3_thread_send | tail -1)" typedIn)" "an undeclared browser is never sent"
+  assert_equals "" "$(field "$OUT" typedIn)" "and the result says none was sent"
+  mcp usage-claim --turn coord --typed-in "$iphone"
+  expect_code 4 "$RC" "a T3 whose claim takes no typedIn refuses locally"
+  assert_equals usage_claim_unsupported "$(field "$OUT" error.code)" "and typed so"
+  pass "fm-t3-mcp send/usage-claim --typed-in: the browser rides only where declared, and one T3 counts to no device is a refused origin"
+}
+
 t3_fake_start "$TMP_ROOT/server"
+test_typed_in_rides_send_and_claim
 test_usage_claim_targets_values_and_refusals
 test_restart_request_names_its_origin
 test_launch_and_send_carry_the_origin

@@ -172,6 +172,28 @@ test_failed_naming_calls_raise_the_item() {
   pass "fm-usage-labels-check: the day's failed naming calls raise the item, grouped by error"
 }
 
+# A typed board round that carried no browser although earlier ones did
+# (bin/fm-procevent-lavish.sh typed-in logs it) raises the same item.
+test_board_rounds_without_a_browser_raise_the_item() {
+  local text
+  fresh_case board-only "{\"usageReasons\":{\"rows\":[$(row typed claude 900 false)]}}"
+  printf '%s\n' \
+    "2026-11-15T10:00:00Z	lavish-a.3.result	a typed board note carries no browser" \
+    "2026-11-15T11:00:00Z	lavish-b.1.result	a typed board note carries no browser" \
+    "2026-11-15T14:00:00Z	lavish-c.1.result	the next day" > "$HOME_DIR/state/board-note-devices.log"
+  TZ=Australia/Melbourne "$CHECK" --day "$DAY" >/dev/null
+  expect_code 0 "$?" "board rounds without a browser raise the item"
+  text=$(cat "$BACKLOG")
+  assert_equals 1 "$(item_count)" "one item"
+  assert_contains "$text" "usage-labels-gap - Usage labels: 2 board rounds with no browser on $DAY" "the title counts the day's rounds, by local time"
+  assert_contains "$text" "local patch that records each note's browser" "the body names the lost Lavish patch"
+  fresh_case board-other-day "{\"usageReasons\":{\"rows\":[$(row typed claude 900 false)]}}"
+  printf '%s\n' "2026-11-15T14:00:00Z	lavish-c.1.result	the next day" > "$HOME_DIR/state/board-note-devices.log"
+  TZ=Australia/Melbourne "$CHECK" --day "$DAY" >/dev/null
+  assert_equals 0 "$(item_count)" "board rounds on other days raise nothing"
+  pass "fm-usage-labels-check: the day's typed board rounds with no browser raise the item"
+}
+
 test_an_unreadable_figure_is_raised_never_zero() {
   fresh_case nowatchdog '{}'
   "$CHECK" --day "$DAY" >/dev/null
@@ -226,5 +248,6 @@ fm_test_run \
   test_later_nights_update_the_open_item \
   test_an_unreadable_figure_is_raised_never_zero \
   test_failed_naming_calls_raise_the_item \
+  test_board_rounds_without_a_browser_raise_the_item \
   test_no_write_and_usage \
   test_nightly_checks_run_every_step

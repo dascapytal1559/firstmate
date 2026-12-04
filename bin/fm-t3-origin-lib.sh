@@ -17,6 +17,13 @@
 #     every doorbell for that record sends it (bin/fm-task-inbox-lib.sh);
 #   - bin/fm-inbox.sh note records the writer's own thread and time
 #     (from-thread=), which the wake about that note claims;
+#   - a review-board round records no thread: its typed-in value, the
+#     browser the captain typed the round's last note in,
+#     {"userAgent":"<user agent>"} (bin/fm-procevent-lavish.sh typed-in),
+#     rides as T3's typedIn, so the work after the note counts to that
+#     browser's device: bin/fm-procevent.sh keeps it in the worker's inbox
+#     record (typed-in=), and the wake about one of Firstmate's own boards
+#     claims it;
 #   - bin/fm-procevent-when.sh arm records it in the follow-up's spec
 #     (from_thread=), which the wake about its fired result claims;
 #   - bin/fm-tasks-axi.sh add records it as state/<id>.queued-origin, which
@@ -85,11 +92,12 @@ fm_t3_origin_resolve() {
   fi
 }
 
-# fm_t3_origin_flag <value>: the helper flag that sends <value>: --caused-by
-# for a cause written before references existed (it names a messageId),
-# --from-thread for a reference.
+# fm_t3_origin_flag <value>: the helper flag that sends <value>: --typed-in
+# for a typed-in value, --caused-by for a cause written before references
+# existed (it names a messageId), --from-thread for a reference.
 fm_t3_origin_flag() {
   case "$1" in
+    '{"userAgent":'*) printf '%s' --typed-in ;;
     *'"messageId"'*) printf '%s' --caused-by ;;
     *) printf '%s' --from-thread ;;
   esac

@@ -1437,14 +1437,15 @@ print_status_presentation() {  # [<deduped-raw-rows>]
 # origin an inbox note recorded (the phone for a voice journal's note,
 # request_id=voice-journal-*, and incident work for a production alert's note
 # from the incident intake, request_id=incident-*), or the origin a fired condition->action follow-up
-# was armed under, then the tasks BRANCH OUTCOMES presented. The first
+# was armed under, or the browser the captain typed a round's last note in on
+# one of Firstmate's own review boards, then the tasks BRANCH OUTCOMES presented. The first
 # candidate T3 binds wins, so a drain presenting an alert's note beside
 # other wakes counts as whichever of them was presented first. A note or
 # follow-up recorded before origin references existed passes its cause on
 # instead. A row naming none of these is upkeep. Only main in a T3 turn
 # claims; the call is bounded and its outcome never changes the drain's.
 claim_wake_usage() {
-  local rows=${1:-} kind key payload task origin cause device process note request
+  local rows=${1:-} kind key payload task origin cause device process typed note request
   local -a args=()
   [ "$ACTOR" = main ] && [ -n "${T3CODE_THREAD_ID:-}" ] || return 0
   while IFS=$'\t' read -r _ _ kind key payload; do
@@ -1453,6 +1454,7 @@ claim_wake_usage() {
     cause=
     device=
     process=
+    typed=
     case "$kind" in
       signal) task=${key%.status}; task=${task%.turn-ended} ;;
       stale) task=$(window_to_task "$key" "$STATE" 2>/dev/null) || task= ;;
@@ -1472,6 +1474,16 @@ claim_wake_usage() {
             if [ -f "$note" ]; then
               origin=$(sed -n '/^argv:$/q;s/^from_thread=//p' "$note" 2>/dev/null | head -n 1)
               [ -n "$origin" ] || cause=$(sed -n '/^argv:$/q;s/^caused_by=//p' "$note" 2>/dev/null | head -n 1)
+            fi
+            ;;
+          procevent:*:*)
+            # A round on one of Firstmate's own review boards: the browser
+            # the captain typed its last note in, or nothing for clicks
+            # (bin/fm-procevent-lavish.sh typed-in).
+            note=${key#procevent:}
+            note="$STATE/procevent-inbox/${note%:*}.${note##*:}.result"
+            if [ -f "$note" ] && [ "$(head -n 1 "${note%.result}.adapter" 2>/dev/null)" = lavish ]; then
+              typed=$(FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-procevent-lavish.sh" typed-in "$note" 2>/dev/null) || typed=
             fi
             ;;
           inbox:*)
@@ -1500,6 +1512,7 @@ claim_wake_usage() {
     [ -z "$cause" ] || args+=(--caused-by "$cause")
     [ -z "$device" ] || args+=(--device "$device")
     [ -z "$process" ] || args+=(--process "$process")
+    [ -z "$typed" ] || args+=(--typed-in "$typed")
   done <<ROWS
 $rows
 ROWS

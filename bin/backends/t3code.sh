@@ -281,8 +281,9 @@ process.stdout.write(require("crypto").createHash("sha256").update(require("fs")
 # including one before the request went out, leaves the earlier attempt
 # unproven and reads 7.
 # A JSON value in FM_T3_FROM_THREAD (bin/fm-t3-origin-lib.sh, which alone
-# decides one: a reference, or a cause recorded before references existed)
-# rides the send as fromThread or causedBy; any other value sends none. When
+# decides one: a reference, a review-board note's typed-in value, or a cause
+# recorded before references existed) rides the send as fromThread, typedIn,
+# or causedBy; any other value sends none. When
 # T3 refuses it, which proves the message was not taken, an error line
 # beginning "error: T3 refused the origin" goes to stderr and the message is
 # sent again under the same request id without it: a message is never held

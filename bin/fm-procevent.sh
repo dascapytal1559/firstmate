@@ -427,6 +427,19 @@ adapter_result_is_owner_ended() {  # <adapter> <result-file>
   "$script" owner-ended "$2" >/dev/null 2>&1
 }
 
+# Ask a built-in adapter for the browser the captain typed a captured round's
+# last note in, the inbox record's typed-in origin (bin/fm-t3-origin-lib.sh).
+# Prints it, or nothing for an extension result, an adapter without the
+# command, or a round of clicks only.
+adapter_result_typed_in() {  # <adapter> <result-file>
+  local script
+  fm_procevent_result_extension_load "$2"
+  [ "$?" -eq 1 ] || return 0
+  script=$(adapter_script "$1")
+  [ -f "$script" ] && [ ! -L "$script" ] || return 0
+  "$script" typed-in "$2" 2>/dev/null || true
+}
+
 # Ask the adapter whether its autohandled results announce themselves through a
 # durable downstream channel of their own (see the announcement-ownership note
 # in the header). Exit 0 is the only declaration; everything else - including a
@@ -907,7 +920,7 @@ cmd_register_extension() {
 # and drains until `fm_procevent_mark_handled` records it.
 publish_result() {  # <result-file>
   local result=$1 id seq adapter line status=1 owner_task='' message='' record=''
-  local ring_backend ring_target ring_meta inbox_dir handled_dir pre_existing existing new_record
+  local ring_backend ring_target ring_meta inbox_dir handled_dir pre_existing existing new_record typed_in=''
   id=$(fm_procevent_result_source_id "$result")
   seq=$(fm_procevent_result_sequence "$result")
   fm_procevent_source_id_valid "$id" || return 1
@@ -949,6 +962,10 @@ publish_result() {  # <result-file>
         # One fixed text per round: the inbox write deduplicates on it, so it
         # must not vary with anything probed at delivery time.
         message="Lavish review feedback round $seq is captured for task $owner_task at $result. Read it with bin/fm-procevent-lavish.sh read $result, post a short acknowledgement on the board right away with bin/fm-procevent-lavish.sh reply <artifact.html> --for $owner_task --agent-reply '<one line>' (skip it if that refuses for an older Lavish), apply the round, then re-arm the board with your reply and --through $seq. Anything the captain sends after this round arrives as its own note."
+        # The browser the captain typed the round in rides every doorbell for
+        # it, so the work after the note counts to that device. It comes from the
+        # capture alone, so the record stays the same for a round.
+        typed_in=$(adapter_result_typed_in "$adapter" "$result")
       fi
       # Snapshot the records that already exist (active and handled) before
       # the idempotent write, so a dedup match - including one already
@@ -959,7 +976,7 @@ publish_result() {  # <result-file>
       inbox_dir=$(fm_task_inbox_dir "$STATE" "$owner_task")
       handled_dir=$(fm_task_inbox_handled_dir "$STATE" "$owner_task")
       pre_existing=$(printf '%s\n' "$inbox_dir"/*.msg "$handled_dir"/*.msg 2>/dev/null)
-      record=$(fm_task_inbox_write_idempotent "$STATE" "$owner_task" "$message" 2>/dev/null || true)
+      record=$(fm_task_inbox_write_idempotent "$STATE" "$owner_task" "$message" '' "$typed_in" 2>/dev/null || true)
       [ -n "$record" ] && status=0
       new_record=0
       if [ "$status" -eq 0 ]; then

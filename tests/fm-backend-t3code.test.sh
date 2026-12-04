@@ -1619,6 +1619,37 @@ test_turn_start_carries_its_origin_and_never_drops_the_message() {
   pass "t3code turn_start: a handed origin rides the send, and a refused one is reported while the message goes out without it"
 }
 
+# A review-board round's note keeps the browser it was typed in as its inbox
+# record's typed-in origin; every doorbell for the record sends it as T3's
+# typedIn, and one T3 refuses never stops the doorbell.
+test_board_note_record_rings_with_its_browser() {
+  local thread=mcp:4b5c6d7e-8f90-4a1b-9c2d-3e4f5a6b7c8e rec err iphone
+  iphone='{"userAgent":"Mozilla/5.0 (iPhone; CPU iPhone OS 19_1 like Mac OS X) Mobile/15E148 Safari/604.1"}'
+  t3_case board-note-origin
+  t3_world "$(t3_thread_json "$thread" completed false)"
+  t3_origin_world
+  t3_world_set 'w.typedIn = true;'
+  rec=$(t3_run '. "$0/bin/fm-task-inbox-lib.sh"; fm_task_inbox_write "$FM_STATE_OVERRIDE" board-task "Lavish review feedback round 1" "" "$1"' "$iphone") \
+    || fail "writing a board round's record failed"
+  assert_grep "typed-in=$iphone" "$rec" "the record keeps the browser as its typed-in origin"
+  assert_no_grep "from-thread=" "$rec" "and names no thread"
+  [ "$(t3_run '. "$0/bin/fm-task-inbox-lib.sh"; fm_task_inbox_origin "$1"' "$rec")" = "$iphone" ] \
+    || fail "the record's origin reads back as the browser"
+  t3_run '. "$0/bin/fm-task-inbox-lib.sh"; fm_task_inbox_ring t3code "$1" "$2"' "$thread" "$rec" \
+    || fail "ringing the board round's record failed"
+  [ "$(t3_fake_calls t3_thread_send | tail -1 | node -e 'process.stdout.write(JSON.stringify(JSON.parse(require("fs").readFileSync(0, "utf8")).typedIn))')" = "$iphone" ] \
+    || fail "the doorbell carries the browser as typedIn, got: $(t3_fake_calls t3_thread_send | tail -1)"
+  assert_not_contains "$(t3_fake_calls t3_thread_send | tail -1)" fromThread "and no reference"
+  rec=$(t3_run '. "$0/bin/fm-task-inbox-lib.sh"; fm_task_inbox_write "$FM_STATE_OVERRIDE" board-task "Lavish review feedback round 2" "" "$1"' '{"userAgent":"curl/8.7.1"}') \
+    || fail "writing a second round's record failed"
+  err="$CASE_DIR/board-refused.err"
+  t3_run '. "$0/bin/fm-task-inbox-lib.sh"; fm_task_inbox_ring t3code "$1" "$2"' "$thread" "$rec" 2>"$err" \
+    || fail "a browser T3 refuses must not stop the doorbell: $(cat "$err")"
+  assert_contains "$(cat "$err")" "error: T3 refused the origin" "the refused browser is reported"
+  assert_not_contains "$(t3_fake_calls t3_thread_send | tail -1)" typedIn "the doorbell goes again without it"
+  pass "t3code doorbell: a board round's record keeps the browser it was typed in and rings with it as typedIn, and a refused one never stops the doorbell"
+}
+
 # A spawn from inside a T3 turn sends that thread, as of when it began, as
 # the worker's birth, and records nothing; a queued item sends what it was
 # queued with; a malformed explicit reference refuses first.
@@ -4063,6 +4094,7 @@ test_spawn_effective_downgrade_returns_lease
 test_spawn_external_forge_codex_ship_carries_push_guard
 test_kill_stops_delegated_threads
 test_turn_start_carries_its_origin_and_never_drops_the_message
+test_board_note_record_rings_with_its_browser
 test_spawn_sends_this_thread_as_its_origin
 test_spawn_launches_upkeep
 test_spawn_launches_journal

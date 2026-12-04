@@ -12,6 +12,7 @@
 #   fm-procevent-lavish.sh answers <result-file>
 #   fm-procevent-lavish.sh reconciles <result-file>
 #   fm-procevent-lavish.sh read <result-file>
+#   fm-procevent-lavish.sh typed-in <result-file>
 #   fm-procevent-lavish.sh source-id <artifact.html>
 #   fm-procevent-lavish.sh retire <artifact.html>
 #   fm-procevent-lavish.sh poll <artifact.html> [--agent-reply-file <path>]
@@ -86,6 +87,23 @@
 #            files that round without telling the worker what it just did.
 #            A captain-ended session or one still carrying content exits
 #            nonzero and keeps the stop-and-conclude instruction.
+# typed-in   Print the browser the captain typed this round's last note in,
+#            as {"userAgent":"..."}, the value T3 Code's typedIn takes, so the
+#            work after the note counts to the device it was typed on
+#            (docs/t3code-backend.md "Where work comes from"). Typed words are
+#            a message, a comment on an annotation, or the note written beside
+#            a pick (a choice's Context data `note`); a pick alone, an
+#            annotation with no comment, a layout-fix queue, and a whiteboard
+#            edit summary are clicks, so a round of clicks only prints nothing.
+#            The browser is the note's `user_agent`, which upstream Lavish does
+#            not record and a local patch to its server adds
+#            (docs/t3code-backend.md "Where work comes from"); a round whose
+#            typed words carry none prints nothing. Once this home has seen a
+#            typed note carry one (state/board-note-devices.seen), such a round
+#            also adds one line per result file to
+#            state/board-note-devices.log, which the nightly
+#            bin/fm-usage-labels-check.sh raises, since the patch was lost.
+#            Exit 1 when the result cannot be read completely.
 #
 # AN EMPTY BOARD CLOSE IS NOT NEWS, and that is what `silent` exists to say.
 # Closing a review surface that carried nothing is the single most common Lavish
@@ -1077,6 +1095,60 @@ cmd_read() {
   ' "$file" "$lifecycle" "$session_ended"
 }
 
+# The browser of the round's last typed note; the header's typed-in owns the
+# contract.
+cmd_typed_in() {
+  local file=${1-} value rc=0 state log line
+  [ -n "$file" ] || usage
+  [ -f "$file" ] && [ ! -L "$file" ] || die "result file does not exist: $file"
+  value=$(perl -MJSON::PP -MEncode=decode -e "$(lavish_result_parser)"'
+    use strict; use warnings;
+    my ($path) = @ARGV;
+    my ($form, $want, $items, $malformed) = lavish_result($path, "prompts|feedback");
+    # Only a complete read names the last typed note.
+    defined $form && $form ne "unrecognized" && !$malformed && @$items == $want or exit 1;
+    my $last;
+    for my $f (@$items) {
+      my $tag = defined $f->{tag} ? $f->{tag} : "";
+      my $prompt = defined $f->{prompt} ? $f->{prompt} : "";
+      my $typed;
+      if ($tag eq "message") {
+        $typed = length($prompt) || length(defined $f->{text} ? $f->{text} : "");
+      } elsif ($tag eq "choice") {
+        my $data = $prompt =~ /Context data:\s*(\{.*\})/s ? eval { decode_json($1) } : undef;
+        $typed = ref($data) eq "HASH" && defined($data->{note}) && !ref($data->{note}) && length($data->{note});
+      } elsif ($tag eq "layout-warnings" || $tag eq "whiteboard") {
+        $typed = 0;
+      } else {
+        $typed = length($prompt);
+      }
+      $last = $f if $typed;
+    }
+    exit 0 unless $last;
+    my $ua = defined $last->{user_agent} ? $last->{user_agent} : "";
+    exit 3 unless length $ua;
+    $ua = decode("UTF-8", $ua, Encode::FB_DEFAULT);
+    print JSON::PP->new->ascii->encode({ userAgent => substr($ua, 0, 512) });
+  ' "$file") || rc=$?
+  state="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
+  case "$rc" in
+    0)
+      [ -z "$value" ] || [ -e "$state/board-note-devices.seen" ] \
+        || { : > "$state/board-note-devices.seen"; } 2>/dev/null || true
+      printf '%s' "$value"
+      ;;
+    3)
+      [ -e "$state/board-note-devices.seen" ] || return 0
+      log="$state/board-note-devices.log"
+      grep -qF "$(printf '\t%s\t' "${file##*/}")" "$log" 2>/dev/null && return 0
+      line=$(printf '%s\t%s\t%s' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${file##*/}" \
+        "a typed board note carries no browser, so its work keeps its earlier device; the Lavish server no longer has the local patch that records it")
+      printf '%s\n' "$line" >> "$log" 2>/dev/null || true
+      ;;
+    *) die "cannot read the captured result: $file" ;;
+  esac
+}
+
 case "${1-}" in
   arm)       shift; cmd_arm "$@" ;;
   retire)    shift; cmd_retire "$@" ;;
@@ -1092,6 +1164,7 @@ case "${1-}" in
   answers)   shift; cmd_answers "$@" ;;
   reconciles) shift; cmd_reconciles "$@" ;;
   read)      shift; cmd_read "$@" ;;
+  typed-in)  shift; cmd_typed_in "$@" ;;
   ''|-h|--help|help) usage ;;
   *) die "unknown command: $1" ;;
 esac

@@ -49,6 +49,10 @@
 #                              T3 worker (a steer written before references
 #                              existed may carry caused-by=<cause-json>
 #                              instead, carried the same way)
+#   typed-in=<typed-in-json>   in place of from-thread=, on a review-board
+#                              round's note: the browser the captain typed
+#                              it in, carried to a T3 worker the same way
+#                              (bin/fm-t3-origin-lib.sh)
 #   --
 #   <exact message text; newlines are legal; a marked secondmate request keeps
 #    its from-firstmate marker and corr token verbatim in this body>
@@ -229,7 +233,7 @@ fm_task_inbox_lock_acquire() {  # <lock-path>
 
 # Write one record into the next sequence slot: temp-write, then atomic
 # rename. Prints the record path. Caller must hold .seq.lock.
-_fm_task_inbox_write_record_locked() {  # <inbox-dir> <text> [delivery-mode] [origin-reference]
+_fm_task_inbox_write_record_locked() {  # <inbox-dir> <text> [delivery-mode] [origin]
   local dir=$1 text=$2 delivery_mode=${3:-} origin=${4:-} seq tmp rec status=0
   case "$origin" in *$'\n'*) return 1 ;; esac
   seq=$(fm_task_inbox_next_seq "$dir")
@@ -243,7 +247,11 @@ _fm_task_inbox_write_record_locked() {  # <inbox-dir> <text> [delivery-mode] [or
       *) printf 'body-terminator=1\n' ;;
     esac
     [ "$delivery_mode" != fire-and-forget ] || printf 'delivery=fire-and-forget\n'
-    [ -z "$origin" ] || printf 'from-thread=%s\n' "$origin"
+    case "$origin" in
+      '') ;;
+      '{"userAgent":'*) printf 'typed-in=%s\n' "$origin" ;;
+      *) printf 'from-thread=%s\n' "$origin" ;;
+    esac
     printf -- '--\n'
     case "$text" in
       *$'\n') printf '%s' "$text" ;;
@@ -256,7 +264,7 @@ _fm_task_inbox_write_record_locked() {  # <inbox-dir> <text> [delivery-mode] [or
 
 # Durably enqueue one steer: temp-write, then atomic rename into the next
 # sequence slot. Prints the record path. Fails without a partial record.
-fm_task_inbox_write() {  # <state-dir> <task-id> <text> [delivery-mode] [origin-reference]
+fm_task_inbox_write() {  # <state-dir> <task-id> <text> [delivery-mode] [origin]
   local state=$1 task=$2 text=$3 delivery_mode=${4:-} origin=${5:-} dir lock rec status=0
   dir=$(fm_task_inbox_dir "$state" "$task")
   mkdir -p "$dir/handled" || return 1
@@ -279,7 +287,7 @@ fm_task_inbox_write() {  # <state-dir> <task-id> <text> [delivery-mode] [origin-
 # secondmate request embeds a per-request correlation token in its body. The
 # local plane keeps plain fm_task_inbox_write: its outcome is synchronous, so
 # a repeated identical local steer is a deliberate new instruction.
-fm_task_inbox_write_idempotent() {  # <state-dir> <task-id> <text> [delivery-mode] [origin-reference]
+fm_task_inbox_write_idempotent() {  # <state-dir> <task-id> <text> [delivery-mode] [origin]
   local state=$1 task=$2 text=$3 delivery_mode=${4:-} origin=${5:-} dir lock want have f rec='' status=0
   local first_line=${3%%$'\n'*} scan_dir
   dir=$(fm_task_inbox_dir "$state" "$task")
@@ -481,9 +489,9 @@ fm_task_inbox_composer_holds() {  # <backend> <target> <line> [expected-label]
   [ -n "$held" ] && [ "$(printf '%s' "$held" | tr -d '[:space:]')" = "$(printf '%s' "$3" | tr -d '[:space:]')" ]
 }
 
-# The record's from-thread header, else the caused-by header of a steer
-# written before references existed, or nothing; a record already moved into
-# handled/ is read there.
+# The record's from-thread or typed-in header, else the caused-by header of a
+# steer written before references existed, or nothing; a record already moved
+# into handled/ is read there.
 fm_task_inbox_origin() {  # <record-path>
   local rec=$1
   [ -f "$rec" ] || rec="${rec%/*}/handled/${rec##*/}"
@@ -491,6 +499,7 @@ fm_task_inbox_origin() {  # <record-path>
   awk '
     $0 == "--" { exit }
     index($0, "from-thread=") == 1 { origin = substr($0, 13) }
+    index($0, "typed-in=") == 1 { origin = substr($0, 10) }
     index($0, "caused-by=") == 1 { cause = substr($0, 11) }
     END { if (origin != "") print origin; else if (cause != "") print cause }
   ' "$rec"
