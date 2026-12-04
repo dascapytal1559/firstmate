@@ -53,19 +53,25 @@ body { background: var(--bg); color: var(--ink) }
 
 ## Order of the page
 
-1. The hero: a small kicker (project, kind of pass, round, date), the board's name as the heading, one lede on what this round is, the captain's own words for this round quoted, and the signature mark.
-2. **Open for you**: every open call written out plainly.
-   Each has its own id, a plain question as its title, one line per option, the worker's pick marked, and the section it is about.
-   Say to annotate a call or write in the conversation, in his own words; keep settled calls listed as settled, and list the choices the worker made for him where he can overrule them.
-3. The information and pictures, summary before detail: comparisons side by side, and each proposal or fix as its own section with its words beside its pictures.
-4. The rounds so far, each with his words and what changed.
-5. A footer on how the pictures were made: which data, made up or real, and when.
+1. The hero: a small kicker (project, kind of pass, date), the board's name as the heading, and the signature mark.
+2. On a board with more than one round, the round switcher: one switch button per round, the newest pressed on load, each showing its own round's panel and setting the others `hidden`.
+   A first-round board has no switcher and is one panel.
+3. The round's panel, which holds only that round's own material:
+   1. A lede on what this round is and what changed since the last, and the captain's own words for this round quoted.
+   2. **Open for you**: every open call written out plainly.
+      Each has its own id, a plain question as its title, one line per option, the worker's pick marked, and the section it is about.
+      Say to annotate a call or write in the conversation, in his own words; keep settled calls listed as settled, and list the choices the worker made for him where he can overrule them.
+   3. The information and pictures, summary before detail: comparisons side by side, and each proposal or fix as its own section with its words beside its pictures.
+   Material from an earlier round stays in that round's panel and is not repeated in a later one; a later panel links to it instead, and following the link switches to its round.
+   Only settled calls and the choices made for him carry forward, listed in the newest panel's Open for you where he decides.
+4. A footer on how the pictures were made: which data, made up or real, and when.
 
 No question forms, choice cards or prompt controls on the page, and not Lavish's input playbook: his answers arrive as notes and messages, which you read as words.
 
 ## Pictures and switches
 
 - Every switch is a group of native `<button type="button">` elements with `aria-pressed`, which Lavish leaves usable while annotating.
+- The round switcher is the first group in the sticky bar.
 - When pictures come in variants, show one variant at a time behind switches: Desktop and Phone, Day and Night, and Both, Before and After for a change.
   Start on Phone on a narrow screen and on the viewer's own day or night; a switch that applies to every picture appears once, in the sticky bar.
 - In annotate mode a click on a picture annotates it, so a tap never opens a picture.
@@ -82,6 +88,7 @@ No question forms, choice cards or prompt controls on the page, and not Lavish's
 ## Ids, files and the sandbox
 
 - Give each call, proposal, fix and figure a stable `id` named for what it is (`call-direction`, `fix-v1`), kept across rounds, so a note names exactly what it is on.
+  Each id appears once in the whole document, and an earlier round's panel stays in the page behind `hidden` rather than being removed, so a note on it still names it.
 - The board is one full HTML document with its pictures beside it, linked by relative path with no leading `/`.
 - Lavish runs the board in a sandbox without same-origin, so browser storage throws and a `fetch` of a sibling file is cross-origin.
   Keep what the page needs inside it, load pictures, audio and fonts through their own elements, and wrap any storage in `try`/`catch` so the page renders without it.
@@ -97,4 +104,5 @@ No question forms, choice cards or prompt controls on the page, and not Lavish's
 ## Check once
 
 Before arming, open the board once in a headless browser at about 1440 px and about 400 px wide, in day and night: every picture loads, nothing runs wider than the screen, and the switches and Full size buttons work.
+On a board with more than one round, the newest round's panel is short to read at about 400 px wide, with earlier rounds behind their switches.
 Fix what that shows, then arm.
