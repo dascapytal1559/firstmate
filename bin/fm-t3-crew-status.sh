@@ -178,11 +178,14 @@ dated_label() {  # <label> <YYYY-MM-DD or empty>
 
 # The label for <worker> between turns, or - to leave its card. <run> is the
 # run's label: Testing, - when the run cannot be read, or empty. <line> is
-# crew-state's reading. <thread-waiting> is 1 for the label the card takes
-# while T3 reads the thread waiting, else 0.
-between_label() {  # <worker> <state> <run> <line> <thread-waiting>
-  local worker=$1 state=$2 run=$3 line=$4 waiting=$5 log="$STATE/$1.status" meta="$STATE/$1.meta"
-  local kind set_aside=0 until='' listening=0 when
+# crew-state's reading; for the label the card takes while T3 reads the thread
+# waiting (<thread-waiting> 1, else 0) it is the reading without the live busy
+# read, since crew-state counts T3's waiting as busy.
+between_label() {  # <worker> <run> <line> <thread-waiting>
+  local worker=$1 run=$2 line=$3 waiting=$4 log="$STATE/$1.status" meta="$STATE/$1.meta"
+  local state kind set_aside=0 until='' listening=0 when
+  state=${line#state: }
+  state=${state%% *}
   if counts captain "$worker"; then
     printf 'Waiting for captain'
     return
@@ -195,21 +198,10 @@ between_label() {  # <worker> <state> <run> <line> <thread-waiting>
   fi
   kind=$(fm_meta_get "$meta" kind)
   kind=${kind:-ship}
-  # crew-state answered from the thread, and it counts T3's waiting as busy.
-  # For the between-turns label a busy thread means the worker works, and the
-  # pass that follows its turn's end reads what it then declares; for the
-  # waiting label the worker's state is what its status log declares, and the
-  # captain's-move reads below (an open board, a landing awaiting his word)
-  # read that declared state too, so the wait never hides his move.
+  # A busy thread means the worker works, and the pass that follows its turn's
+  # end reads what it then declares.
   case "$line" in
-    'state: '*' · source: pane'*)
-      if [ "$waiting" = 1 ]; then
-        state=$(status_line_state "$(status_current_line "$log" "$kind")")
-        line="state: $state · source: status-log"
-      elif [ "${line#state: working }" != "$line" ]; then
-        return
-      fi
-      ;;
+    'state: working · source: pane'*) return ;;
   esac
   ! fm_hold_set_aside "$worker" < "$WORK/holds" || set_aside=1
   if grep -Fqx -- "$worker" "$WORK/boards" && fm_board_counts "$worker" "$line" < "$WORK/holds"; then
@@ -232,6 +224,15 @@ between_label() {  # <worker> <state> <run> <line> <thread-waiting>
   elif [ "$state" != unknown ]; then
     printf 'Queued'
   fi
+}
+
+# The run's label for crew-state's <line>: Testing while a no-mistakes run is
+# active, - when the run cannot be read, else empty.
+run_label() {  # <line>
+  case "$1" in
+    'state: working · source: run-step'*|'state: parked · source: run-step'*) printf Testing ;;
+    'state: unknown · source: run-step'*|'') printf -- - ;;
+  esac
 }
 
 # One JSON label: the text, "" for none, null to leave the card.
@@ -261,7 +262,7 @@ publish() {  # <cards-file>
 
 # One pass: every live T3 ship and scout's wanted labels, sent in one session.
 sync_pass() {
-  local meta worker thread line state run working between waiting pids='' n=0
+  local meta worker thread line declared working between waiting pids='' n=0
   : > "$WORK/workers.tsv"
   for meta in "$STATE"/*.meta; do
     [ -e "$meta" ] || continue
@@ -291,21 +292,28 @@ sync_pass() {
   wait $pids
   fm_open_board_tasks "$STATE" | cut -f 1 > "$WORK/boards"
   FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-job.sh" live 2>/dev/null | cut -f 1 > "$WORK/jobs"
+  pids='' n=0
+  while IFS=$'\t' read -r worker thread; do
+    case "$(head -n 1 "$WORK/$n.state")" in
+      'state: '*' · source: pane'*)
+        FM_HOME="$FM_HOME" FM_CREW_STATE_NO_BUSY=1 "$SCRIPT_DIR/fm-crew-state.sh" "$worker" > "$WORK/$n.declared" 2>/dev/null </dev/null &
+        pids="$pids $!"
+        ;;
+    esac
+    n=$((n + 1))
+  done < "$WORK/workers.tsv"
+  # shellcheck disable=SC2086  # one pid per word
+  [ -z "$pids" ] || wait $pids
   NOW=$(date +%s)
   n=0
   while IFS=$'\t' read -r worker thread; do
     line=$(head -n 1 "$WORK/$n.state")
+    declared=$line
+    [ ! -e "$WORK/$n.declared" ] || declared=$(head -n 1 "$WORK/$n.declared")
     n=$((n + 1))
-    state=${line#state: }
-    state=${state%% *}
-    case "$line" in
-      'state: working · source: run-step'*|'state: parked · source: run-step'*) run=Testing ;;
-      'state: unknown · source: run-step'*|'') run=- ;;
-      *) run='' ;;
-    esac
-    working=$run
-    between=$(between_label "$worker" "$state" "$run" "$line" 0)
-    waiting=$(between_label "$worker" "$state" "$run" "$line" 1)
+    working=$(run_label "$line")
+    between=$(between_label "$worker" "$working" "$line" 0)
+    waiting=$(between_label "$worker" "$(run_label "$declared")" "$declared" 1)
     if fm_task_inbox_has_unhandled "$STATE" "$worker"; then
       between=$working
       waiting=$working

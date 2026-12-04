@@ -1611,7 +1611,8 @@ function causeFlag(flags) {
 }
 
 // A typed-in value from JSON text: an object of exactly a non-empty string
-// userAgent of at most USER_AGENT_MAX characters. Null for anything else.
+// userAgent of at most USER_AGENT_MAX UTF-16 code units. Null for anything
+// else.
 export function parseTypedIn(text) {
   let v;
   try {
@@ -1628,7 +1629,7 @@ export function parseTypedIn(text) {
 function typedInFlag(flags) {
   if (flags["typed-in"] === undefined) return null;
   const typedIn = parseTypedIn(flags["typed-in"]);
-  if (!typedIn) usage(`a typed-in value must be a JSON object of exactly a non-empty userAgent string of at most ${USER_AGENT_MAX} characters`);
+  if (!typedIn) usage(`a typed-in value must be a JSON object of exactly a non-empty userAgent string of at most ${USER_AGENT_MAX} UTF-16 code units`);
   return typedIn;
 }
 

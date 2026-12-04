@@ -54,8 +54,10 @@
 
 # fm_hold_counts: read the snapshot JSON on stdin and print one TSV line per
 # counted hold and task it counts for:
-#   <kind> <task> <row-id> <hold-origin> <hold-until> <unresolved blockers, comma-joined> <title>
-# in backlog order, the row's own line first. An absent origin, date, or blocker
+#   <kind> <task> <row-id> <hold-origin> <hold-until> <unresolved blockers, comma-joined> <title> <key>
+# in backlog order, the row's own line first. <key> is the status-log decision
+# key the call follows (its `Captain hold key:` body line, written by
+# bin/fm-captain-hold.sh hold --key). An absent origin, date, blocker, or key
 # is "-", so no column is ever empty and a tab-splitting read keeps every column in
 # place. Exit nonzero when the JSON cannot be read.
 fm_hold_counts() {
@@ -77,23 +79,29 @@ fm_hold_counts() {
     | ($row.id, ($row.hold_origin // empty)) as $task
     | [$counted, $task, $row.id, ($row.hold_origin // "-"), ($row.hold_until // "-"),
         (($row.unresolved_blocker_ids // []) | if length == 0 then "-" else join(",") end),
-        (($row.title // "") | gsub("[[:cntrl:]]+"; " "))]
+        (($row.title // "") | gsub("[[:cntrl:]]+"; " ")),
+        ([($row.body_lines // [])[] | capture("^Captain hold key: (?<k>[A-Za-z0-9._-]+) on [A-Za-z0-9._-]+$")? | .k] | first // "-")]
     | @tsv'
 }
 
-# fm_hold_counted <kind> <task>: read fm_hold_counts lines on stdin; exit 0 when
-# a line of <kind> counts for the task.
-fm_hold_counted() {  # <kind> <task>
-  awk -F '\t' -v kind="$1" -v task="$2" '$1 == kind && $2 == task { found = 1; exit } END { exit !found }'
+# fm_hold_counted <kind> <task> [<key>]: read fm_hold_counts lines on stdin;
+# exit 0 when a line of <kind> counts for the task. With <key>, a call raised
+# for the task counts only when it follows that decision key or follows none:
+# the task's own row counts whatever its key.
+fm_hold_counted() {  # <kind> <task> [<key>]
+  awk -F '\t' -v kind="$1" -v task="$2" -v key="${3:-}" '
+    $1 == kind && $2 == task && (key == "" || $3 == task || $8 == "-" || $8 == key) { found = 1; exit }
+    END { exit !found }'
 }
 
-# fm_hold_put_off <task>: read fm_hold_counts lines on stdin; exit 0 when the
-# captain put the task off to a date and print the latest such date. Exit 1
+# fm_hold_put_off <task> [<key>]: read fm_hold_counts lines on stdin; exit 0
+# when the captain put the task off to a date and print the latest such date.
+# <key> narrows the calls raised for the task as fm_hold_counted does. Exit 1
 # when no put-off counts for the task. A park is not a put-off: ask
 # fm_hold_counted parked <task>.
-fm_hold_put_off() {  # <task>
-  awk -F '\t' -v task="$1" '
-    $2 == task && $1 == "put-off" {
+fm_hold_put_off() {  # <task> [<key>]
+  awk -F '\t' -v task="$1" -v key="${2:-}" '
+    $2 == task && $1 == "put-off" && (key == "" || $3 == task || $8 == "-" || $8 == key) {
       found = 1
       if ($5 > latest) latest = $5
     }

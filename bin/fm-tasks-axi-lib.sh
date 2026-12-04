@@ -267,9 +267,12 @@ fm_tasks_axi_backend_available() {
 
 # Copy `tasks-axi ready` output from stdin to stdout without its idea rows, keeping
 # the count and the row table's length true and naming how many were dropped. Any
-# other text passes through unchanged.
-fm_tasks_axi_ready_without_ideas() {
-  awk '
+# other text passes through unchanged. The optional argument lists parked row ids,
+# one per line: those rows are left out too, since a date written around the
+# parked pile would otherwise list one as ready, and they are never named.
+fm_tasks_axi_ready_without_ideas() {  # [<parked-ids>]
+  FM_READY_PARKED_IDS=${1:-} awk '
+    BEGIN { n = split(ENVIRON["FM_READY_PARKED_IDS"], ids, "\n"); for (i = 1; i <= n; i++) if (ids[i] != "") skip[ids[i]] = 1 }
     { line[NR] = $0 }
     END {
       for (i = 1; i <= NR && !header; i++) {
@@ -280,21 +283,27 @@ fm_tasks_axi_ready_without_ideas() {
         sub(/^[^{]*\{/, "", fields)
         sub(/\}:$/, "", fields)
         columns = split(fields, name, ",")
-        for (i = 1; i <= columns; i++) if (name[i] == "kind") kind = i
+        for (i = 1; i <= columns; i++) {
+          if (name[i] == "kind") kind = i
+          if (name[i] == "id") id = i
+        }
       }
       last = header
-      if (kind) {
+      if (kind && id) {
         for (i = header + 1; i <= NR && line[i] ~ /^[[:space:]]/; i++) {
           split(line[i], cell, ",")
-          if (cell[kind] == "idea") { drop[i] = 1; ideas++ } else rows++
+          sub(/^[[:space:]]+/, "", cell[id])
+          if (cell[kind] == "idea") { drop[i] = 1; ideas++ }
+          else if (cell[id] in skip) { drop[i] = 1; dropped++ }
+          else rows++
           last = i
         }
       }
       for (i = 1; i <= NR; i++) {
         if (ideas && i == last + 1) note()
         if (i in drop) continue
-        if (ideas && i < header && line[i] ~ /^count: /) print "count: " rows + 0
-        else if (ideas && i == header) {
+        if ((ideas || dropped) && i < header && line[i] ~ /^count: /) print "count: " rows + 0
+        else if ((ideas || dropped) && i == header) {
           if (rows) { sub(/^ready\[[0-9]+\]/, "ready[" rows "]", line[i]); print line[i] }
           else print "ready: 0 unblocked queued tasks"
         }
@@ -306,4 +315,53 @@ fm_tasks_axi_ready_without_ideas() {
       printf "ideas: %d left out, never dispatchable (bin/fm-tasks-axi.sh list --state queued --kind idea)\n", ideas
     }
   '
+}
+
+# Copy a `tasks-axi list` listing that requested hold_kind from stdin to stdout
+# without the captain's parked rows, keeping the count and the row table's
+# length true, and name how many were left out on a `parked: <n> left out`
+# line after the rows: the parked pile is only counted, never named, until the
+# captain asks for it (docs/configuration.md "Parked"). With `count`, print
+# only that number; with `ids`, only the parked rows' ids, one per line, for
+# fm_tasks_axi_ready_without_ideas. A listing without a hold_kind column passes
+# through unchanged.
+fm_tasks_axi_list_without_parked() {  # [count|ids]
+  perl -e '
+    use strict;
+    use warnings;
+    my $mode = shift // "";
+    my @lines = <STDIN>;
+    my ($header, $column);
+    for my $i (0 .. $#lines) {
+      next unless $lines[$i] =~ /^tasks\[\d+\]\{([^}]*)\}:\n?$/;
+      my @names = split /,/, $1;
+      ($column) = grep { $names[$_] eq "hold_kind" } 0 .. $#names;
+      $header = $i;
+      last;
+    }
+    my ($kept, $parked, $last, %drop, @ids) = (0, 0, -1);
+    if (defined $column) {
+      $last = $header;
+      for (my $i = $header + 1; $i <= $#lines && $lines[$i] =~ /^  (.*)\n?$/; $i++) {
+        my @fields = $1 =~ /("(?:[^"\\]|\\.)*"|[^,]+)/g;
+        if (($fields[$column] // "") eq "parked") { $drop{$i} = 1; $parked++; push @ids, $fields[0] } else { $kept++ }
+        $last = $i;
+      }
+    }
+    if ($mode eq "count") { print "$parked\n"; exit }
+    if ($mode eq "ids") { print map { "$_\n" } @ids; exit }
+    if (!$parked) { print @lines; exit }
+    for my $i (0 .. $#lines) {
+      if ($drop{$i}) {
+      } elsif ($i < $header && $lines[$i] =~ /^count: /) {
+        print "count: $kept\n";
+      } elsif ($i == $header) {
+        (my $line = $lines[$i]) =~ s/^tasks\[\d+\]/tasks[$kept]/;
+        print $kept ? $line : "tasks: 0 besides the parked pile\n";
+      } else {
+        print $lines[$i];
+      }
+      print "parked: $parked left out, not named until the captain asks for the pile (bin/fm-parked-pile.sh list)\n" if $i == $last;
+    }
+  ' "${1:-}"
 }

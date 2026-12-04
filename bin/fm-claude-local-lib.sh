@@ -13,7 +13,8 @@
 # also follows an @path inside a sentence; a home's CLAUDE.local.md never relies
 # on that, so whole-line imports are the only ones counted here.
 #
-# Source it; it defines functions only. Bash 3.2 compatible.
+# Source it; it defines functions only; fm_claude_external_imports_approved
+# needs git and jq. Bash 3.2 compatible.
 
 # fm_claude_local_imports <file>: each import's path as written, one per line.
 fm_claude_local_imports() {
@@ -37,4 +38,18 @@ fm_claude_local_import_path() {
     "$home_prefix"*) printf '%s/%s' "$HOME" "${1#"$home_prefix"}" ;;
     *) printf '%s/%s' "$2" "$1" ;;
   esac
+}
+
+# fm_claude_external_imports_approved <folder>: exit 0 when Claude's own config
+# (${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json) records a yes to "Allow external
+# CLAUDE.md file imports?" for the project <folder> is in. Claude keys that
+# answer by the project's primary checkout, its real path, and loads no import
+# from outside the project without it (bin/fm-claude-trust.sh's header has the
+# measurement). Anything else, an unreadable config included, is no approval.
+fm_claude_external_imports_approved() {
+  local common project
+  common=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  project=$(CDPATH='' cd -P -- "$(dirname -- "$common")" 2>/dev/null && pwd -P) || return 1
+  jq -e --arg project "$project" '.projects[$project].hasClaudeMdExternalIncludesApproved == true' \
+    "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" >/dev/null 2>&1
 }

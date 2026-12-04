@@ -435,7 +435,7 @@ What the captain parks stays out of the way until he asks for it, and comes back
 A park has no date: FirstMate never starts a parked item, never gives it a date, and never brings it up in a check-in, a waiting list or a briefing; Bearings shows only how many there are.
 A date he names is not a park but a schedule, and the item comes back on that date.
 One command keeps the pile: it parks an item with his words and the time, keeps a parked question with its options as they were, lists the pile on request, and brings an item back as the call or work it was.
-He can still answer or archive a parked call without bringing it back first, and cleaning up its worker keeps it on the pile.
+He can still answer or archive a parked call without bringing it back first, and cleaning up its worker keeps it on the pile; parked work whose worker finished leaves the pile and shows as landed.
 Upstream's backlog tool has a parked hold kind that upstream FirstMate never reads or writes; the pile, and every reader that keeps a parked item out of view, are this fork's.
 Upstream's own parking ([`fm-park.sh`](bin/fm-park.sh)) is a different thing: a ship lane waiting for review.
 Details: [parked](docs/configuration.md#parked) and [`fm-parked-pile.sh`](bin/fm-parked-pile.sh).
@@ -691,13 +691,13 @@ Upstream: none.
 Every FirstMate session starts with less to read, and a rule that binds only at one moment loads at that moment.
 Two weeks of recorded sessions showed most of the always-loaded text going unused in most sessions while every request paid for it, so the fork changes four things:
 
-- **The contract.** Lines of `AGENTS.md` that bind only in one situation moved, word for word, into the skill that loads in that situation (`task-dispatch` and `knowledge-routing` are new), and the contract keeps each trigger.
+- **The contract.** Lines of `AGENTS.md` that bind only in one situation moved into the skill that loads in that situation (`task-dispatch` and `knowledge-routing` are new), and the contract keeps each trigger.
   A line that moved whole conflicts with its deletion when upstream changes it, so the nightly merge sees every such change and updates the skill's copy.
   The contract stays under 32,000 bytes, below the 32,768 bytes at which Codex cuts project instructions; a test fails above that, and the tracked `.codex/config.toml` raises the cut as a second guard.
 - **A check at the command.** A primary home's PreToolUse check, `bin/fm-rule-pretool-check.sh`, refuses a brief, spawn, promotion, landing, merge or cleanup once when its skill has not been loaded in the session, and refuses three command habits: reading the wake drain through a filter, a pipe before `&&` after a guarded step, and the page reader on an X post.
   It tests itself at every session start and says what is not enforced when that test fails.
 - **Rules loaded with every request.** A Claude home's own `CLAUDE.local.md` imports its rule files and the supervision core under `docs/supervision-protocols/core/`, the part of each protocol a session needs on every turn; each core file records the hash of the upstream protocol file it came from, and a test fails when that file changes.
-  Session start checks the imports and then prints a summary of about 3,000 characters instead of the full digest, with the lines a session relies on in its first 2,000; on any gap it names the gap and prints the full digest.
+  Session start checks the imports, and Claude's recorded yes to imports from outside the project when the home keeps rule files there, and then prints a summary that aims at 6,000 characters instead of the full digest, with the lines a session relies on in its first 2,000; on any gap it names the gap and prints the full digest.
   Other harnesses, and a home without the file, keep the full digest.
 - **What waits, in full.** The waiting list states its totals and names every landing, board and call, and an open decision reads at its task's newest status line, in the wake drain, in `bin/fm-crew-state.sh` and in the summary.
 - **What is running.** The summary's work-under-way groups read a live worker whose endpoint is busy as working even before its first status line, or when its newest line is only a note or a closed decision, using the same busy reading as `bin/fm-crew-state.sh`; a worker whose call was handed to another record is grouped with finished work, and the groups add up to the live-worker count.
@@ -709,12 +709,13 @@ Upstream: none.
 
 ### Rule changes checked on the way in
 
-A change to one of the captain's rule files goes through his rules runbook every time, whether FirstMate or a worker makes it, and the change is checked before the turn that made it can end.
+A change to one of the captain's rule files goes through his rules runbook every time, whether FirstMate or a Claude worker makes it, and the change is checked before the turn that made it can end.
 On 4 December four rules went into his files with no check of placement, conflicts, duplicates or size, because nothing noticed an edit to a rule file: the rule check watched commands, skills and page reads, and only in the main session.
 This fork changes three things:
 
 - **A gate at the edit.** In a home that keeps its rules runbook as a `captain-rules` skill, `bin/fm-rule-pretool-check.sh` refuses an Edit, Write, MultiEdit or NotebookEdit of a rule file, and a shell command that writes one, every time until that skill is loaded in the session.
-  It acts for task workers in a FirstMate checkout too, so its hook registrations no longer stop at `FM_TASK_ID`; a worker meets only this gate, never the main session's other checks.
+  It acts for Claude task workers in a FirstMate checkout too, so the Claude registration no longer stops at `FM_TASK_ID`; a worker meets only this gate, never the main session's other checks.
+  Codex workers run with hooks off, so they are not gated, and on a Codex primary the gate sees shell commands only: a Codex file edit is `apply_patch`, which it does not read.
 - **One list of rule files.** The tracked `preferences/*.md` plus the home's `config/rule-files`; `--rule-files` prints it, so the home's own post-change check reads the same list.
 - **A per-brief ceiling.** `bin/fm-startup-memory-budget.sh channels` also measures the standing text every brief carries against 18,000 characters.
 

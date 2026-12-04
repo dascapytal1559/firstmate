@@ -38,6 +38,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-brief.sh`            | Scaffold ship (explicit `--mode`, plus the project's registered `--forge` and `--pr`), scout, secondmate-charter, and Herdr-lab briefs, with Captain's intent and Firstmate spec subsections on ship/scout |
 | [`fm-dod-lib.sh`](../bin/fm-dod-lib.sh) | Own ship/scout worker role scope, ship definitions of done, the named-head reachability gate on ship `done:` acceptance, and the no-mistakes `--intent` contract |
 | `fm-brief-heading-lib.sh` | Single owner of reading a brief's sections, shared by the `--intent` contract, spawn and promotion validation, and `fm-dispatch-resolve.sh` |
+| `fm-brief-standing-lib.sh` | Single owner of the standing files every ship and scout brief carries (the shared preferences and the home's `config/brief-include.md`), read by `fm-brief.sh` and measured by `fm-startup-memory-budget.sh channels` |
 | `fm-herdr-lab.sh`        | Provision and guardedly operate an isolated, never-default Herdr lab session         |
 | `fm-herdr-lab-viewer.py` | The pty engine behind `fm-herdr-lab.sh viewer`: one real foreground Herdr client on a non-zero window grid |
 | `fm-hc-lab.sh`           | Provision and guardedly operate an isolated, never-default herdr-core (`hc`) lab session with a fleet-state tripwire and a serve/hold daemon sweep |
@@ -67,7 +68,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-arm-pretool-check.sh` | Stable PreToolUse transport for the watcher-arm command policy (docs/arm-pretool-check.md) |
 | `fm-arm-command-policy.mjs` | Semantic owner of the watcher-arm PreToolUse policy (docs/arm-pretool-check.md)   |
 | `fm-subagent-pretool-check.sh` | Primary-home delegation-shape PreToolUse guard (docs/subagent-guard.md) |
-| `fm-rule-pretool-check.sh` | PreToolUse check for rules a session must not skip: in the main session the skill gate (a gated command waits for its skill to load) and three command habits, and for the main session and task workers the rule-file gate (an edit of a rule file waits for the home's `captain-rules` skill); `--rule-files` prints the rule-file list and `--self-test` runs at session start |
+| `fm-rule-pretool-check.sh` | PreToolUse check for rules a session must not skip: in the main session the skill gate (a gated command waits for its skill to load) and three command habits, and for the main session and Claude task workers the rule-file gate (an edit of a rule file waits for the home's `captain-rules` skill; on Codex only the primary's shell commands); `--rule-files` prints the rule-file list and `--self-test` runs at session start |
 | `fm-rule-command-policy.mjs` | Shell parsing behind `fm-rule-pretool-check.sh`: which firstmate scripts a command really runs, which files it writes, and the habits it breaks |
 | `fm-supervision-instructions.sh` | Render the session-start primary-harness supervision block or the one-line repair instruction; `--core-files` and `--state-line` serve a Claude home that loads the supervision core |
 | `fm-protocol-core-check.sh` | Check that each always-loaded supervision core file still matches the hash of the upstream protocol file it was derived from |

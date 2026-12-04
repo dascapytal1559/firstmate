@@ -606,13 +606,14 @@ load_hold_counts() {
   HOLD_COUNTS_STATE=ok
 }
 
-# The mark on an OPEN DECISIONS entry whose task the captain set aside: parked,
-# or put off to a date. Exit 1 when neither counts for <task>.
-set_aside_mark() {  # <task>
+# The mark on an OPEN DECISIONS entry the captain set aside: parked, or put
+# off to a date, by its task or by the call that follows its key. Exit 1 when
+# neither counts for <task> and <key>.
+set_aside_mark() {  # <task> <key>
   local until
-  if printf '%s\n' "$HOLD_COUNTS" | fm_hold_counted parked "$1"; then
+  if printf '%s\n' "$HOLD_COUNTS" | fm_hold_counted parked "$1" "$2"; then
     printf 'parked'
-  elif until=$(printf '%s\n' "$HOLD_COUNTS" | fm_hold_put_off "$1"); then
+  elif until=$(printf '%s\n' "$HOLD_COUNTS" | fm_hold_put_off "$1" "$2"); then
     printf 'put off until %s' "$until"
   else
     return 1
@@ -656,7 +657,7 @@ print_waiting_for_captain_section() {
   # The tasks a due call already counts for, so a board or landing of the same
   # task is not listed twice.
   due=$(printf '%s\n' "$HOLD_COUNTS" | awk -F '\t' '$1 == "captain" { print $2 }')
-  while IFS=$tab read -r kind task row origin until blockers title; do
+  while IFS=$tab read -r kind task row origin until blockers title _; do
     case "$kind" in
       captain|behind|put-off)
         [ "$task" = "$row" ] || continue
@@ -802,8 +803,9 @@ decision_update_words() {  # <newest-crew-line> <now-epoch>
 # Bounded and silent: prints nothing when no decision is open, which is the
 # common case.
 #
-# An entry whose task the captain parked or put off to a date (load_hold_counts
-# above) is marked so (set_aside_mark), with the date of a put-off, and listed
+# An entry the captain parked or put off to a date (load_hold_counts above) -
+# its task, or the call that follows its key - is marked so (set_aside_mark),
+# with the date of a put-off, and listed
 # after every unmarked entry, so firstmate still sees it as context but never
 # reads it as a call waiting on the captain and the byte cap drops it first.
 # The captain's waiting calls are WAITING FOR CAPTAIN's.
@@ -837,7 +839,7 @@ print_open_decisions_section() {
   tab=$(printf '\t')
   while IFS=$tab read -r task key verb note; do
     [ -n "$task" ] || continue
-    if [ "$HOLD_COUNTS_STATE" = ok ] && mark=$(set_aside_mark "$task"); then
+    if [ "$HOLD_COUNTS_STATE" = ok ] && mark=$(set_aside_mark "$task" "$key"); then
       n_set_aside=$((n_set_aside + 1))
       [ "$PREVIEW_COMPACT" = true ] && continue
       set_aside="$set_aside$task$tab$key$tab$verb ($mark, not waiting on the captain)$tab$note

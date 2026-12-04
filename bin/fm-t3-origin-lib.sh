@@ -212,3 +212,19 @@ fm_t3_origin_landed() {
   line=$(_fm_t3_origin_first_line "$1/t3-landed-origin")
   case "$line" in *"$tab"*"$tab"*) printf '%s' "${line##*"$tab"}" ;; esac
 }
+
+# fm_t3_log_keep_tail <file>: trim one of the Usage-labelling logs
+# (state/t3-usage-claims.log, state/board-note-devices.log) to its newest 200
+# lines once it grows past 400.
+fm_t3_log_keep_tail() {
+  local file=$1 lines tmp
+  [ -f "$file" ] || return 0
+  lines=$(awk 'END { print NR }' "$file" 2>/dev/null) || return 0
+  [ "${lines:-0}" -gt 400 ] || return 0
+  tmp="$file.$$"
+  if tail -n 200 "$file" > "$tmp" 2>/dev/null; then
+    mv -f "$tmp" "$file" 2>/dev/null || rm -f "$tmp"
+  else
+    rm -f "$tmp"
+  fi
+}

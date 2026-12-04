@@ -37,6 +37,10 @@ install_runner() {  # <case-dir>
   cp "$ROOT/bin/fm-tasks-axi-lib.sh" "$dir/bin/"
   cp "$ROOT/bin/fm-hold-reason-lib.sh" "$dir/bin/"
   cp "$ROOT/bin/fm-backlog-transition-lib.sh" "$dir/bin/"
+  # Which open decisions the captain parked: the one hold rule over the
+  # backlog-only snapshot.
+  cp "$ROOT/bin/fm-hold-count-lib.sh" "$ROOT/bin/fm-fleet-snapshot.sh" "$ROOT/bin/fm-backend.sh" \
+    "$ROOT/bin/fm-ff-lib.sh" "$ROOT/bin/fm-landed-lib.sh" "$ROOT/bin/fm-merge-authority-lib.sh" "$dir/bin/"
   # The merge-notification marker reader behind the brief's landed section.
   cp "$ROOT/bin/fm-pr-lib.sh" "$dir/bin/"
   # The recorded-start owner behind the brief's dropped-start lines, with the
@@ -396,7 +400,13 @@ test_return_brief_composes_from_record_store_and_held_set() {
   printf 'window=synthetic:fm-fix-windows\nbackend=tmux\nkind=ship\n' > "$dir/home/state/fix-windows.meta"
   printf 'blocked [key=token]: firstmate can refresh the token\n' > "$dir/home/state/fix-windows.status"
   printf 'window=synthetic:fm-other\nbackend=tmux\nkind=ship\n' > "$dir/home/state/other.meta"
-  printf 'blocked [key=dep]: needs the upstream dependency\nneeds-decision [key=pick]: choose the target\n' > "$dir/home/state/other.status"
+  printf 'blocked [key=dep]: needs the upstream dependency\nneeds-decision [key=pick]: choose the target\nneeds-decision [key=shelf]: the shelved question\n' > "$dir/home/state/other.status"
+  printf 'window=synthetic:fm-set-aside\nbackend=tmux\nkind=ship\n' > "$dir/home/state/set-aside.meta"
+  printf 'needs-decision [key=later]: the parked work asks\n' > "$dir/home/state/set-aside.status"
+  (cd "$dir/home" && tasks-axi add shelf-call 'Shelved call' --file data/backlog.md >/dev/null \
+    && tasks-axi hold shelf-call --reason 'Parked: 2026-07-01T00:00:00Z: later' --kind parked --file data/backlog.md >/dev/null \
+    && perl -0pi -e 's/(- \[ \] shelf-call [^\n]*\n)/$1  Captain hold set: 2026-07-01T00:00:00Z\n  Captain hold origin: other\n  Captain hold key: shelf on other\n/' data/backlog.md) \
+    || fail "could not seed the parked keyed call"
   printf 'window=synthetic:fm-dead\nbackend=tmux\nkind=scout\n' > "$dir/home/state/dead.meta"
   printf 'failed: the reproduction never compiled\n' > "$dir/home/state/dead.status"
   outcome_in "$dir" append --task fix-windows --verdict captain \
@@ -454,7 +464,9 @@ test_return_brief_composes_from_record_store_and_held_set() {
   assert_contains "$out" 'awaiting the captain on the merge' "the hold reason was not listed"
   assert_contains "$out" 'tasks[1]{' "the held listing's count still included the parked item"
   assert_not_contains "$out" 'set-aside' "the return brief brought up an item the captain parked"
-  assert_contains "$out" '  1 item(s) parked, not listed until you ask for the pile' "the return brief did not count the parked pile"
+  assert_contains "$out" '  2 item(s) parked, not listed until you ask for the pile' "the return brief did not count the parked pile"
+  assert_not_contains "$out" 'the parked work asks' "the return brief brought up the open decision of work the captain parked"
+  assert_not_contains "$out" 'shelved question' "the return brief brought up the decision a parked call follows"
   assert_contains "$out" 'other [key=pick] needs your decision: choose the target' "the open decision was not listed under waiting on you"
   assert_contains "$out" 'fix-windows: blocked on a token only the captain holds; held for return' "the captain-verdict outcome was not listed"
   assert_contains "$out" 'fix-windows [key=token] still blocked, firstmate remediates before ordinary work' "the blocker sharing a task with a captain outcome was exempted"
@@ -462,7 +474,7 @@ test_return_brief_composes_from_record_store_and_held_set() {
   assert_contains "$out" 'dead: failed: the reproduction never compiled' "the failed task was not listed"
   assert_contains "$out" '4 routine outcome(s) recorded' "the routine outcome count was not reported"
   assert_contains "$out" 'other: resent the steer; worker resumed' "the routine outcome was not listed"
-  assert_contains "$out" 'Cost: 6 supervision outcome(s) recorded (4 routine, 2 captain); 3 task(s) live at return.' "the cost line is wrong"
+  assert_contains "$out" 'Cost: 6 supervision outcome(s) recorded (4 routine, 2 captain); 4 task(s) live at return.' "the cost line is wrong"
   assert_contains "$out" 'firstmate-actionable blocker: other [key=dep]' "the unreached blocker did not gate"
   assert_contains "$out" 'firstmate-actionable blocker: fix-windows [key=token]' "a captain outcome incorrectly exempted an open blocker"
   grep -F "$(printf 'contract\t')" "$gate" >/dev/null || fail "the gate did not retain the posture-record window"

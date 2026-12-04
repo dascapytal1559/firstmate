@@ -112,10 +112,15 @@ test_command_habits_are_refused_every_time() {
   expect_code 2 "$RC" "a guarded step piped before && must be refused"
   assert_contains "$OUT" 'guarded-pipe' "the pipe refusal must carry its code"
   for cmd in 'set -o pipefail; bin/fm-merge-local.sh t | tail -1 && git branch -d fm/t' \
-    'bin/fm-merge-local.sh t && git branch -d fm/t' 'bin/fm-teardown.sh t | tail -3'; do
+    'bin/fm-merge-local.sh t && git branch -d fm/t' 'bin/fm-teardown.sh t | tail -3' \
+    'bin/fm-merge-local.sh t >| /tmp/merge.log && git branch -d fm/t'; do
     call "$state" "$(bash_payload s1 "$cmd")"
-    expect_code 0 "$RC" "a guarded step run alone, under pipefail or with no chain after its pipe must pass: $cmd"
+    expect_code 0 "$RC" "a guarded step run alone, under pipefail, into a >| file or with no chain after its pipe must pass: $cmd"
   done
+  call "$state" "$(bash_payload s1 'bin/fm-merge-local.sh t >| /tmp/merge.log | tail -1 && git branch -d fm/t')"
+  expect_code 2 "$RC" "a guarded step whose >| redirection is followed by a real pipe into a chain must be refused"
+  call "$state" "$(bash_payload s1 'bin/fm-wake-drain.sh >| head')"
+  expect_code 0 "$RC" "a drain written to a file through >| is not a filtered drain, whatever the file is called"
   pass "a filtered drain and a guarded step piped into a chain are refused every time"
 }
 
@@ -307,6 +312,49 @@ test_shell_forms_that_reach_a_rule_file_are_gated() {
   pass "a glob, brace, >| or cd form that reaches a rule file is refused, and one that reaches another file is not"
 }
 
+# The session can name the home through $FM_HOME or ${FM_HOME}, in a path or as
+# the directory a cd moves to; every spelling reaches the same rule file.
+test_home_variable_spellings_are_gated() {
+  local home="$TMP_ROOT/rules-home-vars" cmd
+  make_rules_home "$home"
+  # shellcheck disable=SC2016 # single quotes intentional: commands under test, never expanded here
+  for cmd in 'echo x > "$FM_HOME/data/captain.md"' 'echo x > "${FM_HOME}/data/captain.md"' \
+    'cd "$FM_HOME" && echo x >> data/captain.md' 'cd "${FM_HOME}/data"; echo x > captain.md' \
+    '(cd $FM_HOME/data && sed -i s/a/b/ captain.md)'; do
+    home_call "$home" "$(shell_payload s1 /tmp "$cmd")"
+    expect_code 2 "$RC" "a write that names the home through a variable must be refused: $cmd"
+    assert_contains "$OUT" '[rule-file] data/captain.md is a rule file' "the refusal must name the file: $cmd"
+  done
+  # shellcheck disable=SC2016 # single quotes intentional: commands under test, never expanded here
+  for cmd in 'echo x > "${FM_HOME}/data/notes.md"' 'cd "$FM_HOME/data/archived" && echo x > captain.md'; do
+    home_call "$home" "$(shell_payload s1 /tmp "$cmd")"
+    expect_code 0 "$RC" "a write through the home variable to another file must pass: $cmd"
+  done
+  pass "a write that reaches a rule file through \$FM_HOME or \${FM_HOME}, in a path or a cd, is refused"
+}
+
+# A pattern matches as the shell's pathname expansion does, the way
+# --rule-files lists files: * stays inside one folder and skips a leading dot.
+test_rule_file_patterns_match_one_folder_like_rule_files() {
+  local home="$TMP_ROOT/rules-one-folder" listed
+  make_rules_home "$home"
+  mkdir -p "$home/preferences/drafts"
+  printf -- '- draft\n' > "$home/preferences/drafts/x.md"
+  printf -- '- hidden\n' > "$home/preferences/.draft.md"
+  listed=$(env -u FM_CONFIG_OVERRIDE HOME="$TMP_ROOT/user" FM_HOME="$home" "$CHECK" --rule-files)
+  assert_not_contains "$listed" 'drafts/x.md' "--rule-files must not list a file one folder below preferences/*.md"
+  assert_not_contains "$listed" '.draft.md' "--rule-files must not list a dot file under preferences/*.md"
+  home_call "$home" "$(edit_payload s1 Edit "$home/preferences/drafts/x.md")"
+  expect_code 0 "$RC" "an edit of a file --rule-files does not list must pass"
+  home_call "$home" "$(edit_payload s1 Edit "$home/preferences/.draft.md")"
+  expect_code 0 "$RC" "an edit of a dot file --rule-files does not list must pass"
+  home_call "$home" "$(shell_payload s1 "$home" 'cp preferences/crew.md preferences/crew.md.bak')"
+  expect_code 0 "$RC" "a backup copy beside a rule file must pass"
+  home_call "$home" "$(shell_payload s1 "$home" 'cp /tmp/new.md preferences/')"
+  expect_code 2 "$RC" "a copy into the rule files' folder must still be refused"
+  pass "the gate and --rule-files agree: a pattern's * never crosses a folder or reaches a dot file"
+}
+
 test_rule_file_list_is_the_tracked_default_plus_the_home_list() {
   local home="$TMP_ROOT/rules-list" out root
   make_rules_home "$home"
@@ -394,6 +442,8 @@ fm_test_run \
   test_rule_file_edit_is_refused_every_time_until_the_runbook_loads \
   test_shell_writes_to_rule_files_are_gated \
   test_shell_forms_that_reach_a_rule_file_are_gated \
+  test_home_variable_spellings_are_gated \
+  test_rule_file_patterns_match_one_folder_like_rule_files \
   test_rule_file_list_is_the_tracked_default_plus_the_home_list \
   test_excluded_file_is_not_gated \
   test_rule_file_gate_needs_the_runbook_in_the_home \

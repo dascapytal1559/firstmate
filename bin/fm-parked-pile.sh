@@ -26,11 +26,14 @@
 # (tasks-axi cannot empty a body, so a line in the body of work that had none
 # could never be removed; a line inside a call's reason would change the
 # question and, when the call comes back, read to bin/fm-captain-hold.sh hold
-# as a new call that drops its key.) Every reader classifies a row by its hold
-# kind alone (bin/fm-hold-count-lib.sh, bin/fm-bearings-snapshot.sh,
-# bin/fm-captain-hold.sh, bin/fm-teardown.sh); the line is restore and display
-# data. bin/fm-tasks-axi.sh refuses every other way to write, lift, or start a
-# parked row.
+# as a new call that drops its key.) Every other reader classifies a row by its
+# hold kind alone (bin/fm-hold-count-lib.sh, bin/fm-bearings-snapshot.sh,
+# bin/fm-captain-hold.sh); the line is restore and display data. Cleanup
+# (bin/fm-teardown.sh) alone also reads where it sits: it closes finished parked
+# work, whose reason is the record, and keeps a parked call
+# (bin/fm-backlog-transition-lib.sh's FM_BACKLOG_ROW_PARKED_WORK).
+# bin/fm-tasks-axi.sh refuses every other way to write, lift, or start a parked
+# row.
 #
 # park writes the call's body line first and its hold second, so a parked call
 # always carries its record; work is one write. It drops any date the hold had.
@@ -39,7 +42,8 @@
 # back exactly what was parked: lift that hold first if he means to set the item
 # aside. A row already parked with its record is left as it is. A row parked
 # without one, by a bare tasks-axi outside this script, is refused: what it was
-# can no longer be read from the row, so it is never guessed at.
+# can no longer be read from the row, so it is never guessed at, and the refusal
+# names the way back for a call and for work.
 #
 # unpark gives back what was parked. A call is held for the captain again
 # through bin/fm-captain-hold.sh hold with its own reason, which keeps its origin
@@ -53,10 +57,11 @@
 # list prints the pile oldest first, one line per item:
 #   <id>  parked <YYYY-MM-DD>, <n> d ago  <call|work>  <title>: <his words>
 # read from bin/fm-fleet-snapshot.sh, the projection Bearings and the waiting
-# list read, so the pile it prints is the count Bearings shows for this home. A
-# parked row with no record is not in the pile: a warning line after the pile
-# names it and its hold reason, so a park made around this script is never
-# silently missed.
+# list read. It is this home's recorded pile only, so it can be smaller than
+# Bearings' parked total, which also counts a park with no record and the parked
+# rows each secondmate home reports. A parked row with no record is not in the
+# pile: a warning line after the pile names it and its hold reason, so a park
+# made around this script is never silently missed.
 #
 # Writes go to this home's backlog through bin/fm-backlog-transition-lib.sh,
 # under the per-task control lock bin/fm-captain-hold.sh also takes. After a park
@@ -83,7 +88,7 @@ DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 # shellcheck source=bin/fm-wake-lib.sh disable=SC1091
 . "$SCRIPT_DIR/fm-wake-lib.sh"
 
-LINE_RE='^Parked: [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z: '
+LINE_RE=$FM_PARKED_RECORD_RE
 
 usage() {
   sed -n '/^# Usage:/,/^#   fm-parked-pile.sh list$/p' "$0" | sed 's/^# \{0,1\}//' >&2
@@ -207,6 +212,11 @@ hold_parked() {  # <id> <stored-reason>
     || fail "could not park $1: ${FM_BACKLOG_TRANSITION_ERROR:-hold failed}"
 }
 
+# The way back for a park made with no record, which may hold a call or work.
+stray_way_back() {  # <id>
+  printf "if it is his call, hold it for him again with its question, bin/fm-captain-hold.sh hold %s --reason '<the question and its options>'; if it is work, lift the hold with a bare tasks-axi unhold %s; then park it here again if he still means it set aside" "$1" "$1"
+}
+
 command_park() {
   local id=${1:-} his_words='' was line rest
   [ "$#" -ge 1 ] || usage
@@ -231,7 +241,7 @@ command_park() {
       printf 'already parked: %s\n' "$id"
       return 0
     fi
-    fail "$id is parked with no record of what it was (a bare tasks-axi park, outside this script), so it cannot be given back exactly; lift that hold with tasks-axi directly and park it again with its record"
+    fail "$id is parked with no record of what it was (a bare tasks-axi park, outside this script), so it cannot be given back exactly; $(stray_way_back "$id")"
   else
     case "$ROW_HOLD_KIND" in
       captain) was=call ;;
@@ -273,7 +283,7 @@ command_unpark() {
     return 0
   fi
   body_has_record \
-    || fail "$id is parked with no record of what it was (a bare tasks-axi park, outside this script), so it cannot be given back exactly; lift that hold with tasks-axi directly"
+    || fail "$id is parked with no record of what it was (a bare tasks-axi park, outside this script), so it cannot be given back exactly; $(stray_way_back "$id")"
   reason=$ROW_REASON
   # bin/fm-captain-hold.sh takes this same control lock.
   unlock_task

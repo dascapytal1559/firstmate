@@ -162,6 +162,34 @@ test_cleanup_keeps_a_parked_call_parked() {
   pass "the completion gate accepts a parked call, and cleanup keeps a parked item parked"
 }
 
+# Parked work is finished when its worker is cleaned up: cleanup closes it with
+# its park lifted, so it leaves the pile and is never read as free to start.
+test_cleanup_closes_finished_parked_work() {
+  local home id show
+  home=$(make_home teardown-parked-work)
+  id=sample-buckle-review
+  mkdir -p "$home/data/$id"
+  tasks_in "$home" add "$id" "Investigate sample buckle options" --kind scout \
+    --repo sample --start >/dev/null || fail "could not create the investigation fixture"
+  write_origin_meta "$home" "$id"
+  printf 'done: report complete\n' > "$home/state/$id.status"
+  printf '# Sample buckles\n\nBrass is the better buckle.\n' > "$home/data/$id/report.md"
+  run_pile "$home" park "$id" --words "snoozed while it finishes" > "$home/park.out" \
+    || fail "could not park the work"
+  assert_grep "parked: $id (work)" "$home/park.out" "the fixture was not parked as work"
+  run_captain "$home" complete "$id" --none >/dev/null || fail "the completion gate refused finished parked work"
+
+  run_teardown "$home" "$id" > "$home/teardown.out" 2> "$home/teardown.err" \
+    || fail "cleanup of finished parked work failed: $(cat "$home/teardown.err")"
+  show=$(tasks_in "$home" show "$id" --full) || fail "the finished work is gone after cleanup"
+  assert_contains "$show" "state: done" "cleanup left finished parked work open"
+  assert_contains "$show" 'hold_kind: "-"' "the closed work still reads as parked"
+  assert_grep "Backlog: $id is closed" "$home/teardown.out" "cleanup did not say the work closed"
+  run_pile "$home" list > "$home/list.out" || fail "the parked pile could not be listed"
+  assert_equals "Parked: 0" "$(cat "$home/list.out")" "the finished work stayed on the parked pile"
+  pass "cleanup closes finished parked work and lifts its park"
+}
+
 test_retained_row_artifacts_survive_captain_answers() {
   local home retained_id precedence_id rejected_id rejected_local_id report_question_id
   local approved_id released_id local_id answered_id reportless_scout_id legacy_id
@@ -480,12 +508,11 @@ SH
   pass "an interrupted cleanup keeps the captain call recoverable and session start retains it"
 }
 
-# A cleanup recorded as a close, interrupted, and the item parked before the
-# replay: the replay keeps it on the parked pile rather than close it.
-test_interrupted_cleanup_keeps_an_item_parked_since() {
-  local home id wt show rc bootstrap
-  home=$(make_home teardown-parked-interrupted)
-  id=sample-parked-cleanup-failure
+# A cleanup recorded as a close is interrupted, then the item is parked before
+# session start replays it: a parked call stays on the pile, while parked work,
+# which is finished, closes with its park lifted. Prints the bootstrap output.
+interrupted_cleanup_then_park() {  # <home> <id> <call|work>
+  local home=$1 id=$2 what=$3 wt rc
   wt="$home/projects/$id"
   mkdir -p "$home/data/$id" "$wt" "$home/projects/sample"
   git -C "$home/projects/sample" init -q || fail "could not initialize the project fixture"
@@ -512,20 +539,47 @@ SH
   [ "$rc" -ne 0 ] || fail "cleanup succeeded despite the failed worktree return"
   assert_present "$home/state/$id.backlog-close" "a failed cleanup lost its pending close record"
 
-  run_pile "$home" park "$id" --words "park this one" >/dev/null || fail "could not park the item"
+  if [ "$what" = call ]; then
+    run_captain "$home" hold "$id" --reason "captain must say whether to keep investigating" >/dev/null \
+      || fail "could not hold the item for the captain"
+  fi
+  run_pile "$home" park "$id" --words "park this one" > "$home/park.out" || fail "could not park the item"
+  assert_grep "parked: $id ($what)" "$home/park.out" "the fixture was not parked as $what"
   fm_fake_exit0 "$home/fakebin" treehouse
-  bootstrap=$(PATH="$home/fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" \
+  PATH="$home/fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" \
     FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
     FM_CONFIG_OVERRIDE="$home/config" FM_BOOTSTRAP_NETWORK=skip \
-    "$ROOT/bin/fm-bootstrap.sh" 2>&1) \
-    || fail "session start could not replay the interrupted cleanup: $bootstrap"
+    "$ROOT/bin/fm-bootstrap.sh" 2>&1 \
+    || fail "session start could not replay the interrupted cleanup"
+  assert_absent "$home/state/$id.backlog-close" "session start left the pending record behind"
+}
+
+test_interrupted_cleanup_keeps_a_call_parked_since() {
+  local home id show bootstrap
+  home=$(make_home teardown-parked-interrupted)
+  id=sample-parked-cleanup-failure
+  bootstrap=$(interrupted_cleanup_then_park "$home" "$id" call) || fail "the interrupted cleanup fixture failed"
   assert_contains "$bootstrap" "kept the backlog item for $id open, still held for the captain or in his parked pile" \
     "session start did not report the kept item"
-  assert_absent "$home/state/$id.backlog-close" "session start left the pending record behind"
-  show=$(tasks_in "$home" show "$id" --full) || fail "session start erased the parked item"
-  assert_contains "$show" "state: queued" "session start closed the parked item"
-  assert_contains "$show" "hold_kind: parked" "session start took the item off the parked pile"
-  pass "an interrupted cleanup replayed after a park keeps the item parked"
+  show=$(tasks_in "$home" show "$id" --full) || fail "session start erased the parked call"
+  assert_contains "$show" "state: queued" "session start closed the parked call"
+  assert_contains "$show" "hold_kind: parked" "session start took the call off the parked pile"
+  pass "an interrupted cleanup replayed after a call was parked keeps the call parked"
+}
+
+test_interrupted_cleanup_closes_work_parked_since() {
+  local home id show bootstrap
+  home=$(make_home teardown-parked-work-interrupted)
+  id=sample-parked-work-cleanup-failure
+  bootstrap=$(interrupted_cleanup_then_park "$home" "$id" work) || fail "the interrupted cleanup fixture failed"
+  assert_contains "$bootstrap" "closed the backlog item for $id after interrupted cleanup" \
+    "session start did not close the finished parked work"
+  show=$(tasks_in "$home" show "$id" --full) || fail "session start erased the finished work"
+  assert_contains "$show" "state: done" "session start left finished parked work open"
+  assert_contains "$show" 'hold_kind: "-"' "the closed work still reads as parked"
+  run_pile "$home" list > "$home/list.out" || fail "the parked pile could not be listed"
+  assert_equals "Parked: 0" "$(cat "$home/list.out")" "the finished work stayed on the parked pile"
+  pass "an interrupted cleanup replayed after work was parked closes the work and lifts its park"
 }
 
 test_answer_before_cleanup_replay_preserves_the_retained_report() {
@@ -2330,7 +2384,9 @@ test_teardown_never_closes_a_captain_held_task
 test_cleanup_keeps_a_parked_call_parked
 test_retained_row_artifacts_survive_captain_answers
 test_interrupted_cleanup_keeps_the_captain_call_recoverable
-test_interrupted_cleanup_keeps_an_item_parked_since
+test_interrupted_cleanup_keeps_a_call_parked_since
+test_interrupted_cleanup_closes_work_parked_since
+test_cleanup_closes_finished_parked_work
 test_answer_before_cleanup_replay_preserves_the_retained_report
 test_answer_before_cleanup_replay_notes_a_retained_gerrit_change
 test_unusable_pending_close_record_names_its_reason

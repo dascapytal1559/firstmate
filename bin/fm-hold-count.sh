@@ -12,13 +12,13 @@
 #   fm-hold-count.sh
 #
 # Output, one TSV line per fact and task it counts for, no column ever empty:
-#   <kind> <task> <row-id> <hold-origin> <hold-until> <blockers> <title>
+#   <kind> <task> <row-id> <hold-origin> <hold-until> <blockers> <title> <key>
 #     the backlog's holds, exactly as fm_hold_counts prints them (kinds
 #     captain, behind, put-off, parked, future, bedtime, t3-restart).
-#   board <task> <source-id> - - - -
+#   board <task> <source-id> - - - - -
 #     a review board the task holds open that is the captain's move
 #     (fm_board_counts).
-#   landing <task> <task> - - - <PR URL or ->
+#   landing <task> <task> - - - <PR URL or -> -
 #     a finished ship whose landing needs the captain's word.
 #   Every task holding an open board and every recorded ship whose yolo is not
 #   on is read with bin/fm-crew-state.sh, each read bounded by
@@ -103,7 +103,7 @@ state_line() {  # <worker>: crew-state's first line for it, empty when unread
 while IFS=$'\t' read -r task source; do
   [ -n "$task" ] || continue
   fm_board_counts "$task" "$(state_line "$task")" < "$WORK/holds" || continue
-  printf 'board\t%s\t%s\t-\t-\t-\t-\n' "$task" "$source"
+  printf 'board\t%s\t%s\t-\t-\t-\t-\t-\n' "$task" "$source"
 done < "$WORK/boards"
 
 # Finished ships whose landing needs the captain's word.
@@ -116,6 +116,6 @@ for meta in "$STATE"/*.meta; do
   [ "$(fm_meta_get "$meta" yolo)" != on ] || continue
   fm_ship_awaits_word "$STATE" "$worker" "$(state_line "$worker")" || continue
   pr=$(fm_meta_get "$STATE/$worker.meta" pr)
-  printf 'landing\t%s\t%s\t-\t-\t-\t%s\n' "$worker" "$worker" "${pr:--}"
+  printf 'landing\t%s\t%s\t-\t-\t-\t%s\t-\n' "$worker" "$worker" "${pr:--}"
 done
 exit 0

@@ -546,9 +546,10 @@ A date he names is not a park: a call put off to a date is a captain hold with `
 
 The rest of FirstMate reads a parked row as follows:
 
-- [`bin/fm-tasks-axi.sh`](../bin/fm-tasks-axi.sh) refuses `hold --kind parked`, and `start` or `unhold` of a parked row, each naming the pile's command.
-- Bearings leaves parked rows out of Charted Next and shows only their count, and the waiting list, the return brief and session start's compact decisions list never name one; a parked hold never comes back by a date, even one written around the pile.
-- [`bin/fm-captain-hold.sh`](../bin/fm-captain-hold.sh) accepts a parked call in the completion gate and answers it directly, so he can archive or decide it without bringing it back first, and cleanup keeps a parked row open on the pile.
+- [`bin/fm-tasks-axi.sh`](../bin/fm-tasks-axi.sh) refuses `hold --kind parked`, and `hold`, `start` or `unhold` of a parked row, each naming the pile's command, and its `ready` leaves parked rows out.
+- Bearings leaves parked rows out of Charted Next and shows only their count, and the waiting list, the return brief, and session start's backlog listing and compact decisions list never name one, nor an open decision that a parked task or call stands for, and the return brief and session start's backlog listing count them; a parked hold never comes back by a date, even one written around the pile.
+- [`bin/fm-captain-hold.sh`](../bin/fm-captain-hold.sh) accepts a parked call in the completion gate and answers it directly, so he can archive or decide it without bringing it back first; a parked call's key or PR policy settles it as it would an active call, and its PR policy survives `unpark`.
+- Cleanup keeps a parked call open on the pile, and a park with no record too, since it may be a call; parked work whose worker finished is closed with its park lifted, so it shows as landed and is never started again.
 - A T3 card reads `Parked`.
 
 ### Automatic dispatch and completion
@@ -1470,7 +1471,8 @@ Upstream's route for a shareable default is a starter file under `docs/examples/
 
 ## Rule files (config/rule-files)
 
-A home that keeps its rules runbook as a `captain-rules` skill (`.agents/skills/captain-rules/SKILL.md`) has its rule files guarded: an edit of one, by firstmate or by a worker in a FirstMate checkout, is refused until that skill has been loaded in the session.
+A home that keeps its rules runbook as a `captain-rules` skill (`.agents/skills/captain-rules/SKILL.md`) has its rule files guarded: an edit of one, by firstmate or by a Claude worker in a FirstMate checkout, is refused until that skill has been loaded in the session.
+On Codex only the primary's shell commands are checked: Codex workers run with hooks off, and a Codex file edit (`apply_patch`) is not read.
 The rule files are this fork's tracked `preferences/*.md` plus what the home lists in `config/rule-files`, one path or glob per line, relative to the home unless it starts with `/` or `~/`, with `#` comments.
 A line starting with `!` removes the files it matches, as in `.gitignore`, for example the upstream `captain-hold-lifecycle` skill under a `.agents/skills/captain-*/SKILL.md` glob.
 `bin/fm-rule-pretool-check.sh --rule-files` prints the resolved list, so a home's own post-change check reads the same list the gate does.

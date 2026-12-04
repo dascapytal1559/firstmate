@@ -195,6 +195,8 @@ esac
 . "$SCRIPT_DIR/fm-dod-lib.sh"
 # shellcheck source=bin/fm-role-lib.sh
 . "$SCRIPT_DIR/fm-role-lib.sh"
+# shellcheck source=bin/fm-brief-standing-lib.sh
+. "$SCRIPT_DIR/fm-brief-standing-lib.sh"
 PAUSED_VERB=${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}
 IFS= read -r -d '' CREWMATE_PAUSE_INSTRUCTIONS <<EOF || true
    Use \`$PAUSED_VERB: {why}\` - distinct from \`blocked:\` - when deliberately waiting for work or an external condition expected to clear on its own.
@@ -497,14 +499,16 @@ shift_headings() {
 PREFERENCES_BODY=
 BRIEF_INCLUDE_BODY=
 if [ "$KIND" != secondmate ]; then
-  for preference in crew workers-howto; do
-    read_brief_file "$FM_ROOT/preferences/$preference.md"
+  while IFS= read -r preference; do
+    read_brief_file "$preference"
     # Shift the file's own headings below the brief's: the brief's machine-read
     # top-level headings stay its own.
     [ -z "$BRIEF_FILE_BODY" ] \
       || PREFERENCES_BODY="$PREFERENCES_BODY${PREFERENCES_BODY:+$'\n\n'}$(printf '%s\n' "$BRIEF_FILE_BODY" | shift_headings)"
-  done
-  read_brief_file "$CONFIG/brief-include.md"
+  done <<EOF
+$(fm_brief_preference_files "$FM_ROOT")
+EOF
+  read_brief_file "$(fm_brief_include_file "$CONFIG")"
   BRIEF_INCLUDE_BODY=$BRIEF_FILE_BODY
 fi
 

@@ -12,8 +12,7 @@ metadata:
 
 Use this procedure before adding, creating, removing, or initializing a project.
 Cloning or registering a project is add intake and uses the same trigger.
-This skill is the single owner of Firstmate's project-management procedure.
-That skill owns registry syntax, delivery-mode selection, outward-facing consent, clone and initialization procedure, safe rollback, and removal preflight.
+This skill is the single owner of Firstmate's project-management procedure: registry syntax, delivery-mode selection, outward-facing consent, clone and initialization procedure, safe rollback, and removal preflight.
 It does not replace `secondmate-provisioning`, which owns project clones inside persistent secondmate homes.
 
 ## Preconditions and registry

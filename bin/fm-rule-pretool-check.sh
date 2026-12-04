@@ -55,8 +55,11 @@
 # task worker, FM_TASK_ID set, or a linked worktree of the repository) only the
 # rule-file gate acts, with marks under that checkout's own git-ignored state/,
 # so a worker never writes into the home and session start's reset never clears
-# a worker's marks. That is why the hook registrations do not stop at
-# FM_TASK_ID for this script, unlike every other primary hook.
+# a worker's marks. That is why the Claude registration does not stop at
+# FM_TASK_ID for this script, unlike every other primary hook. Codex workers
+# run with hooks disabled (bin/fm-spawn.sh), so the Codex registration stops at
+# FM_TASK_ID like the others and covers the Codex primary's Bash commands only:
+# a Codex file edit is apply_patch, which this check does not read.
 #
 # What a command runs and writes is decided by bin/fm-rule-command-policy.mjs
 # (which uses firstmate's shell tokenizer), so a script merely named in an echo
@@ -86,7 +89,8 @@
 #          deny object on stdout unless --claude was supplied.
 #   FAIL OPEN - empty or malformed stdin, missing jq or Node, or a policy error;
 #               the session-start self-test is what reports that state.
-# Registered for Claude (.claude/settings.json) and Codex (.codex/hooks.json).
+# Registered for Claude (.claude/settings.json) and for the Codex primary's
+# Bash tool (.codex/hooks.json).
 set -u
 
 CLAUDE_MODE=0
@@ -212,13 +216,30 @@ EOF
   RULE_EXCLUDES=$excludes
 }
 
+# Whether a physical path matches a pattern as pathname expansion would: one
+# component at a time, so * never crosses a /, and a leading dot only where the
+# pattern's component starts with one.
+matches_pattern() {  # <physical path> <pattern>
+  local -a parts globs
+  local index
+  IFS=/ read -r -a parts <<<"$1"
+  IFS=/ read -r -a globs <<<"$2"
+  [ "${#parts[@]}" -eq "${#globs[@]}" ] || return 1
+  for index in "${!parts[@]}"; do
+    case "${parts[$index]}" in
+      .*) case "${globs[$index]}" in .*) ;; *) return 1 ;; esac ;;
+    esac
+    # shellcheck disable=SC2053 # the right side is a glob on purpose
+    [[ ${parts[$index]} == ${globs[$index]} ]] || return 1
+  done
+}
+
 # Whether a physical path matches one of the patterns on the lines of <list>.
 matches_any() {  # <physical path> <list>
   local pattern
   while IFS= read -r pattern; do
     [ -n "$pattern" ] || continue
-    # shellcheck disable=SC2053 # the right side is a glob on purpose
-    [[ $1 == $pattern ]] && return 0
+    matches_pattern "$1" "$pattern" && return 0
   done <<EOF
 $2
 EOF
@@ -283,14 +304,16 @@ EOF
 # holds an expansion this check cannot resolve.
 resolve_target() {  # <path> <cwd>
   # shellcheck disable=SC2088,SC2016 # literal ~ and $HOME prefixes as written in the command
-  local path=$1 tilde='~' home_var='$HOME' home_brace='${HOME}' fm_home_var='$FM_HOME'
+  local path=$1 tilde='~' home_var='$HOME' home_brace='${HOME}' fm_home_var='$FM_HOME' fm_home_brace='${FM_HOME}'
   case "$path" in
     "$tilde") path=$HOME ;;
     "$tilde"/*) path="$HOME/${path#"$tilde"/}" ;;
     "$home_var"|"$home_brace") path=$HOME ;;
     "$home_var"/*) path="$HOME/${path#"$home_var"/}" ;;
     "$home_brace"/*) path="$HOME/${path#"$home_brace"/}" ;;
+    "$fm_home_var"|"$fm_home_brace") path=$FM_HOME ;;
     "$fm_home_var"/*) path="$FM_HOME/${path#"$fm_home_var"/}" ;;
+    "$fm_home_brace"/*) path="$FM_HOME/${path#"$fm_home_brace"/}" ;;
   esac
   case "$path" in
     ''|*'$'*|*'`'*) return 1 ;;

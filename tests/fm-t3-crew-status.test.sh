@@ -730,6 +730,41 @@ test_a_waiting_thread_keeps_the_captains_move() {
   pass "fm-t3-crew-status: a thread T3 holds waiting never hides the captain's move"
 }
 
+# While T3 holds the thread waiting, the card follows crew-state's reading of
+# the worker's declarations, not the bare verb: a ship `done:` the completion
+# check refuses reads blocked, so Queued, and a claim made before a T3 restart
+# the worker has not answered reads unknown, as each does with the thread idle.
+test_a_waiting_thread_follows_crew_states_reading() {
+  local size
+  make_home t3-waiting-refused-done
+  git -C "$HOME_DIR/copy" symbolic-ref HEAD refs/heads/main
+  git -C "$HOME_DIR/copy" commit -q --allow-empty -m init
+  worker_meta w1 ship t3code "project=$HOME_DIR/copy" mode=local-only yolo=off
+  declares 'done [at=1700000000]: ready in branch fm/w1 at 0123456789abcdef0123456789abcdef01234567'
+  home_env "$ROOT/bin/fm-crew-state.sh" w1 > "$HOME_DIR/crew-state"
+  assert_grep "state: blocked · source: status-log" "$HOME_DIR/crew-state" "this case must be a done the completion check refuses"
+  cards sync || fail "the pass should pass"
+  assert_equals "Queued" "$(card_of)" "a refused done is firstmate's move with the thread idle"
+  turn_is waiting
+  cards sync || fail "the pass should pass"
+  assert_equals "Queued" "$(card_of)" "a refused done never asks the captain to land it while T3 holds the thread waiting"
+
+  finished_scout t3-waiting-restart
+  arm_board
+  declares 'working [at=1700000000]: polling the board'
+  size=$(wc -c < "$HOME_DIR/state/w1.status" | tr -d ' ')
+  printf 'server=2026-01-01T00:00:00.000Z\noffset=%s\ndoorbell=sent\n' "$size" > "$HOME_DIR/state/w1.t3-restart"
+  home_env "$ROOT/bin/fm-crew-state.sh" w1 > "$HOME_DIR/crew-state"
+  assert_grep "state: unknown · source: status-log" "$HOME_DIR/crew-state" "this case must be a claim from before an unanswered restart"
+  turn_is waiting
+  cards sync || fail "the pass should pass"
+  assert_equals "Waiting" "$(card_of)" "an unanswered restart's working claim is no captain's move, only the thread's own wait"
+  printf 'working [at=1700000100]: back on the board after the restart\n' >> "$HOME_DIR/state/w1.status"
+  cards sync || fail "the pass should pass"
+  assert_equals "$WAITING" "$(card_of)" "once the worker answers the restart, its open board waits on the captain again"
+  pass "fm-t3-crew-status: a thread T3 holds waiting reads at crew-state's reading of the worker's declarations"
+}
+
 # A worker's own `paused [wait=job]` line (bin/fm-brief.sh tells a worker to
 # write it before ending a turn with a background shell or monitor running)
 # is a wait that ends by itself, the same reading bin/fm-park.sh makes, until
@@ -1450,6 +1485,7 @@ test_trouble_outranks_a_running_job
 test_a_job_wait_pause_reads_waiting
 test_a_waiting_thread_reads_waiting
 test_a_waiting_thread_keeps_the_captains_move
+test_a_waiting_thread_follows_crew_states_reading
 test_decision_key_alone_is_firstmates_move
 test_finished_ship_follows_its_merge_posture
 test_merged_pr_no_longer_waits_for_the_captain

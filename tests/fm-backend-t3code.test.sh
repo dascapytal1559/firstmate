@@ -3699,7 +3699,14 @@ test_t3_restart_names_work_held_for_it() {
   assert_equals "t3-restart: same" "$(t3_restart_env "$ROOT/bin/fm-t3-restart.sh" check)" "naming held work does not hold the restart back"
   out=$(t3_restart_env "$ROOT/bin/fm-t3-restart.sh" recover 2>&1)
   assert_equals "" "$out" "a handled restart names nothing again"
-  pass "t3code restart: the session after a restart is told each item held for after a T3 restart"
+  t3_restart_at $((now - 30))
+  chmod 000 "$RS_DATA/backlog.md"
+  out=$(t3_restart_env "$ROOT/bin/fm-t3-restart.sh" recover 2>&1)
+  chmod 600 "$RS_DATA/backlog.md"
+  assert_contains "$out" "t3-restart: the backlog could not be read, so work held for after a T3 restart is not listed" \
+    "a backlog the snapshot cannot read was not reported: $out"
+  assert_not_contains "$out" "key-after-install" "an unreadable backlog still named held work"
+  pass "t3code restart: the session after a restart is told each item held for after a T3 restart, or that the backlog could not be read"
 }
 
 # A ring that does not send leaves the restart unrecorded, so the next recovery

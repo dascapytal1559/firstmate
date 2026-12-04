@@ -52,8 +52,11 @@
 # leaves the meta itself as the evidence that the row is owed a start.
 # A captain-held row uses the same record with a `mode=retain` line: replay then
 # records the deliverable and reopens the row instead of closing it, and never
-# closes a row that reads as an open captain call or as parked by the captain
-# (bin/fm-parked-pile.sh). An answer that closes the row
+# closes a row that reads as an open captain call or as a call the captain
+# parked (bin/fm-parked-pile.sh). Parked work is finished work like any other:
+# the close lifts its park first, so it leaves the pile and lands as delivered,
+# while a park with no record, which could be a call, is retained. An answer
+# that closes the row
 # first applies any supported retained artifact from the validated record, then
 # replay simply retires the record.
 
@@ -69,6 +72,15 @@ FM_BACKLOG_ROW_ERROR=
 # the row is not held.
 # shellcheck disable=SC2034 # Output global, read by the sourcing caller.
 FM_BACKLOG_ROW_HOLD_KIND=
+# Set by fm_backlog_row_probe on a found row: 1 when it is parked work, a parked
+# hold whose reason is the pile's one record line, so it is no captain call;
+# 0 otherwise, a parked call and a park with no record included.
+# shellcheck disable=SC2034 # Output global, read by the sourcing caller.
+FM_BACKLOG_ROW_PARKED_WORK=0
+# The start of bin/fm-parked-pile.sh's record line, `Parked: <UTC time>: <his
+# words>`, as an extended regular expression; that script owns the record.
+# shellcheck disable=SC2034 # Read by bin/fm-parked-pile.sh.
+FM_PARKED_RECORD_RE='^Parked: [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z: '
 # Set by fm_backlog_row_probe on a found row: the ids of the unfinished items it
 # is still blocked by, as tasks-axi lists them, empty when it is not blocked.
 # shellcheck disable=SC2034 # Output global, read by the sourcing caller.
@@ -90,6 +102,9 @@ if ! declare -F fm_pr_url_parse >/dev/null 2>&1; then
   # shellcheck source=bin/fm-pr-lib.sh disable=SC1091
   . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-pr-lib.sh"
 fi
+# fm-hold-reason-lib.sh owns the stored hold-reason encoding; functions only.
+# shellcheck source=bin/fm-hold-reason-lib.sh disable=SC1091
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-hold-reason-lib.sh"
 
 # Latched when a row read hits its bound. fm_backlog_row_show runs inside a
 # command substitution, so the subshell can READ this latch but cannot set it;
@@ -438,6 +453,7 @@ fm_backlog_row_probe() {  # <data-dir> <id>
   FM_BACKLOG_ROW_RESULT=error
   FM_BACKLOG_ROW_STATE=
   FM_BACKLOG_ROW_HOLD_KIND=
+  FM_BACKLOG_ROW_PARKED_WORK=0
   FM_BACKLOG_ROW_BLOCKED_BY=
   FM_BACKLOG_ROW_ERROR=
   fm_backlog_source_present "$data" "$authorized_data"
@@ -485,6 +501,19 @@ fm_backlog_row_probe() {  # <data-dir> <id>
     ''|'"-"'|-) FM_BACKLOG_ROW_HOLD_KIND= ;;
     *) FM_BACKLOG_ROW_HOLD_KIND=$hold_kind ;;
   esac
+  if [ "$hold_kind" = parked ] \
+    && printf '%s\n' "$out" | fm_hold_reason_decode_stream \
+      | FM_PARKED_RECORD_RE=$FM_PARKED_RECORD_RE perl -MJSON::PP -e '
+          while (<STDIN>) {
+            next unless s/^  hold_reason: //;
+            chomp;
+            my $reason = /^"/ ? JSON::PP->new->allow_nonref->decode($_) : $_;
+            my $record = $ENV{FM_PARKED_RECORD_RE};
+            exit($reason =~ /(?:$record)[^[:cntrl:]]*\z/ ? 0 : 1);
+          }
+          exit 1;'; then
+    FM_BACKLOG_ROW_PARKED_WORK=1
+  fi
   case "$blocked_by" in
     ''|-|none) FM_BACKLOG_ROW_BLOCKED_BY= ;;
     *) FM_BACKLOG_ROW_BLOCKED_BY=$blocked_by ;;
@@ -905,6 +934,14 @@ fm_backlog_close_transition() {
   local meta=$1 marker=$2 data=$3 id=$4 state=$5
   shift 5
   [ -z "$meta" ] || fm_backlog_record_remove "$meta" "task record" "$state" || return 1
+  if fm_backlog_row_probe "$data" "$id"; then
+    if [ "${FM_BACKLOG_ROW_STATE%% *}" != "done" ] && [ "$FM_BACKLOG_ROW_PARKED_WORK" = 1 ]; then
+      fm_backlog_mutate "$data" unhold "$id" || return 1
+    fi
+  elif [ "$FM_BACKLOG_ROW_RESULT" != not_found ]; then
+    FM_BACKLOG_TRANSITION_ERROR=$FM_BACKLOG_ROW_ERROR
+    return 1
+  fi
   fm_backlog_done "$data" "$id" "$@" || return 1
   fm_backlog_record_remove "$marker" "pending-close record" "$state"
 }
@@ -1239,7 +1276,10 @@ fm_backlog_close_marker_replay() {  # <state-dir> <marker-path> <authorized-data
   if fm_backlog_row_probe "$data" "$id"; then
     row_state=$FM_BACKLOG_ROW_STATE
     if [ "${row_state%% *}" != "done" ]; then
-      case "$FM_BACKLOG_ROW_HOLD_KIND" in captain|parked) mode=retain ;; esac
+      case "$FM_BACKLOG_ROW_HOLD_KIND" in
+        captain) mode=retain ;;
+        parked) [ "$FM_BACKLOG_ROW_PARKED_WORK" = 1 ] || mode=retain ;;
+      esac
     fi
   else
     if [ "$FM_BACKLOG_ROW_RESULT" != not_found ]; then

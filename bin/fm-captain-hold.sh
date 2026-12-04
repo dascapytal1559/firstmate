@@ -77,7 +77,9 @@
 # moves to the newest other worker-raised needs-decision still open in that log
 # (its words become the reason) or is released, and a decision-only row (kind
 # captain) closes, each recording the resolved line as `key-released` or
-# `key-closed` reconciliation evidence, never as the captain's words. It is
+# `key-closed` reconciliation evidence, never as the captain's words. A call
+# the captain parked settles the same way, since nothing is left for him to
+# decide, and `diverged` reports one it could not settle. It is
 # not gated on the away posture: it records no captain answer, and the call it
 # ends was already settled on the status side. bin/fm-send.sh runs it after a
 # --resolve-key close, limited by --on to the holds that follow the keys that
@@ -268,6 +270,10 @@
 # unfinished work. `terminal` accepts either merge or unmerged closure.
 # No policy is inferred from links or prose. Re-holding invalidates the policy,
 # and editing the reason or title makes it stale; linking another PR does not.
+# A parked call keeps its policy, which settles it as it would an active hold,
+# and so does the same call given back by bin/fm-parked-pile.sh unpark: that
+# re-hold keeps a policy still matching the call and moves it to the new
+# hold-set stamp.
 # A policy that can no longer settle is removed: silently once the task is done
 # or no longer a captain hold, and with a non-zero exit naming the cause when
 # the question changed or the PR ended in the other terminal state.
@@ -1278,7 +1284,7 @@ verify_entry_durable() {  # <origin-or-empty> <entry>; prints "<id> <how> <origi
 command_hold() {
   local id=${1:-} title='' reason='' repo='' origin='' until='' show state existing_title body='' hold_kind hold_set occurrence
   local existing_hold_kind='' existing_held='' preserve_hold_set=0 stored_reason original_body='' hold_status=0
-  local key='' key_log='' link
+  local key='' key_log='' link policy="$DATA/$id/hold-pr-policy.json" keep_policy=0 tmp
   [ "$#" -ge 1 ] || { usage >&2; exit 2; }
   shift
   while [ "$#" -gt 0 ]; do
@@ -1356,7 +1362,15 @@ command_hold() {
     fi
   fi
   # A repeated hold may ask a different question even if it keeps its timestamp.
-  rm -f -- "$DATA/$id/hold-pr-policy.json"
+  # A parked call given back with its own reason (bin/fm-parked-pile.sh unpark)
+  # is the same call, so a PR policy that still matches it is kept.
+  if [ "$existing_hold_kind" = parked ] && [ "$(show_field_value "$show" hold_reason)" = "$stored_reason" ] \
+    && [ -f "$policy" ] && [ ! -L "$policy" ] && [ ! -L "$DATA/$id" ] \
+    && [ "$(jq -r .fingerprint "$policy" 2>/dev/null)" = "$(pr_hold_fingerprint "$show")" ]; then
+    keep_policy=1
+  else
+    rm -f -- "$policy"
+  fi
   # Publish the timestamp before the captain-hold annotation. A concurrent
   # snapshot may see the harmless stamp by itself, but can never see a newly
   # held task without the timestamp that defines this hold lifecycle's age.
@@ -1420,6 +1434,14 @@ command_hold() {
   [ "$hold_kind" = captain ] || fail "task $id did not retain its captain hold"
   [ -n "$(body_hold_set_timestamp "$(show_field_value "$show" body)")" ] \
     || fail "task $id lost its hold-set stamp while being held"
+  if [ "$keep_policy" = 1 ]; then
+    tmp=$(umask 077; mktemp "$DATA/$id/.hold-pr-policy.XXXXXX") || fail "could not keep the PR policy of $id"
+    if ! jq --arg fingerprint "$(pr_hold_fingerprint "$show")" '.fingerprint = $fingerprint' "$policy" > "$tmp" \
+      || ! mv -f -- "$tmp" "$policy"; then
+      rm -f -- "$tmp"
+      fail "could not keep the PR policy of $id"
+    fi
+  fi
   occurrence=$(( $(resolution_record_count "$(show_field "$show" body)") + 1 ))
   publish_parent_hold "$id" "$occurrence" needs-decision "$reason" "$until"
   if [ -n "$origin" ]; then
@@ -2142,7 +2164,7 @@ Settlement policy: $(jq -r .on "$policy") -> $action"
     && [ "$(resolution_record_count "$body")" = "$occurrence" ]; then
     : # Resume an interrupted settlement after its evidence was recorded.
   else
-    if [ "$(show_field "$show" state)" = "done" ] || [ "$(show_field_value "$show" hold_kind)" != captain ]; then
+    if [ "$(show_field "$show" state)" = "done" ] || ! captain_or_parked_hold "$(show_field_value "$show" hold_kind)"; then
       rm -f -- "$policy"
       return 0
     fi
@@ -2571,7 +2593,7 @@ command_diverged() {
         task_show "$id" || continue
         show=$TASK_SHOW_OUTPUT
         [ "$(show_field "$show" state)" != "done" ] || continue
-        [ "$(show_field_value "$show" hold_kind)" = captain ] || continue
+        captain_or_parked_hold "$(show_field_value "$show" hold_kind)" || continue
         # The title is the only free-text field here, and the report is
         # TAB-separated, so it goes through the same sanitizer every other
         # emitted field uses rather than being trusted to stay one clean line.
@@ -2595,7 +2617,7 @@ EOF
     task_show "$id" || continue
     show=$TASK_SHOW_OUTPUT
     [ "$(show_field "$show" state)" != "done" ] || continue
-    [ "$(show_field_value "$show" hold_kind)" = captain ] || continue
+    captain_or_parked_hold "$(show_field_value "$show" hold_kind)" || continue
     link=$(body_hold_key "$(decode_shown_value "$(show_field "$show" body)")")
     [ -n "$link" ] || continue
     key=${link%% *}
@@ -2619,7 +2641,8 @@ EOF
 # the resolve verb settles: a `captain-held` close is the verified transfer to
 # a durable call, and a terminal `done:`/`failed:` line clears the fold without
 # answering anything, so neither ends a call. A hold that recorded no key is
-# never touched here. docs/captain-hold-lifecycle.md owns the semantics.
+# never touched here. A parked call (bin/fm-parked-pile.sh) is settled exactly
+# as an active one is. docs/captain-hold-lifecycle.md owns the semantics.
 
 # Open rows whose body records a followed key, one id per line. The listing
 # only nominates rows by their escaped body text; follow_key_one re-reads each.
@@ -2669,13 +2692,13 @@ key_followed_elsewhere() {  # <task-id> <status-task> <key>
   local id=$1 log=$2 key=$3 other
   if [ "$key" != "$id" ] && task_show "$key" \
     && [ "$(show_field "$TASK_SHOW_OUTPUT" state)" != "done" ] \
-    && [ "$(show_field_value "$TASK_SHOW_OUTPUT" hold_kind)" = captain ]; then
+    && captain_or_parked_hold "$(show_field_value "$TASK_SHOW_OUTPUT" hold_kind)"; then
     return 0
   fi
   for other in $(keyed_hold_candidates); do
     [ "$other" != "$id" ] || continue
     task_show "$other" || continue
-    [ "$(show_field_value "$TASK_SHOW_OUTPUT" hold_kind)" = captain ] || continue
+    captain_or_parked_hold "$(show_field_value "$TASK_SHOW_OUTPUT" hold_kind)" || continue
     [ "$(body_hold_key "$(decode_shown_value "$(show_field "$TASK_SHOW_OUTPUT" body)")")" = "$key $log" ] \
       && return 0
   done
@@ -2735,7 +2758,7 @@ follow_key_one() {  # <task-id>
       [ "$(recorded_decision_digest "$body" || true)" != "$DECISION_DIGEST" ] || resume=1
       ;;
   esac
-  if [ "$hold_kind" != captain ]; then
+  if ! captain_or_parked_hold "$hold_kind"; then
     # Released before its body was normalized: finish that, nothing else.
     [ "$resume" = 1 ] && [ "$recorded_mode" = key-released ] || return 0
     CREW_CARD_SYNC=1

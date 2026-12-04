@@ -90,9 +90,10 @@
 # command reads this home's backlog; a row's owner names any other home.
 #
 # The parked field counts the captain's parked pile (rows held with kind parked,
-# docs/configuration.md "Parked") in this home and every readable secondmate
-# home, which are never gates and never listed: total and the command that
-# lists them. A parked item is brought up only when the captain asks for the
+# docs/configuration.md "Parked") in this home, a park with no record included,
+# and the parked rows in each readable secondmate home's bounded queued
+# projection, which are never gates and never listed: total and the command that
+# lists this home's recorded pile, so the two can differ. A parked item is brought up only when the captain asks for the
 # pile, so the digest shows its count and nothing else.
 #
 # Flags:

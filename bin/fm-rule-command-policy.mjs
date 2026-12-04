@@ -72,6 +72,8 @@ const CD_BUILTINS = new Set(["cd", "pushd", "popd"]);
 // holding `$`, so it leaves such a path alone rather than guess.
 const UNKNOWN_DIRECTORY = "$PWD";
 const MAX_BRACE_EXPANSIONS = 64;
+// The home variables the caller resolves at the start of a path.
+const HOME_PREFIX_RE = /^\$(?:HOME|\{HOME\}|FM_HOME|\{FM_HOME\})(?=\/|$)/;
 
 function basename(value) {
   const parts = String(value).split("/");
@@ -117,18 +119,38 @@ function runOf(tokens) {
 }
 
 // Targets of the node's own output redirections (not a >&2-style fd copy).
-// The shared tokenizer reads `>|` as `>` then a pipe, so a node ending in a
-// bare output redirection before a `|` takes the next node's first word as
-// that redirection's target (<next>).
-function redirectionTargets(tokens, next) {
+function redirectionTargets(tokens) {
   const targets = [];
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index];
     if (token.type !== "redir" || token.inlineTarget || !WRITE_REDIRECTIONS.has(token.value)) continue;
-    const following = index + 1 < tokens.length ? tokens[index + 1] : next;
+    const following = tokens[index + 1];
     if (following && following.type === "word" && !/^[0-9-]+$/.test(following.value)) targets.push(following.value);
   }
   return targets;
+}
+
+// The shared tokenizer reads `>|` as `>` then a pipe. A node ending in a bare
+// output redirection before a `|` is joined with the next node, whose first
+// word is that redirection's target, so neither half reads as a pipeline.
+function joinNoclobber({ nodes, separators }) {
+  const joinedNodes = [];
+  const joinedSeparators = [];
+  for (let index = 0; index < nodes.length; index += 1) {
+    let tokens = nodes[index];
+    while (separators[index] === "|" && index + 1 < nodes.length && endsInBareWrite(tokens)) {
+      index += 1;
+      tokens = [...tokens, ...nodes[index]];
+    }
+    joinedNodes.push(tokens);
+    if (separators[index] !== undefined) joinedSeparators.push(separators[index]);
+  }
+  return { nodes: joinedNodes, separators: joinedSeparators };
+}
+
+function endsInBareWrite(tokens) {
+  const last = tokens[tokens.length - 1];
+  return Boolean(last) && last.type === "redir" && !last.inlineTarget && WRITE_REDIRECTIONS.has(last.value);
 }
 
 // Every word a shell brace expansion makes of <word> (a{b,c} -> ab ac), or the
@@ -175,13 +197,15 @@ function fromDirectory(target, directory) {
 }
 
 // The directory a cd, pushd or popd leaves the shell in, given <directory>
-// before it.
+// before it. A leading home variable is kept as written for the caller to
+// resolve; any other expansion makes the directory unknown.
 function nextDirectory(run, directory) {
   if (run.name === "popd") return UNKNOWN_DIRECTORY;
   const operands = operandsOf(run.args);
   if (operands.length === 0) return run.name === "cd" ? "~" : UNKNOWN_DIRECTORY;
   const target = operands[0];
-  if (operands.length > 1 || target === "-" || /^[+-][0-9]/.test(target) || /[$`*?[{]/.test(target)) return UNKNOWN_DIRECTORY;
+  if (operands.length > 1 || target === "-" || /^[+-][0-9]/.test(target)
+    || /[$`*?[{]/.test(target.replace(HOME_PREFIX_RE, ""))) return UNKNOWN_DIRECTORY;
   return fromDirectory(target, directory);
 }
 
@@ -260,22 +284,13 @@ export function analyze(command, facts = [], depth = 0, directory = "") {
     if (depth === 0) facts.push(["unparsed", lexed.error]);
     return facts;
   }
-  const { nodes, separators } = splitProgram(lexed.tokens);
+  const { nodes, separators } = joinNoclobber(splitProgram(lexed.tokens));
   const runs = nodes.map(runOf);
   let pipefail = false;
-  let afterBareRedirection = false;
   for (let index = 0; index < nodes.length; index += 1) {
     const tokens = nodes[index];
-    const run = afterBareRedirection ? { name: "", args: [], payloads: [] } : runs[index];
+    const run = runs[index];
     const piped = separators[index] === "|" || separators[index] === "|&";
-    const last = tokens[tokens.length - 1];
-    const bareRedirection = piped && separators[index] === "|" && last && last.type === "redir" && !last.inlineTarget
-      && WRITE_REDIRECTIONS.has(last.value);
-    const next = bareRedirection ? nodes[index + 1]?.[0] : undefined;
-    // The target word of a `>|` begins the next node; the rest of that node
-    // still runs as this command's arguments.
-    const ownTokens = afterBareRedirection ? tokens.slice(1) : tokens;
-    afterBareRedirection = Boolean(next);
     if (CD_BUILTINS.has(run.name)) directory = nextDirectory(run, directory);
     if (setsPipefail(stripKeywords(tokens))) pipefail = true;
     if (SCRIPT_RE.test(run.name)) {
@@ -289,7 +304,7 @@ export function analyze(command, facts = [], depth = 0, directory = "") {
         if (match) facts.push(["skill-read", match[1]]);
       }
     }
-    for (const written of [...redirectionTargets(ownTokens, next), ...writeTargets(run)]) {
+    for (const written of [...redirectionTargets(tokens), ...writeTargets(run)]) {
       for (const target of expandBraces(written)) {
         if (target !== "") facts.push(["writes", fromDirectory(target, directory)]);
       }

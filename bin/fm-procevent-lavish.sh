@@ -95,14 +95,16 @@
 #            a pick (a choice's Context data `note`); a pick alone, an
 #            annotation with no comment, a layout-fix queue, and a whiteboard
 #            edit summary are clicks, so a round of clicks only prints nothing.
-#            The browser is the note's `user_agent`, which upstream Lavish does
+#            The browser is the note's `user_agent`, cut to the 512 UTF-16
+#            code units T3 takes, which upstream Lavish does
 #            not record and a local patch to its server adds
 #            (docs/t3code-backend.md "Where work comes from"); a round whose
 #            typed words carry none prints nothing. Once this home has seen a
 #            typed note carry one (state/board-note-devices.seen), such a round
 #            also adds one line per result file to
-#            state/board-note-devices.log, which the nightly
-#            bin/fm-usage-labels-check.sh raises, since the patch was lost.
+#            state/board-note-devices.log (kept to its newest lines), which
+#            the nightly bin/fm-usage-labels-check.sh raises, since the patch
+#            was lost.
 #            Exit 1 when the result cannot be read completely.
 #
 # AN EMPTY BOARD CLOSE IS NOT NEWS, and that is what `silent` exists to say.
@@ -202,6 +204,8 @@ FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 . "$SCRIPT_DIR/fm-wake-lib.sh"
 # shellcheck source=bin/fm-procevent-lib.sh
 . "$SCRIPT_DIR/fm-procevent-lib.sh"
+# shellcheck source=bin/fm-t3-origin-lib.sh
+. "$SCRIPT_DIR/fm-t3-origin-lib.sh"
 
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
 usage() { sed -n '2,/^set -u$/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//'; exit 2; }
@@ -1128,7 +1132,13 @@ cmd_typed_in() {
     my $ua = defined $last->{user_agent} ? $last->{user_agent} : "";
     exit 3 unless length $ua;
     $ua = decode("UTF-8", $ua, Encode::FB_DEFAULT);
-    print JSON::PP->new->ascii->encode({ userAgent => substr($ua, 0, 512) });
+    my ($kept, $units) = ("", 0);
+    for my $c (split //, $ua) {
+      $units += ord($c) > 0xFFFF ? 2 : 1;
+      last if $units > 512;
+      $kept .= $c;
+    }
+    print JSON::PP->new->ascii->encode({ userAgent => $kept });
   ' "$file") || rc=$?
   state="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
   case "$rc" in
@@ -1144,6 +1154,7 @@ cmd_typed_in() {
       line=$(printf '%s\t%s\t%s' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${file##*/}" \
         "a typed board note carries no browser, so its work keeps its earlier device; the Lavish server no longer has the local patch that records it")
       printf '%s\n' "$line" >> "$log" 2>/dev/null || true
+      fm_t3_log_keep_tail "$log"
       ;;
     *) die "cannot read the captured result: $file" ;;
   esac

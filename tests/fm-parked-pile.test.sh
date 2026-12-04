@@ -53,7 +53,7 @@ make_call() {  # <home> <id>
 }
 
 test_park_keeps_a_call_and_drops_its_date() {
-  local home stored body
+  local home stored body rc
   home=$(make_home park-call)
   make_call "$home" pen
   stored=$(tasks_in "$home" show pen --full | sed -n 's/^  hold_reason: //p')
@@ -70,6 +70,13 @@ test_park_keeps_a_call_and_drops_its_date() {
   assert_equals "$(printf '%s\n\nParked: 2026-12-04T06:13:13Z: lets park this' "$(printf '%s' "$body" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')")" \
     "$(shown "$home" pen body | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')" \
     "the park changed the call's body beyond its one record line"
+
+  rc=0; run_wrapper "$home" hold pen --kind future --reason "Snoozed in T3" --until 2099-01-01 2> "$home/hold.err" || rc=$?
+  expect_code 2 "$rc" "a hold over a parked call"
+  assert_grep "bin/fm-parked-pile.sh unpark pen" "$home/hold.err" "the hold refusal did not name unpark"
+  assert_equals parked "$(shown "$home" pen hold_kind)" "a refused hold took the call off the pile"
+  assert_equals "$stored" "$(tasks_in "$home" show pen --full | sed -n 's/^  hold_reason: //p')" \
+    "a refused hold replaced the call's question"
 
   run_pile "$home" park pen --words "again" > "$home/again.out" || fail "a repeated park failed"
   assert_grep "already parked: pen" "$home/again.out" "a repeated park did not say the call is already parked"
@@ -181,7 +188,11 @@ test_a_stray_park_is_named_and_refused() {
     || fail "fm-hold-count failed"
   assert_grep "$(printf 'parked\ttally\t')" "$home/counts" "a dated stray park is not counted as parked"
   assert_no_regex "^(captain|put-off)	tally	" "$home/counts" "a dated stray park came back on its date"
+  tasks_in "$home" add free "Free work" --kind ship --repo sample >/dev/null || fail "fixture"
   run_wrapper "$home" ready > "$home/ready.out" || fail "ready failed"
+  assert_no_grep "tally" "$home/ready.out" "a stray park listed as ready once its date passed"
+  assert_grep "free" "$home/ready.out" "ready left out unheld work"
+  assert_grep "count: 1" "$home/ready.out" "ready did not count only the dispatchable work"
 
   run_pile "$home" list > "$home/list.out" || fail "list failed"
   assert_grep "Parked: 0" "$home/list.out" "a stray park was counted into the pile"
@@ -195,9 +206,43 @@ test_a_stray_park_is_named_and_refused() {
     rc=0; run_pile "$home" park "$id" --words "snooze it" 2> "$home/err" || rc=$?
     expect_code 1 "$rc" "park of a stray park ($id)"
     assert_grep "no record of what it was" "$home/err" "the park refusal did not say why"
+    assert_grep "bin/fm-captain-hold.sh hold $id --reason" "$home/err" "the refusal did not name the way back for a call"
+    assert_grep "tasks-axi unhold $id" "$home/err" "the refusal did not name the way back for work"
   done
   assert_equals parked "$(shown "$home" tally hold_kind)" "a refused park changed the stray hold"
-  pass "a stray park is warned of in list and refused by park and unpark"
+
+  # The way back the refusal names for a call keeps its question: held for the
+  # captain again with it, it parks as the call it was.
+  run_captain "$home" hold cap --reason "Pick a direction for the board" >/dev/null \
+    || fail "the call could not be held for the captain again"
+  run_pile "$home" park cap --words "later" > "$home/park.out" || fail "the recovered call could not be parked"
+  assert_grep "parked: cap (call)" "$home/park.out" "the recovered stray did not park as a call"
+  assert_equals "Pick a direction for the board" "$(run_wrapper "$home" show cap | sed -n 's/^  hold_reason: //p' | jq -r .)" \
+    "the recovered call did not keep its question"
+  pass "a stray park is warned of in list and refused by park and unpark, which name the way back"
+}
+
+# A parked call still follows the key it was placed for: once that key reads
+# resolved, the divergence report names it until the follower settles it, as
+# it would an active call, so it never comes back answered already.
+test_a_parked_call_settles_when_its_key_resolves() {
+  local home out show
+  home=$(make_home park-key)
+  make_call "$home" pen
+  run_pile "$home" park pen --words "lets park this" >/dev/null || fail "could not park the call"
+  printf 'resolved [key=pick]: the worker picked a\n' >> "$home/state/origin-pen.status"
+
+  out=$(run_captain "$home" diverged) || fail "diverged failed"
+  assert_contains "$out" "$(printf 'pen\torigin-pen\tpick')" "the divergence report missed a parked call whose key resolved"
+  run_captain "$home" follow-keys > "$home/follow.out" || fail "follow-keys failed: $(cat "$home/follow.out")"
+  show=$(tasks_in "$home" show pen --full)
+  assert_contains "$show" "state: done" "the parked call outlived its resolved key"
+  assert_contains "$show" "Resolution mode: key-closed" "the parked call closed without evidence"
+  out=$(run_captain "$home" diverged) || fail "diverged failed"
+  assert_equals "" "$out" "the settled call still reads as divergent"
+  run_pile "$home" list > "$home/list.out" || fail "list failed"
+  assert_equals "Parked: 0" "$(cat "$home/list.out")" "the settled call stayed on the pile"
+  pass "a parked call settles when its key resolves, and diverged names it until then"
 }
 
 test_list_prints_the_pile_oldest_first() {
@@ -228,4 +273,5 @@ fm_test_run \
   test_park_and_unpark_work \
   test_park_refuses_what_it_cannot_give_back \
   test_a_stray_park_is_named_and_refused \
+  test_a_parked_call_settles_when_its_key_resolves \
   test_list_prints_the_pile_oldest_first
