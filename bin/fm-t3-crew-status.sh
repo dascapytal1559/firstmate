@@ -198,11 +198,14 @@ between_label() {  # <worker> <state> <run> <line> <thread-waiting>
   # crew-state answered from the thread, and it counts T3's waiting as busy.
   # For the between-turns label a busy thread means the worker works, and the
   # pass that follows its turn's end reads what it then declares; for the
-  # waiting label the worker's state is what its status log declares.
+  # waiting label the worker's state is what its status log declares, and the
+  # captain's-move reads below (an open board, a landing awaiting his word)
+  # read that declared state too, so the wait never hides his move.
   case "$line" in
     'state: '*' · source: pane'*)
       if [ "$waiting" = 1 ]; then
         state=$(status_line_state "$(status_current_line "$log" "$kind")")
+        line="state: $state · source: status-log"
       elif [ "${line#state: working }" != "$line" ]; then
         return
       fi

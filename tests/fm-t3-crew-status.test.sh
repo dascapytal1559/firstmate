@@ -701,6 +701,35 @@ test_a_waiting_thread_reads_waiting() {
   pass "fm-t3-crew-status: a thread T3 holds waiting reads Waiting under the usual precedence, and only a running turn clears it"
 }
 
+# The captain's move that rests on the worker's declared state, an open review
+# board or a finished ship whose landing needs his word, still reads Waiting
+# for captain while T3 holds the thread waiting on a background job, such as a
+# worker polling its board for his feedback.
+test_a_waiting_thread_keeps_the_captains_move() {
+  local head
+  finished_scout t3-waiting-board
+  arm_board
+  turn_is waiting
+  cards sync || fail "the pass should pass"
+  assert_equals "$WAITING" "$(card_of)" "an open board waits on the captain though T3 holds the thread waiting"
+
+  make_home t3-waiting-landing
+  git -C "$HOME_DIR/copy" symbolic-ref HEAD refs/heads/main
+  git -C "$HOME_DIR/copy" commit -q --allow-empty -m init
+  git -C "$HOME_DIR/copy" checkout -q -b fm/w1
+  git -C "$HOME_DIR/copy" commit -q --allow-empty -m work
+  head=$(git -C "$HOME_DIR/copy" rev-parse HEAD)
+  worker_meta w1 ship t3code "project=$HOME_DIR/copy" mode=local-only yolo=off
+  declares "done [at=1700000000]: ready in branch fm/w1 at $head"
+  turn_is waiting
+  cards sync || fail "the pass should pass"
+  assert_equals "$WAITING" "$(card_of)" "a finished ship needing the captain's word waits on him though T3 holds the thread waiting"
+  git -C "$HOME_DIR/copy" branch -f main "$head"
+  cards sync || fail "the pass should pass"
+  assert_equals "Waiting" "$(card_of)" "once landed, the waiting thread is the worker's own wait"
+  pass "fm-t3-crew-status: a thread T3 holds waiting never hides the captain's move"
+}
+
 # A worker's own `paused [wait=job]` line (bin/fm-brief.sh tells a worker to
 # write it before ending a turn with a background shell or monitor running)
 # is a wait that ends by itself, the same reading bin/fm-park.sh makes, until
@@ -1420,6 +1449,7 @@ test_waiting_is_a_wait_that_ends_by_itself
 test_trouble_outranks_a_running_job
 test_a_job_wait_pause_reads_waiting
 test_a_waiting_thread_reads_waiting
+test_a_waiting_thread_keeps_the_captains_move
 test_decision_key_alone_is_firstmates_move
 test_finished_ship_follows_its_merge_posture
 test_merged_pr_no_longer_waits_for_the_captain
