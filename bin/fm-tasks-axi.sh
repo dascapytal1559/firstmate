@@ -17,6 +17,12 @@
 # `ready` leaves out ideas, which are never dispatchable, and `start <id>` refuses
 # one (docs/configuration.md "Ideas").
 #
+# The captain's parked pile has one owner, bin/fm-parked-pile.sh
+# (docs/configuration.md "Parked"), so this command refuses `hold` with
+# `--kind parked`, and `unhold` or `start` of a parked row, each naming the
+# pile's command instead. tasks-axi itself would start a held row and would
+# date a park, which then comes back as ready work by itself.
+#
 # `add` (or `create`) run inside a T3 turn also records where the item comes
 # from, that turn's thread and time, as state/<id>.queued-origin
 # (bin/fm-t3-origin-lib.sh's fm_t3_origin_queue_record), so a launch from a
@@ -50,6 +56,7 @@
 #   - tasks-axi missing from PATH;
 #   - a caller-supplied --file, because this command owns the addressing and
 #     tasks-axi would silently let the last --file win;
+#   - `hold --kind parked`, and `unhold` or `start` of a parked row (above);
 #   - `add` (or its `create` alias) with --start, so neither spelling places a
 #     row In flight without the dispatch artifacts bin/fm-spawn.sh creates -
 #     the task record, status file, and inbox that go with the row - which such
@@ -156,9 +163,29 @@ else
   unset TASKS_AXI_FILE
 fi
 
-if [ "${1:-}" = start ] && fm_backlog_row_probe "$DATA" "${2:-}" && [ "${FM_BACKLOG_ROW_STATE%% *}" = idea ]; then
-  fail "$2 is an idea, which is never dispatched; to start it, change its kind first (update $2 --kind ship)"
+if [ "${1:-}" = hold ]; then
+  prev=
+  for arg in "$@"; do
+    case "$prev:$arg" in
+      --kind:parked|*:--kind=parked)
+        fail "a park is written only by bin/fm-parked-pile.sh park <id> --words '<his words>', which keeps the item's question and never dates it; for a date he names, hold a call with bin/fm-captain-hold.sh hold <id> --until <date>, or work with --kind future --until <date>"
+        ;;
+    esac
+    prev=$arg
+  done
 fi
+case "${1:-}" in
+  start|unhold)
+    if fm_backlog_row_probe "$DATA" "${2:-}"; then
+      if [ "$1" = start ] && [ "${FM_BACKLOG_ROW_STATE%% *}" = idea ]; then
+        fail "$2 is an idea, which is never dispatched; to start it, change its kind first (update $2 --kind ship)"
+      fi
+      if [ "${FM_BACKLOG_ROW_STATE%% *}" != "done" ] && [ "$FM_BACKLOG_ROW_HOLD_KIND" = parked ]; then
+        fail "$2 is in the captain's parked pile, which is never started and leaves it only on his word; bring it back with bin/fm-parked-pile.sh unpark $2"
+      fi
+    fi
+    ;;
+esac
 
 cd "$FM_BACKLOG_AXI_ROOT" || fail "cannot enter the backlog root $FM_BACKLOG_AXI_ROOT"
 case "${1:-}" in

@@ -122,14 +122,14 @@ T3 Code fork half: [Bridge](https://github.com/dascapytal1559/t3code/blob/main/f
 
 ![FirstMate's crew in the T3 Code sidebar: one worker's card reads Waiting for captain, another reads Testing, and a third shows only its age, each with a plain title](docs/media/fork/worker-card-status.png)
 
-Each worker's card in T3 Code's sidebar says whose move it is: Waiting for captain, Testing, Failed, Waiting, Scheduled, Snoozed, or Queued.
+Each worker's card in T3 Code's sidebar says whose move it is: Waiting for captain, Testing, Failed, Waiting, Parked, Scheduled, or Queued.
 T3 Code knows when a worker's turn ended, but only FirstMate knows whether the next move is the captain's, the worker's, FirstMate's, or nobody's until a set day.
 FirstMate says so in the status spot on the worker's card, and the title stays as it is.
 Each word means one thing.
 When the next move on a live worker is the captain's, because of a captain call that is due, an open review board, or a finished build whose landing needs approval, the card reads Waiting for captain.
 While a worker's no-mistakes run is active, the card reads Testing, and Waiting for captain wins when both apply.
 Waiting is only a wait that ends by itself: a job of the worker's own that is still running, or a pause whose stated end time is still ahead.
-Work FirstMate planned for later reads Scheduled, with a moon for the captain's bedtime or the day it starts, and work the captain put off reads Snoozed, with the day it comes back when it has one.
+Work the captain parked reads Parked, with no date, since only his word brings it back; work FirstMate planned for later, or a call the captain put off to a date, reads Scheduled, with a moon for the captain's bedtime or the day it starts or comes back.
 A failure reads Failed, and everything else FirstMate can read is its own move and reads Queued: finished work, a blocker, an open question, or a pause that names no end.
 While the worker works, the card shows T3 Code's own Working, except that Testing stays.
 The words change when the worker's state does and go when the worker is cleaned up.
@@ -150,7 +150,7 @@ The T3 Code fork has no message box that types into a worker; a box on a worker'
 FirstMate reads which worker's task the message belongs to and treats the captain's words as input on that task.
 Upstream T3 Code sends anything typed in a thread to that thread's agent, which is right for threads the captain talks to directly.
 The fork departs for FirstMate's workers because a message typed into one cuts across FirstMate's steering, and FirstMate is the one who records the captain's answers.
-Snoozing or un-snoozing a worker's thread sends FirstMate the same kind of message, so FirstMate parks or un-parks the matching backlog item and the records stay in sync with what the captain sees.
+Snoozing or un-snoozing a worker's thread sends FirstMate the same kind of message, so FirstMate parks the matching backlog item (a snooze with no time), schedules it (a snooze with a time), or brings it back, and the records stay in sync with what the captain sees.
 Details: [replies from a worker's thread](docs/t3code-backend.md#replies-from-a-workers-thread) and [`fm-t3-worker-reply.sh`](bin/fm-t3-worker-reply.sh).
 
 Upstream: none.
@@ -426,6 +426,19 @@ An idea is never dispatched, never counts as ready, and never reads as waiting o
 Bearings shows them after Charted Next: a count, the newest few, and how to list them all.
 Changing an idea's kind turns it into work.
 Details: [ideas](docs/configuration.md#ideas).
+
+Upstream: none.
+
+### Parked pile
+
+What the captain parks stays out of the way until he asks for it, and comes back exactly as it was.
+A park has no date: FirstMate never starts a parked item, never gives it a date, and never brings it up in a check-in, a waiting list or a briefing; Bearings shows only how many there are.
+A date he names is not a park but a schedule, and the item comes back on that date.
+One command keeps the pile: it parks an item with his words and the time, keeps a parked question with its options as they were, lists the pile on request, and brings an item back as the call or work it was.
+He can still answer or archive a parked call without bringing it back first, and cleaning up its worker keeps it on the pile.
+Upstream's backlog tool has a parked hold kind that upstream FirstMate never reads or writes; the pile, and every reader that keeps a parked item out of view, are this fork's.
+Upstream's own parking ([`fm-park.sh`](bin/fm-park.sh)) is a different thing: a ship lane waiting for review.
+Details: [parked](docs/configuration.md#parked) and [`fm-parked-pile.sh`](bin/fm-parked-pile.sh).
 
 Upstream: none.
 

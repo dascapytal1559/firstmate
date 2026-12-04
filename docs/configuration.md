@@ -533,6 +533,24 @@ Add one with `bin/fm-tasks-axi.sh add "<title>" --mint --kind idea --repo <proje
 An idea becomes work by changing its kind: `bin/fm-tasks-axi.sh update <id> --kind ship`.
 A home on the manual backend has no dispatch gate, so there it is only the row's `(kind: idea)` that says so.
 
+### Parked
+
+The captain's parked pile is what he set aside with no date: FirstMate never starts it, never dates it, and never brings it up until he raises it or asks for the pile.
+A date he names is not a park: a call put off to a date is a captain hold with `--until`, and work put off to a date is a `future` hold with `--until`.
+
+[`bin/fm-parked-pile.sh`](../bin/fm-parked-pile.sh) is the only writer, and its header owns the record:
+
+- `park <id> --words "<his words>"` holds a captain call or unheld work with kind `parked` and no date, keeping a call's question, origin and key as they were and recording when and in his words.
+- `unpark <id>` gives back exactly what was parked: a call waits on the captain again from today, and work is free to start.
+- `list` prints the pile, oldest first.
+
+The rest of FirstMate reads a parked row as follows:
+
+- [`bin/fm-tasks-axi.sh`](../bin/fm-tasks-axi.sh) refuses `hold --kind parked`, and `start` or `unhold` of a parked row, each naming the pile's command.
+- Bearings leaves parked rows out of Charted Next and shows only their count, and the waiting list, the return brief and session start's compact decisions list never name one; a parked hold never comes back by a date, even one written around the pile.
+- [`bin/fm-captain-hold.sh`](../bin/fm-captain-hold.sh) accepts a parked call in the completion gate and answers it directly, so he can archive or decide it without bringing it back first, and cleanup keeps a parked row open on the pile.
+- A T3 card reads `Parked`.
+
 ### Automatic dispatch and completion
 
 When the automatic transition gate applies, dispatch and completion each move the work item in the same run that creates or removes its task record.
@@ -541,7 +559,7 @@ Under that gate, dispatch accepts only an unheld, unblocked Queued or In flight 
 
 [`bin/fm-tasks-axi.sh`](../bin/fm-tasks-axi.sh) refuses `add --start` and its `create --start` alias.
 Either would place a row In flight without a task record, status file, or inbox, counting it as live work that nobody is doing.
-The wrapper still passes through the documented direct transition `tasks-axi start <id>`, except for an idea.
+The wrapper still passes through the documented direct transition `tasks-axi start <id>`, except for an idea or a parked row.
 Completion refuses to report success until the item is closed, and session start reconciles this home's own books after an interrupted run.
 
 When a spawn is interrupted after launch delivery began, its exit path re-reads the paired task record and the backlog row under the same per-task lock as the commit, repairs a row the commit believed it had moved, and reports only what was verified or honestly attempted, never intent phrased as outcome ([`bin/fm-spawn.sh`](../bin/fm-spawn.sh); [`tests/fm-backlog-atomicity.test.sh`](../tests/fm-backlog-atomicity.test.sh)).

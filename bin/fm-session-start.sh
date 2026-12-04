@@ -263,7 +263,7 @@
 # state line (fm-supervision-instructions.sh --state-line), the away posture and
 # the network checks. Then what waits (bootstrap diagnostics, T3 restart
 # recovery, and fm-wake-drain.sh --preview --compact: the waiting list's totals
-# and names, and each open decision the captain has not snoozed at its newest
+# and names, and each open decision the captain has not parked or put off at its newest
 # state with the time of that state), the count of live workers and the work
 # under way grouped by each task's newest status line with dead endpoints
 # named, the ready rows, the previous dialog, and the registries as counts and

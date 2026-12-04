@@ -25,12 +25,14 @@
 # delivers. A captain question remains kind captain when it closes, so it is
 # never rendered as shipped work even when its text names an artifact.
 # A local-only completion is a delivery whether or not its row carries a kind.
-# The retained hold-kind alone keeps answered calls out of the section.
+# The retained hold-kind alone keeps answered calls out of the section; a row
+# answered or archived from the captain's parked pile retains hold-kind parked,
+# which counts the same way (bin/fm-parked-pile.sh).
 # Merged PRs and reported scouts remain distinct.
 #
 # The backlog-selection compatibility fallback keeps a structured Done row
 # whose three parsed artifact fields are absent when it does not retain
-# hold-kind captain.
+# hold-kind captain or parked.
 # That preserves kindless rows closed before artifact-aware selection without
 # admitting answered captain calls or explicit reportless scouts.
 # Already-selected v1 secondmate landed rows may omit kind. For those rows,
@@ -40,6 +42,8 @@
 
 # shellcheck disable=SC2034 # Output global, read by the sourcing caller.
 FM_LANDED_JQ_DEFS='
+  def captain_question:
+    .kind == "captain" or .hold_kind == "captain" or .hold_kind == "parked";
   def scout_report:
     .kind == "scout"
     and (.report_path // null) != null;
@@ -58,21 +62,18 @@ FM_LANDED_JQ_DEFS='
   def landed_delivery:
     scout_report
     or (.kind != "scout"
-      and .kind != "captain"
-      and .hold_kind != "captain"
+      and (captain_question | not)
       and .completion.verb == "merged"
       and (.pr_url // null) != null)
     or (.kind != "scout"
-      and .kind != "captain"
-      and .hold_kind != "captain"
+      and (captain_question | not)
       and .completion.verb == "done"
       and (.local_note // null) != null);
   def landed_record:
     .state == "done" and .structured
     and (landed_delivery
       or (.kind != "scout"
-        and .kind != "captain"
-        and .hold_kind != "captain"
+        and (captain_question | not)
         and (.pr_url // null) == null
         and (.report_path // null) == null
         and (.local_note // null) == null));

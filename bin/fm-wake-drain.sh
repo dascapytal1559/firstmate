@@ -51,7 +51,8 @@
 # --compact is the form session start prints on Claude, where the turn's own
 # drain presents everything in full: it writes the same summary file, but
 # prints only WAITING FOR CAPTAIN and OPEN DECISIONS in short form (names, and
-# each decision at its newest state and its time, snoozed ones only counted),
+# each decision at its newest state and its time, ones the captain parked or
+# put off only counted),
 # one line each when RECORD DIVERGENCE or BOARD FEEDBACK has entries, and the
 # supervision liveness alarms. Queued rows,
 # status lines, outcomes, and inbox notes are left to that drain; the summary
@@ -584,8 +585,8 @@ EOF
 }
 
 # Read what counts for each task once per presentation, by the one rule
-# bin/fm-hold-count-lib.sh owns, for WAITING FOR CAPTAIN and the snooze marks on
-# OPEN DECISIONS: bin/fm-hold-count.sh's lines, which carry the backlog's holds,
+# bin/fm-hold-count-lib.sh owns, for WAITING FOR CAPTAIN and the parked and
+# put-off marks on OPEN DECISIONS: bin/fm-hold-count.sh's lines, which carry the backlog's holds,
 # the review boards open to the captain, and the landings that need the
 # captain's word. Sets HOLD_COUNTS to its lines and HOLD_COUNTS_STATE to ok, to
 # unreadable when they could not be read in time (FM_HOLD_COUNT_TIMEOUT
@@ -605,31 +606,35 @@ load_hold_counts() {
   HOLD_COUNTS_STATE=ok
 }
 
-# The words for a snooze running to <until>: its date, or no date.
-snooze_mark() {  # <until-or-empty>
-  if [ -z "$1" ]; then
-    printf 'snoozed, no date'
+# The mark on an OPEN DECISIONS entry whose task the captain set aside: parked,
+# or put off to a date. Exit 1 when neither counts for <task>.
+set_aside_mark() {  # <task>
+  local until
+  if printf '%s\n' "$HOLD_COUNTS" | fm_hold_counted parked "$1"; then
+    printf 'parked'
+  elif until=$(printf '%s\n' "$HOLD_COUNTS" | fm_hold_put_off "$1"); then
+    printf 'put off until %s' "$until"
   else
-    printf 'snoozed until %s' "$1"
+    return 1
   fi
 }
 
 # Print the WAITING FOR CAPTAIN section: everything that waits on the captain
 # now in this home, by bin/fm-hold-count-lib.sh's rule - the same rule that
 # labels a live T3 worker's card "Waiting for captain". That is every captain
-# call held in the backlog and due, with the task it was raised for; every park
-# the captain dated whose date has arrived; every review board a task holds
-# open to the captain; and every finished ship whose landing needs the
-# captain's word. A board or landing is listed only when no due call is already
-# listed for its task and the captain has not put the task off. The section
+# call held in the backlog and due, with the task it was raised for; every
+# review board a task holds open to the captain; and every finished ship whose
+# landing needs the captain's word. A board or landing is listed only when no
+# due call is already listed for its task and the captain has neither parked
+# nor put off the task. The section
 # states its totals first, then lists the landings and the boards, then the
 # calls; nothing waiting is ever left out: the calls past a byte budget are
 # named on one line without their titles. Two closing lines keep in sight what
-# is not waiting: the calls and
-# parks the captain put off to a later date, with those dates, and the calls
-# that wait behind unfinished work, with that work. Silent when nothing
-# counts. Counts that could not be read are said so, since the snooze marks on
-# OPEN DECISIONS are then missing too. In a compact preview (session start's
+# is not waiting: the calls the captain put off to a later date, with those
+# dates, and the calls that wait behind unfinished work, with that work. A
+# parked item is never named here (bin/fm-parked-pile.sh list shows the pile).
+# Silent when nothing counts. Counts that could not be read are said so, since
+# the parked and put-off marks on OPEN DECISIONS are then missing too. In a compact preview (session start's
 # summary) the same facts print on fd 3 as names only: one totals line, then
 # indented landings, boards, every call, and the put-off and behind lists.
 print_waiting_for_captain_section() {
@@ -643,37 +648,33 @@ print_waiting_for_captain_section() {
       printf 'WAITING FOR CAPTAIN: could not be read in time; bin/fm-tasks-axi.sh list shows the captain calls.\n' >&3
       return 0
     fi
-    printf 'WAITING FOR CAPTAIN: what waits on the captain could not be read in time (the backlog, or a worker'"'"'s state behind it), so it is not listed here and OPEN DECISIONS carries no snooze marks; read the captain calls with bin/fm-tasks-axi.sh list.\n'
+    printf 'WAITING FOR CAPTAIN: what waits on the captain could not be read in time (the backlog, or a worker'"'"'s state behind it), so it is not listed here and OPEN DECISIONS carries no parked or put-off marks; read the captain calls with bin/fm-tasks-axi.sh list.\n'
     return
   fi
   [ "$HOLD_COUNTS_STATE" = ok ] && [ -n "$HOLD_COUNTS" ] || return 0
   tab=$(printf '\t')
-  # The tasks a due call or a returned park already counts for, so a board or
-  # landing of the same task is not listed twice.
-  due=$(printf '%s\n' "$HOLD_COUNTS" | awk -F '\t' '$1 == "captain" || $1 == "back" { print $2 }')
+  # The tasks a due call already counts for, so a board or landing of the same
+  # task is not listed twice.
+  due=$(printf '%s\n' "$HOLD_COUNTS" | awk -F '\t' '$1 == "captain" { print $2 }')
   while IFS=$tab read -r kind task row origin until blockers title; do
     case "$kind" in
-      captain|back|behind|snoozed)
+      captain|behind|put-off)
         [ "$task" = "$row" ] || continue
         ;;
     esac
     case "$kind" in
-      snoozed)
-        [ "$until" = - ] || later="$later${later:+, }$row until $until"
+      put-off)
+        later="$later${later:+, }$row until $until"
         continue
         ;;
       behind)
         behind="$behind${behind:+, }$row behind $blockers"
         continue
         ;;
-      captain|back)
+      captain)
         line=$row
         [ "$origin" = - ] || line="$line (for $origin)"
-        if [ "$kind" = back ]; then
-          line="$line (parked until $until, now back): $title"
-        else
-          line="$line: $title"
-        fi
+        line="$line: $title"
         n_calls=$((n_calls + 1))
         c_calls="$c_calls${c_calls:+, }$row"
         fm_cap_line_var "$line" $((item_bytes - 1))
@@ -691,7 +692,7 @@ print_waiting_for_captain_section() {
         ;;
       board|landing)
         case "$due" in "$task"|"$task"$'\n'*|*$'\n'"$task"|*$'\n'"$task"$'\n'*) continue ;; esac
-        ! printf '%s\n' "$HOLD_COUNTS" | fm_hold_snoozed "$task" >/dev/null || continue
+        ! printf '%s\n' "$HOLD_COUNTS" | fm_hold_set_aside "$task" || continue
         if [ "$kind" = board ]; then
           line="$task: its review board is open to the captain ($row)"
           n_boards=$((n_boards + 1))
@@ -722,7 +723,7 @@ EOF
     print_waiting_compact "$n_calls" "$n_boards" "$n_landings" "$c_landings" "$c_boards" "$c_calls" "$later" "$behind" >&3
     return 0
   fi
-  printf 'WAITING FOR CAPTAIN (what waits on the captain now, by the rule T3 labels Waiting for captain: calls held in the backlog and due, review boards open to the captain, and landings that need the captain'"'"'s word; a standing list, not new events, and a snoozed OPEN DECISIONS entry is never one of them):\n' || return 1
+  printf 'WAITING FOR CAPTAIN (what waits on the captain now, by the rule T3 labels Waiting for captain: calls held in the backlog and due, review boards open to the captain, and landings that need the captain'"'"'s word; a standing list, not new events, and an OPEN DECISIONS entry marked parked or put off is never one of them):\n' || return 1
   printf 'WAITING FOR CAPTAIN: %s, %s, %s; every one is listed, landings and boards first\n' \
     "$(waiting_count_words "$n_calls" call calls)" "$(waiting_count_words "$n_boards" board boards)" \
     "$(waiting_count_words "$n_landings" landing landings)" || return 1
@@ -802,11 +803,11 @@ decision_update_words() {  # <status-file> <now-epoch>
 # Bounded and silent: prints nothing when no decision is open, which is the
 # common case.
 #
-# An entry whose task the captain snoozed (load_hold_counts below) is marked
-# with the date the snooze runs to, or as snoozed with no date, and listed after
-# every unmarked entry, so firstmate still sees it as context but never reads it
-# as a call waiting on the captain and the byte cap drops it first. The
-# captain's waiting calls are WAITING FOR CAPTAIN's.
+# An entry whose task the captain parked or put off to a date (load_hold_counts
+# above) is marked so (set_aside_mark), with the date of a put-off, and listed
+# after every unmarked entry, so firstmate still sees it as context but never
+# reads it as a call waiting on the captain and the byte cap drops it first.
+# The captain's waiting calls are WAITING FOR CAPTAIN's.
 #
 # Each entry reads at its newest state: when the task wrote an event of its own
 # after opening the decision (fm-classify-lib.sh's status_open_decision_newest),
@@ -815,14 +816,14 @@ decision_update_words() {  # <status-file> <now-epoch>
 # its task last reported (decision_update_words), so a line days old is never
 # read as fresh news. In a compact preview (session start's summary) the
 # section prints on fd 3 as one counted line and one short line per entry
-# carrying only that newest state and its time; snoozed entries are left out
+# carrying only that newest state and its time; marked entries are left out
 # there and only counted, since a new session reads that list as what is
 # waiting.
 print_open_decisions_section() {
   local snapshot=${1:-} open task key verb note line item_bytes=220 global_bytes=4000
-  local output='' used=0 shown=0 omitted=0 bytes until waiting='' snoozed='' tab
+  local output='' used=0 shown=0 omitted=0 bytes mark waiting='' set_aside='' tab
   local newest newest_task='' newest_value='' compact_bytes=1500
-  local update update_value='' now n_snoozed=0
+  local update update_value='' now n_set_aside=0
 
   if [ -n "$snapshot" ]; then
     open=$(scan_open_decisions_snapshot "$STATE" "$snapshot") || return 1
@@ -832,14 +833,15 @@ print_open_decisions_section() {
   [ -n "$open" ] || return 0
   now=$(date +%s)
 
-  # Order the entries: every unmarked one first, then the snoozed ones with
-  # their mark on the verb.
+  # Order the entries: every unmarked one first, then the ones the captain set
+  # aside with their mark on the verb. A compact preview only counts those.
   tab=$(printf '\t')
   while IFS=$tab read -r task key verb note; do
     [ -n "$task" ] || continue
-    if [ "$HOLD_COUNTS_STATE" = ok ] \
-      && until=$(printf '%s\n' "$HOLD_COUNTS" | fm_hold_snoozed "$task"); then
-      snoozed="$snoozed$task$tab$key$tab$verb ($(snooze_mark "$until"), not waiting on the captain)$tab$note
+    if [ "$HOLD_COUNTS_STATE" = ok ] && mark=$(set_aside_mark "$task"); then
+      n_set_aside=$((n_set_aside + 1))
+      [ "$PREVIEW_COMPACT" = true ] && continue
+      set_aside="$set_aside$task$tab$key$tab$verb ($mark, not waiting on the captain)$tab$note
 "
     else
       waiting="$waiting$task$tab$key$tab$verb$tab$note
@@ -859,9 +861,6 @@ EOF
     # that is NOT the key - so the listing read as naming a key it had not
     # folded, and the advised command then refused. An entry must always carry
     # the token that closes it.
-    if [ "$PREVIEW_COMPACT" = true ]; then
-      case "$verb" in *'(snoozed'*) n_snoozed=$((n_snoozed + 1)); continue ;; esac
-    fi
     if [ "$task" != "$newest_task" ]; then
       newest_task=$task
       newest_value=$(status_open_decision_newest "$STATE/$task.status")
@@ -895,17 +894,17 @@ EOF
     used=$((used + bytes))
     shown=$((shown + 1))
   done <<EOF
-$waiting$snoozed
+$waiting$set_aside
 EOF
 
   if [ "$PREVIEW_COMPACT" = true ]; then
-    [ "$shown" -gt 0 ] || [ "$omitted" -gt 0 ] || [ "$n_snoozed" -gt 0 ] || return 0
+    [ "$shown" -gt 0 ] || [ "$omitted" -gt 0 ] || [ "$n_set_aside" -gt 0 ] || return 0
     {
       printf "OPEN DECISIONS: %d (each at its newest state; answer one with bin/fm-send.sh <task> --resolve-key <key> '<answer>')\n" \
         $((shown + omitted))
       printf '%s' "$output"
       [ "$omitted" -eq 0 ] || printf '  and %d more (bin/fm-wake-drain.sh lists them all)\n' "$omitted"
-      [ "$n_snoozed" -eq 0 ] || printf '  and %d the captain snoozed, not listed and not waiting on the captain\n' "$n_snoozed"
+      [ "$n_set_aside" -eq 0 ] || printf '  and %d the captain parked or put off, not listed and not waiting on the captain\n' "$n_set_aside"
     } >&3
     return 0
   fi

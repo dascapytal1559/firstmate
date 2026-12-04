@@ -683,6 +683,48 @@ test_answer_records_and_closes() {
   pass "answer records the captain's words, closes idempotently, and releases routed work"
 }
 
+# A call in the captain's parked pile is still his: he can answer or archive
+# it without bringing it back first, through `answer` and the keyed-answer
+# intake alike, and release parked held work the same way.
+test_a_parked_call_is_answered_directly() {
+  local home show out
+  home=$(make_home answer-parked)
+  run_captain "$home" hold sample-parked-call --title "Choose the case material" \
+    --reason "Pick a case material: A metal, B wood" --repo sample >/dev/null \
+    || fail "could not register the call to park"
+  run_pile "$home" park sample-parked-call --words "park the case call" >/dev/null \
+    || fail "could not park the call"
+  printf 'Archive it, we went with the stock case.\n' > "$home/archive.txt"
+  run_captain "$home" answer sample-parked-call --decision-file "$home/archive.txt" >/dev/null \
+    || fail "answer refused a parked call"
+  show=$(tasks_in "$home" show sample-parked-call --full)
+  assert_contains "$show" "state: done" "an answered parked call did not close"
+  assert_contains "$show" "Resolution mode: answered" "the parked call's close lost its mode"
+  assert_contains "$show" "Archive it, we went with the stock case." "the parked call's answer lost his words"
+  run_captain "$home" answer sample-parked-call --decision-file "$home/archive.txt" >/dev/null \
+    || fail "an identical answer retry on a closed parked call was not idempotent"
+
+  run_captain "$home" hold sample-parked-keyed --title "Choose the strap" \
+    --reason "Pick a strap colour" --repo sample >/dev/null || fail "could not register the second call"
+  run_pile "$home" park sample-parked-keyed --words "later" >/dev/null || fail "could not park the second call"
+  out=$(printf 'sample-parked-keyed\tBlack\t\n' | run_captain "$home" answers --source "parked fixture") \
+    || fail "the keyed-answer intake refused a parked call: $out"
+  assert_contains "$out" "closed: sample-parked-keyed" "the keyed-answer intake did not close the parked call"
+
+  tasks_in "$home" add sample-parked-work "Ship the strap" --kind ship --repo sample >/dev/null \
+    || fail "could not create the held work"
+  run_captain "$home" hold sample-parked-work --reason "go needed before shipping" >/dev/null \
+    || fail "could not hold the work for the captain"
+  run_pile "$home" park sample-parked-work --words "not this week" >/dev/null || fail "could not park the held work"
+  printf 'Go ahead and ship it.\n' > "$home/go.txt"
+  run_captain "$home" answer sample-parked-work --decision-file "$home/go.txt" --release >/dev/null \
+    || fail "answer --release refused parked held work"
+  show=$(tasks_in "$home" show sample-parked-work --full)
+  assert_contains "$show" "state: queued" "released parked work did not stay queued"
+  assert_contains "$show" "held: no" "released parked work kept its park"
+  pass "a parked call is answered or archived directly, and parked held work is released directly"
+}
+
 test_answer_words_are_opt_in() {
   local home settings path out show answer label
   for settings in unconfigured existing-settings; do
@@ -3194,6 +3236,7 @@ SH
 }
 
 test_answer_words_are_opt_in
+test_a_parked_call_is_answered_directly
 test_hold_reason_round_trips_awkward_characters
 test_uninventoried_report_decision_refuses_completion
 test_completion_gate_attests_and_transfers

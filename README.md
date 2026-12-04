@@ -36,6 +36,7 @@ Outside T3 Code:
 
 - [Priorities and objectives](FORK.md#priorities-and-objectives): every check-in opens with this home's priorities and high level objectives.
 - [Ideas in the backlog](FORK.md#ideas-in-the-backlog): the backlog keeps ideas the captain may pick up apart from work, never dispatched.
+- [Parked pile](FORK.md#parked-pile): what the captain parks has no date, is never started or brought up, and comes back exactly as it was when he asks.
 - ["When no worker is running"](FORK.md#when-no-worker-is-running): "do X when the fleet goes idle" fires the moment the last worker's turn ends.
 - [No CI by default](FORK.md#no-ci-by-default): no-mistakes runs here do not wait for CI, and clones inherit that.
 - [Live review boards](FORK.md#live-review-boards): a worker's review board passes on each message the captain sends at once, and the worker says "got it" right away.

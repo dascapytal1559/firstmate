@@ -52,7 +52,8 @@
 # leaves the meta itself as the evidence that the row is owed a start.
 # A captain-held row uses the same record with a `mode=retain` line: replay then
 # records the deliverable and reopens the row instead of closing it, and never
-# closes a row that reads as an open captain call. An answer that closes the row
+# closes a row that reads as an open captain call or as parked by the captain
+# (bin/fm-parked-pile.sh). An answer that closes the row
 # first applies any supported retained artifact from the validated record, then
 # replay simply retires the record.
 
@@ -1237,8 +1238,8 @@ fm_backlog_close_marker_replay() {  # <state-dir> <marker-path> <authorized-data
   fi
   if fm_backlog_row_probe "$data" "$id"; then
     row_state=$FM_BACKLOG_ROW_STATE
-    if [ "${row_state%% *}" != "done" ] && [ "$FM_BACKLOG_ROW_HOLD_KIND" = captain ]; then
-      mode=retain
+    if [ "${row_state%% *}" != "done" ]; then
+      case "$FM_BACKLOG_ROW_HOLD_KIND" in captain|parked) mode=retain ;; esac
     fi
   else
     if [ "$FM_BACKLOG_ROW_RESULT" != not_found ]; then

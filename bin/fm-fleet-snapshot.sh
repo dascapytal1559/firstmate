@@ -97,6 +97,9 @@
 #     reconcile_inventory independently of projection trust.
 #     Actionable captain holds appear in decisions_open; every captain hold remains
 #     in the bounded queued inventory with its structured classification metadata.
+#     A row the captain parked (hold kind parked, docs/configuration.md "Parked")
+#     is never one of the home's holds: it stays only in queued, where Bearings
+#     counts it, so a home whose only held rows are parked has no active work.
 #     Generated captain-hold rows in decisions_open and queued carry the full
 #     question for presentation; their overview summary, reason, title, and
 #     hold_reason fields stay bounded.
@@ -1102,6 +1105,7 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file>
             | {id:$t.id,key,verb,summary:(.summary | trunc(160)),reason:null,source:"status"} ])) as $decisions_all
     | ([ $queued_all[]
          | select((.unresolved_blocker_ids | length) > 0 or (.hold_reason != null and .hold_kind != null))
+         | select(.hold_kind != "parked")
          | {id:(.id | trunc(120)),title:(.title | trunc(90)),
             blocked_by:((.unresolved_blocker_ids | join(",")) | if . == "" then null else trunc(120) end),
             blocked_by_ids:(.blocked_by_ids | map(trunc(120))),

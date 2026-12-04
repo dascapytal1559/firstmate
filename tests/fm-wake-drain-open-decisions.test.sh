@@ -265,58 +265,58 @@ in_home() {  # <dir> <command...>
   (cd "$dir" && FM_HOME="$dir" "$@")
 }
 
-# The captain snoozed two tasks that each have an open review-board decision:
-# one in T3 with no date (a parked hold), one as a captain call put off to a
-# later date. Neither may read as waiting on the captain, but both stay listed,
-# marked, after the decision that is still waiting.
-test_snoozed_task_decision_is_not_shown_as_waiting() {
+# The captain set aside two tasks that each have an open review-board decision:
+# one parked (never dated), one as a captain call put off to a date he named.
+# Neither may read as waiting on the captain, but both stay listed, marked,
+# after the decision that is still waiting.
+test_set_aside_task_decision_is_not_shown_as_waiting() {
   local dir out later
   command -v tasks-axi >/dev/null 2>&1 || { pass "skip: tasks-axi not found"; return; }
-  dir=$(backlog_home snoozed-decisions)
+  dir=$(backlog_home set-aside-decisions)
   out="$dir/drain.out"
   later=$(date -v+14d +%Y-%m-%d 2>/dev/null || date -d '+14 days' +%Y-%m-%d)
   in_home "$dir" tasks-axi add board-w "Summary board" --repo s >/dev/null || fail "seeding board-w failed"
   in_home "$dir" tasks-axi add groove-w "Chords groove" --repo s >/dev/null || fail "seeding groove-w failed"
   in_home "$dir" tasks-axi add plain-w "Plain worker" --repo s >/dev/null || fail "seeding plain-w failed"
-  in_home "$dir" tasks-axi hold board-w --kind parked --reason "Snoozed in T3" >/dev/null || fail "parking board-w failed"
+  in_home "$dir" "$ROOT/bin/fm-parked-pile.sh" park board-w --words "Parked in T3" >/dev/null || fail "parking board-w failed"
   in_home "$dir" "$ROOT/bin/fm-captain-hold.sh" hold groove-w --reason "pick a groove" --until "$later" >/dev/null \
     || fail "putting groove-w off failed"
   printf 'needs-decision [key=board-review]: review the summary board\n' > "$dir/state/board-w.status"
   printf 'needs-decision [key=board-review]: review the groove board\n' > "$dir/state/groove-w.status"
   printf 'needs-decision [key=api-shape]: pick REST or RPC\n' > "$dir/state/plain-w.status"
 
-  FM_HOME="$dir" "$DRAIN" > "$out" || fail "drain failed over snoozed decisions"
+  FM_HOME="$dir" "$DRAIN" > "$out" || fail "drain failed over set-aside decisions"
 
-  grep -Fx 'board-w [key=board-review] needs-decision (snoozed, no date, not waiting on the captain): review the summary board' "$out" >/dev/null \
-    || fail "an undated snooze's decision was not marked snoozed with no date: $(cat "$out")"
-  grep -Fx "groove-w [key=board-review] needs-decision (snoozed until $later, not waiting on the captain): review the groove board" "$out" >/dev/null \
-    || fail "a dated snooze's decision was not marked with its return date: $(cat "$out")"
+  grep -Fx 'board-w [key=board-review] needs-decision (parked, not waiting on the captain): review the summary board' "$out" >/dev/null \
+    || fail "a parked task's decision was not marked parked: $(cat "$out")"
+  grep -Fx "groove-w [key=board-review] needs-decision (put off until $later, not waiting on the captain): review the groove board" "$out" >/dev/null \
+    || fail "a put-off call's decision was not marked with its date: $(cat "$out")"
   grep -Fx 'plain-w [key=api-shape] needs-decision: pick REST or RPC' "$out" >/dev/null \
-    || fail "a decision on a task nobody snoozed gained a mark: $(cat "$out")"
+    || fail "a decision on a task nobody set aside gained a mark: $(cat "$out")"
   [ "$(grep -n 'plain-w \[key=' "$out" | cut -d: -f1)" -lt "$(grep -n 'board-w \[key=' "$out" | cut -d: -f1)" ] \
-    || fail "a snoozed decision was listed ahead of one still waiting: $(cat "$out")"
+    || fail "a set-aside decision was listed ahead of one still waiting: $(cat "$out")"
   grep -F "close one by answering it: bin/fm-send.sh <task> --resolve-key <key>" "$out" >/dev/null \
     || fail "the answerer-closes hint went missing: $(cat "$out")"
   if sed -n '/^WAITING FOR CAPTAIN (/,/^OPEN DECISIONS (/p' "$out" | grep -E '^(board-w|groove-w)( |:)' >/dev/null; then
-    fail "a snoozed task was listed as waiting for the captain: $(cat "$out")"
+    fail "a set-aside task was listed as waiting for the captain: $(cat "$out")"
   fi
   grep -Fx "WAITING FOR CAPTAIN: put off by the captain, not waiting: groove-w until $later" "$out" >/dev/null \
     || fail "the call put off to a date was not named with its date: $(cat "$out")"
 
   # Session start's compact list is what a new session reads as waiting, so a
-  # snoozed decision is left out of it and only counted.
+  # set-aside decision is left out of it and only counted.
   FM_HOME="$dir" "$DRAIN" --preview "$dir/preview.summary" --compact > "$out" \
-    || fail "the compact preview failed over snoozed decisions"
+    || fail "the compact preview failed over set-aside decisions"
   grep -Fx "OPEN DECISIONS: 1 (each at its newest state; answer one with bin/fm-send.sh <task> --resolve-key <key> '<answer>')" "$out" >/dev/null \
-    || fail "the compact preview counted snoozed decisions as open: $(cat "$out")"
+    || fail "the compact preview counted set-aside decisions as open: $(cat "$out")"
   grep -Fx '  plain-w [api-shape]: pick REST or RPC' "$out" >/dev/null \
     || fail "the compact preview lost the decision still waiting: $(cat "$out")"
-  grep -Fx '  and 2 the captain snoozed, not listed and not waiting on the captain' "$out" >/dev/null \
-    || fail "the compact preview did not count the snoozed decisions it left out: $(cat "$out")"
+  grep -Fx '  and 2 the captain parked or put off, not listed and not waiting on the captain' "$out" >/dev/null \
+    || fail "the compact preview did not count the set-aside decisions it left out: $(cat "$out")"
   if grep -E '^  (board-w|groove-w) ' "$out" >/dev/null; then
-    fail "the compact preview listed a snoozed decision: $(cat "$out")"
+    fail "the compact preview listed a set-aside decision: $(cat "$out")"
   fi
-  pass "a snoozed task's decision is marked with its return date, never shown as waiting on the captain, and left out of the compact list"
+  pass "a parked or put-off task's decision is marked, never shown as waiting on the captain, and left out of the compact list"
 }
 
 # A new session must not read a days-old decision as fresh news: every entry
@@ -385,10 +385,11 @@ test_captain_held_call_with_an_open_hold_appears() {
   pass "a captain-held call with an open hold is presented as waiting on the captain"
 }
 
-# A park the captain dated is a snooze until that date and back with the
-# captain from it; a park with no date is never listed, and a call that waits
-# behind unfinished work is named apart from the calls that are due.
-test_dated_park_and_blocked_call_are_told_apart() {
+# A park never comes back by itself: one written around the pile with a date
+# that has arrived is still parked and never listed. A captain call put off to
+# a date he named is named with it, and a call that waits behind unfinished
+# work is named apart from the calls that are due.
+test_put_off_park_and_blocked_call_are_told_apart() {
   local dir out later today
   command -v tasks-axi >/dev/null 2>&1 || { pass "skip: tasks-axi not found"; return; }
   dir=$(backlog_home parks-and-blockers)
@@ -396,15 +397,14 @@ test_dated_park_and_blocked_call_are_told_apart() {
   today=$(date +%Y-%m-%d)
   later=$(date -v+14d +%Y-%m-%d 2>/dev/null || date -d '+14 days' +%Y-%m-%d)
   in_home "$dir" tasks-axi add back-w "Usage tab board" --repo s >/dev/null || fail "seeding back-w failed"
-  in_home "$dir" tasks-axi add later-w "Reply finder" --repo s >/dev/null || fail "seeding later-w failed"
   in_home "$dir" tasks-axi add shelved-w "Key request" --repo s >/dev/null || fail "seeding shelved-w failed"
   in_home "$dir" tasks-axi add fix-w "The fix" --repo s >/dev/null || fail "seeding fix-w failed"
   in_home "$dir" tasks-axi hold back-w --kind parked --reason "parked by the captain" --until "$today" >/dev/null \
-    || fail "parking back-w failed"
-  in_home "$dir" tasks-axi hold later-w --kind parked --reason "parked by the captain" --until "$later" >/dev/null \
-    || fail "parking later-w failed"
-  in_home "$dir" tasks-axi hold shelved-w --kind parked --reason "parked by the captain" >/dev/null \
+    || fail "parking back-w around the pile failed"
+  in_home "$dir" "$ROOT/bin/fm-parked-pile.sh" park shelved-w --words "park it" >/dev/null \
     || fail "parking shelved-w failed"
+  in_home "$dir" "$ROOT/bin/fm-captain-hold.sh" hold later-w --title "Reply finder" --reason "build it now?" \
+    --until "$later" --repo s >/dev/null || fail "putting later-w off failed"
   in_home "$dir" "$ROOT/bin/fm-captain-hold.sh" hold publish-call --title "Publish it?" --reason "after the fix" \
     --repo s >/dev/null || fail "holding publish-call failed"
   in_home "$dir" tasks-axi block publish-call --by fix-w >/dev/null || fail "blocking publish-call failed"
@@ -413,13 +413,14 @@ test_dated_park_and_blocked_call_are_told_apart() {
 
   FM_HOME="$dir" "$DRAIN" > "$out" || fail "drain failed over parks and a blocked call"
 
-  grep -Fx "back-w (parked until $today, now back): Usage tab board" "$out" >/dev/null \
-    || fail "a park whose date arrived was not listed as back with the captain: $(cat "$out")"
   grep -Fx "WAITING FOR CAPTAIN: put off by the captain, not waiting: later-w until $later" "$out" >/dev/null \
-    || fail "a park dated ahead was not named with its date: $(cat "$out")"
+    || fail "a call put off to a date was not named with its date: $(cat "$out")"
+  if grep -E '(back-w|shelved-w)' "$out" >/dev/null; then
+    fail "a parked item was brought up, by its date or otherwise: $(cat "$out")"
+  fi
   grep -Fx 'WAITING FOR CAPTAIN: behind unfinished work, not waiting: publish-call behind fix-w' "$out" >/dev/null \
     || fail "a call behind unfinished work was not named with that work: $(cat "$out")"
-  if grep -E '^(shelved-w|later-w|publish-call)( |:)' "$out" >/dev/null; then
+  if grep -E '^(later-w|publish-call)( |:)' "$out" >/dev/null; then
     fail "something not due was listed as waiting on the captain: $(cat "$out")"
   fi
 
@@ -427,7 +428,7 @@ test_dated_park_and_blocked_call_are_told_apart() {
   FM_HOME="$dir" "$DRAIN" > "$out" || fail "drain failed once the blocker was done"
   grep -Fx 'publish-call: Publish it?' "$out" >/dev/null \
     || fail "the call was not due once the work it waited behind was done: $(cat "$out")"
-  pass "a dated park returns on its date, and a call behind unfinished work is named apart until that work is done"
+  pass "a park never returns by date, a put-off call is named with its date, and a call behind unfinished work is named apart until that work is done"
 }
 
 # A drain whose backlog cannot be read says so rather than presenting no
@@ -455,9 +456,9 @@ test_unreadable_backlog_is_disclosed() {
   pass "a backlog that cannot be read is disclosed and OPEN DECISIONS still prints"
 }
 
-test_snoozed_task_decision_is_not_shown_as_waiting
+test_set_aside_task_decision_is_not_shown_as_waiting
 test_captain_held_call_with_an_open_hold_appears
-test_dated_park_and_blocked_call_are_told_apart
+test_put_off_park_and_blocked_call_are_told_apart
 test_unreadable_backlog_is_disclosed
 test_buried_decision_still_surfaces
 test_open_decision_reads_at_its_newest_state

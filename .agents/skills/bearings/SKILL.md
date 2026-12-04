@@ -88,6 +88,7 @@ For a contribution wake or linked-issue filing, go directly to Contribution foll
    - **Underway** - each live direct report making progress, with its current state, and the plans or main pickup pointers worth reopening (`data/<id>/report.md` files, `.lavish/*.html` boards).
    - **Charted Next** - queued or gated work, including deferred or aged captain-hold safety gates and any main-inventory integrity warning, with each item's blocker, date, age, or integrity reason.
    - **Ideas** - the group from the chat-response contract, left out under the same rule.
+   - **Parked** - the one count line from the chat-response contract, left out under the same rule.
    After writing the file, return the concise four-section chat digest and include the report path or link without adding a fifth section.
    For a richer review surface, offer `/bearings lavish` when the report has enough structure to deserve one, but only after the required digest is ready.
 
@@ -97,7 +98,7 @@ For a contribution wake or linked-issue filing, go directly to Contribution foll
 `bin/fm-bearings-board.sh` owns every board mechanic - the stable board path, fm-bearings-board.v1 payload validation, template injection, live Lavish session verification and ended-session reopening, the any-origin answer binding, and listener registration - so the per-invocation work is composing the payload and running its `build`.
 
 Compose the payload from the same snapshot with the same ranking judgment as the chat digest, plus these board rules.
-The board does not show the priorities, the high level objectives, or the ideas; the chat digest beside it carries them.
+The board does not show the priorities, the high level objectives, the ideas, or the parked count; the chat digest beside it carries them.
 
 - A Captain's Call decision key is the captain-held TASK ID from `decisions_open` (legacy `<origin>-decision-<key>` rows are already task ids); a merge card's key is `merge.<task-id>`; the Charted Next dispatch picker's key is `dispatch.charted`.
 - Before carding a hold, check that its SUBJECT has not already landed, and omit it when it has. `build` drops a card whose task or PR appears in the payload's own landed rows, and one whose task is no longer an open captain call. When a hold waits on one specific PR, put that PR in the card's `pr_url`. When it concerns a published version, put the artifact and numeric three-part version in the card's structured `subject`; landed rows for releases carry the same identity, and a matching or newer version drops the card. Identity matching is structured only, so verify any subject without one of these identities against current reality before carding it.
@@ -151,7 +152,7 @@ This skill is the one owner of the `/bearings` chat-response format; the snapsho
 Every `/bearings` chat response, in every mode, opens with a block for the snapshot's `priorities` under a "Priorities" label and then one for its `objectives` under a "High level objectives" label, one short line per row.
 An empty list leaves its block out, with no empty-state sentence.
 These blocks are not sections.
-After them, every response renders EXACTLY these four sections, in THIS order, and nothing else structural apart from the ideas group below (there is no At Anchor section):
+After them, every response renders EXACTLY these four sections, in THIS order, and nothing else structural apart from the ideas group and parked line below (there is no At Anchor section):
 
 1. **Captain's Call** - ONLY unsuppressed items that need the captain's own action now: a decision to make, a PR to approve or merge, a credential or login to provide, or a blocker only the captain can clear.
    Deferred or aged holds follow the presentation safety rule above instead.
@@ -169,6 +170,9 @@ After them, every response renders EXACTLY these four sections, in THIS order, a
 Under an "Ideas" label after Charted Next, when the snapshot's `ideas.total` is above zero, give that count, one short line for each `ideas.newest` row, and the `ideas.list` command that lists them all.
 The group is not a section, and with no ideas it is left out, with no empty-state sentence.
 An idea is something the captain may pick up, never work or a decision (`docs/configuration.md` "Ideas"), so it belongs nowhere else in the digest.
+
+After the ideas group, when the snapshot's `parked.total` is above zero, give one line, `Parked: <total>`, with the `parked.list` command; with none the line is left out.
+Never name a parked item: the captain set it aside, and it is brought up only when he asks for the pile (`docs/configuration.md` "Parked").
 
 Rules that keep the contract unambiguous:
 

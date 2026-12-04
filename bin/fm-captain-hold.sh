@@ -65,9 +65,10 @@
 # the hold then follows it: the key must be open in the status log of
 # --origin when one is named, else of the held task itself, and is recorded on
 # a `Captain hold key: <key> on <task>` body line before the hold becomes
-# visible. Repeating an active hold without --key keeps its key only while
-# that key is still open and the reason is unchanged (the same call, such as a
-# deferral); a new reason is a new call, so it drops the key rather than let
+# visible. Repeating an active or parked hold without --key keeps its key only
+# while that key is still open and the reason is unchanged (the same call, such
+# as a deferral, or bin/fm-parked-pile.sh unpark bringing a parked call back); a
+# new reason is a new call, so it drops the key rather than let
 # the old key end a call it was not placed for. A hold that never named a key
 # follows nothing and ends only by `answer`, `reconcile close`, or a PR policy.
 #
@@ -111,7 +112,9 @@
 # through a close, so an ordinary finished task cannot be dressed up as an
 # answered captain call. A hold that expired by date (`--until` in the past) is
 # still answerable: the surviving hold annotations, not tasks-axi's live
-# `held:` bit, prove the captain owned it.
+# `held:` bit, prove the captain owned it. A row in the captain's parked pile
+# (hold kind parked, bin/fm-parked-pile.sh) is answered the same way, so he can
+# answer or archive a parked item without bringing it back first.
 #
 # ONE KEYED-ANSWER INTAKE, FED BY EVERY CHANNEL.
 # "A keyed answer resolves its matching captain-held task" is a single
@@ -200,7 +203,8 @@
 # `verify` is read-only and is called by scout teardown, so teardown cannot
 # erase a source before this gate has succeeded: every recorded inventory
 # entry must still satisfy the same durability and origin checks as `complete`,
-# and no keyed status decision may be open.
+# and no keyed status decision may be open. A call the captain parked passes
+# both: it is recorded, and nothing waits on him.
 # `complete` and `verify` also read an entry that markdown Done retention moved
 # into the configured Done archive, where it counts only through a recorded
 # resolution; no other subcommand reads the archive.
@@ -667,8 +671,17 @@ resolution_block() {  # <mode>
   is_blank "$selected" || printf 'Selected answer: %s\n' "$selected"
 }
 
+# A row the captain owns: held for him, or set aside in his parked pile
+# (bin/fm-parked-pile.sh owns parking). A parked call is recorded and nothing
+# waits on him, so the completion gate accepts it and he can still answer it.
+captain_or_parked_hold() {  # <hold-kind>
+  case "$1" in captain|parked) return 0 ;; esac
+  return 1
+}
+
 # Durable state of one captain call: an active captain hold (annotations
-# surviving even when a date gate has expired) or a recorded captain answer.
+# surviving even when a date gate has expired), a park, or a recorded captain
+# answer.
 # Without captain annotations, an open task's leading stamp can signal an
 # incomplete re-hold or unfinished release normalization; the old record alone
 # cannot vouch for that state. Done tasks retain their recorded resolution as
@@ -687,7 +700,7 @@ verify_hold_durable() {  # <task-id>
   state=$(show_field "$show" state)
   hold_kind=$(show_field_value "$show" hold_kind)
   body=$(show_field "$show" body)
-  if [ "$state" != "done" ] && [ "$hold_kind" = captain ]; then
+  if [ "$state" != "done" ] && captain_or_parked_hold "$hold_kind"; then
     return 0
   fi
   if body_has_resolution_record "$body"; then
@@ -697,7 +710,7 @@ verify_hold_durable() {  # <task-id>
     fi
     return 0
   fi
-  fail "captain-held task $id is neither held for the captain nor closed with a recorded captain answer"
+  fail "captain-held task $id is neither held for the captain, parked, nor closed with a recorded captain answer"
 }
 
 # --- migrated legacy-id resolution on the Beads backend ---------------------
@@ -1355,13 +1368,14 @@ command_hold() {
   task_show_or_fail "$id" "task $id disappeared before recording its hold-set stamp"
   original_body=$(show_field "$show" body)
   # The key this hold follows (see "a hold follows its key" below): named
-  # here, or kept from an active hold of the same call - the same reason -
-  # while it stays open. A new reason is a new call that never inherits a key.
+  # here, or kept from an active or parked hold of the same call - the same
+  # reason - while it stays open. A new reason is a new call that never
+  # inherits a key.
   if [ -n "$key" ]; then
     key_log=${origin:-$id}
     key_open_in_log "$key_log" "$key" \
       || fail "key $key is not an open keyed decision or blocker in $key_log's status log; a hold follows only an open key"
-  elif [ "$existing_hold_kind" = captain ]; then
+  elif captain_or_parked_hold "$existing_hold_kind"; then
     link=$(body_hold_key "$(decode_shown_value "$original_body")")
     if [ -n "$link" ]; then
       key=${link%% *}
@@ -1603,9 +1617,9 @@ command_answer() {
     return 0
   fi
 
-  if [ "$hold_kind" = captain ]; then
+  if captain_or_parked_hold "$hold_kind"; then
     # Actively the captain's item (a date-expired hold keeps its annotations
-    # and stays answerable). A matching record means an interrupted close to
+    # and stays answerable), or one he parked. A matching record means an interrupted close to
     # finish; a different digest is a NEW answer on a re-held task and gets
     # its own record on top. Either way the close mode is the caller's flag,
     # checked against an interrupted close's recorded mode so a retry cannot
@@ -1866,7 +1880,7 @@ command_answers() {
       if { [ -z "$release_flag" ] && [ "$state" = "done" ] \
           && closed_answer_replay_mode_compatible "$recorded_mode" "$body"; } \
         || { [ "$release_flag" = --release ] && [ "$state" != "done" ] \
-          && [ "$hold_kind" != captain ] && [ "$recorded_mode" = released ]; }; then
+          && ! captain_or_parked_hold "$hold_kind" && [ "$recorded_mode" = released ]; }; then
         occurrence=$(resolution_record_count "$body")
         case "$recorded_mode" in
           repaired) publish_parent_resolution_then_retire "$id" "$occurrence" "answered (repaired)" ;;
@@ -1883,7 +1897,7 @@ command_answers() {
       skipped=$((skipped + 1))
       continue
     fi
-    if [ "$hold_kind" != captain ]; then
+    if ! captain_or_parked_hold "$hold_kind"; then
       printf 'skipped: %s (not held for the captain)\n' "$id"
       skipped=$((skipped + 1))
       continue

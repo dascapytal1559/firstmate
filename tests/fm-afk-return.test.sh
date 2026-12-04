@@ -386,7 +386,9 @@ test_return_brief_composes_from_record_store_and_held_set() {
   dir="$TMP_ROOT/brief"
   install_runner "$dir"
   (cd "$dir/home" && tasks-axi add fix-windows 'Fix the windows lane' --file data/backlog.md >/dev/null \
-    && tasks-axi hold fix-windows --reason 'awaiting the captain on the merge' --kind captain --file data/backlog.md >/dev/null) \
+    && tasks-axi hold fix-windows --reason 'awaiting the captain on the merge' --kind captain --file data/backlog.md >/dev/null \
+    && tasks-axi add set-aside 'A call he parked' --file data/backlog.md >/dev/null \
+    && tasks-axi hold set-aside --reason 'Parked: 2026-07-01T00:00:00Z: not now' --kind parked --file data/backlog.md >/dev/null) \
     || fail "could not seed the held backlog"
   contract_in "$dir" enter --words $'merge the windows fix when green, then cut a prerelease\nif the install deadlocks abort the competing run' >/dev/null 2>&1 || fail "could not confirm the away-posture record"
   # Two live blockers, one on a task with a captain-verdict outcome and one on a
@@ -450,6 +452,9 @@ test_return_brief_composes_from_record_store_and_held_set() {
   assert_not_contains "$out" 'clause' "the brief still speaks of clauses"
   assert_contains "$out" 'fix-windows,queued,task' "the held backlog item was not listed under waiting on you"
   assert_contains "$out" 'awaiting the captain on the merge' "the hold reason was not listed"
+  assert_contains "$out" 'tasks[1]{' "the held listing's count still included the parked item"
+  assert_not_contains "$out" 'set-aside' "the return brief brought up an item the captain parked"
+  assert_contains "$out" '  1 item(s) parked, not listed until you ask for the pile' "the return brief did not count the parked pile"
   assert_contains "$out" 'other [key=pick] needs your decision: choose the target' "the open decision was not listed under waiting on you"
   assert_contains "$out" 'fix-windows: blocked on a token only the captain holds; held for return' "the captain-verdict outcome was not listed"
   assert_contains "$out" 'fix-windows [key=token] still blocked, firstmate remediates before ordinary work' "the blocker sharing a task with a captain outcome was exempted"

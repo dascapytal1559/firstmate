@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # fm-hold-count-lib.sh - the one rule for what counts for a task when deciding
-# whose move it is: a call that waits on the captain now, a snooze, a schedule,
-# a review board open to the captain, and finished work whose landing needs
-# the captain's word.
+# whose move it is: a call that waits on the captain now, a park, a put-off, a
+# schedule, a review board open to the captain, and finished work whose
+# landing needs the captain's word.
 #
 # Readers: bin/fm-t3-crew-status.sh labels each live T3 worker's card from
 # these functions, and bin/fm-hold-count.sh prints the same facts for
-# bin/fm-wake-drain.sh's WAITING FOR CAPTAIN section and the snooze marks on
-# OPEN DECISIONS, so firstmate reads out what waits on the captain by the rule
-# the cards show it by.
+# bin/fm-wake-drain.sh's WAITING FOR CAPTAIN section and the parked and put-off
+# marks on OPEN DECISIONS, so firstmate reads out what waits on the captain by
+# the rule the cards show it by.
 #
 # Backlog holds. The input of fm_hold_counts is bin/fm-fleet-snapshot.sh's JSON
 # (its --contribution-input form is enough), whose hold_bucket is the
@@ -17,21 +17,21 @@
 # it was raised for (its hold_origin). The counted kinds are:
 #   captain  a captain hold that is due: hold_bucket live or aged, so a call
 #            that has waited a long time still counts. The captain moves next.
-#   back     a parked hold whose hold_until date has arrived: the park is
-#            over and the work is back with the captain, like a dated call on
-#            its date.
 #   behind   a captain hold with an unresolved blocker (hold_bucket blocked):
 #            not the captain's move until that work lands.
-#   snoozed  the captain put it off: a captain hold whose hold_until date has
-#            not yet arrived (hold_bucket dated), or a parked hold with no
-#            date or with a date still ahead.
+#   put-off  the captain put it off to a date: a captain hold whose hold_until
+#            date has not yet arrived (hold_bucket dated). On that date it is
+#            a captain line again.
+#   parked   the captain set it aside in the parked pile (a parked hold,
+#            bin/fm-parked-pile.sh). A park has no date and never comes back
+#            by itself, so a date written around that script is ignored.
 #   future   a future hold: firstmate planned the work for later. Also counted
 #            as bedtime when its reason starts "At bedtime", and as t3-restart
 #            when its reason starts "After the T3 restart": a step only a newly
 #            installed T3 build can take, which bin/fm-t3-restart.sh recover
 #            names to the session that starts after the next T3 restart.
-# A date has arrived from the local midnight that starts it, the snapshot's own
-# rule for hold_until.
+# Whether a captain hold's date has arrived is the snapshot's hold_bucket: from
+# the local midnight that starts it.
 #
 # Review boards. A task holds an open board while a task-owned process-event
 # registration names it as owner and no captured round of that source is
@@ -52,26 +52,22 @@
 # bin/fm-backend.sh, bin/fm-pr-lib.sh, and bin/fm-dod-lib.sh. Bash 3.2
 # compatible.
 
-# fm_hold_counts [<today>]: read the snapshot JSON on stdin and print one TSV
-# line per counted hold and task it counts for:
+# fm_hold_counts: read the snapshot JSON on stdin and print one TSV line per
+# counted hold and task it counts for:
 #   <kind> <task> <row-id> <hold-origin> <hold-until> <unresolved blockers, comma-joined> <title>
 # in backlog order, the row's own line first. An absent origin, date, or blocker
 # is "-", so no column is ever empty and a tab-splitting read keeps every column in
-# place. <today> is the local date as YYYY-MM-DD, by default the clock's. Exit
-# nonzero when the JSON cannot be read.
-fm_hold_counts() {  # [<today>]
-  local today=${1:-}
-  [ -n "$today" ] || today=$(date +%Y-%m-%d)
-  jq -r --arg today "$today" '
+# place. Exit nonzero when the JSON cannot be read.
+fm_hold_counts() {
+  jq -r '
     .backlog.records[]
     | select(.structured and .state != "done")
     | (if .hold_kind == "captain" then
          (if .hold_bucket == "live" or .hold_bucket == "aged" then "captain"
           elif .hold_bucket == "blocked" then "behind"
-          elif .hold_bucket == "dated" then "snoozed"
+          elif .hold_bucket == "dated" then "put-off"
           else empty end)
-       elif .hold_kind == "parked" then
-         (if (.hold_until // "") != "" and .hold_until <= $today then "back" else "snoozed" end)
+       elif .hold_kind == "parked" then "parked"
        elif .hold_kind == "future" then "future"
        else empty end) as $kind
     | . as $row
@@ -91,21 +87,26 @@ fm_hold_counted() {  # <kind> <task>
   awk -F '\t' -v kind="$1" -v task="$2" '$1 == kind && $2 == task { found = 1; exit } END { exit !found }'
 }
 
-# fm_hold_snoozed <task>: read fm_hold_counts lines on stdin; exit 0 when the
-# captain put the task off and print the date the snooze runs to, or nothing for
-# a snooze with no date. With several snoozes, one with no date wins, else the
-# latest date. Exit 1 when no snooze counts for the task.
-fm_hold_snoozed() {  # <task>
+# fm_hold_put_off <task>: read fm_hold_counts lines on stdin; exit 0 when the
+# captain put the task off to a date and print the latest such date. Exit 1
+# when no put-off counts for the task. A park is not a put-off: ask
+# fm_hold_counted parked <task>.
+fm_hold_put_off() {  # <task>
   awk -F '\t' -v task="$1" '
-    $2 == task && $1 == "snoozed" {
+    $2 == task && $1 == "put-off" {
       found = 1
-      if ($5 == "-") undated = 1
-      else if ($5 > latest) latest = $5
+      if ($5 > latest) latest = $5
     }
     END {
       if (!found) exit 1
-      if (!undated) print latest
+      print latest
     }'
+}
+
+# fm_hold_set_aside <task>: read fm_hold_counts lines on stdin; exit 0 when the
+# captain parked the task or put it off, so nothing about it waits on him now.
+fm_hold_set_aside() {  # <task>
+  awk -F '\t' -v task="$1" '$2 == task && ($1 == "parked" || $1 == "put-off") { found = 1; exit } END { exit !found }'
 }
 
 # fm_hold_scheduled <task> [<today>]: read fm_hold_counts lines on stdin; exit 0

@@ -2692,3 +2692,38 @@ The choices made:
 - Near-duplicates are measured by word overlap weighted by rarity; on the home's own rule files about a third of the pairs it flags are unrelated, so a checked pair of different rules can be recorded once and is not flagged again.
 
 The evidence is new tests for the gate (an edit refused every time until the runbook loads, shell writes, the list and its exclusions, a home without the runbook, a worker's scope), the hook registration test that now expects workers to reach only this check, and per-brief cases for the size report.
+
+## 99. A parked pile that stays parked (4 December 2026)
+
+![What happens to a call the captain parks: before, it was dated two weeks out with its options lost and came back by itself; after, it is parked with no date and its question kept, Bearings shows only a count, and it comes back as it was when he asks](media/parked-pile.svg)
+
+On 4 December the captain parked the voice pen design call and set what the word means:
+
+> parked = indefinitely snoozed ... snoozed with a time should be treated as 'scheduled'
+
+He asked whether a parked item should be closed in FirstMate, or kept in a pile FirstMate never brings up, "but I can get first mate to look into that pile if I ever want to".
+An investigation found that parking had been tried in some form eight times since October, and each time an item came back without his word: a date he never named, a second copy kept in T3 that drifted, or a list that showed held items whatever their kind.
+He agreed to the pile, and asked for it to be built properly this time:
+
+> Ok agreed. Just architect #1 properly as we've already tried this before and didnt get it quite right.
+
+What was built:
+
+- One command keeps the pile (`fm-parked-pile.sh`): `park` with his words, `unpark`, and `list`.
+  A park has no date; a parked call keeps its question, options, origin and key exactly as they were, with one line recording when and in his words.
+  `unpark` gives back what was parked: a call waits on the captain again from today, and work is free to start.
+- Nothing else can write a park: the backlog command refuses a hand-written one, and refuses to start or lift a parked item, each time naming the pile's command.
+- A parked item is never listed: Bearings leaves it out of Charted Next and shows one count line, and the waiting list, the session-start summary and the return brief leave it out.
+- He can still answer or archive a parked call directly, cleaning up a parked call's worker keeps the call on the pile, and an archived parked call never reads as shipped work.
+- A date he names is a schedule, not a park: a call put off to a date comes back on that date, and a timed snooze in T3 is recorded the same way.
+- Worker cards say Parked, with no date, and Scheduled for a call put off to a date; Snoozed is gone.
+
+The choices made:
+
+- Each earlier attempt drifted for one of three reasons, and each now has a rule enforced in code with a test: a park never has a date, the backlog item is the only record, and every list filters on the parked kind and only counts it.
+- A park without a date never comes back by a date, even one written around the command, so an old dated park stays in the pile rather than reappearing.
+- A call brought back from the pile starts its waiting time again, because he raised it that day; keeping the old time would make it read as old and skip the Captain's Call.
+- The command is not called `fm-park.sh`, because that name is upstream's command for a ship waiting on review.
+- Parks made by hand before this have no record of whether they were a call or work, so a one-time `--was call|work` records it rather than guessing.
+
+The evidence is a new test suite for the pile and new cases in six existing suites: the wrapper refusals, Bearings counting and never listing, the waiting list and session-start summary marking and counting, answering and archiving a parked call, cleanup and an interrupted cleanup keeping it parked, the return brief counting it, and the cards reading Parked and Scheduled.

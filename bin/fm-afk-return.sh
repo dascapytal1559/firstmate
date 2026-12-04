@@ -605,15 +605,19 @@ EOF
   count=0
   HELD_READ_FAILED=0
   HELD_READ_PATH=$(fm_backlog_file "$DATA" 2>/dev/null || printf '%s/backlog.md' "$DATA")
-  if held=$(fm_backlog_row_list "$DATA" --state held --fields hold_kind,hold_reason,hold_until 2>&1); then
-    rows=$(printf '%s\n' "$held" | strip_axi_help | grep -v '^count: ' | grep -v '^tasks\[0\]' || true)
-    if printf '%s\n' "$held" | grep -q '^count: 0'; then
-      :
-    elif [ -n "$rows" ]; then
+  # hold_kind is requested last so a row's kind is its final comma field: the
+  # captain's parked pile is never brought up, only counted
+  # (docs/configuration.md "Parked").
+  if held=$(fm_backlog_row_list "$DATA" --state held --fields hold_reason,hold_until,hold_kind 2>&1); then
+    rows=$(printf '%s\n' "$held" | strip_axi_help | grep '^  ' | grep -v ',parked$' || true)
+    parked=$(printf '%s\n' "$held" | strip_axi_help | grep -c '^  .*,parked$' || true)
+    if [ -n "$rows" ]; then
       count=$((count + 1))
       printf '  held in the backlog:\n'
-      printf '%s\n' "$rows" | fm_hold_reason_decode_stream | sed 's/^/    /'
+      { printf '%s\n' "$held" | grep -m 1 '^tasks\[' | sed "s/^tasks\[[0-9]*\]/tasks[$(printf '%s\n' "$rows" | wc -l | tr -d ' ')]/"
+        printf '%s\n' "$rows"; } | fm_hold_reason_decode_stream | sed 's/^/    /'
     fi
+    [ "$parked" -eq 0 ] || printf '  %s item(s) parked, not listed until you ask for the pile\n' "$parked"
   else
     held_err=$(printf '%s' "$held" | head -1 | clean_field)
     count=$((count + 1))

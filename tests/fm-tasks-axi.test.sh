@@ -302,6 +302,40 @@ test_wrapper_keeps_ideas_out_of_ready() {
   pass "changing an idea's kind promotes it to work"
 }
 
+# The parked pile has one owner, bin/fm-parked-pile.sh, which never dates a
+# park and keeps a call's question; the wrapper refuses the writes that would
+# park around it, and refuses to start or lift a parked row.
+test_wrapper_refuses_parked_writes() {
+  local dir out rc before
+  dir=$(make_split parked)
+  wrapper_from_code "$dir" add pk-1 "some work" --kind ship >/dev/null || fail "add failed"
+  before=$(cat "$dir/home/data/backlog.md")
+  out=$(wrapper_from_code "$dir" hold pk-1 --reason "not now" --kind parked --until 2099-01-01 2>&1)
+  rc=$?
+  expect_code 2 "$rc" "hold --kind parked"
+  assert_contains "$out" "bin/fm-parked-pile.sh park" "the parked-hold refusal did not name the pile command"
+  out=$(wrapper_from_code "$dir" hold pk-1 --reason "not now" --kind=parked 2>&1)
+  rc=$?
+  expect_code 2 "$rc" "hold --kind=parked"
+  assert_equals "$before" "$(cat "$dir/home/data/backlog.md")" "a refused park still wrote the row"
+  wrapper_from_code "$dir" hold pk-1 --reason "after launch" --kind future --until 2099-01-01 >/dev/null \
+    || fail "a dated future hold was refused"
+
+  wrapper_from_code "$dir" add pk-2 "parked work" --kind ship >/dev/null || fail "add failed"
+  (cd "$dir/code" && TASKS_AXI_FILE="$dir/home/data/backlog.md" tasks-axi hold pk-2 --reason "set aside" --kind parked >/dev/null) \
+    || fail "could not write a parked fixture"
+  before=$(cat "$dir/home/data/backlog.md")
+  out=$(wrapper_from_code "$dir" start pk-2 2>&1)
+  rc=$?
+  expect_code 2 "$rc" "start of a parked row"
+  assert_contains "$out" "bin/fm-parked-pile.sh unpark pk-2" "the start refusal did not name unpark"
+  out=$(wrapper_from_code "$dir" unhold pk-2 2>&1)
+  rc=$?
+  expect_code 2 "$rc" "unhold of a parked row"
+  assert_equals "$before" "$(cat "$dir/home/data/backlog.md")" "a refused start or unhold changed the parked row"
+  pass "fm-tasks-axi.sh refuses to park around the pile, and to start or lift a parked row"
+}
+
 test_wrapper_single_home() {
   local dir
   dir="$TMP_ROOT/single-wrapper"
@@ -349,6 +383,7 @@ if [ "$HAVE_TASKS_AXI" = 1 ]; then
   test_wrapper_refusals
   test_wrapper_refuses_add_start
   test_wrapper_keeps_ideas_out_of_ready
+  test_wrapper_refuses_parked_writes
   test_wrapper_single_home
 else
   echo "skip: tasks-axi not found; home-addressing cases not run"

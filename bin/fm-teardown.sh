@@ -35,6 +35,9 @@
 # NOTE: this uses `open`'s silent default and depends only on its unchanged
 # 0/1/2 exit-code contract. The optional `--identity` output that bin/fm-watch.sh
 # asks for prints only on an exit 0 and changes nothing read here.
+# A row in the captain's parked pile (hold kind parked, bin/fm-parked-pile.sh)
+# is retained the same way: it leaves the pile only on his word, never because
+# its worker was cleaned up.
 # The same pending-close record carries that intent as
 # `mode=retain`, so an interrupted cleanup replays the retention rather than a
 # close. "Cannot tell" refuses before any destructive step, --force does not
@@ -883,6 +886,7 @@ fi
 # Cleanup never closes a captain call (see the header). Asked here, before any
 # destructive step, so "cannot tell" can refuse while everything is intact.
 TEARDOWN_BACKLOG_TRANSITION=close
+TEARDOWN_RETAINED_PARKED=0
 if [ "$TEARDOWN_BACKLOG_APPLIES" = 1 ]; then
   TEARDOWN_CAPTAIN_OPEN_STATUS=0
   TEARDOWN_CAPTAIN_OPEN_OUT=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
@@ -890,7 +894,17 @@ if [ "$TEARDOWN_BACKLOG_APPLIES" = 1 ]; then
     "$SCRIPT_DIR/fm-captain-hold.sh" open "$ID" 2>&1) || TEARDOWN_CAPTAIN_OPEN_STATUS=$?
   case "$TEARDOWN_CAPTAIN_OPEN_STATUS" in
     0) TEARDOWN_BACKLOG_TRANSITION=retain ;;
-    1) ;;
+    1)
+      if fm_backlog_row_probe "$DATA" "$ID"; then
+        if [ "${FM_BACKLOG_ROW_STATE%% *}" != "done" ] && [ "$FM_BACKLOG_ROW_HOLD_KIND" = parked ]; then
+          TEARDOWN_BACKLOG_TRANSITION=retain
+          TEARDOWN_RETAINED_PARKED=1
+        fi
+      elif [ "$FM_BACKLOG_ROW_RESULT" != not_found ]; then
+        echo "error: task $ID cannot be torn down because whether the captain parked its backlog item could not be read ($FM_BACKLOG_ROW_ERROR); fix that read and retry rather than risk closing a parked item" >&2
+        exit 1
+      fi
+      ;;
     *)
       echo "error: task $ID cannot be torn down because whether its backlog item is still held for the captain could not be read; fix that read and retry rather than risk closing a captain call with no recorded answer" >&2
       [ -z "$TEARDOWN_CAPTAIN_OPEN_OUT" ] || printf '%s\n' "$TEARDOWN_CAPTAIN_OPEN_OUT" >&2
@@ -2027,7 +2041,9 @@ backlog_refresh_reminder() {
   else
     backlog_display="${DATA%/}/backlog.md"
   fi
-  if [ "$BACKLOG_CLOSED" = 1 ] && [ "$BACKLOG_TRANSITION" = retain ]; then
+  if [ "$BACKLOG_CLOSED" = 1 ] && [ "$BACKLOG_TRANSITION" = retain ] && [ "$TEARDOWN_RETAINED_PARKED" = 1 ]; then
+    printf '%s\n' "Backlog: $ID stays open in $backlog_display, still in the captain's parked pile with its deliverable recorded. Do not bring it up; it comes back only on his word (bin/fm-parked-pile.sh unpark)."
+  elif [ "$BACKLOG_CLOSED" = 1 ] && [ "$BACKLOG_TRANSITION" = retain ]; then
     printf '%s\n' "Backlog: $ID stays open in $backlog_display, still held for the captain with its deliverable recorded. Relay the question and close it only with bin/fm-captain-hold.sh answer."
   elif [ "$BACKLOG_CLOSED" = 1 ]; then
     printf '%s\n' "Backlog: $ID is closed in $backlog_display. Run bin/fm-tasks-axi.sh ready for dependency-cleared candidates, check date gates, and dispatch only work whose blockers are gone and date is due."

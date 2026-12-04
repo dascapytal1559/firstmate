@@ -13,8 +13,8 @@
 #
 # A card between turns says who moves next. Labels, first match wins:
 #   Waiting for captain  the captain: a captain call that is due counts for
-#                        the worker, or a park the captain dated has reached
-#                        its date; or, with no snooze counting, the worker
+#                        the worker; or, with nothing the captain parked or
+#                        put off counting, the worker
 #                        holds an open board and no future hold counts and
 #                        crew-state reads it done, parked, paused, or working,
 #                        or it is a finished ship whose landing needs the
@@ -23,7 +23,7 @@
 #                        (crew-state reads working or parked from the run
 #                        step). It shows while the worker works too.
 #   Failed               firstmate: crew-state reads the worker failed,
-#                        whatever snooze or schedule counts, so a broken worker
+#                        whatever park or schedule counts, so a broken worker
 #                        never looks calm.
 #   Waiting,             the worker, on a wait that ends by itself: it is not
 #   Waiting · 2 Dec      blocked and holds no open needs-decision, and a
@@ -32,15 +32,17 @@
 #                        pause or a pause whose `until` time is still ahead. The date is the local day
 #                        that time falls on, shown when it is a later day than
 #                        today.
-#   ☾︎ Scheduled,         nobody until then: a future hold counts and the worker
-#   Scheduled · 2 Dec,   is not blocked. The moon is a hold whose reason starts
-#   Scheduled            "At bedtime"; otherwise the earliest date a future
-#                        hold carries that is not yet past, or no date. The glyph is U+263E plus
+#   Parked               nobody: the captain set it aside in the parked pile
+#                        (a park counts) and the worker is not blocked. A park
+#                        has no date.
+#   ☾︎ Scheduled,         nobody until then: a future hold counts, or else the
+#   Scheduled · 2 Dec,   captain put a call off to a date, and the worker is
+#   Scheduled            not blocked. The moon is a future hold whose reason
+#                        starts "At bedtime"; otherwise the earliest date a
+#                        future hold carries that is not yet past, or no date;
+#                        a put-off shows the date it runs to. The glyph is U+263E plus
 #                        U+FE0E (text presentation), so T3 draws it in the
 #                        label's own colour, not an emoji.
-#   Snoozed · 2 Dec,     the captain put it off: a snooze counts and the worker
-#   Snoozed              is not blocked. The date is the one the snooze runs
-#                        to; a snooze with no date has none.
 #   Queued               firstmate: any other state crew-state can read,
 #                        blocked included, and a worker whose last word was
 #                        working while its thread sits idle. A pause with no
@@ -48,7 +50,7 @@
 #                        so it reads here.
 #   none                 while the worker works, so T3 shows its own Working,
 #                        and when crew-state reads the worker unknown with no
-#                        schedule or snooze counting.
+#                        park or schedule counting.
 # The worker works while T3 reads its thread busy or while its steering inbox
 # holds an unhandled message, as when the captain's reply has just landed. A
 # run crew-state cannot read, a status log that cannot be read, or a turn T3
@@ -172,8 +174,8 @@ dated_label() {  # <label> <YYYY-MM-DD or empty>
 # crew-state's reading.
 between_label() {  # <worker> <state> <run> <line>
   local worker=$1 state=$2 run=$3 line=$4 log="$STATE/$1.status" meta="$STATE/$1.meta"
-  local kind put_off=0 until='' listening=0 when
-  if counts captain "$worker" || counts back "$worker"; then
+  local kind set_aside=0 until='' listening=0 when
+  if counts captain "$worker"; then
     printf 'Waiting for captain'
     return
   fi
@@ -188,11 +190,11 @@ between_label() {  # <worker> <state> <run> <line>
   case "$line" in 'state: working · source: pane'*) return ;; esac
   kind=$(fm_meta_get "$meta" kind)
   kind=${kind:-ship}
-  ! until=$(fm_hold_snoozed "$worker" < "$WORK/holds") || put_off=1
+  ! fm_hold_set_aside "$worker" < "$WORK/holds" || set_aside=1
   if grep -Fqx -- "$worker" "$WORK/boards" && fm_board_counts "$worker" "$line" < "$WORK/holds"; then
     listening=1
   fi
-  if [ "$put_off" = 0 ] && { [ "$listening" = 1 ] || fm_ship_awaits_word "$STATE" "$worker" "$line"; }; then
+  if [ "$set_aside" = 0 ] && { [ "$listening" = 1 ] || fm_ship_awaits_word "$STATE" "$worker" "$line"; }; then
     printf 'Waiting for captain'
   elif [ -n "$run" ]; then
     printf '%s' "$run"
@@ -200,10 +202,12 @@ between_label() {  # <worker> <state> <run> <line>
     printf 'Failed'
   elif own_wait_open "$worker" "$state" "$kind" "$line"; then
     dated_label Waiting "$WAIT_DAY"
+  elif [ "$state" != blocked ] && counts parked "$worker"; then
+    printf 'Parked'
   elif [ "$state" != blocked ] && when=$(fm_hold_scheduled "$worker" "$TODAY" < "$WORK/holds"); then
     if [ "$when" = bedtime ]; then printf '☾︎ Scheduled'; else dated_label Scheduled "$when"; fi
-  elif [ "$state" != blocked ] && [ "$put_off" = 1 ]; then
-    dated_label Snoozed "$until"
+  elif [ "$state" != blocked ] && until=$(fm_hold_put_off "$worker" < "$WORK/holds"); then
+    dated_label Scheduled "$until"
   elif [ "$state" != unknown ]; then
     printf 'Queued'
   fi
@@ -256,7 +260,7 @@ sync_pass() {
   fi
   TODAY=$(date +%Y-%m-%d)
   if ! { "$SCRIPT_DIR/fm-fleet-snapshot.sh" --contribution-input > "$WORK/snapshot.json" 2>"$WORK/snapshot.err" \
-    && fm_hold_counts "$TODAY" < "$WORK/snapshot.json" > "$WORK/holds"; }; then
+    && fm_hold_counts < "$WORK/snapshot.json" > "$WORK/holds"; }; then
     # shellcheck disable=SC2086  # one pid per word
     wait $pids
     echo "t3-crew-status: the backlog could not be read: $(head -n 1 "$WORK/snapshot.err" | grep . || echo unreadable); the next pass retries"

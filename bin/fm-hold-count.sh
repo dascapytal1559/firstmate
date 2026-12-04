@@ -3,9 +3,9 @@
 # whose move it is, by bin/fm-hold-count-lib.sh's one rule.
 #
 # bin/fm-wake-drain.sh runs it once per presentation, under a time bound, for
-# its WAITING FOR CAPTAIN section and the snooze marks on OPEN DECISIONS. It is
-# a script of its own so the drain never loads the libraries the landing check
-# needs. bin/fm-t3-crew-status.sh calls the same library functions in its own
+# its WAITING FOR CAPTAIN section and the parked and put-off marks on OPEN
+# DECISIONS. It is a script of its own so the drain never loads the libraries
+# the landing check needs. bin/fm-t3-crew-status.sh calls the same library functions in its own
 # pass, where it has already read every worker's state.
 #
 # Usage:
@@ -14,7 +14,7 @@
 # Output, one TSV line per fact and task it counts for, no column ever empty:
 #   <kind> <task> <row-id> <hold-origin> <hold-until> <blockers> <title>
 #     the backlog's holds, exactly as fm_hold_counts prints them (kinds
-#     captain, back, behind, snoozed, future, bedtime, t3-restart).
+#     captain, behind, put-off, parked, future, bedtime, t3-restart).
 #   board <task> <source-id> - - - -
 #     a review board the task holds open that is the captain's move
 #     (fm_board_counts).

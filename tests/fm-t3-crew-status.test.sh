@@ -686,7 +686,7 @@ test_decision_key_alone_is_firstmates_move() {
   assert_equals "Queued" "$(card_of)" "a review question with no listening board is firstmate's to put to the captain"
   hold_kind w1 parked
   cards sync || fail "the pass should pass"
-  assert_equals "Snoozed" "$(card_of)" "the captain's snooze puts it off"
+  assert_equals "Parked" "$(card_of)" "the captain's park sets it aside"
   pass "fm-t3-crew-status: a worker's question key alone never makes it the captain's move"
 }
 
@@ -766,17 +766,17 @@ test_open_board_is_the_captains_move() {
 
 test_open_board_precedence() {
   local bedtime='☾︎ Scheduled'
-  finished_scout board-snoozed
+  finished_scout board-in-pile
   arm_board
   hold_kind w1 parked
   cards sync || fail "the pass should pass"
-  assert_equals "Snoozed" "$(card_of)" "a snoozed board reads Snoozed"
+  assert_equals "Parked" "$(card_of)" "a parked board reads Parked"
 
   finished_scout board-dated
   arm_board
   captain hold w1 --reason "look after the trip" --until 2099-01-01 >/dev/null || fail "a dated hold should succeed"
   cards sync || fail "the pass should pass"
-  assert_equals "Snoozed · 1 Jan 2099" "$(card_of)" "a board with a call dated ahead reads Snoozed with its date"
+  assert_equals "Scheduled · 1 Jan 2099" "$(card_of)" "a board with a call put off to a date reads Scheduled with its date"
 
   finished_scout board-bedtime
   arm_board
@@ -939,23 +939,23 @@ test_future_and_parked_holds() {
     || fail "could not date the hold in the past"
   cards sync || fail "the pass should pass"
   assert_equals "Scheduled" "$(card_of)" "future holds whose dates have all passed read Scheduled with no date"
-  make_home snoozed
+  make_home parked
   hold_kind w1 parked
   cards sync || fail "the pass should pass"
-  assert_equals "Snoozed" "$(card_of)" "a captain-snoozed worker reads Snoozed"
+  assert_equals "Parked" "$(card_of)" "a parked worker reads Parked"
   declares 'needs-decision [key=layout] [at=1700000000]: which layout'
   cards sync || fail "the pass should pass"
-  assert_equals "Snoozed" "$(card_of)" "a snoozed worker's open question stays put off with it"
+  assert_equals "Parked" "$(card_of)" "a parked worker's open question stays set aside with it"
   declares 'blocked [at=1700000000]: the fixture repository is missing'
   cards sync || fail "the pass should pass"
-  assert_equals "Queued" "$(card_of)" "a snoozed worker that is blocked is firstmate's move"
+  assert_equals "Queued" "$(card_of)" "a parked worker that is blocked is firstmate's move"
   declares 'failed [at=1700000000]: the reproduction does not hold'
   cards sync || fail "the pass should pass"
-  assert_equals "Failed" "$(card_of)" "a snoozed worker that failed reads Failed"
-  finished_unlanded_ship snoozed-ship
+  assert_equals "Failed" "$(card_of)" "a parked worker that failed reads Failed"
+  finished_unlanded_ship parked-ship
   hold_kind w1 parked
   cards sync || fail "the pass should pass"
-  assert_equals "Snoozed" "$(card_of)" "a finished ship the captain snoozed reads Snoozed"
+  assert_equals "Parked" "$(card_of)" "a finished ship the captain parked reads Parked"
   make_home failed-future
   hold_kind w1 future
   declares 'failed [at=1700000000]: the reproduction does not hold'
@@ -966,36 +966,37 @@ test_future_and_parked_holds() {
   declares 'failed [at=1700000000]: the reproduction does not hold'
   cards sync || fail "the pass should pass"
   assert_equals "Failed" "$(card_of)" "a failed worker with a hold dated ahead reads Failed"
-  pass "fm-t3-crew-status: a future hold reads Scheduled, a snooze reads Snoozed, and trouble outranks both"
+  pass "fm-t3-crew-status: a future hold reads Scheduled, a park reads Parked, and trouble outranks both"
 }
 
-# park_until <id> <date> -> a parked hold on the row with a return date.
+# park_until <id> <date> -> a parked hold on the row with a date, written
+# around bin/fm-parked-pile.sh, which never dates a park.
 park_until() {
   (cd "$HOME_DIR" && tasks-axi hold "$1" --reason "parked for the test" --kind parked --until "$2") >/dev/null \
     || fail "could not park $1 until $2"
 }
 
-test_a_dated_park_comes_back_on_its_date() {
-  make_home park-ahead
-  park_until w1 2099-01-01
-  cards sync || fail "the pass should pass"
-  assert_equals "Snoozed · 1 Jan 2099" "$(card_of)" "a park whose date is ahead reads Snoozed with its date"
-  make_home park-today
-  park_until w1 "$(date +%Y-%m-%d)"
-  cards sync || fail "the pass should pass"
-  assert_equals "$WAITING" "$(card_of)" "a park is back with the captain on its date"
-  make_home park-past
-  park_until w1 2000-01-01
-  cards sync || fail "the pass should pass"
-  assert_equals "$WAITING" "$(card_of)" "and stays back after it"
-  make_home park-this-year
-  park_until w1 "$(date +%Y)-12-31"
+test_a_park_never_comes_back_by_date() {
+  local day
+  for day in 2099-01-01 "$(date +%Y-%m-%d)" 2000-01-01; do
+    make_home "park-$day"
+    park_until w1 "$day"
+    cards sync || fail "the pass should pass"
+    assert_equals "Parked" "$(card_of)" "a park dated $day reads Parked, never Waiting for captain"
+  done
+  pass "fm-t3-crew-status: a park reads Parked whatever date was written on it"
+}
+
+# A date in this year shows no year.
+test_a_date_this_year_shows_no_year() {
+  make_home put-off-this-year
+  captain hold w1 --reason "pick the layout" --until "$(date +%Y)-12-31" >/dev/null || fail "a dated hold should succeed"
   cards sync || fail "the pass should pass"
   case "$(date +%m-%d)" in
-    12-31) assert_equals "$WAITING" "$(card_of)" "a park dated today is back" ;;
-    *) assert_equals "Snoozed · 31 Dec" "$(card_of)" "a date in this year shows no year" ;;
+    12-31) assert_equals "$WAITING" "$(card_of)" "a call put off to today is live" ;;
+    *) assert_equals "Scheduled · 31 Dec" "$(card_of)" "a date in this year shows no year" ;;
   esac
-  pass "fm-t3-crew-status: a park with a date is a snooze until that date and the captain's move from it"
+  pass "fm-t3-crew-status: a date in this year shows no year"
 }
 
 test_a_call_behind_unfinished_work_is_not_due() {
@@ -1091,18 +1092,18 @@ test_bedtime_hold_reads_scheduled() {
   pass "fm-t3-crew-status: a bedtime hold reads Scheduled for a settled worker and never hides a broken one"
 }
 
-# A captain hold dated after today is a snooze, like a parked hold; the same
-# hold dated today or earlier, or never dated, is a live captain call again.
-test_captain_hold_dated_ahead_is_snoozed() {
+# A captain call put off to a date after today reads Scheduled with that date;
+# the same hold dated today or earlier, or never dated, is a live captain call.
+test_captain_hold_dated_ahead_is_scheduled() {
   local today
   today=$(date +%Y-%m-%d)
   make_home dated-ahead
   captain hold w1 --reason "pick the layout" --until 2099-01-01 >/dev/null || fail "a dated hold should succeed"
   cards sync || fail "the pass should pass"
-  assert_equals "Snoozed · 1 Jan 2099" "$(card_of)" "a captain hold whose date has not arrived reads Snoozed with its date"
+  assert_equals "Scheduled · 1 Jan 2099" "$(card_of)" "a captain hold whose date has not arrived reads Scheduled with its date"
   declares 'needs-decision [key=layout] [at=1700000000]: which layout'
   cards sync || fail "the pass should pass"
-  assert_equals "Snoozed · 1 Jan 2099" "$(card_of)" "a snoozed worker's open question stays put off with it"
+  assert_equals "Scheduled · 1 Jan 2099" "$(card_of)" "a put-off worker's open question stays put off with it"
   make_home dated-today
   captain hold w1 --reason "pick the layout" --until "$today" >/dev/null || fail "a hold dated today should succeed"
   cards sync || fail "the pass should pass"
@@ -1121,16 +1122,16 @@ test_captain_hold_dated_ahead_is_snoozed() {
     || fail "an origin hold should succeed"
   hold_kind w1-other parked
   cards sync || fail "the pass should pass"
-  assert_equals "Snoozed" "$(card_of)" "with several snoozes, one with no date shows no date"
+  assert_equals "Parked" "$(card_of)" "a parked call for the worker outranks one put off to a date"
   finished_unlanded_ship dated-ship
   captain hold w1 --reason "look after the trip" --until 2099-01-01 >/dev/null || fail "a dated hold should succeed"
   cards sync || fail "the pass should pass"
-  assert_equals "Snoozed · 1 Jan 2099" "$(card_of)" "a finished ship with a hold dated ahead reads Snoozed"
+  assert_equals "Scheduled · 1 Jan 2099" "$(card_of)" "a finished ship with a hold dated ahead reads Scheduled"
   finished_unlanded_ship dated-today-ship
   captain hold w1 --reason "look after the trip" --until "$today" >/dev/null || fail "a hold dated today should succeed"
   cards sync || fail "the pass should pass"
   assert_equals "$WAITING" "$(card_of)" "a finished ship's approval is the captain's again once the date arrives"
-  pass "fm-t3-crew-status: a captain hold not yet due reads Snoozed and a due or undated one waits on the captain"
+  pass "fm-t3-crew-status: a captain hold not yet due reads Scheduled and a due or undated one waits on the captain"
 }
 
 # read_out -> the WAITING FOR CAPTAIN lines of a real drain of this home.
@@ -1139,7 +1140,7 @@ read_out() {
 }
 
 # What a card shows in orange is what firstmate is told waits on the captain,
-# from one rule: a board, a landing, and a call each appear once, and a snooze
+# from one rule: a board, a landing, and a call each appear once, and a park
 # takes the board and the landing off both.
 test_the_read_out_lists_what_the_cards_show() {
   local out
@@ -1157,7 +1158,7 @@ test_the_read_out_lists_what_the_cards_show() {
   answer w1-call || fail "the answer should succeed"
   hold_kind w1 parked
   cards sync || fail "the pass should pass"
-  assert_equals "Snoozed" "$(card_of)" "the captain's snooze takes the board off the card"
+  assert_equals "Parked" "$(card_of)" "the captain's park takes the board off the card"
   out=$(read_out)
   assert_not_contains "$out" "its review board is open" "and off the read-out"
 
@@ -1372,12 +1373,13 @@ test_finished_ship_follows_its_merge_posture
 test_merged_pr_no_longer_waits_for_the_captain
 test_merged_direct_pr_no_longer_waits_for_the_captain
 test_future_and_parked_holds
-test_a_dated_park_comes_back_on_its_date
+test_a_park_never_comes_back_by_date
+test_a_date_this_year_shows_no_year
 test_a_call_behind_unfinished_work_is_not_due
 test_bedtime_hold_reads_scheduled
 test_open_board_is_the_captains_move
 test_open_board_precedence
-test_captain_hold_dated_ahead_is_snoozed
+test_captain_hold_dated_ahead_is_scheduled
 test_the_read_out_lists_what_the_cards_show
 test_the_read_out_states_totals_and_names_every_call
 test_unreadable_status_log_leaves_the_card
