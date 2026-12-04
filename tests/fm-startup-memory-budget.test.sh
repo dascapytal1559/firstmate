@@ -376,6 +376,30 @@ test_channels_measure_each_startup_channel_against_its_ceiling() {
   assert_contains "$out" "ceiling_chars=22000 status=over" "rule files over their ceiling were not reported over"
 
   rm -f "$root/CLAUDE.local.md"
+  # Per brief: the two tracked preference files and the home's brief include.
+  out=$(FM_ROOT_OVERRIDE="$root" FM_HOME="$root" "$BUDGET" channels) || fail "a home with no brief text should pass: $out"
+  assert_contains "$out" "channel=per-brief chars=0 ceiling_chars=18000 status=within" "an empty brief channel was not reported"
+  mkdir -p "$root/preferences" "$root/config"
+  awk 'BEGIN { for (i = 0; i < 300; i++) printf "c" }' > "$root/preferences/crew.md"
+  awk 'BEGIN { for (i = 0; i < 200; i++) printf "w" }' > "$root/preferences/workers-howto.md"
+  awk 'BEGIN { for (i = 0; i < 100; i++) printf "b" }' > "$root/config/brief-include.md"
+  out=$(FM_ROOT_OVERRIDE="$root" FM_HOME="$root" "$BUDGET" channels) || fail "brief text within its ceiling should pass: $out"
+  assert_contains "$out" "channel=per-brief chars=600 ceiling_chars=18000 status=within" "the brief channel did not add its three files"
+  assert_contains "$out" "part=preferences/crew.md chars=300" "crew.md was not listed"
+  assert_contains "$out" "part=preferences/workers-howto.md chars=200" "workers-howto.md was not listed"
+  assert_contains "$out" "part=config/brief-include.md chars=100" "the home's brief include was not listed"
+  awk 'BEGIN { for (i = 0; i < 17500; i++) printf "b" }' > "$root/config/brief-include.md"
+  out=$(FM_ROOT_OVERRIDE="$root" FM_HOME="$root" "$BUDGET" channels) || fail "brief text at its ceiling should pass: $out"
+  assert_contains "$out" "channel=per-brief chars=18000 ceiling_chars=18000 status=within" "brief text at its ceiling was not within"
+  awk 'BEGIN { for (i = 0; i < 17501; i++) printf "b" }' > "$root/config/brief-include.md"
+  set +e
+  out=$(FM_ROOT_OVERRIDE="$root" FM_HOME="$root" "$BUDGET" channels)
+  rc=$?
+  set -e
+  expect_code 1 "$rc" "brief text over 18,000 characters should fail"
+  assert_contains "$out" "channel=per-brief chars=18001 ceiling_chars=18000 status=over" "brief text over its ceiling was not reported over"
+  rm -rf "$root/preferences" "$root/config"
+
   awk 'BEGIN { for (i = 0; i < 7000; i++) printf "x" }' > "$root/summary.txt"
   out=$(FM_ROOT_OVERRIDE="$root" FM_HOME="$root" "$BUDGET" channels --summary "$root/summary.txt") \
     || fail "a summary over its target but within its ceiling should pass: $out"
@@ -396,7 +420,7 @@ test_channels_measure_each_startup_channel_against_its_ceiling() {
   expect_code 1 "$rc" "a contract over 32,000 bytes should fail"
   assert_contains "$out" "channel=contract file=AGENTS.md bytes=32001 ceiling_bytes=32000 status=over" \
     "a contract over its ceiling was not reported over"
-  pass "channels: the contract, the always-loaded rules, and a summary are each measured against their own ceiling"
+  pass "channels: the contract, the always-loaded rules, the per-brief text and a summary are each measured against their own ceiling"
 }
 
 # The tracked contract itself must stay under Codex's cut (project_doc_max_bytes,

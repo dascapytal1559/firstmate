@@ -176,6 +176,187 @@ test_acts_only_in_a_primary_home() {
   pass "the check acts in a primary home and is inert for a task worker and in a linked worktree"
 }
 
+# A home with the rules runbook and a private list of rule files: the home's own
+# files, every captain-* skill, one file beside the user's home, and a comment.
+make_rules_home() {  # <home>
+  local home=$1
+  mkdir -p "$home/config" "$home/data/archived" "$home/state" "$home/preferences" \
+    "$home/.agents/skills/captain-rules" "$home/.agents/skills/captain-t3code" \
+    "$home/.agents/skills/captain-upstream" "$TMP_ROOT/user/rules"
+  mkdir -p "$home/.claude"
+  ln -sfn ../.agents/skills "$home/.claude/skills"
+  printf '# runbook\n' > "$home/.agents/skills/captain-rules/SKILL.md"
+  printf -- '- a rule\n' > "$home/.agents/skills/captain-t3code/SKILL.md"
+  printf -- '- upstream\n' > "$home/.agents/skills/captain-upstream/SKILL.md"
+  printf -- '- a rule\n' > "$home/data/captain.md"
+  printf -- '- a fact\n' > "$home/data/notes.md"
+  printf -- '- shared\n' > "$home/preferences/crew.md"
+  printf -- '- his\n' > "$TMP_ROOT/user/rules/shared.md"
+  cat > "$home/config/rule-files" <<'EOF'
+# This home's rule files (the tracked default adds preferences/*.md).
+data/captain.md
+  .agents/skills/captain-*/SKILL.md   # every captain skill
+!.agents/skills/captain-upstream/SKILL.md
+~/rules/shared.md
+data/missing.md
+EOF
+}
+
+# One hook call for a home. Sets RC, OUT and STDOUT.
+home_call() {  # <home> <payload> [extra args...]
+  local home=$1 payload=$2 errfile="$TMP_ROOT/err.$$"
+  shift 2
+  RC=0
+  STDOUT=$(printf '%s' "$payload" | env -u FM_TASK_ID -u FM_CONFIG_OVERRIDE -u FM_STATE_OVERRIDE \
+    HOME="$TMP_ROOT/user" FM_HOME="$home" "$CHECK" --claude --state-dir "$home/state" "$@" 2>"$errfile") || RC=$?
+  OUT=$(cat "$errfile")
+  rm -f "$errfile"
+}
+
+edit_payload() {  # <session> <tool> <path>
+  jq -cn --arg s "$1" --arg t "$2" --arg p "$3" '{session_id:$s,tool_name:$t,tool_input:{file_path:$p}}'
+}
+
+shell_payload() {  # <session> <cwd> <command>
+  jq -cn --arg s "$1" --arg d "$2" --arg c "$3" '{session_id:$s,cwd:$d,tool_name:"Bash",tool_input:{command:$c}}'
+}
+
+test_rule_file_edit_is_refused_every_time_until_the_runbook_loads() {
+  local home="$TMP_ROOT/rules-edit" tool
+  make_rules_home "$home"
+  home_call "$home" "$(edit_payload s1 Edit "$home/data/captain.md")"
+  expect_code 2 "$RC" "an edit of a rule file with captain-rules unloaded must be refused"
+  assert_contains "$OUT" '[rule-file] data/captain.md is a rule file' "the refusal must name the file"
+  assert_contains "$OUT" "$home/.agents/skills/captain-rules/SKILL.md" "the refusal must say where the runbook is"
+  home_call "$home" "$(edit_payload s1 Edit "$home/data/captain.md")"
+  expect_code 2 "$RC" "a retry without the runbook must be refused again: this gate never lets a retry through"
+  for tool in Write MultiEdit; do
+    home_call "$home" "$(edit_payload s1 "$tool" "$home/preferences/crew.md")"
+    expect_code 2 "$RC" "$tool of a tracked preferences file must be refused"
+  done
+  home_call "$home" "$(jq -cn --arg p "$home/.agents/skills/captain-t3code/SKILL.md" '{session_id:"s1",tool_name:"NotebookEdit",tool_input:{notebook_path:$p}}')"
+  expect_code 2 "$RC" "a NotebookEdit of a rule file must be refused"
+  home_call "$home" "$(edit_payload s1 Write "$home/.claude/skills/captain-new/SKILL.md")"
+  expect_code 2 "$RC" "a new captain skill written through the .claude/skills link must be refused"
+  home_call "$home" "$(edit_payload s1 Edit "$TMP_ROOT/user/rules/shared.md")"
+  expect_code 2 "$RC" "a ~/ entry must guard the file in the user's home"
+  home_call "$home" "$(edit_payload s1 Edit "$home/data/notes.md")"
+  expect_code 0 "$RC" "a file that is not on the list must pass"
+  home_call "$home" "$(edit_payload s1 Read "$home/.claude/skills/captain-rules/SKILL.md")"
+  home_call "$home" "$(edit_payload s1 Edit "$home/data/captain.md")"
+  expect_code 0 "$RC" "after the runbook is read, an edit of a rule file must pass"
+  home_call "$home" '{"session_id":"s2","tool_name":"Skill","tool_input":{"skill":"captain-rules"}}'
+  home_call "$home" "$(edit_payload s2 Write "$home/data/captain.md")"
+  expect_code 0 "$RC" "the Skill tool counts as loading the runbook"
+  pass "an edit of a rule file is refused every time until captain-rules is loaded, whatever the tool or link"
+}
+
+test_shell_writes_to_rule_files_are_gated() {
+  local home="$TMP_ROOT/rules-shell" cmd
+  make_rules_home "$home"
+  # shellcheck disable=SC2016 # single quotes intentional: commands under test, never expanded here
+  for cmd in 'echo x >> data/captain.md' "sed -i '' s/a/b/ data/captain.md" 'perl -pi -e s/a/b/ preferences/crew.md' \
+    'cp /tmp/new.md data/captain.md' 'mv data/captain.md.new data/captain.md' 'cat new.md | tee -a data/captain.md' \
+    'rm -f .agents/skills/captain-t3code/SKILL.md' 'printf x > ~/rules/shared.md' 'echo x > "$HOME/rules/shared.md"' \
+    'bash -c "echo x >> data/captain.md"' 'cp /tmp/captain.md data/' 'dd if=/dev/zero of=data/captain.md'; do
+    home_call "$home" "$(shell_payload s1 "$home" "$cmd")"
+    expect_code 2 "$RC" "a shell write to a rule file must be refused: $cmd"
+    assert_contains "$OUT" 'rule-file' "the shell refusal must carry its code: $cmd"
+  done
+  for cmd in 'cat data/captain.md' 'cp data/captain.md data/archived/captain-before.md' 'grep -n rule data/captain.md > /tmp/out' \
+    'sed -n 1,20p preferences/crew.md' 'echo x >> data/notes.md'; do
+    home_call "$home" "$(shell_payload s1 "$home" "$cmd")"
+    expect_code 0 "$RC" "reading a rule file, or writing another file, must pass: $cmd"
+  done
+  home_call "$home" "$(shell_payload s1 "$home/data" 'echo x >> captain.md')"
+  expect_code 2 "$RC" "a relative path must resolve against the payload's cwd"
+  home_call "$home" "$(shell_payload s1 "$home" 'sed -i s/x/y/ .agents/skills/captain-rules/SKILL.md')"
+  expect_code 2 "$RC" "an in-place edit of the runbook is a write to a rule file, never a load of it"
+  home_call "$home" "$(shell_payload s1 "$home" 'cat .agents/skills/captain-rules/SKILL.md; echo x >> data/captain.md')"
+  expect_code 2 "$RC" "a command that loads the runbook and writes a rule file at once must be refused"
+  home_call "$home" "$(shell_payload s1 "$home" 'cat .agents/skills/captain-rules/SKILL.md')"
+  expect_code 0 "$RC" "printing the runbook must pass"
+  home_call "$home" "$(shell_payload s1 "$home" 'echo x >> data/captain.md')"
+  expect_code 0 "$RC" "after the runbook is printed, a shell write to a rule file must pass"
+  pass "a shell command that writes a rule file is refused until the runbook is loaded, and reading one never is"
+}
+
+test_rule_file_list_is_the_tracked_default_plus_the_home_list() {
+  local home="$TMP_ROOT/rules-list" out root
+  make_rules_home "$home"
+  root=$(cd "$ROOT" && pwd -P)
+  out=$(env -u FM_CONFIG_OVERRIDE HOME="$TMP_ROOT/user" FM_HOME="$home" "$CHECK" --rule-files)
+  assert_contains "$out" "$root/preferences/crew.md" "the tracked default must cover the code root's preferences"
+  assert_contains "$out" "$(cd "$home" && pwd -P)/preferences/crew.md" "the tracked default must cover the home's preferences"
+  assert_contains "$out" "$(cd "$home" && pwd -P)/data/captain.md" "a home entry must be listed"
+  assert_contains "$out" "$(cd "$home" && pwd -P)/.agents/skills/captain-rules/SKILL.md" "a glob entry must expand"
+  assert_contains "$out" "$(cd "$TMP_ROOT/user" && pwd -P)/rules/shared.md" "a ~/ entry must resolve in the user's home"
+  assert_not_contains "$out" 'missing.md' "a listed file that does not exist must not be printed"
+  assert_not_contains "$out" 'notes.md' "a file not on the list must not be printed"
+  assert_not_contains "$out" 'captain-upstream' "a ! entry must remove the files it matches"
+  assert_equals "$(printf '%s\n' "$out" | sort | uniq -d)" '' "no file may be printed twice"
+  pass "--rule-files prints the tracked default and the home's list, resolved and deduplicated"
+}
+
+test_excluded_file_is_not_gated() {
+  local home="$TMP_ROOT/rules-excluded"
+  make_rules_home "$home"
+  home_call "$home" "$(edit_payload s1 Edit "$home/.agents/skills/captain-upstream/SKILL.md")"
+  expect_code 0 "$RC" "an edit of a file a ! entry removes must pass"
+  home_call "$home" "$(shell_payload s1 "$home" 'echo x >> .agents/skills/captain-upstream/SKILL.md')"
+  expect_code 0 "$RC" "a shell write to a file a ! entry removes must pass"
+  home_call "$home" "$(edit_payload s1 Edit "$home/.agents/skills/captain-t3code/SKILL.md")"
+  expect_code 2 "$RC" "the rest of the glob must stay gated"
+  pass "a file a ! entry removes from the rule-file list is not gated"
+}
+
+test_rule_file_gate_needs_the_runbook_in_the_home() {
+  local home="$TMP_ROOT/rules-none"
+  make_rules_home "$home"
+  rm -rf "$home/.agents/skills/captain-rules"
+  home_call "$home" "$(edit_payload s1 Edit "$home/data/captain.md")"
+  expect_code 0 "$RC" "a home without the runbook must never be stuck behind the gate"
+  home_call "$home" "$(shell_payload s1 "$home" 'echo x >> data/captain.md')"
+  expect_code 0 "$RC" "a shell write in a home without the runbook must pass"
+  pass "the rule-file gate acts only in a home that has captain-rules"
+}
+
+test_worker_runs_only_the_rule_file_gate() {
+  local home="$TMP_ROOT/rules-worker" wt payload rc out
+  make_rules_home "$home"
+  # A task worker with an explicit state directory: only the rule-file gate.
+  for payload in "$(bash_payload w1 'bin/fm-spawn.sh x')" "$(bash_payload w1 'bin/fm-wake-drain.sh | grep x')" \
+    '{"session_id":"w1","tool_name":"WebFetch","tool_input":{"url":"https://x.com/a/status/1"}}'; do
+    rc=0
+    printf '%s' "$payload" | FM_TASK_ID=w HOME="$TMP_ROOT/user" FM_HOME="$home" "$CHECK" --claude --state-dir "$home/state" >/dev/null 2>&1 || rc=$?
+    expect_code 0 "$rc" "a task worker's call must not meet the main session's checks: $payload"
+  done
+  rc=0
+  out=$(edit_payload w1 Edit "$home/preferences/crew.md" | FM_TASK_ID=w HOME="$TMP_ROOT/user" FM_HOME="$home" "$CHECK" --claude --state-dir "$home/state" 2>&1 >/dev/null) || rc=$?
+  expect_code 2 "$rc" "a task worker's edit of a rule file must be refused"
+  assert_contains "$out" 'captain-rules' "the worker's refusal must name the runbook"
+
+  # A linked worktree of the repository: marks stay in its own state folder.
+  fm_git_init_commit "$home"
+  mkdir -p "$home/bin"
+  printf '# fixture\n' > "$home/AGENTS.md"
+  wt="$TMP_ROOT/rules-worker-wt"
+  git -C "$home" worktree add -q "$wt" -b worker >/dev/null 2>&1 || fail "could not add a linked worktree"
+  mkdir -p "$wt/bin" "$wt/preferences"
+  printf -- '- shared\n' > "$wt/preferences/crew.md"
+  rc=0
+  edit_payload w2 Edit "$wt/preferences/crew.md" | env -u FM_TASK_ID HOME="$TMP_ROOT/user" FM_ROOT_OVERRIDE="$wt" FM_HOME="$home" "$CHECK" --claude >/dev/null 2>&1 || rc=$?
+  expect_code 2 "$rc" "an edit of the worktree's own preferences must be refused"
+  jq -cn --arg p "$home/.agents/skills/captain-rules/SKILL.md" '{session_id:"w2",tool_name:"Read",tool_input:{file_path:$p}}' \
+    | env -u FM_TASK_ID HOME="$TMP_ROOT/user" FM_ROOT_OVERRIDE="$wt" FM_HOME="$home" "$CHECK" --claude >/dev/null 2>&1
+  assert_present "$wt/state/.skill-gate/w2/captain-rules" "a worker's mark must be kept in its own checkout's state folder"
+  assert_absent "$home/state/.skill-gate/w2" "a worker's mark must never be written into the home"
+  rc=0
+  edit_payload w2 Edit "$wt/preferences/crew.md" | env -u FM_TASK_ID HOME="$TMP_ROOT/user" FM_ROOT_OVERRIDE="$wt" FM_HOME="$home" "$CHECK" --claude >/dev/null 2>&1 || rc=$?
+  expect_code 0 "$rc" "after the worker reads the home's runbook its edit must pass"
+  pass "a worker meets only the rule-file gate, with its marks in its own checkout"
+}
+
 fm_test_run \
   test_gated_step_is_refused_once_until_its_skill_loads \
   test_gate_matches_what_runs_not_what_is_named \
@@ -183,4 +364,10 @@ fm_test_run \
   test_command_habits_are_refused_every_time \
   test_page_reader_on_x_names_the_fxtwitter_command \
   test_self_test_passes_and_reports_a_broken_check \
-  test_acts_only_in_a_primary_home
+  test_acts_only_in_a_primary_home \
+  test_rule_file_edit_is_refused_every_time_until_the_runbook_loads \
+  test_shell_writes_to_rule_files_are_gated \
+  test_rule_file_list_is_the_tracked_default_plus_the_home_list \
+  test_excluded_file_is_not_gated \
+  test_rule_file_gate_needs_the_runbook_in_the_home \
+  test_worker_runs_only_the_rule_file_gate

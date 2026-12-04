@@ -23,6 +23,12 @@
 #     one "import=<path> chars=N" line follows per import ("missing" for one
 #     that does not exist). status=absent when the home has no CLAUDE.local.md,
 #     so its rules ride the full session-start digest instead.
+#   channel=per-brief chars=N ceiling_chars=18000 status=S
+#     the standing text bin/fm-brief.sh adds to every ship and scout brief: the
+#     code root's preferences/crew.md and preferences/workers-howto.md and the
+#     home's config/brief-include.md; one "part=<path> chars=N" line follows per
+#     file that exists. 18,000 is a budget (about one more section above the
+#     16,356 characters of 4 Dec 2026), not a harness limit.
 #   channel=startup-summary chars=N target_chars=6000 ceiling_chars=9000 status=S
 #     a saved copy of the session-start summary given with --summary FILE (- for
 #     stdin); without it, status=not-measured, since only a session start
@@ -47,6 +53,7 @@ DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 
 CONTRACT_CEILING_BYTES=32000
 ALWAYS_LOADED_CEILING_CHARS=22000
+PER_BRIEF_CEILING_CHARS=18000
 SUMMARY_TARGET_CHARS=6000
 SUMMARY_CEILING_CHARS=9000
 
@@ -133,7 +140,7 @@ within() {  # <n> <ceiling>
 
 channels() {
   local summary='' contract="$FM_ROOT/AGENTS.md" local_file="$FM_ROOT/CLAUDE.local.md"
-  local n status total target path imports over=0
+  local n status total target path imports parts label over=0
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --summary)
@@ -179,6 +186,24 @@ EOF
   else
     printf 'channel=always-loaded file=CLAUDE.local.md chars=0 ceiling_chars=%s status=absent\n' "$ALWAYS_LOADED_CEILING_CHARS"
   fi
+
+  total=0
+  parts=''
+  for path in "$FM_ROOT/preferences/crew.md" "$FM_ROOT/preferences/workers-howto.md" "$CONFIG/brief-include.md"; do
+    [ -f "$path" ] || continue
+    case "$path" in
+      "$CONFIG"/*) label="config/${path#"$CONFIG"/}" ;;
+      *) label=${path#"$FM_ROOT"/} ;;
+    esac
+    n=$(count_chars "$path") || { print_error "could not read $label"; return 2; }
+    total=$((total + n))
+    parts="${parts}part=$label chars=$n
+"
+  done
+  status=$(within "$total" "$PER_BRIEF_CEILING_CHARS")
+  [ "$status" = within ] || over=1
+  printf 'channel=per-brief chars=%s ceiling_chars=%s status=%s\n' "$total" "$PER_BRIEF_CEILING_CHARS" "$status"
+  printf '%s' "$parts"
 
   if [ -z "$summary" ]; then
     printf 'channel=startup-summary target_chars=%s ceiling_chars=%s status=not-measured\n' \

@@ -2658,3 +2658,37 @@ The choices made:
 - Clearing a hold this way is recorded as evidence of the answered question, never as the captain's own words, and it is not held back while the captain is away, because it settles no new captain decision.
 
 The evidence is seven new regression tests that fail on the old code: the sign-in sequence answered through FirstMate, the same answered by the worker's own line with the disagreement check naming it until it clears, a hold moving to the worker's next question, a hold with a new question no longer following the old one, the same question held and answered alike twice recording each answer, an answer through FirstMate settling only its own hold while an unrelated one cannot settle, and the edge cases - an unanswered question refused, a re-hold of the same question keeping its link, a decision-only call closing once, and a finished worker settling nothing.
+
+## 98. A rule change is checked on the way in (4 December 2026)
+
+![One edit of a rule file: before, an approved rule went straight into a file with no check of where it was read, what it repeated or what it cost; after, the edit is refused until the rules runbook is loaded, the runbook's intake runs, and the result is checked again before the turn ends](media/rule-change-intake.svg)
+
+The question that started it:
+
+> do we have a specific run book on how to add rules? Like maybe that should be a skill so that the rules are added in accordance to our Startup context optimisation initiative. So that there's no chance of a worker adding rules to a place that isn't well defined or that doesn't get read. And also we can gate this process, such that when a rule gets added, it checks for conflict, it checks for duplicates ...
+>
+> — 4 December 2026
+
+The home already had a rules runbook, but every approved rule went straight to its last step, "write it and record it", and four rules added that day skipped the checks.
+Nothing stopped an edit of a rule file either: the existing skill gate watched shell commands, skill loads and file reads, never an edit or a write.
+FirstMate recommended tightening the one runbook rather than adding a second, and the captain agreed:
+
+> Yep ur call but do it properly
+
+What was built in the fork:
+
+- The rule check that already refused a gated step until its skill was loaded now also refuses any edit, write or shell write to a rule file until the home's rules runbook is loaded in that session, every time, for FirstMate and for its workers.
+  It acts only in a home that has the runbook, so a copy without one is never stuck.
+- The rule files are one list: the fork's shared preferences plus the home's own list, which `bin/fm-rule-pretool-check.sh --rule-files` prints, so the gate and the home's post-change check never disagree about which files count.
+- The startup size report gained a per-brief channel: the shared preferences and the home's brief text that every worker's instructions carry, with an 18,000 character ceiling beside the contract and always-loaded ceilings.
+
+What the home keeps privately, beside it: the runbook's intake, which every rule change runs however confident (placement by reader, a duplicate and conflict search across every rule file, the size ceilings, the registry row and the log entry), and a check run at every turn end that refuses to let a changed rule file go unrecorded.
+
+The choices made:
+
+- The gate refuses every time until the runbook is loaded, not once: unlike a step reminder, a rule edit made without the intake is exactly the miss being fixed.
+- Workers get only this gate from the rule check; the main session's step reminders and command habits stay off for them, as before.
+- The shell side over-reports on purpose: a command whose redirection, `tee`, in-place `sed`, copy or move names a rule file is treated as a write, while a script that writes one is caught by the turn-end check instead.
+- Near-duplicates are measured by word overlap weighted by rarity; on the home's own rule files about a third of the pairs it flags are unrelated, so a checked pair of different rules can be recorded once and is not flagged again.
+
+The evidence is new tests for the gate (an edit refused every time until the runbook loads, shell writes, the list and its exclusions, a home without the runbook, a worker's scope), the hook registration test that now expects workers to reach only this check, and per-brief cases for the size report.

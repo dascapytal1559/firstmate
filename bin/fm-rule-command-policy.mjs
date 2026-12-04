@@ -27,6 +27,18 @@
 //                     more, bat, awk) given a skill's SKILL.md under
 //                     .agents/skills/, .claude/skills/ or .codex/skills/, which
 //                     is how a harness without a skill tool loads one
+//   writes<TAB><path>           a path the command may write, as written (not
+//                     expanded or resolved): the target of a >, >>, <> or >&
+//                     redirection; every operand of tee, rm, unlink, truncate,
+//                     shred, patch and mv (mv also empties its sources); every
+//                     operand of sed or gsed run with -i or --in-place and of
+//                     perl run with -i; the destination of cp, install, ln and
+//                     rsync (the last operand or a -t/--target-directory
+//                     directory), plus <destination>/<basename of each source>
+//                     in case the destination is a directory; and dd's of=.
+//                     It over-reports on purpose (a sed script, an option's
+//                     value): the caller keeps only paths that name a file it
+//                     guards. A script that writes a file itself is not seen.
 //   unparsed<TAB><reason>        the command could not be tokenized; callers
 //                     treat it as no fact (the checks are mistake guards and
 //                     never block what they cannot read)
@@ -41,6 +53,13 @@ const KEYWORDS = new Set(["if", "then", "else", "elif", "while", "until", "do", 
 const READERS = new Set(["cat", "sed", "head", "tail", "nl", "less", "more", "bat", "awk"]);
 const SCRIPT_RE = /^fm-[A-Za-z0-9_.-]+\.sh$/;
 const SKILL_FILE_RE = /(?:^|\/)\.(?:agents|claude|codex)\/skills\/([A-Za-z0-9._-]+)\/SKILL\.md$/;
+const WRITE_REDIRECTIONS = new Set([">", ">>", "<>", ">&"]);
+// Writers whose every operand may be written (or removed).
+const WRITE_ALL = new Set(["tee", "rm", "unlink", "truncate", "shred", "patch", "mv"]);
+// Writers that change their file operands only when run in place.
+const IN_PLACE = new Set(["sed", "gsed", "perl"]);
+// Writers whose last operand (or -t directory) is the destination.
+const WRITE_DESTINATION = new Set(["cp", "install", "ln", "rsync"]);
 
 function basename(value) {
   const parts = String(value).split("/");
@@ -85,6 +104,77 @@ function runOf(tokens) {
   return { name, args, payloads };
 }
 
+// Targets of the node's own output redirections (not a >&2-style fd copy).
+function redirectionTargets(tokens) {
+  const targets = [];
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (token.type !== "redir" || token.inlineTarget || !WRITE_REDIRECTIONS.has(token.value)) continue;
+    const next = tokens[index + 1];
+    if (next && next.type === "word" && !/^[0-9-]+$/.test(next.value)) targets.push(next.value);
+  }
+  return targets;
+}
+
+function operandsOf(args) {
+  const operands = [];
+  let ended = false;
+  for (const word of args) {
+    if (!ended && word === "--") {
+      ended = true;
+      continue;
+    }
+    if (!ended && word.startsWith("-") && word !== "-") continue;
+    operands.push(word);
+  }
+  return operands;
+}
+
+function runsInPlace(name, args) {
+  if (name === "perl") return args.some((word) => /^-(?!I)[A-Za-z0-9]*i/.test(word));
+  return args.some((word) => word === "--in-place" || word.startsWith("--in-place=") || /^-[A-Za-z]*i/.test(word));
+}
+
+// The destination of a copy-like command, and each source's name inside it.
+function destinationTargets(args) {
+  const operands = [];
+  let directory = null;
+  let ended = false;
+  for (let index = 0; index < args.length; index += 1) {
+    const word = args[index];
+    if (!ended && word === "--") {
+      ended = true;
+      continue;
+    }
+    if (!ended && (word === "-t" || word === "--target-directory")) {
+      directory = args[index + 1] ?? null;
+      index += 1;
+      continue;
+    }
+    if (!ended && word.startsWith("--target-directory=")) {
+      directory = word.slice("--target-directory=".length);
+      continue;
+    }
+    if (!ended && word.startsWith("-") && word !== "-") continue;
+    operands.push(word);
+  }
+  const destination = directory ?? operands.pop();
+  if (destination === undefined || destination === null) return [];
+  const inside = destination.replace(/\/+$/, "");
+  return [destination, ...operands.map((source) => `${inside}/${basename(source.replace(/\/+$/, ""))}`)];
+}
+
+function writeTargets(run) {
+  if (WRITE_ALL.has(run.name)) {
+    const targets = operandsOf(run.args);
+    return run.name === "mv" ? [...targets, ...destinationTargets(run.args)] : targets;
+  }
+  if (IN_PLACE.has(run.name)) return runsInPlace(run.name, run.args) ? operandsOf(run.args) : [];
+  if (WRITE_DESTINATION.has(run.name)) return destinationTargets(run.args);
+  if (run.name === "dd") return run.args.filter((word) => word.startsWith("of=")).map((word) => word.slice(3));
+  return [];
+}
+
 function setsPipefail(tokens) {
   const words = tokens.filter((token) => token.type === "word").map((token) => token.value);
   if (words[0] !== "set") return false;
@@ -112,11 +202,15 @@ export function analyze(command, facts = [], depth = 0) {
       const flags = flagsFor(run.args);
       facts.push(["invoked", run.name, flags.length ? flags.join(",") : "-"]);
     }
-    if (READERS.has(run.name)) {
+    // An in-place edit of a SKILL.md is a write, never a load of that skill.
+    if (READERS.has(run.name) && !(IN_PLACE.has(run.name) && runsInPlace(run.name, run.args))) {
       for (const word of run.args) {
         const match = SKILL_FILE_RE.exec(word);
         if (match) facts.push(["skill-read", match[1]]);
       }
+    }
+    for (const target of [...redirectionTargets(tokens), ...writeTargets(run)]) {
+      if (target !== "") facts.push(["writes", target]);
     }
     for (const payload of run.payloads) analyze(payload, facts, depth + 1);
     for (const token of tokens) {

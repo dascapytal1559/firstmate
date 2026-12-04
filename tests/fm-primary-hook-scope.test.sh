@@ -2,7 +2,9 @@
 # Behavior regression for the task-worker boundary shared by every tracked
 # primary hook family. A firstmate-repo task worktree inherits these tracked
 # registrations, so FM_TASK_ID must make each one inert while an unmarked
-# primary session keeps the same registration active.
+# primary session keeps the same registration active. The one exception is the
+# rule check, which owns its own scope because its rule-file gate binds task
+# workers too; under FM_TASK_ID it must be the only hook reached.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -73,7 +75,7 @@ run_registered_commands() { # <root> <registration> <calls> [task-id]
 }
 
 assert_command_registration_scope() { # <label> <registration>
-  local label=$1 registration=$2 root calls expected actual
+  local label=$1 registration=$2 root calls expected actual worker_calls
   root="$TMP_ROOT/commands/$label"
   calls="$root/calls"
   install_command_hook_fixture "$root" "$registration"
@@ -86,8 +88,17 @@ assert_command_registration_scope() { # <label> <registration>
 
   rm -f "$calls"
   run_registered_commands "$root" "$registration" "$calls" task-probe
-  [ ! -e "$calls" ] || fail "$label registration invoked a primary hook under FM_TASK_ID"
-  pass "$label command hooks are active in primary sessions and inert in task workers"
+  # The one exception: the rule check owns its own scope, because its rule-file
+  # gate binds task workers too (bin/fm-rule-pretool-check.sh "Scope").
+  worker_calls=$(cat "$calls" 2>/dev/null || true)
+  case "$label" in
+    claude|codex)
+      assert_equals 'fm-rule-pretool-check.sh' "$worker_calls" \
+        "$label registration must reach the rule check, and only it, under FM_TASK_ID"
+      ;;
+    *) assert_equals '' "$worker_calls" "$label registration invoked a primary hook under FM_TASK_ID" ;;
+  esac
+  pass "$label command hooks are active in primary sessions and inert in task workers, except the rule check"
 }
 
 test_command_hook_families_respect_task_scope() {

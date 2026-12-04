@@ -10,7 +10,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | Firstmate's code, private files, or project location | [FM_HOME](#fm_home) and [operational home layout](#operational-home-layout-and-state) |
 | Task windows and worker tools | [Runtime backend](#runtime-backend-configbackend--fm_backend) and [harness support](#harness-support) |
 | Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [several Codex accounts](#several-codex-accounts-configcodex-accounts), [Fable quota floor](#fable-quota-floor-configfable-quota-floor), [worker sizing](#worker-sizing-configworker-sizingjson), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
-| Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), [stow guard](#stow-guard-configstow-guard), and [turn-end home check](#turn-end-home-check-configturnend-check) |
+| Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), [stow guard](#stow-guard-configstow-guard), [rule files](#rule-files-configrule-files), and [turn-end home check](#turn-end-home-check-configturnend-check) |
 | Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [away worker limit](#away-worker-limit-configaway-worker-limit), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), and [Calm preference](#calm-preference-configcalm) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
 | Review bots on owned GitHub pull requests | [Contribution review bots](#contribution-review-bots-configcontribution-review-bots) |
@@ -1450,6 +1450,15 @@ Session start also prints `config/brief-include.md`, so firstmate knows what its
 A copy without the folder prints and adds nothing.
 Upstream's route for a shareable default is a starter file under `docs/examples/`; [FORK.md](../FORK.md#shared-preferences) says why this fork departs from it.
 
+## Rule files (config/rule-files)
+
+A home that keeps its rules runbook as a `captain-rules` skill (`.agents/skills/captain-rules/SKILL.md`) has its rule files guarded: an edit of one, by firstmate or by a worker in a FirstMate checkout, is refused until that skill has been loaded in the session.
+The rule files are this fork's tracked `preferences/*.md` plus what the home lists in `config/rule-files`, one path or glob per line, relative to the home unless it starts with `/` or `~/`, with `#` comments.
+A line starting with `!` removes the files it matches, as in `.gitignore`, for example the upstream `captain-hold-lifecycle` skill under a `.agents/skills/captain-*/SKILL.md` glob.
+`bin/fm-rule-pretool-check.sh --rule-files` prints the resolved list, so a home's own post-change check reads the same list the gate does.
+A home without the skill is never gated, and the script header owns the mechanics.
+[FORK.md](../FORK.md#rule-changes-checked-on-the-way-in) says why this fork departs from upstream.
+
 ## Operational learnings (data/learnings.md)
 
 Fleet-local operational facts and gotchas live locally in `data/learnings.md`; it is gitignored and printed after the captain-preference files in the session-start context digest.
@@ -1507,6 +1516,7 @@ The helper's header owns exact parsing, publication, and report output mechanics
 `bin/fm-startup-memory-budget.sh channels` measures each channel a session start delivers against its own ceiling, separately from the token budget above.
 The contract (`AGENTS.md`, loaded by every harness) stays under 32,000 bytes because Codex cuts project instructions at 32,768 bytes, and a test fails above that ceiling; the tracked `.codex/config.toml` raises Codex's cut as a second guard.
 On Claude, a home's `CLAUDE.local.md` and the rule files it imports load with every request and stay under 22,000 characters.
+Every ship and scout brief carries `preferences/crew.md`, `preferences/workers-howto.md` and the home's `config/brief-include.md`, which together stay under 18,000 characters, a budget rather than a harness limit.
 The session-start summary that such a home prints aims at 6,000 characters and must stay under 9,000, which its test measures at a realistic fleet; `--summary FILE` measures a saved copy.
 
 ### Daily startup growth check

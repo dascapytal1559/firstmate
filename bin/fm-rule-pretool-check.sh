@@ -1,25 +1,45 @@
 #!/usr/bin/env bash
-# fm-rule-pretool-check.sh - PreToolUse check for rules a firstmate primary
-# session must not skip: the skill gate and three command habits.
+# fm-rule-pretool-check.sh - PreToolUse check for rules a session must not
+# skip: the skill gate, the rule-file gate and three command habits.
 #
-# Skill gate. Rules that apply only at one step live in a skill, and AGENTS.md
-# keeps the line saying when to load it. A session that forgets that line would
-# run the step without the rules, so a command that runs one of these steps is
-# refused once per session until its skill has been loaded:
+# Skill gate (main session). Rules that apply only at one step live in a skill,
+# and AGENTS.md keeps the line saying when to load it. A session that forgets
+# that line would run the step without the rules, so a command that runs one of
+# these steps is refused once per session until its skill has been loaded:
 #   fm-brief.sh, fm-spawn.sh, fm-promote.sh, fm-scout.sh   task-dispatch
 #   fm-spawn.sh --secondmate                               secondmate-provisioning
 #   fm-merge-local.sh, fm-pr-merge.sh, fm-teardown.sh,
 #   fm-pr-check.sh, fm-review-check.sh                     ship-landing
+# The refusal itself is recorded too, so a deliberate retry passes: the gate is
+# a reminder, never a deadlock. A -h or --help run is never gated.
+#
+# Rule-file gate (main session and task workers). A change to a rule file goes
+# through the home's rules runbook, the captain-rules skill, so an Edit, Write,
+# MultiEdit or NotebookEdit of a rule file, or a shell command that writes one
+# (see the writes fact in bin/fm-rule-command-policy.mjs), is refused every
+# time until that skill has been loaded in the session. A command that both
+# loads the skill and writes a rule file is refused: the skill was not read when
+# the write was composed. The gate acts only when the home (FM_HOME) has
+# .agents/skills/captain-rules/SKILL.md, so a copy without the runbook is never
+# stuck. The rule files are one list, printed by --rule-files: this script's
+# tracked default (preferences/*.md, FirstMate's tracked rule files, resolved
+# against both the code root and the home) plus the home's private
+# config/rule-files, one path or glob per line, relative to the home unless it
+# starts with / or ~/, with # comments; a line starting with ! removes the files
+# it matches (as in .gitignore: an upstream skill that shares the captain-
+# prefix of the home's own skills). Paths are compared physically, so a
+# .claude/skills symlink to .agents/skills is the same file. The home's
+# post-change check reads the same list.
+#
 # A skill counts as loaded when the Skill tool loads it, when the Read tool
 # opens its SKILL.md, or when a shell file reader prints that SKILL.md (how a
-# harness without a skill tool loads one). The refusal itself is recorded too,
-# so a deliberate retry passes: the gate is a reminder, never a deadlock. A -h
-# or --help run is never gated. Marks are kept per session id under
-# <state>/.skill-gate/ and cleared by --reset, which session start runs on every
-# start and compact re-emit, because a compacted session no longer holds the
-# skill text it loaded before.
+# harness without a skill tool loads one); an in-place edit of a SKILL.md is a
+# write, never a load. Marks are kept per session id under <state>/.skill-gate/
+# and cleared by --reset, which session start runs on every start and compact
+# re-emit, because a compacted session no longer holds the skill text it loaded
+# before.
 #
-# Habits, refused every time:
+# Habits (main session), refused every time:
 #   - bin/fm-wake-drain.sh piped into grep, head, tail, cut, sed and the like:
 #     the drain shows each unread status line once, so a filter can hide one.
 #   - fm-merge-local.sh, fm-teardown.sh or fm-pr-merge.sh piped onward and then
@@ -29,24 +49,35 @@
 #     x.com or twitter.com address, which refuses it: the reason names the
 #     fxtwitter command that reads the post instead.
 #
-# What a command runs is decided by bin/fm-rule-command-policy.mjs (which uses
-# firstmate's shell tokenizer), so a script merely named in an echo or a grep
-# pattern is never gated. This hook never executes, sources, or expands the
-# command it checks.
+# Scope. In a genuine primary home (bin/fm-primary-scope-lib.sh) every check
+# acts, with marks under that home's state/. Anywhere else this script runs (a
+# task worker, FM_TASK_ID set, or a linked worktree of the repository) only the
+# rule-file gate acts, with marks under that checkout's own git-ignored state/,
+# so a worker never writes into the home and session start's reset never clears
+# a worker's marks. That is why the hook registrations do not stop at
+# FM_TASK_ID for this script, unlike every other primary hook.
+#
+# What a command runs and writes is decided by bin/fm-rule-command-policy.mjs
+# (which uses firstmate's shell tokenizer), so a script merely named in an echo
+# or a grep pattern is never gated. This hook never executes, sources, or
+# expands the command it checks.
 #
 # Usage:
 #   <PreToolUse JSON on stdin> | bin/fm-rule-pretool-check.sh [--claude] [--state-dir <dir>]
 #   bin/fm-rule-pretool-check.sh --reset [--state-dir <dir>]
+#   bin/fm-rule-pretool-check.sh --rule-files
 #   bin/fm-rule-pretool-check.sh --self-test
-# Payload: Claude and Codex shape (tool_name, tool_input, session_id).
+# Payload: Claude and Codex shape (tool_name, tool_input, session_id, cwd).
+# A shell command's relative paths resolve against the payload's cwd.
 # --state-dir names the state directory explicitly and skips the primary-scope
-# check; the self-test and tests use it. Without it the check acts only in a
-# genuine primary home (bin/fm-primary-scope-lib.sh) and is inert in a task
-# worktree.
-# --self-test runs one gated command, one skill load, the same command again and
-# one habit sample through this script against a temporary state directory.
-# It prints nothing and exits 0 when all four behave, and otherwise prints one
-# RULE_CHECK: line naming the failure and exits 1.
+# check (the main-session checks act unless FM_TASK_ID is set); the self-test
+# and tests use it.
+# --rule-files prints every existing rule file, one physical path per line.
+# --self-test runs one gated command, one skill load, the same command again,
+# one habit sample and one rule-file edit before and after loading
+# captain-rules through this script against a temporary state directory.
+# It prints nothing and exits 0 when all of them behave, and otherwise prints
+# one RULE_CHECK: line naming the failure and exits 1.
 #
 # Exit/output contract (the shape of bin/fm-cd-pretool-check.sh):
 #   ALLOW or INERT - exit 0 and no output.
@@ -70,8 +101,9 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     --reset) MODE=reset; shift ;;
+    --rule-files) MODE=rule-files; shift ;;
     --self-test) MODE=self-test; shift ;;
-    -h|--help) sed -n '2,57p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,/^set -u$/{/^set -u$/d;s/^# \{0,1\}//;p;}' "$0"; exit 0 ;;
     *) echo "error: unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -80,22 +112,216 @@ SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && 
 FM_ROOT=${FM_ROOT_OVERRIDE:-$(CDPATH='' cd -- "$SCRIPT_DIR/.." 2>/dev/null && pwd -P)} || exit 0
 FM_HOME=${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}
 STATE=${STATE_ARG:-${FM_STATE_OVERRIDE:-$FM_HOME/state}}
+CONFIG=${FM_CONFIG_OVERRIDE:-$FM_HOME/config}
 POLICY="$SCRIPT_DIR/fm-rule-command-policy.mjs"
+RULES_SKILL=captain-rules
+# FirstMate's tracked rule files; the home's config/rule-files adds its own.
+DEFAULT_RULE_FILES='preferences/*.md'
+
+# --- rule files -------------------------------------------------------------
+
+# The physical form of an absolute path whose tail may not exist yet.
+canonical_path() {  # <absolute path>
+  local dir=$1 rest=""
+  while [ ! -d "$dir" ]; do
+    rest="/${dir##*/}$rest"
+    dir=${dir%/*}
+    [ -n "$dir" ] || dir=/
+  done
+  dir=$(CDPATH='' cd -- "$dir" 2>/dev/null && pwd -P) || return 1
+  printf '%s%s' "${dir%/}" "$rest"
+}
+
+# The physical form of an absolute glob: its leading part without glob
+# characters is resolved, the rest is kept as written.
+canonical_pattern() {  # <absolute pattern>
+  local head=$1 tail=""
+  while :; do
+    case "$head" in
+      *[\*\?\[]*) tail="/${head##*/}$tail"; head=${head%/*} ;;
+      *) break ;;
+    esac
+  done
+  head=$(canonical_path "${head:-/}") || return 1
+  printf '%s%s' "$head" "$tail"
+}
+
+# An entry as an absolute path: ~/ is the user's home, a relative entry is
+# relative to <base>.
+entry_path() {  # <entry> <base>
+  # shellcheck disable=SC2088 # a literal ~/ prefix in the entry, not a path to expand
+  local home_prefix='~/'
+  case "$1" in
+    /*) printf '%s' "$1" ;;
+    "$home_prefix"*) printf '%s/%s' "$HOME" "${1#"$home_prefix"}" ;;
+    *) printf '%s/%s' "$2" "$1" ;;
+  esac
+}
+
+# The entries as written: the tracked default, then the home's list.
+rule_entries() {
+  local line
+  printf '%s\n' "$DEFAULT_RULE_FILES"
+  [ -f "$CONFIG/rule-files" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%%#*}
+    line=${line#"${line%%[![:space:]]*}"}
+    line=${line%"${line##*[![:space:]]}"}
+    [ -n "$line" ] && printf '%s\n' "$line"
+  done < "$CONFIG/rule-files"
+}
+
+RULE_PATTERNS_DONE=0
+RULE_PATTERNS=""
+RULE_EXCLUDES=""
+# Every entry as a physical absolute pattern, one per line, computed once into
+# RULE_PATTERNS, and every ! entry likewise into RULE_EXCLUDES (so never call
+# this from a command substitution).
+load_rule_patterns() {
+  local entry pattern base candidates list="" excludes="" exclude
+  [ "$RULE_PATTERNS_DONE" -eq 0 ] || return 0
+  RULE_PATTERNS_DONE=1
+  while IFS= read -r entry; do
+    [ -n "$entry" ] || continue
+    exclude=0
+    case "$entry" in '!'*) exclude=1; entry=${entry#!} ;; esac
+    candidates=$FM_HOME
+    [ "$entry" != "$DEFAULT_RULE_FILES" ] || candidates="$FM_ROOT
+$FM_HOME"
+    while IFS= read -r base; do
+      pattern=$(canonical_pattern "$(entry_path "$entry" "$base")") || continue
+      if [ "$exclude" -eq 1 ]; then
+        excludes="$excludes${excludes:+
+}$pattern"
+        continue
+      fi
+      case "
+$list
+" in *"
+$pattern
+"*) ;; *) list="$list${list:+
+}$pattern" ;; esac
+    done <<EOF
+$candidates
+EOF
+  done <<EOF
+$(rule_entries)
+EOF
+  RULE_PATTERNS=$list
+  RULE_EXCLUDES=$excludes
+}
+
+# Whether a physical path matches one of the patterns on the lines of <list>.
+matches_any() {  # <physical path> <list>
+  local pattern
+  while IFS= read -r pattern; do
+    [ -n "$pattern" ] || continue
+    # shellcheck disable=SC2053 # the right side is a glob on purpose
+    [[ $1 == $pattern ]] && return 0
+  done <<EOF
+$2
+EOF
+  return 1
+}
+
+# Whether a physical path is a rule file.
+is_rule_file() {  # <physical path>
+  load_rule_patterns
+  matches_any "$1" "$RULE_PATTERNS" && ! matches_any "$1" "$RULE_EXCLUDES"
+}
+
+# Every existing rule file, deduplicated, in list order.
+print_rule_files() {
+  local pattern file seen="" IFS
+  load_rule_patterns
+  IFS='
+'
+  while IFS= read -r pattern; do
+    [ -n "$pattern" ] || continue
+    for file in $pattern; do
+      [ -f "$file" ] || continue
+      ! matches_any "$file" "$RULE_EXCLUDES" || continue
+      case "
+$seen
+" in *"
+$file
+"*) continue ;; esac
+      seen="$seen
+$file"
+      printf '%s\n' "$file"
+    done
+  done <<EOF
+$RULE_PATTERNS
+EOF
+}
+
+# Whether this home has the rules runbook the rule-file gate sends a session to.
+rule_gate_active() {
+  [ -f "$FM_HOME/.agents/skills/$RULES_SKILL/SKILL.md" ]
+}
+
+# Whether a command's text names a rule file, so its writes are worth parsing:
+# an entry's last component, or the folder above a globbed last component.
+command_names_rule_file() {  # <command>
+  local entry name
+  while IFS= read -r entry; do
+    case "$entry" in ''|'!'*) continue ;; esac
+    name=${entry##*/}
+    case "$name" in
+      *[\*\?\[]*) name=${entry%/*}; name=${name##*/} ;;
+    esac
+    case "$name" in ''|*[\*\?\[]*) continue ;; esac
+    case "$1" in *"$name"*) return 0 ;; esac
+  done <<EOF
+$(rule_entries)
+EOF
+  return 1
+}
+
+# A path as the session wrote it, made absolute and physical, or nothing when it
+# holds an expansion this check cannot resolve.
+resolve_target() {  # <path> <cwd>
+  # shellcheck disable=SC2088,SC2016 # literal ~ and $HOME prefixes as written in the command
+  local path=$1 tilde='~' home_var='$HOME' home_brace='${HOME}' fm_home_var='$FM_HOME'
+  case "$path" in
+    "$tilde") path=$HOME ;;
+    "$tilde"/*) path="$HOME/${path#"$tilde"/}" ;;
+    "$home_var"|"$home_brace") path=$HOME ;;
+    "$home_var"/*) path="$HOME/${path#"$home_var"/}" ;;
+    "$home_brace"/*) path="$HOME/${path#"$home_brace"/}" ;;
+    "$fm_home_var"/*) path="$FM_HOME/${path#"$fm_home_var"/}" ;;
+  esac
+  case "$path" in
+    ''|*'$'*|*'`'*) return 1 ;;
+    /*) ;;
+    *) path="$2/$path" ;;
+  esac
+  canonical_path "$path"
+}
+
+# --- self-test --------------------------------------------------------------
 
 self_test() {
-  local tmp rc out step
+  local tmp rc out step home
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-rule-check.XXXXXX") || {
-    echo "RULE_CHECK: self-test could not create a temporary directory; the skill gate and command habits are unchecked this session"
+    echo "RULE_CHECK: self-test could not create a temporary directory; the skill gate, the rule-file gate and the command habits are unchecked this session"
     return 1
   }
+  home="$tmp/home"
   run_sample() {  # <payload>
     rc=0
-    out=$(printf '%s' "$1" | "$SCRIPT_DIR/fm-rule-pretool-check.sh" --claude --state-dir "$tmp" 2>&1 >/dev/null) || rc=$?
+    out=$(printf '%s' "$1" | env -u FM_TASK_ID FM_HOME="$home" FM_CONFIG_OVERRIDE="$home/config" \
+      "$SCRIPT_DIR/fm-rule-pretool-check.sh" --claude --state-dir "$tmp" 2>&1 >/dev/null) || rc=$?
   }
   step=""
-  run_sample '{"session_id":"self-test","tool_name":"Bash","tool_input":{"command":"bin/fm-spawn.sh self-test"}}'
-  if [ "$rc" -ne 2 ] || [[ "$out" != *task-dispatch* ]]; then
-    step="a spawn with task-dispatch unloaded was not refused (exit $rc)"
+  mkdir -p "$home/config" "$home/data" "$home/.agents/skills/$RULES_SKILL" || step="the sample home could not be made"
+  if [ -z "$step" ]; then
+    printf 'self-test\n' > "$home/.agents/skills/$RULES_SKILL/SKILL.md"
+    printf 'data/rules.md\n' > "$home/config/rule-files"
+    run_sample '{"session_id":"self-test","tool_name":"Bash","tool_input":{"command":"bin/fm-spawn.sh self-test"}}'
+    if [ "$rc" -ne 2 ] || [[ "$out" != *task-dispatch* ]]; then
+      step="a spawn with task-dispatch unloaded was not refused (exit $rc)"
+    fi
   fi
   if [ -z "$step" ]; then
     rm -rf "${tmp:?}/.skill-gate"
@@ -110,9 +336,20 @@ self_test() {
     run_sample '{"session_id":"self-test","tool_name":"Bash","tool_input":{"command":"bin/fm-wake-drain.sh | grep x"}}'
     [ "$rc" -eq 2 ] || step="a filtered drain was not refused (exit $rc)"
   fi
+  if [ -z "$step" ]; then
+    run_sample "{\"session_id\":\"self-test\",\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$home/data/rules.md\"}}"
+    if [ "$rc" -ne 2 ] || [[ "$out" != *"$RULES_SKILL"* ]]; then
+      step="an edit of a rule file with $RULES_SKILL unloaded was not refused (exit $rc)"
+    fi
+  fi
+  if [ -z "$step" ]; then
+    run_sample "{\"session_id\":\"self-test\",\"tool_name\":\"Skill\",\"tool_input\":{\"skill\":\"$RULES_SKILL\"}}"
+    run_sample "{\"session_id\":\"self-test\",\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$home/data/rules.md\"}}"
+    [ "$rc" -eq 0 ] || step="an edit of a rule file after loading $RULES_SKILL was refused (exit $rc)"
+  fi
   rm -rf "${tmp:?}"
   if [ -n "$step" ]; then
-    printf 'RULE_CHECK: self-test failed: %s. The skill gate and command habits are not enforced this session: load task-dispatch before a brief, spawn or promotion, ship-landing before a landing, merge, PR registration or cleanup, and secondmate-provisioning before a second-mate launch.\n' "$step"
+    printf 'RULE_CHECK: self-test failed: %s. The skill gate, the rule-file gate and the command habits are not enforced this session: load task-dispatch before a brief, spawn or promotion, ship-landing before a landing, merge, PR registration or cleanup, secondmate-provisioning before a second-mate launch, and %s before changing a rule file.\n' "$step" "$RULES_SKILL"
     return 1
   fi
   return 0
@@ -123,16 +360,25 @@ case "$MODE" in
     rm -rf "${STATE:?}/.skill-gate"
     exit 0
     ;;
+  rule-files)
+    print_rule_files
+    exit 0
+    ;;
   self-test)
     self_test
     exit $?
     ;;
 esac
 
+# --- the check --------------------------------------------------------------
+
 PAYLOAD=$(cat 2>/dev/null || true)
 [ -n "$PAYLOAD" ] || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
 
+WORKER=0
+MARKS_ROOT=$STATE
+[ -z "${FM_TASK_ID:-}" ] || WORKER=1
 if [ -z "$STATE_ARG" ]; then
   # shellcheck source=bin/fm-hook-host-lib.sh
   . "$SCRIPT_DIR/fm-hook-host-lib.sh"
@@ -140,14 +386,21 @@ if [ -z "$STATE_ARG" ]; then
   fm_hook_payload_is_foreign_host "$PAYLOAD" && exit 0
   # shellcheck source=bin/fm-primary-scope-lib.sh
   . "$SCRIPT_DIR/fm-primary-scope-lib.sh"
-  fm_primary_scope_matches "$FM_ROOT" "$STATE" || exit 0
+  if [ "$WORKER" -eq 1 ] || ! fm_primary_scope_matches "$FM_ROOT" "$STATE"; then
+    WORKER=1
+    MARKS_ROOT="$FM_ROOT/state"
+  fi
 fi
+# Outside the main session only the rule-file gate acts.
+[ "$WORKER" -eq 0 ] || rule_gate_active || exit 0
 
 TOOL=$(printf '%s' "$PAYLOAD" | jq -r '.tool_name // empty' 2>/dev/null) || exit 0
 SESSION=$(printf '%s' "$PAYLOAD" | jq -r '.session_id // empty' 2>/dev/null) || SESSION=
 SESSION=${SESSION//[!A-Za-z0-9._-]/}
 SESSION=${SESSION:-session}
-MARKS="$STATE/.skill-gate/$SESSION"
+MARKS="$MARKS_ROOT/.skill-gate/$SESSION"
+CWD=$(printf '%s' "$PAYLOAD" | jq -r '.cwd // empty' 2>/dev/null) || CWD=
+case "$CWD" in /*) ;; *) CWD=$PWD ;; esac
 
 deny() {  # <code> <reason>
   local detail escaped
@@ -164,6 +417,18 @@ mark() {  # <skill>
   [ -n "$skill" ] || return 0
   mkdir -p "$MARKS" 2>/dev/null && : > "$MARKS/$skill" 2>/dev/null
   return 0
+}
+
+# Refuse a write to a rule file while the runbook is not loaded.
+rule_gate() {  # <path as written> <cwd>
+  local target shown
+  rule_gate_active || return 0
+  target=$(resolve_target "$1" "$2") || return 0
+  is_rule_file "$target" || return 0
+  [ -e "$MARKS/$RULES_SKILL" ] && return 0
+  shown=$target
+  case "$shown" in "$FM_HOME"/*) shown=${shown#"$FM_HOME"/} ;; esac
+  deny rule-file "$shown is a rule file. Load the $RULES_SKILL skill first (or read $FM_HOME/.agents/skills/$RULES_SKILL/SKILL.md): every change to a rule file, a fact included, runs its intake - placement by reader, a duplicate and conflict search across every rule file, size against the ceilings, the registry row and the log entry - and its check. This refuses every change to a rule file until that skill is loaded in this session."
 }
 
 x_reason() {  # <text holding the address>
@@ -192,12 +457,19 @@ case "$TOOL" in
     esac
     exit 0
     ;;
+  Edit|Write|MultiEdit|NotebookEdit)
+    TARGET=$(printf '%s' "$PAYLOAD" | jq -r '.tool_input.file_path // .tool_input.notebook_path // empty' 2>/dev/null) || exit 0
+    [ -n "$TARGET" ] && rule_gate "$TARGET" "$CWD"
+    exit 0
+    ;;
   WebFetch)
+    [ "$WORKER" -eq 0 ] || exit 0
     URL=$(printf '%s' "$PAYLOAD" | jq -r '.tool_input.url // empty' 2>/dev/null) || exit 0
     is_x_address "$URL" && deny x-page-reader "$(x_reason "$URL")"
     exit 0
     ;;
   Agent|Task)
+    [ "$WORKER" -eq 0 ] || exit 0
     KIND=$(printf '%s' "$PAYLOAD" | jq -r '.tool_input.subagent_type // empty' 2>/dev/null) || exit 0
     [ "$KIND" = "web-fetch" ] || exit 0
     PROMPT=$(printf '%s' "$PAYLOAD" | jq -r '.tool_input.prompt // empty' 2>/dev/null) || exit 0
@@ -211,10 +483,15 @@ esac
 CMD=$(printf '%s' "$PAYLOAD" | jq -r '.tool_input.command // empty' 2>/dev/null) || exit 0
 [ -n "$CMD" ] || exit 0
 # Transport prefilter: every fact the policy reports needs one of these bytes.
+WANT=0
 case "$CMD" in
-  *fm-*|*SKILL.md*) ;;
-  *) exit 0 ;;
+  *SKILL.md*) WANT=1 ;;
+  *fm-*) [ "$WORKER" -eq 1 ] || WANT=1 ;;
 esac
+if [ "$WANT" -eq 0 ] && rule_gate_active && command_names_rule_file "$CMD"; then
+  WANT=1
+fi
+[ "$WANT" -eq 1 ] || exit 0
 command -v node >/dev/null 2>&1 || exit 0
 [ -f "$POLICY" ] || exit 0
 FACTS=$(node "$POLICY" --command "$CMD" 2>/dev/null) || exit 0
@@ -222,16 +499,23 @@ FACTS=$(node "$POLICY" --command "$CMD" 2>/dev/null) || exit 0
 
 TAB=$(printf '\t')
 NEED=""
+READS=""
+WRITES=""
 while IFS="$TAB" read -r kind first second; do
   case "$kind" in
-    skill-read) mark "$first" ;;
+    skill-read) READS="$READS $first" ;;
+    writes) WRITES="$WRITES$first
+" ;;
     drain-filtered)
+      [ "$WORKER" -eq 0 ] || continue
       deny drain-filter "Read bin/fm-wake-drain.sh output whole, never through $first or another filter: the drain shows each unread status line once and never again, so a filter can hide one for good. Run it on its own."
       ;;
     guarded-pipe)
+      [ "$WORKER" -eq 0 ] || continue
       deny guarded-pipe "$first is piped onward and then chained with && or ||, so the chain would take the last pipe stage's exit status and run on after a refusal. Run $first on its own, or put set -o pipefail first."
       ;;
     invoked)
+      [ "$WORKER" -eq 0 ] || continue
       case ",$second," in *,help,*) continue ;; esac
       case "$first" in
         fm-spawn.sh)
@@ -248,6 +532,17 @@ while IFS="$TAB" read -r kind first second; do
 done <<EOF
 $FACTS
 EOF
+
+# Writes are judged against the marks as they stood before this command.
+while IFS= read -r target; do
+  [ -n "$target" ] && rule_gate "$target" "$CWD"
+done <<EOF
+$WRITES
+EOF
+
+for skill in $READS; do
+  mark "$skill"
+done
 
 for skill in $NEED; do
   [ -e "$MARKS/$skill" ] && continue
