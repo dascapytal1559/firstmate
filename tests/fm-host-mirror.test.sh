@@ -620,6 +620,40 @@ test_dialog_prints_a_sessions_newest_entries() {
   pass "mirror: dialog prints a session's newest entries without no-op replies, and fails on an unreadable mirror"
 }
 
+# `told` prints MAIN's replies since the captain's last message at or before an
+# epoch, from every main session, oldest first and stamped, without no-op
+# replies, bounded as the feed is.
+test_told_prints_mains_replies_since_the_captains_last_message() {
+  local home big
+  home=$(make_home told)
+  {
+    jq -cn '{seq: 1, epoch: 100, key: "a", id: "", tag: "main", text: "read before"}'
+    jq -cn '{seq: 2, epoch: 200, key: "a", id: "", tag: "captain", text: "good night"}'
+    jq -cn '{seq: 3, epoch: 300, key: "a", id: "", tag: "main", text: "night"}'
+    jq -cn '{seq: 4, epoch: 1000, key: "a", id: "", tag: "captain", text: "a tool note"}'
+    jq -cn '{seq: 5, epoch: 1100, key: "b", id: "", tag: "main", text: "Captain, shipshape."}'
+    jq -cn '{seq: 6, epoch: 1200, key: "b", id: "", tag: "main", text: "landed"}'
+  } > "$home/state/.host-mirror.jsonl"
+  assert_equals "[main 1970-01-01T00:05:00Z] night
+[main 1970-01-01T00:20:00Z] landed" "$(FM_HOME="$home" "$MIRROR" told 500)" \
+    "told must start after the captain's last message at or before the epoch, across sessions, skipping no-op replies"
+  assert_equals "[main 1970-01-01T00:20:00Z] landed" "$(FM_HOME="$home" "$MIRROR" told 1000)" \
+    "a captain entry at the epoch must be the boundary"
+  assert_equals "[main 1970-01-01T00:05:00Z] night
+[main 1970-01-01T00:20:00Z] landed" "$(FM_HOME="$home" "$MIRROR" told 150)" \
+    "with no captain entry at or before the epoch, told must print MAIN's entries from the epoch on"
+  big=$(printf 'x%.0s' $(seq 1 9000))
+  jq -cn --arg t "$big" '{seq: 7, epoch: 1300, key: "b", id: "", tag: "main", text: $t}' >> "$home/state/.host-mirror.jsonl"
+  jq -cn --arg t "$big" '{seq: 8, epoch: 1400, key: "b", id: "", tag: "main", text: $t}' >> "$home/state/.host-mirror.jsonl"
+  assert_contains "$(FM_HOME="$home" "$MIRROR" told 500 | head -1)" "earlier mirrored entries are not shown" \
+    "told must be bounded, naming what it left out"
+  expect_code 2 "$(FM_HOME="$home" "$MIRROR" told 2>/dev/null; echo $?)" "told without an epoch must be a usage error"
+  expect_code 2 "$(FM_HOME="$home" "$MIRROR" told soon 2>/dev/null; echo $?)" "told with a non-numeric epoch must be a usage error"
+  rm -f "$home/state/.host-mirror.jsonl"
+  expect_code 1 "$(FM_HOME="$home" "$MIRROR" told 500 >/dev/null; echo $?)" "a missing mirror must fail"
+  pass "mirror: told prints MAIN's replies since the captain's last message, bounded, and fails on a missing mirror"
+}
+
 # The host runs the attended posture only beside a primary whose writers were
 # proven to record the session's dialog from its first captain prompt.
 test_only_proven_writers_are_verified() {
@@ -778,3 +812,4 @@ test_previous_names_the_session_before_this_one
 test_previous_skips_a_session_of_no_op_replies
 test_previous_names_nothing_without_sound_records
 test_dialog_prints_a_sessions_newest_entries
+test_told_prints_mains_replies_since_the_captains_last_message

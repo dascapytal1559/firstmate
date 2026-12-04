@@ -433,6 +433,53 @@ test_follow_ends_at_its_bound_and_leaves_the_result_for_deliver() {
   pass "follow ends by itself at its bound, exits 75, and leaves the result for deliver"
 }
 
+# `now` tells a job waiting on a lock wrapper from one running: a lockf or
+# flock that has not started its command has no child. A worker's paused line
+# written while its job queued goes stale once the job takes the lock.
+test_now_tells_a_job_waiting_for_its_lock_from_a_running_one() {
+  local h r lock holder i out wrap
+  if command -v lockf >/dev/null 2>&1; then wrap="lockf -k"
+  elif command -v flock >/dev/null 2>&1; then wrap="flock"
+  else
+    pass "now: no lockf or flock on this host; the lock-wait reading is not exercised"
+    return 0
+  fi
+  h=$(new_home now)
+  lock="$h/heavy.lock"
+  assert_equals "" "$(job "$h" now t1)" "a task with no job must print nothing"
+  # shellcheck disable=SC2086 # $wrap is the wrapper and its flag
+  $wrap "$lock" sleep 30 &
+  holder=$!
+  STARTED_PIDS+=("$holder")
+  for ((i = 0; i < 50; i++)); do
+    [ -n "$(pgrep -P "$holder" 2>/dev/null)" ] && break
+    sleep 0.1
+  done
+  # shellcheck disable=SC2086
+  job "$h" start t1 -- $wrap "$lock" sleep 30 >/dev/null || fail "lock job did not start"
+  r=$(rec "$h" 1)
+  for ((i = 0; i < 50; i++)); do
+    [ -n "$(field "$r" command_pgid)" ] && break
+    sleep 0.1
+  done
+  remember_runner "$r"
+  sleep 0.5
+  assert_equals "job 1 waiting for its lock" "$(job "$h" now t1)" "a job whose lock wrapper has not started its command must read as waiting"
+  pkill -P "$holder" 2>/dev/null || true
+  kill "$holder" 2>/dev/null || true
+  wait "$holder" 2>/dev/null || true
+  out=
+  for ((i = 0; i < 50; i++)); do
+    out=$(job "$h" now t1)
+    [ "$out" = "job 1 running" ] && break
+    sleep 0.1
+  done
+  assert_equals "job 1 running" "$out" "a job whose lock wrapper took the lock and started its command must read as running"
+  job "$h" stop t1 1 >/dev/null || fail "lock job did not stop"
+  assert_equals "" "$(job "$h" now t1)" "an ended job must not be listed"
+  pass "now: a job waiting for its lock reads as waiting, and as running once it takes the lock"
+}
+
 test_unknown_task_refused() {
   local h rc
   h=$(new_home refuse)
@@ -458,4 +505,5 @@ test_follow_streams_survives_a_cut_and_reattaches
 test_follow_from_end_reattaches_at_the_last_lines
 test_deliver_waits_for_a_follower_to_take_the_result
 test_follow_ends_at_its_bound_and_leaves_the_result_for_deliver
+test_now_tells_a_job_waiting_for_its_lock_from_a_running_one
 test_unknown_task_refused

@@ -3147,6 +3147,35 @@ test_no_run_idle_pane_paused() {
   pass "no run + idle pane on a paused: status reports state: paused with its reason"
 }
 
+# A pause on the crew's own detached job reads with where that job stands now:
+# a line written while the job queued on a lock goes stale once it runs.
+test_no_run_idle_pane_paused_on_a_job_reads_the_job_now() {
+  reset_fakes
+  local d out pgid i
+  d=$(new_case paused-job)
+  make_repo_on_branch "$d/wt" fm/feat-job
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/feat-job.meta" "window=fm:fm-feat-job" "worktree=$d/wt" "kind=ship" "harness=claude"
+  printf 'paused [wait=job]: job 1 is queued on the heavy-test lock\n' > "$d/state/feat-job.status"
+  FM_FAKE_AXI_STATUS=""
+  FM_FAKE_BUSY=0
+  arm_idle_record "$d/state" feat-job
+  out=$(run_crew_state "$d" feat-job)
+  assert_not_contains "$out" "now:" "a pause with no job must carry no job reading"
+  FM_STATE_OVERRIDE="$d/state" "$ROOT/bin/fm-job.sh" start feat-job -- sleep 30 >/dev/null || fail "the job did not start"
+  for ((i = 0; i < 50; i++)); do
+    pgid=$(awk -F= '$1 == "command_pgid" { v = $2 } END { print v }' "$d/state/feat-job.jobs/1/record")
+    [ -n "$pgid" ] && break
+    sleep 0.1
+  done
+  out=$(run_crew_state "$d" feat-job)
+  FM_STATE_OVERRIDE="$d/state" FM_JOB_KILL_GRACE=1 "$ROOT/bin/fm-job.sh" stop feat-job 1 >/dev/null 2>&1 || true
+  assert_contains "$out" "state: paused" "a pause on a running job stays paused"
+  assert_contains "$out" "job 1 is queued on the heavy-test lock · now: job 1 running" \
+    "the pause must carry where its job stands now"
+  pass "no run + idle pane on a pause on a running job reports the job's current state beside the line"
+}
+
 test_secondmate_open_block_survives_unrelated_append() {
   reset_fakes
   local d out suffix gen
@@ -6959,6 +6988,7 @@ test_no_run_herdr_idle_agent_status_and_idle_record_stays_idle
 test_no_run_idle_pane_uses_log
 test_no_run_idle_pane_uses_keyed_log
 test_no_run_idle_pane_paused
+test_no_run_idle_pane_paused_on_a_job_reads_the_job_now
 test_no_run_idle_pane_custom_paused_verb
 test_no_run_idle_secondmate_resolved_event_not_state
 test_dead_window_ignores_stale_status_log

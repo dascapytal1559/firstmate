@@ -266,7 +266,7 @@
 # and names, and each open decision the captain has not parked or put off at its newest
 # state with the time of that state), the count of live workers and the work
 # under way grouped by each task's newest status line with dead endpoints
-# named, the ready rows, the previous dialog, and the registries as counts and
+# named and each finished worker's due call at its current question, the ready rows, the previous dialog, and the registries as counts and
 # pointers. The read-once contract, backlog and status listings, worker
 # additions, rule files, full supervision protocol and closing reminder are
 # left out, because the session already has them or reads them by pointer. A
@@ -976,6 +976,39 @@ EOF
   fi
 }
 
+# A finished worker's held captain call at its current question: one line per
+# finished worker with a due call raised for it (the hold's origin), naming
+# the call and its hold reason, cut to one short line. A done line is written
+# once and goes stale as the work moves on, while the hold reason is revised
+# with it, so a reply about the call cites the question now asked. Reads the
+# backlog through bin/fm-fleet-snapshot.sh under the endpoint bound, at most
+# four lines of 360 characters; prints nothing when the read fails or no finished worker holds
+# a due call.
+print_finished_calls() {  # <finished-ids, one per line>
+  local ids snapshot lines line n
+  ids=$(printf '%s' "$1" | awk 'NF' | jq -Rsc 'split("\n") | map(select(length > 0))' 2>/dev/null) || return 0
+  [ "$ids" != '[]' ] || return 0
+  snapshot=$(fm_run_timed "$ENDPOINT_TIMEOUT" env FM_HOME="$FM_HOME" \
+    "$SCRIPT_DIR/fm-fleet-snapshot.sh" --contribution-input 2>/dev/null) || return 0
+  lines=$(printf '%s' "$snapshot" | jq -r --argjson ids "$ids" '
+    .backlog.records[]
+    | select(.structured and .state != "done" and .hold_kind == "captain"
+        and (.hold_bucket == "live" or .hold_bucket == "aged")
+        and .hold_origin != null and (.hold_origin as $o | $ids | index($o)))
+    | "\(.hold_origin): its call \(.id) now asks: \((.hold_reason // "") | gsub("[[:cntrl:]]+"; " "))"' 2>/dev/null) || return 0
+  [ -n "$lines" ] || return 0
+  n=0
+  while IFS= read -r line; do
+    n=$((n + 1))
+    [ "$n" -le 4 ] || continue
+    fm_cap_line_var "    $line" 360
+    printf '%s\n' "$FM_LINE_CAP_LINE"
+  done <<EOF
+$lines
+EOF
+  [ "$n" -le 4 ] || printf '    and %s more finished workers'"'"' calls (bin/fm-tasks-axi.sh show <call> --full)\n' $((n - 4))
+}
+
 # WORK UNDER WAY: every task record, grouped by its newest status declaration
 # (fm-classify-lib.sh's status_current_line, which keeps an open decision ahead
 # of later events), with each recorded endpoint read once, bounded, exactly as
@@ -1075,6 +1108,7 @@ print_work_under_way() {
   fi
   summary_group working "$working"
   summary_group 'finished, waiting for cleanup or landing' "$finished"
+  print_finished_calls "$finished"
   summary_group 'open decision' "$deciding"
   summary_group blocked "$blocked"
   summary_group paused "$paused"

@@ -1444,6 +1444,56 @@ test_missing_final_archive_keeps_retained_contract_gated() {
   pass "the retained contract epoch requires its final archive on every check"
 }
 
+# What main itself told the captain while the captain was away never reaches the outcome
+# store: work main did and reported, and a reply that said it would wait for
+# the morning report. The brief carries main's replies since the captain's last
+# message from the dialog mirror, across a main-session change, and says so
+# when the home has no mirror.
+test_return_brief_carries_what_main_told_the_captain() {
+  local dir out f e told_line handled_line
+  dir="$TMP_ROOT/window-main-told"
+  install_runner "$dir"
+  for f in fm-host-mirror.sh fm-supervision-engine-lib.sh fm-session-lock-lib.sh fm-omp-process-lib.sh fm-harness.sh fm-cursor-lib.sh fm-gemini-lib.sh fm-hermes-process-lib.sh; do
+    cp "$ROOT/bin/$f" "$dir/bin/"
+  done
+  e=$(date +%s)
+  contract_in "$dir" enter --words 'hold everything for my return' >/dev/null 2>&1 || fail "could not record the away posture"
+  {
+    jq -cn --argjson t "$((e - 300))" '{seq: 1, epoch: $t, key: "a", id: "", tag: "main", text: "an answer already read"}'
+    jq -cn --argjson t "$((e - 200))" '{seq: 2, epoch: $t, key: "a", id: "", tag: "captain", text: "Going to bed"}'
+    jq -cn --argjson t "$((e - 100))" '{seq: 3, epoch: $t, key: "a", id: "", tag: "main", text: "Good night, away mode is on."}'
+    jq -cn --argjson t "$((e + 10))" '{seq: 4, epoch: $t, key: "a", id: "", tag: "captain", text: "[T3 Code: a production notice]"}'
+    jq -cn --argjson t "$((e + 20))" '{seq: 5, epoch: $t, key: "a", id: "", tag: "main", text: "The Mac was slow at 03:45; it will go in the morning report."}'
+    jq -cn --argjson t "$((e + 30))" '{seq: 6, epoch: $t, key: "b", id: "", tag: "main", text: "Captain, shipshape."}'
+    jq -cn --argjson t "$((e + 40))" '{seq: 7, epoch: $t, key: "b", id: "", tag: "main", text: "The Life archive review landed.\nBoth demos are updated."}'
+  } > "$dir/home/state/.host-mirror.jsonl"
+  touch "$dir/home/state/.last-watcher-beat"
+  : > "$dir/home/state/.fake-drain"
+  out=$(run_return "$dir" begin) || fail "the return did not clear: $out"
+  told_line=$(line_of "$out" 'Main told you since your last message')
+  handled_line=$(line_of "$out" 'Handled while away:')
+  [ -n "$told_line" ] && [ -n "$handled_line" ] && [ "$told_line" -lt "$handled_line" ] \
+    || fail "the brief must list what main told the captain before what the away session handled: $out"
+  assert_contains "$out" "] Good night, away mode is on." "a reply sent after the last captain message, before the window opened, must be carried"
+  assert_contains "$out" "] The Mac was slow at 03:45; it will go in the morning report." \
+    "a reply after a tool note in the window must be carried: the note is not a captain message"
+  assert_contains "$out" "] The Life archive review landed.
+    Both demos are updated." "a later main session's reply must be carried whole"
+  assert_not_contains "$out" "an answer already read" "a reply before the last captain message must not be carried"
+  assert_not_contains "$out" "Captain, shipshape." "a no-op reply must not be carried"
+  pass "the return brief carries what main told the captain since the last captain message"
+
+  dir="$TMP_ROOT/window-main-told-none"
+  install_runner "$dir"
+  contract_in "$dir" enter --words 'hold everything for my return' >/dev/null 2>&1 || fail "could not record the away posture"
+  touch "$dir/home/state/.last-watcher-beat"
+  : > "$dir/home/state/.fake-drain"
+  out=$(run_return "$dir" begin) || fail "the return without a mirror did not clear: $out"
+  assert_contains "$out" "(no dialog mirror on this home, so main's own replies are not listed)" \
+    "a home without the mirror must say main's replies are not listed"
+  pass "the return brief says when the home keeps no dialog mirror"
+}
+
 test_return_gate_owns_remediation_and_reports_catchup_to_bearings
 test_explicit_reclassification_requires_durable_reason
 test_captain_decision_does_not_masquerade_as_firstmate_blocker
@@ -1460,6 +1510,7 @@ test_return_brief_names_a_start_refused_when_it_was_run
 test_return_brief_points_at_the_drain_on_a_host_home_only
 test_return_brief_all_silent_window_does_not_point_at_drain
 test_return_brief_lists_hand_backs_to_main
+test_return_brief_carries_what_main_told_the_captain
 test_return_keeps_catchup_gated_when_the_drain_cannot_record_outcomes
 test_return_brief_keeps_refresh_history
 test_malformed_posture_record_keeps_catchup_gated

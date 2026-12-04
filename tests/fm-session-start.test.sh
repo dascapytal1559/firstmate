@@ -2920,6 +2920,33 @@ EOF
   pass "a busy worker with no declared state counts as working, a handed-over call counts as finished, and the groups add up to the live count"
 }
 
+# A finished worker's held call shows its current question beside the worker,
+# so a reply cites what the call asks now rather than the worker's done line.
+test_summary_names_a_finished_workers_call_at_its_current_question() {
+  local rec root home fakebin out
+  command -v tasks-axi >/dev/null 2>&1 || { pass "skip: tasks-axi not found"; return; }
+  command -v node >/dev/null 2>&1 || { pass "skip: node not found"; return; }
+  rec=$(new_world summary-finished-calls)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_summary_fleet "$root" "$home" "$fakebin"
+  FM_HOME="$home" PATH="$fakebin:$BASE_PATH" "$ROOT/bin/fm-captain-hold.sh" hold home-concept-call \
+    --title "Phone home: which direction" --origin task-03 \
+    --reason "Tile layouts are mock-ups only; the phone now runs the no-home layout. Call: are the tiles dropped?" --repo s >/dev/null \
+    || fail "holding the finished worker's call failed"
+  FM_HOME="$home" PATH="$fakebin:$BASE_PATH" "$ROOT/bin/fm-captain-hold.sh" hold layout-call \
+    --title "Layout pick" --origin task-11 --reason "pick a layout" --repo s >/dev/null \
+    || fail "holding the deciding worker's call failed"
+  out=$(FM_FAKE_HARNESS_PID=$$ run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_summary_shape "$out" "a session start with a finished worker's call"
+  assert_contains "$out" "  finished, waiting for cleanup or landing (7): task-03, task-04, task-05, task-06, task-07, task-08, task-09
+    task-03: its call home-concept-call now asks: Tile layouts are mock-ups only; the phone now runs the no-home layout. Call: are the tiles dropped?" \
+    "a finished worker's call must show its current hold reason beside the finished group"
+  assert_not_contains "$out" "task-11: its call" "a call raised for a worker that is not finished must not be listed there"
+  pass "the summary names a finished worker's held call at its current question"
+}
+
 test_summary_falls_back_to_the_full_digest_loudly() {
   local rec root home fakebin out
   command -v tasks-axi >/dev/null 2>&1 || { pass "skip: tasks-axi not found"; return; }
@@ -4136,6 +4163,7 @@ test_runtime_bound_leaves_harness_ancestry_headroom
 test_codex_sessionstart_hook_chain_selects_the_codex_protocol
 test_summary_fits_its_budget_at_a_realistic_fleet
 test_summary_groups_a_live_worker_by_what_it_is_doing
+test_summary_names_a_finished_workers_call_at_its_current_question
 test_summary_falls_back_to_the_full_digest_loudly
 test_reemit_skips_startup_sweeps_but_keeps_the_wake_drain
 test_reemit_fits_the_hook_output_cap_and_points_to_bulky_sections
