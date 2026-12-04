@@ -42,6 +42,12 @@ next=$(( $(cat "$COUNT_FILE" 2>/dev/null || echo 0) + 1 ))
   for a in "$@"; do printf '\x1f%s' "$a"; done
   printf '\n'
 } >> "$LOG"
+# A screen read answered by $RESP/terminal-read.out takes no sequence slot, so
+# a case scripting other calls needs no slot for each screen read in between.
+if [ "${1:-}" = terminal ] && [ "${2:-}" = read ] && [ -f "$RESP/terminal-read.out" ]; then
+  cat "$RESP/terminal-read.out"
+  exit 0
+fi
 if [ "${1:-}" = status ] && [ "${FM_ORCA_STATUS_RESPONSE:-ready}" != sequence ]; then
   printf '{"ok":true,"result":{"runtime":{"reachable":true,"state":"ready"}}}\n'
   exit 0
@@ -65,6 +71,19 @@ orca_case() {  # <name> -> sets CASE_DIR LOG RESP FB
   RESP="$CASE_DIR/responses"
   : > "$LOG"
   FB=$(make_orca_fakebin "$CASE_DIR")
+}
+
+# idle_screen: answer every screen read of this case with an idle Claude
+# composer, outside the call sequence. Cleanup reads the worker's screen for its
+# still-working refusal (bin/fm-teardown.sh) before the calls a case scripts.
+idle_screen() {
+  printf '{"ok":true,"result":{"terminal":{"tail":["────────────────","❯","────────────────"]}}}\n' > "$RESP/terminal-read.out"
+}
+
+# 0 when this case's log holds an Orca call that types into, stops or removes
+# something (terminal send or close, worktree rm); a screen read is not one.
+orca_changed_anything() {
+  grep -qE $'^orca\x1f(terminal\x1f(send|close)|worktree\x1frm)' "$LOG"
 }
 
 neutral_fm_root() {  # <dir> -> echoes a minimal root with a quiet guard
@@ -860,6 +879,7 @@ test_scout_teardown_removes_orca_worktree_via_helper() {
     "backend=orca" "orca_worktree_id=wt-teardown::/orca/wt-teardown" \
     "decisions_reviewed=1" "decision_keys="
   orca_case teardown
+  idle_screen
   printf '{"ok":true,"result":{"worktree":{"id":"wt-teardown::/orca/wt-teardown","path":"%s"}}}\n' "$wt" > "$RESP/1.out"
   neutral=$(neutral_fm_root "$CASE_DIR/neutral")
   set +e
@@ -897,6 +917,7 @@ test_scout_teardown_refuses_orca_id_path_mismatch() {
     "backend=orca" "orca_worktree_id=wt-scout-mismatch::/orca/wt-scout-mismatch" \
     "decisions_reviewed=1" "decision_keys="
   orca_case scout-mismatch
+  idle_screen
   printf '{"ok":true,"result":{"worktree":{"id":"wt-scout-mismatch::/orca/wt-scout-mismatch","path":"%s"}}}\n' "$other_wt" > "$RESP/1.out"
   neutral=$(neutral_fm_root "$CASE_DIR/neutral")
   set +e
@@ -933,6 +954,7 @@ test_teardown_removes_orca_worktree_when_path_missing() {
     "backend=orca" "orca_worktree_id=wt-missing-path::/orca/wt-missing-path" \
     "decisions_reviewed=1" "decision_keys="
   orca_case missing-path
+  idle_screen
   neutral=$(neutral_fm_root "$CASE_DIR/neutral")
   set +e
   out=$( PATH="$FB:$PATH" FM_ORCA_LOG="$LOG" FM_ORCA_RESPONSES="$RESP" \
@@ -966,6 +988,7 @@ test_teardown_preserves_metadata_when_orca_remove_error_json() {
     "backend=orca" "orca_worktree_id=wt-remove-error::/orca/wt-remove-error" \
     "decisions_reviewed=1" "decision_keys="
   orca_case remove-error-teardown
+  idle_screen
   printf '{"ok":true,"result":{}}\n' > "$RESP/1.out"
   printf '{"ok":false,"error":{"code":"worktree_not_removed","message":"worktree not removed"}}\n' > "$RESP/2.out"
   neutral=$(neutral_fm_root "$CASE_DIR/neutral")
@@ -996,6 +1019,7 @@ test_scout_teardown_refuses_orca_missing_report_when_path_missing() {
     "harness=claude" "kind=scout" "mode=no-mistakes" "yolo=off" \
     "backend=orca" "orca_worktree_id=wt-missing-report::/orca/wt-missing-report"
   orca_case missing-report
+  idle_screen
   neutral=$(neutral_fm_root "$CASE_DIR/neutral")
   set +e
   out=$( PATH="$FB:$PATH" FM_ORCA_LOG="$LOG" FM_ORCA_RESPONSES="$RESP" \
@@ -1005,7 +1029,7 @@ test_scout_teardown_refuses_orca_missing_report_when_path_missing() {
   set -e
   [ "$rc" -ne 0 ] || fail "Orca scout teardown should refuse without a report even when the path is absent"
   assert_contains "$out" "has no report" "Orca scout teardown should explain the missing report"
-  [ ! -s "$LOG" ] || fail "refused Orca scout teardown should not close terminals or remove worktrees"
+  ! orca_changed_anything || fail "refused Orca scout teardown should not close terminals or remove worktrees"
   assert_present "$state/$id.meta" "refused Orca scout teardown should preserve metadata"
   pass "fm-teardown.sh backend=orca: scout report gate precedes pathless helper cleanup"
 }
@@ -1026,6 +1050,7 @@ test_ship_teardown_refuses_orca_missing_worktree_path() {
     "harness=claude" "kind=ship" "mode=no-mistakes" "yolo=off" \
     "backend=orca" "orca_worktree_id=wt-missing-ship::/orca/wt-missing-ship"
   orca_case missing-ship-path
+  idle_screen
   neutral=$(neutral_fm_root "$CASE_DIR/neutral")
   set +e
   out=$( PATH="$FB:$PATH" FM_ORCA_LOG="$LOG" FM_ORCA_RESPONSES="$RESP" \
@@ -1036,7 +1061,7 @@ test_ship_teardown_refuses_orca_missing_worktree_path() {
   [ "$rc" -ne 0 ] || fail "Orca ship teardown should refuse a missing worktree path"
   assert_contains "$out" "no inspectable git worktree" \
     "Orca ship teardown should explain the fail-closed worktree requirement"
-  [ ! -s "$LOG" ] || fail "refused Orca ship teardown should not close terminals or remove worktrees"
+  ! orca_changed_anything || fail "refused Orca ship teardown should not close terminals or remove worktrees"
   assert_present "$state/$id.meta" "refused Orca ship teardown should preserve metadata"
   pass "fm-teardown.sh backend=orca: ship teardown fails closed when worktree path is missing"
 }
@@ -1057,6 +1082,7 @@ test_ship_teardown_removes_orca_worktree_when_id_path_matches() {
     "harness=claude" "kind=ship" "mode=local-only" "yolo=off" \
     "backend=orca" "orca_worktree_id=wt-ship-match::/orca/wt-ship-match"
   orca_case ship-match
+  idle_screen
   printf '{"ok":true,"result":{"worktree":{"id":"wt-ship-match::/orca/wt-ship-match","path":"%s"}}}\n' "$wt" > "$RESP/1.out"
   neutral=$(neutral_fm_root "$CASE_DIR/neutral")
   set +e
@@ -1092,6 +1118,7 @@ test_ship_teardown_refuses_orca_unresolvable_worktree_id() {
     "harness=claude" "kind=ship" "mode=local-only" "yolo=off" \
     "backend=orca" "orca_worktree_id=wt-ship-unresolved::/orca/wt-ship-unresolved"
   orca_case ship-unresolved
+  idle_screen
   printf '1\n' > "$RESP/1.exit"
   neutral=$(neutral_fm_root "$CASE_DIR/neutral")
   set +e
@@ -1131,6 +1158,7 @@ test_ship_teardown_refuses_orca_id_path_mismatch() {
     "harness=claude" "kind=ship" "mode=local-only" "yolo=off" \
     "backend=orca" "orca_worktree_id=wt-ship-mismatch::/orca/wt-ship-mismatch"
   orca_case ship-mismatch
+  idle_screen
   printf '{"ok":true,"result":{"worktree":{"id":"wt-ship-mismatch::/orca/wt-ship-mismatch","path":"%s"}}}\n' "$other_wt" > "$RESP/1.out"
   neutral=$(neutral_fm_root "$CASE_DIR/neutral")
   set +e
@@ -1169,6 +1197,7 @@ test_teardown_refuses_orca_missing_worktree_id() {
     "harness=claude" "kind=scout" "mode=no-mistakes" "yolo=off" "backend=orca" \
     "decisions_reviewed=1" "decision_keys="
   orca_case missing-id
+  idle_screen
   neutral=$(neutral_fm_root "$CASE_DIR/neutral")
   set +e
   out=$( PATH="$FB:$PATH" FM_ORCA_LOG="$LOG" FM_ORCA_RESPONSES="$RESP" \
@@ -1179,7 +1208,7 @@ test_teardown_refuses_orca_missing_worktree_id() {
   [ "$rc" -ne 0 ] || fail "Orca teardown should refuse missing orca_worktree_id"
   assert_contains "$out" "missing orca_worktree_id" "teardown did not explain the missing Orca worktree id"
   assert_present "$state/$id.meta" "failed teardown must preserve task metadata"
-  [ ! -s "$LOG" ] || fail "teardown should fail before closing terminals or removing worktrees without an Orca worktree id"
+  ! orca_changed_anything || fail "teardown should fail before closing terminals or removing worktrees without an Orca worktree id"
   pass "fm-teardown.sh backend=orca: refuses missing worktree ids before cleanup"
 }
 
@@ -1201,6 +1230,7 @@ test_teardown_refuses_orca_worktree_without_terminal_handle() {
     "backend=orca" "orca_worktree_id=wt-no-terminal::/orca/wt-no-terminal" \
     "decisions_reviewed=1" "decision_keys="
   orca_case no-terminal
+  idle_screen
   neutral=$(neutral_fm_root "$CASE_DIR/neutral")
   set +e
   out=$( PATH="$FB:$PATH" FM_ORCA_LOG="$LOG" FM_ORCA_RESPONSES="$RESP" \
@@ -1237,6 +1267,7 @@ test_secondmate_force_teardown_removes_orca_child_via_orca() {
     "harness=claude" "kind=ship" "mode=no-mistakes" "yolo=off" \
     "backend=orca" "orca_worktree_id=wt-child-cleanup::/orca/wt-child-cleanup"
   orca_case secondmate-child-cleanup
+  idle_screen
   printf '{"ok":true,"result":{"worktree":{"id":"wt-child-cleanup::/orca/wt-child-cleanup","path":"%s"}}}\n' "$childwt" > "$RESP/1.out"
   printf '{"ok":true,"result":{"worktree":{"id":"wt-child-cleanup::/orca/wt-child-cleanup","path":"%s"}}}\n' "$childwt" > "$RESP/2.out"
   printf '{"ok":true,"result":{}}\n' > "$RESP/3.out"
@@ -1283,6 +1314,7 @@ test_secondmate_force_teardown_refuses_orca_child_id_path_mismatch() {
     "harness=claude" "kind=ship" "mode=no-mistakes" "yolo=off" \
     "backend=orca" "orca_worktree_id=wt-child-mismatch::/orca/wt-child-mismatch"
   orca_case secondmate-child-mismatch
+  idle_screen
   printf '{"ok":true,"result":{"worktree":{"id":"wt-child-mismatch::/orca/wt-child-mismatch","path":"%s"}}}\n' "$other_wt" > "$RESP/1.out"
   add_tmux_fake "$FB"
   neutral=$(neutral_fm_root "$CASE_DIR/neutral")
@@ -1324,6 +1356,7 @@ test_secondmate_force_teardown_refuses_partial_orca_child() {
     "harness=claude" "kind=ship" "mode=no-mistakes" "yolo=off" \
     "backend=orca" "orca_worktree_id=wt-partial-child::/orca/wt-partial-child"
   orca_case secondmate-partial-child-cleanup
+  idle_screen
   add_tmux_fake "$FB"
   neutral=$(neutral_fm_root "$CASE_DIR/neutral")
   set +e
