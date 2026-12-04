@@ -3636,6 +3636,41 @@ test_t3_restart_with_continuation_off() {
   pass "t3code restart: with continuation off only the worker whose run was cut and not resumed is rung"
 }
 
+# A step only a newly installed T3 build can take is held for later with a
+# reason starting "After the T3 restart". The restart notice reaches the session
+# that starts after it, so recovery names every such item, and only those;
+# another future hold, or the same words on a done item, are not named.
+test_t3_restart_names_work_held_for_it() {
+  local out now
+  command -v tasks-axi >/dev/null 2>&1 || { pass "skipped after-restart backlog case (tasks-axi is not installed)"; return 0; }
+  t3_restart_home restart-held-work
+  t3_restart_world
+  fm_test_tasks_toml "$RS_HOME/.tasks.toml"
+  printf '## In flight\n\n## Queued\n\n## Done\n' > "$RS_DATA/backlog.md"
+  ( cd "$RS_HOME" \
+    && tasks-axi add key-after-install "Set the voice key once the new build runs" --repo t3code-fork >/dev/null \
+    && tasks-axi hold key-after-install --kind future --reason "After the T3 restart: once T3 runs staged-voice" >/dev/null \
+    && tasks-axi add tonight-sweep "Run the nightly sweep" --repo t3code-fork >/dev/null \
+    && tasks-axi hold tonight-sweep --kind future --reason "At bedtime: after the reviews" >/dev/null \
+    && tasks-axi add old-setting "An after-restart step already done" --repo t3code-fork >/dev/null \
+    && tasks-axi hold old-setting --kind future --reason "After the T3 restart: once T3 runs staged-old" >/dev/null \
+    && tasks-axi "done" old-setting >/dev/null ) || fail "seeding the backlog failed"
+  now=$(date +%s)
+  out=$(t3_restart_env "$ROOT/bin/fm-t3-restart.sh" recover 2>&1)
+  assert_equals "" "$out" "the first recovery only records the server"
+
+  t3_restart_at $((now - 60))
+  out=$(t3_restart_env "$ROOT/bin/fm-t3-restart.sh" recover 2>&1)
+  assert_contains "$out" "t3-restart: key-after-install waited on a T3 restart: Set the voice key once the new build runs; if the running build has what it needs, release its hold and do it now" \
+    "the item held for after a T3 restart was not named: $out"
+  assert_not_contains "$out" "tonight-sweep" "a bedtime hold was named as waiting on the restart"
+  assert_not_contains "$out" "old-setting" "a done item was named as waiting on the restart"
+  assert_equals "t3-restart: same" "$(t3_restart_env "$ROOT/bin/fm-t3-restart.sh" check)" "naming held work does not hold the restart back"
+  out=$(t3_restart_env "$ROOT/bin/fm-t3-restart.sh" recover 2>&1)
+  assert_equals "" "$out" "a handled restart names nothing again"
+  pass "t3code restart: the session after a restart is told each item held for after a T3 restart"
+}
+
 # A ring that does not send leaves the restart unrecorded, so the next recovery
 # retries exactly that worker; a server that cannot be read, or that reports
 # no restart identity, is never taken for a restart.
@@ -4006,6 +4041,7 @@ test_t3_main_guard_lets_a_reopened_main_work
 test_t3_restart_recovery
 test_t3_restart_rings_only_cut_turns
 test_t3_restart_with_continuation_off
+test_t3_restart_names_work_held_for_it
 test_t3_restart_failed_ring_retries
 test_t3_restart_failed_ring_then_left_asleep
 test_t3_restart_recover_pins_coordinator

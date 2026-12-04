@@ -263,13 +263,14 @@
 # state line (fm-supervision-instructions.sh --state-line), the away posture and
 # the network checks. Then what waits (bootstrap diagnostics, T3 restart
 # recovery, and fm-wake-drain.sh --preview --compact: the waiting list's totals
-# and names, and each open decision at its newest state), the work under way
-# grouped by each task's newest status line with dead endpoints named, the ready
-# rows, the previous dialog, and the registries as counts and pointers. The
-# read-once contract, backlog and status listings, worker additions, rule files,
-# full supervision protocol and closing reminder are left out, because the
-# session already has them or reads them by pointer. A compact re-emit takes the
-# same path. The summary aims at 6,000 characters and its test fails above
+# and names, and each open decision the captain has not snoozed at its newest
+# state with the time of that state), the count of live workers and the work
+# under way grouped by each task's newest status line with dead endpoints
+# named, the ready rows, the previous dialog, and the registries as counts and
+# pointers. The read-once contract, backlog and status listings, worker
+# additions, rule files, full supervision protocol and closing reminder are
+# left out, because the session already has them or reads them by pointer. A
+# compact re-emit takes the same path. The summary aims at 6,000 characters and its test fails above
 # 9,000 (bin/fm-startup-memory-budget.sh channels owns the ceilings).
 # When any check fails, the RULES line names each gap and the full digest
 # follows, rule files and full supervision protocol included. Every other
@@ -280,6 +281,10 @@
 #   reporting command, not a gate. A lock refusal is reported as a loud
 #   banner inline, never a silent failure or a non-zero exit that would make
 #   an agent skip the rest of the digest.
+#   Every start but a --reemit also writes that whole output, truncation
+#   banner included, under a one-line time-and-source header, to
+#   state/.session-start-last.txt, replaced at each start, so a later check
+#   can read what a session was told.
 #
 #   --reemit  This process ALREADY took the helm at its own startup and has
 #             only compacted its context. Skip the
@@ -380,7 +385,10 @@ stage_list() {  # <stage-list>: the order this digest prints, for that banner
 # shellcheck source=bin/fm-session-lock-lib.sh
 . "$SCRIPT_DIR/fm-session-lock-lib.sh"
 
-if [ -z "${FM_SESSION_START_STAGE_FILE:-}" ]; then
+# The bounded parent: runs the digest as a child under the runtime bound and
+# banners any truncation. Its whole output, banner included, is what the
+# session was told at start.
+session_start_bounded() {
   SESSION_START_BUDGET=${FM_SESSION_START_TIMEOUT:-120}
   # A non-positive or non-numeric budget is not a budget (`timeout 0` disables
   # the deadline outright), so an unusable value falls back to the default
@@ -449,6 +457,31 @@ if [ -z "${FM_SESSION_START_STAGE_FILE:-}" ]; then
     printf '%s\n' "$BAR"
   fi
   [ "$SESSION_START_STAGE_FILE" = /dev/null ] || rm -f "$SESSION_START_STAGE_FILE" "$SESSION_START_STAGE_FILE.list" 2>/dev/null || true
+}
+
+# A session start (not a compaction's re-emit) also keeps its output in
+# SESSION_START_SAVED, replaced at each start, so a later check of what a
+# session said can read what it was told. The output still streams to the
+# harness as it prints; saving is best effort and never changes this
+# reporting command's output or exit status.
+SESSION_START_SAVED="$STATE/.session-start-last.txt"
+if [ -z "${FM_SESSION_START_STAGE_FILE:-}" ]; then
+  SESSION_START_SAVE_TMP=
+  if [ "$REEMIT" -eq 0 ] && [ -d "$STATE" ] && [ ! -L "$STATE" ] && [ ! -L "$SESSION_START_SAVED" ]; then
+    # A start killed before its rename leaves its scratch copy; one an hour
+    # old outlived any start's runtime bound, so it is no one's.
+    find "$STATE" -maxdepth 1 -type f -name '.session-start-last.??????' -mmin +60 -exec rm -f {} + 2>/dev/null || true
+    SESSION_START_SAVE_TMP=$(umask 077 && mktemp "$STATE/.session-start-last.XXXXXX" 2>/dev/null) || SESSION_START_SAVE_TMP=
+  fi
+  if [ -z "$SESSION_START_SAVE_TMP" ]; then
+    session_start_bounded
+    exit 0
+  fi
+  printf 'session start at %s UTC (%s local), source %s\n\n' \
+    "$(date -u '+%Y-%m-%d %H:%M:%S')" "$(date '+%Y-%m-%d %H:%M:%S %Z')" "${SESSION_SOURCE:-none}" \
+    > "$SESSION_START_SAVE_TMP" 2>/dev/null || true
+  session_start_bounded | tee -a "$SESSION_START_SAVE_TMP"
+  mv -f "$SESSION_START_SAVE_TMP" "$SESSION_START_SAVED" 2>/dev/null || rm -f "$SESSION_START_SAVE_TMP" 2>/dev/null || true
   exit 0
 fi
 
@@ -925,9 +958,14 @@ EOF
 # (fm-classify-lib.sh's status_current_line, which keeps an open decision ahead
 # of later events), with each recorded endpoint read once, bounded, exactly as
 # the full digest reads it. A dead or unreadable endpoint is named on its own
-# line, since stuck-crewmate-recovery starts from it.
+# line, since stuck-crewmate-recovery starts from it. One count says how many
+# workers are running: every task record (second mates aside) whose endpoint
+# answered alive, whatever its newest line, since a worker paused on a job, a
+# lock, or a resolved line is still running; the finished ones among them are
+# named in that count, because they only wait for cleanup.
 print_work_under_way() {
   local meta id kind window target backend endpoint_rc status line verb total=0 orphans=''
+  local live=0 live_finished=0 alive
   local working='' finished='' deciding='' blocked='' paused='' failed='' fresh='' other='' mates='' dead='' unreadable=''
   local paused_verb=${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}
   for meta in "$STATE"/*.meta; do
@@ -936,6 +974,7 @@ print_work_under_way() {
     id=$(basename "$meta" .meta)
     kind=$(fm_meta_get "$meta" kind)
     window=$(fm_meta_get "$meta" window)
+    alive=0
     if [ -n "$window" ]; then
       target=$(fm_backend_target_of_meta "$meta")
       backend=$(fm_backend_of_meta "$meta")
@@ -947,6 +986,8 @@ print_work_under_way() {
       elif [ "$endpoint_rc" -ne 0 ]; then
         dead="$dead$id
 "
+      else
+        alive=1
       fi
     fi
     if [ "$kind" = secondmate ]; then
@@ -954,6 +995,7 @@ print_work_under_way() {
 "
       continue
     fi
+    live=$((live + alive))
     status="$STATE/$id.status"
     if [ ! -f "$status" ]; then
       fresh="$fresh$id
@@ -962,6 +1004,7 @@ print_work_under_way() {
     fi
     line=$(status_current_line "$status" "$kind")
     verb=$(status_line_verb "$line")
+    [ "$verb" != "done" ] || live_finished=$((live_finished + alive))
     case "$verb" in
       working) working="$working$id
 " ;;
@@ -989,6 +1032,8 @@ print_work_under_way() {
     printf 'WORK UNDER WAY: none recorded.\n'
   else
     printf 'WORK UNDER WAY: %s task records (not %s in progress), grouped by each one'"'"'s newest status line; bin/fm-crew-state.sh <id> owns its current state\n' "$total" "$total"
+    printf '  live workers (endpoint alive, whatever the newest line; the number running): %s, of which %s finished and wait for cleanup or landing\n' \
+      "$live" "$live_finished"
   fi
   summary_group working "$working"
   summary_group 'finished, waiting for cleanup or landing' "$finished"

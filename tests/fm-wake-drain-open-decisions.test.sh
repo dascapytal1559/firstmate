@@ -302,7 +302,56 @@ test_snoozed_task_decision_is_not_shown_as_waiting() {
   fi
   grep -Fx "WAITING FOR CAPTAIN: put off by the captain, not waiting: groove-w until $later" "$out" >/dev/null \
     || fail "the call put off to a date was not named with its date: $(cat "$out")"
-  pass "a snoozed task's decision is marked with its return date and never shown as waiting on the captain"
+
+  # Session start's compact list is what a new session reads as waiting, so a
+  # snoozed decision is left out of it and only counted.
+  FM_HOME="$dir" "$DRAIN" --preview "$dir/preview.summary" --compact > "$out" \
+    || fail "the compact preview failed over snoozed decisions"
+  grep -Fx "OPEN DECISIONS: 1 (each at its newest state; answer one with bin/fm-send.sh <task> --resolve-key <key> '<answer>')" "$out" >/dev/null \
+    || fail "the compact preview counted snoozed decisions as open: $(cat "$out")"
+  grep -Fx '  plain-w [api-shape]: pick REST or RPC' "$out" >/dev/null \
+    || fail "the compact preview lost the decision still waiting: $(cat "$out")"
+  grep -Fx '  and 2 the captain snoozed, not listed and not waiting on the captain' "$out" >/dev/null \
+    || fail "the compact preview did not count the snoozed decisions it left out: $(cat "$out")"
+  if grep -E '^  (board-w|groove-w) ' "$out" >/dev/null; then
+    fail "the compact preview listed a snoozed decision: $(cat "$out")"
+  fi
+  pass "a snoozed task's decision is marked with its return date, never shown as waiting on the captain, and left out of the compact list"
+}
+
+# A new session must not read a days-old decision as fresh news: every entry
+# carries when its task last reported, from that status line's own [at=]
+# stamp, in local time and as an age. A line with no stamp gains no time.
+test_open_decision_carries_its_time() {
+  local dir state out now at when line
+  dir=$(make_case decision-time)
+  state="$dir/state"
+  out="$dir/drain.out"
+  now=$(date +%s)
+  at=$((now - 14 * 3600 - 120))
+  when=$(date -r "$at" '+%e %b %H:%M' 2>/dev/null || date -d "@$at" '+%e %b %H:%M')
+  when=${when# }
+  printf 'needs-decision [key=board-review] [at=%s]: round 0 board live\n' "$((at - 600))" > "$state/old-board.status"
+  printf 'note [at=%s]: round 3 boards live\n' "$at" >> "$state/old-board.status"
+  printf 'needs-decision [key=pick] [at=%s]: choose the layout\n' "$((now - 13 * 86400))" > "$state/ancient.status"
+  printf 'needs-decision [key=api-shape]: pick REST or RPC\n' > "$state/unstamped.status"
+
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" || fail "drain failed over stamped decisions"
+  line=$(grep -F 'old-board [key=board-review]' "$out")
+  [ "$line" = "old-board [key=board-review] needs-decision, last update $when, 14 h ago: round 0 board live - newest: note: round 3 boards live" ] \
+    || fail "a decision did not carry the time of its newest state: $line"
+  grep -F 'ancient [key=pick] needs-decision, last update ' "$out" | grep -F ', 13 d ago: choose the layout' >/dev/null \
+    || fail "a decision 13 days old did not say so: $(cat "$out")"
+  grep -Fx 'unstamped [key=api-shape] needs-decision: pick REST or RPC' "$out" >/dev/null \
+    || fail "a decision with no stamp gained a time: $(cat "$out")"
+
+  FM_STATE_OVERRIDE="$state" "$DRAIN" --preview "$dir/preview.summary" --compact > "$out" \
+    || fail "the compact preview failed over stamped decisions"
+  grep -Fx "  old-board [board-review] last update $when, 14 h ago: note: round 3 boards live" "$out" >/dev/null \
+    || fail "the compact preview did not carry the decision's time: $(cat "$out")"
+  grep -Fx '  unstamped [api-shape]: pick REST or RPC' "$out" >/dev/null \
+    || fail "the compact preview gave an unstamped decision a time: $(cat "$out")"
+  pass "each open decision says when its task last reported, in the drain and in the compact preview"
 }
 
 # A worker's call moved to a captain-held backlog row closes its status key, so
@@ -412,6 +461,7 @@ test_dated_park_and_blocked_call_are_told_apart
 test_unreadable_backlog_is_disclosed
 test_buried_decision_still_surfaces
 test_open_decision_reads_at_its_newest_state
+test_open_decision_carries_its_time
 test_over_long_decision_note_is_capped_with_a_marker
 test_explicit_resolution_closes_it
 test_later_unrelated_terminal_line_does_not_close_it

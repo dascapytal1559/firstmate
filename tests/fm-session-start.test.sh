@@ -2798,7 +2798,7 @@ assert_summary_shape() {  # <summary> <label>
 }
 
 test_summary_fits_its_budget_at_a_realistic_fleet() {
-  local rec root home fakebin out reemit
+  local rec root home fakebin out reemit saved
   command -v tasks-axi >/dev/null 2>&1 || { pass "skip: tasks-axi not found"; return; }
   command -v node >/dev/null 2>&1 || { pass "skip: node not found"; return; }
   rec=$(new_world summary-fleet)
@@ -2816,6 +2816,8 @@ EOF
   assert_contains "$out" "OPEN DECISIONS: 4 (each at its newest state" "open decisions were not counted"
   assert_contains "$out" "  task-10 [board-review]: note: round 3 boards live" "a decision did not read at its newest state"
   assert_contains "$out" "WORK UNDER WAY: 14 task records (not 14 in progress)" "the live-state split is missing"
+  assert_contains "$out" "  live workers (endpoint alive, whatever the newest line; the number running): 14, of which 7 finished and wait for cleanup or landing" \
+    "the live workers were not counted across every newest line"
   assert_contains "$out" "  working (2): task-01, task-02" "working tasks were not grouped"
   assert_contains "$out" "  finished, waiting for cleanup or landing (7):" "finished tasks were not grouped"
   assert_contains "$out" "  open decision (4): task-10, task-11, task-12, task-13" "open decisions were not grouped"
@@ -2823,6 +2825,11 @@ EOF
   assert_not_contains "$out" "endpoint dead" "a live endpoint was reported dead"
   assert_contains "$out" "PROJECTS: 25 registered" "the project count is missing"
   [ "${#out}" -le 6000 ] || printf '# note: summary is %s characters, above its 6000-character target\n' "${#out}"
+  saved="$home/state/.session-start-last.txt"
+  [ -f "$saved" ] || fail "the session start did not save what it printed"
+  head -n 1 "$saved" | grep -Eq '^session start at [0-9-]+ [0-9:]+ UTC \(.*local\), source ' \
+    || fail "the saved summary does not open with its time and source: $(head -n 1 "$saved")"
+  [ "$(tail -n +3 "$saved")" = "$out" ] || fail "the saved summary is not exactly what the session was told"
 
   reemit=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_FAKE_HARNESS_PID=$$ PATH="$fakebin:$BASE_PATH" \
     env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT \
@@ -2830,6 +2837,9 @@ EOF
   assert_summary_shape "$reemit" "a compact re-emit"
   assert_contains "$reemit" "SESSION START (CONTEXT RE-EMIT)" "the re-emit did not say it is one"
   assert_contains "$reemit" "WAITING FOR CAPTAIN: 28 calls" "the re-emit dropped the waiting list"
+  [ "$(tail -n +3 "$saved")" = "$out" ] || fail "a compaction's re-emit replaced the saved session start"
+  set -- "$home/state"/.session-start-last.??????
+  [ ! -e "$1" ] || fail "a session start left its scratch copy behind: $*"
   pass "the summary is ${#out} characters at a realistic fleet (re-emit ${#reemit}), with every state line in its first 2000"
 }
 

@@ -48,7 +48,8 @@ The locked startup inactive-outcome scan joins that worker so a slow local curre
    The closing reminder points back to the emitted supervision block and preserves only the lock, afk, Relay, and read-once reminders.
 
 On Claude, a home whose `CLAUDE.local.md` imports its rule files and the supervision core gets a short summary in place of steps 4, 5 and 7, because those files already load with every request.
-Its first lines confirm the rule files (`RULES`), the supervision state (`SUPERVISION`), the away posture and the network checks; then come the wake-queue verdict, compact `WAITING FOR CAPTAIN` and `OPEN DECISIONS` sections with their totals and names, and `WORK UNDER WAY` grouped by each task's newest status line.
+Its first lines confirm the rule files (`RULES`), the supervision state (`SUPERVISION`), the away posture and the network checks; then come the wake-queue verdict, compact `WAITING FOR CAPTAIN` and `OPEN DECISIONS` sections with their totals and names (each decision with the time of its newest state, the captain's snoozed ones only counted), and `WORK UNDER WAY` with its count of live workers, then grouped by each task's newest status line.
+Say how many workers are running from that live-worker count, never from the `working` group, and judge whether a decision is news by its time.
 Read a pointed file or run the named command only when the turn needs it: the full drain lists the waiting calls with titles, and `bin/fm-crew-state.sh <id>` gives one task's current state.
 A `RULES` line saying `CLAUDE.local.md` is not complete names each gap, and the full digest follows it, rule files and full supervision protocol included; report the gap, since that file is the home's own.
 

@@ -428,6 +428,8 @@ What T3 cannot see is Firstmate's durable record: a worker's last `working:` or 
   Either worker is found by the watcher's recheck at its declared `until`, else within its four-hour wait cadence.
 - **Untrusted claims.** Until a steered worker appends a new status line, its earlier pause is no longer a declared wait for the watcher or the away daemon, and `fm-crew-state.sh` reports its earlier `working:` or `paused:` claim as unknown, so the ordinary stale handling applies instead of the four-hour pause cadence.
   A worker whose steer was not recorded, and that a later `recover` leaves asleep because its thread no longer reads cut, has its claim trusted again.
+- **Work held for the restart.** A step only a newly installed build can take, such as a setting the running build does not know, is a backlog item held for later with a reason starting `After the T3 restart` (a `future` hold, [`bin/fm-hold-count-lib.sh`](../bin/fm-hold-count-lib.sh)'s `t3-restart` count).
+  The same `recover` names each such open item under `T3 RESTART`, so the session that starts after the install is the one told to check the running build and do it, with no session having to remember it.
 - **Continuation off.** Nothing wakes the main until the captain next writes to it, when the harness's own [session-start path](sessionstart-nudge.md) applies; the session start it then runs still finds the restart from `serverStartedAt` and steers each worker whose run was cut, since T3 resumed none of them, and leaves the idle ones asleep, including a worker whose marked background wait the restart killed, which waits for its paused `until` or the four-hour wait cadence.
 
 <a id="clean-restart"></a>

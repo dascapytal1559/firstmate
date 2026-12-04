@@ -14,7 +14,7 @@
 # Output, one TSV line per fact and task it counts for, no column ever empty:
 #   <kind> <task> <row-id> <hold-origin> <hold-until> <blockers> <title>
 #     the backlog's holds, exactly as fm_hold_counts prints them (kinds
-#     captain, back, behind, snoozed, future, bedtime).
+#     captain, back, behind, snoozed, future, bedtime, t3-restart).
 #   board <task> <source-id> - - - -
 #     a review board the task holds open that is the captain's move
 #     (fm_board_counts).

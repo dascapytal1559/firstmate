@@ -51,8 +51,9 @@
 # --compact is the form session start prints on Claude, where the turn's own
 # drain presents everything in full: it writes the same summary file, but
 # prints only WAITING FOR CAPTAIN and OPEN DECISIONS in short form (names, and
-# each decision at its newest state), one line each when RECORD DIVERGENCE or
-# BOARD FEEDBACK has entries, and the supervision liveness alarms. Queued rows,
+# each decision at its newest state and its time, snoozed ones only counted),
+# one line each when RECORD DIVERGENCE or BOARD FEEDBACK has entries, and the
+# supervision liveness alarms. Queued rows,
 # status lines, outcomes, and inbox notes are left to that drain; the summary
 # file's counts are what session start reports for them.
 set -u
@@ -766,6 +767,25 @@ print_waiting_compact() {  # <calls> <boards> <landings> <landing-names> <board-
   fi
 }
 
+# The words for when a task last reported, for an OPEN DECISIONS entry: its
+# newest crew status line's [at=] stamp as local day and time and how long ago,
+# like "last update 3 Dec 01:39, 14 h ago". Nothing when that line carries no
+# stamp, so an old line is never dressed as new.
+decision_update_words() {  # <status-file> <now-epoch>
+  local line at age when ago
+  [ ! -L "$1" ] || return 0
+  line=$(last_crew_status_line "$1")
+  at=$(status_line_at_epoch "$line") || return 0
+  when=$(date -r "$at" '+%e %b %H:%M' 2>/dev/null || date -d "@$at" '+%e %b %H:%M' 2>/dev/null) || return 0
+  age=$(($2 - at))
+  [ "$age" -ge 0 ] || age=0
+  if [ "$age" -lt 3600 ]; then ago="$((age / 60)) min"
+  elif [ "$age" -lt 172800 ]; then ago="$((age / 3600)) h"
+  else ago="$((age / 86400)) d"
+  fi
+  printf 'last update %s, %s ago' "${when# }" "$ago"
+}
+
 # Print the consolidated OPEN DECISIONS section: every still-open
 # needs-decision/blocked, fleet-wide, folded from the durable status logs by
 # fm-classify-lib.sh's status_open_decisions fold (via its cursor-backed
@@ -791,13 +811,18 @@ print_waiting_compact() {  # <calls> <boards> <landings> <landing-names> <board-
 # Each entry reads at its newest state: when the task wrote an event of its own
 # after opening the decision (fm-classify-lib.sh's status_open_decision_newest),
 # the opening note is shortened and that newest event follows it, so a review
-# board opened at round 0 reads at its current round. In a compact preview
-# (session start's summary) the section prints on fd 3 as one counted line and
-# one short line per entry carrying only that newest state.
+# board opened at round 0 reads at its current round. Each entry also says when
+# its task last reported (decision_update_words), so a line days old is never
+# read as fresh news. In a compact preview (session start's summary) the
+# section prints on fd 3 as one counted line and one short line per entry
+# carrying only that newest state and its time; snoozed entries are left out
+# there and only counted, since a new session reads that list as what is
+# waiting.
 print_open_decisions_section() {
   local snapshot=${1:-} open task key verb note line item_bytes=220 global_bytes=4000
   local output='' used=0 shown=0 omitted=0 bytes until waiting='' snoozed='' tab
   local newest newest_task='' newest_value='' compact_bytes=1500
+  local update update_value='' now n_snoozed=0
 
   if [ -n "$snapshot" ]; then
     open=$(scan_open_decisions_snapshot "$STATE" "$snapshot") || return 1
@@ -805,6 +830,7 @@ print_open_decisions_section() {
     open=$(scan_open_decisions_incremental "$STATE") || return 1
   fi
   [ -n "$open" ] || return 0
+  now=$(date +%s)
 
   # Order the entries: every unmarked one first, then the snoozed ones with
   # their mark on the verb.
@@ -833,25 +859,29 @@ EOF
     # that is NOT the key - so the listing read as naming a key it had not
     # folded, and the advised command then refused. An entry must always carry
     # the token that closes it.
+    if [ "$PREVIEW_COMPACT" = true ]; then
+      case "$verb" in *'(snoozed'*) n_snoozed=$((n_snoozed + 1)); continue ;; esac
+    fi
     if [ "$task" != "$newest_task" ]; then
       newest_task=$task
       newest_value=$(status_open_decision_newest "$STATE/$task.status")
+      update_value=$(decision_update_words "$STATE/$task.status" "$now")
     fi
     newest=$newest_value
+    update=$update_value
     if [ "$PREVIEW_COMPACT" = true ]; then
-      line="  $task [$key]: ${newest:-$note}"
-      case "$verb" in *'(snoozed'*) line="$line (${verb#*(}" ;; esac
+      line="  $task [$key]${update:+ $update}: ${newest:-$note}"
       fm_cap_line_var "$line" 199
       global_bytes=$compact_bytes
     elif [ -n "$newest" ]; then
       fm_cap_line_var "$note" 100
-      line="$task [key=$key] $verb: $FM_LINE_CAP_LINE - newest: $newest"
+      line="$task [key=$key] $verb${update:+, $update}: $FM_LINE_CAP_LINE - newest: $newest"
       # The shared cut counts the item's own characters; the trailing newline
       # this section's global budget also pays for is this caller's, so the
       # per-item allowance passed down is one short of the cap.
       fm_cap_line_var "$line" $((item_bytes - 1))
     else
-      line="$task [key=$key] $verb: $note"
+      line="$task [key=$key] $verb${update:+, $update}: $note"
       fm_cap_line_var "$line" $((item_bytes - 1))
     fi
     line=$FM_LINE_CAP_LINE
@@ -868,16 +898,18 @@ EOF
 $waiting$snoozed
 EOF
 
-  [ "$shown" -gt 0 ] || [ "$omitted" -gt 0 ] || return 0
   if [ "$PREVIEW_COMPACT" = true ]; then
+    [ "$shown" -gt 0 ] || [ "$omitted" -gt 0 ] || [ "$n_snoozed" -gt 0 ] || return 0
     {
       printf "OPEN DECISIONS: %d (each at its newest state; answer one with bin/fm-send.sh <task> --resolve-key <key> '<answer>')\n" \
         $((shown + omitted))
       printf '%s' "$output"
       [ "$omitted" -eq 0 ] || printf '  and %d more (bin/fm-wake-drain.sh lists them all)\n' "$omitted"
+      [ "$n_snoozed" -eq 0 ] || printf '  and %d the captain snoozed, not listed and not waiting on the captain\n' "$n_snoozed"
     } >&3
     return 0
   fi
+  [ "$shown" -gt 0 ] || [ "$omitted" -gt 0 ] || return 0
   printf 'OPEN DECISIONS (still open, folded from the durable status logs - not just the latest line):\n' || return 1
   printf '%s' "$output" || return 1
   if [ "$omitted" -gt 0 ]; then

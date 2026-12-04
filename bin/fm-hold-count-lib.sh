@@ -26,7 +26,10 @@
 #            not yet arrived (hold_bucket dated), or a parked hold with no
 #            date or with a date still ahead.
 #   future   a future hold: firstmate planned the work for later. Also counted
-#            as bedtime when its reason starts "At bedtime".
+#            as bedtime when its reason starts "At bedtime", and as t3-restart
+#            when its reason starts "After the T3 restart": a step only a newly
+#            installed T3 build can take, which bin/fm-t3-restart.sh recover
+#            names to the session that starts after the next T3 restart.
 # A date has arrived from the local midnight that starts it, the snapshot's own
 # rule for hold_until.
 #
@@ -72,7 +75,9 @@ fm_hold_counts() {  # [<today>]
        elif .hold_kind == "future" then "future"
        else empty end) as $kind
     | . as $row
-    | ($kind, (if $kind == "future" and (($row.hold_reason // "") | startswith("At bedtime")) then "bedtime" else empty end)) as $counted
+    | ($kind,
+       (if $kind == "future" and (($row.hold_reason // "") | startswith("At bedtime")) then "bedtime" else empty end),
+       (if $kind == "future" and (($row.hold_reason // "") | startswith("After the T3 restart")) then "t3-restart" else empty end)) as $counted
     | ($row.id, ($row.hold_origin // empty)) as $task
     | [$counted, $task, $row.id, ($row.hold_origin // "-"), ($row.hold_until // "-"),
         (($row.unresolved_blocker_ids // []) | if length == 0 then "-" else join(",") end),
