@@ -79,8 +79,7 @@ log_failure() {  # <what> <helper-output>
 let d; try { d = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch { process.exit(0); }
 if (d && d.error) process.stdout.write(`${d.error.code}: ${d.error.message}`);' 2>/dev/null)
   [ -n "$message" ] || message="no answer from bin/fm-t3-mcp.mjs"
-  printf '%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$(printf '%s' "$message" | tr '\t\n' '  ')" >> "$LOG" 2>/dev/null || true
-  fm_t3_log_keep_tail "$LOG"
+  fm_t3_log_append "$LOG" "$(printf '%s\t%s\t%s' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$(printf '%s' "$message" | tr '\t\n' '  ')")"
 }
 
 # t3_ready: this home can call T3 at all.

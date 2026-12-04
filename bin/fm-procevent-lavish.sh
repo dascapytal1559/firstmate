@@ -1150,11 +1150,9 @@ cmd_typed_in() {
     3)
       [ -e "$state/board-note-devices.seen" ] || return 0
       log="$state/board-note-devices.log"
-      grep -qF "$(printf '\t%s\t' "${file##*/}")" "$log" 2>/dev/null && return 0
       line=$(printf '%s\t%s\t%s' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${file##*/}" \
         "a typed board note carries no browser, so its work keeps its earlier device; the Lavish server no longer has the local patch that records it")
-      printf '%s\n' "$line" >> "$log" 2>/dev/null || true
-      fm_t3_log_keep_tail "$log"
+      fm_t3_log_append "$log" "$line" "$(printf '\t%s\t' "${file##*/}")"
       ;;
     *) die "cannot read the captured result: $file" ;;
   esac

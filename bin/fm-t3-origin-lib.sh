@@ -213,18 +213,34 @@ fm_t3_origin_landed() {
   case "$line" in *"$tab"*"$tab"*) printf '%s' "${line##*"$tab"}" ;; esac
 }
 
-# fm_t3_log_keep_tail <file>: trim one of the Usage-labelling logs
-# (state/t3-usage-claims.log, state/board-note-devices.log) to its newest 200
-# lines once it grows past 400.
-fm_t3_log_keep_tail() {
-  local file=$1 lines tmp
-  [ -f "$file" ] || return 0
-  lines=$(awk 'END { print NR }' "$file" 2>/dev/null) || return 0
-  [ "${lines:-0}" -gt 400 ] || return 0
-  tmp="$file.$$"
-  if tail -n 200 "$file" > "$tmp" 2>/dev/null; then
-    mv -f "$tmp" "$file" 2>/dev/null || rm -f "$tmp"
-  else
-    rm -f "$tmp"
-  fi
+# fm_t3_log_append <file> <line> [<needle>]: append <line> to one of the
+# Usage-labelling logs (state/t3-usage-claims.log,
+# state/board-note-devices.log), unless a <needle> is given and some line
+# already holds it, and trim the log to its newest 200 lines once it grows past
+# 400. The check, the append and the trim run under one lock on <file>.lock, so
+# concurrent writers never lose a line or log one twice.
+fm_t3_log_append() {
+  perl -e '
+    use Fcntl qw(:flock);
+    my ($file, $line, $needle) = @ARGV;
+    open(my $lock, ">>", "$file.lock") or exit 0;
+    flock($lock, LOCK_EX) or exit 0;
+    my @lines;
+    if (open(my $in, "<", $file)) { @lines = <$in>; close $in; }
+    if (defined $needle && length $needle) {
+      for (@lines) { exit 0 if index($_, $needle) >= 0; }
+    }
+    if (@lines + 1 > 400) {
+      push @lines, "$line\n";
+      my $tmp = "$file.$$";
+      open(my $out, ">", $tmp) or exit 0;
+      print $out @lines[-200 .. -1];
+      close $out or do { unlink $tmp; exit 0 };
+      rename $tmp, $file or unlink $tmp;
+    } else {
+      open(my $out, ">>", $file) or exit 0;
+      print $out "$line\n";
+      close $out;
+    }
+  ' "$@" 2>/dev/null || true
 }

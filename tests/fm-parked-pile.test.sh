@@ -317,7 +317,8 @@ needs-decision [key=ink] [at=2]: pick an ink, blue or black
 '
   printf 'resolved [key=pick]: the worker picked a\n' >> "$home/state/origin-pen.status"
   run_captain "$home" follow-keys > "$home/follow.out" || fail "follow-keys failed: $(cat "$home/follow.out")"
-  assert_grep "carried: pen" "$home/follow.out" "follow-keys did not carry the parked item"
+  assert_equals "carried: pen (key pick resolved in origin-pen; now follows ink; it stays parked)" "$(cat "$home/follow.out")" \
+    "the carried line did not say the parked item stays parked"
   assert_equals parked "$(shown "$home" pen hold_kind)" "a carried key took the item off the pile"
   assert_equals "pick an ink, blue or black" "$(reason_of "$home" pen)" \
     "the parked item did not carry the worker's next question"

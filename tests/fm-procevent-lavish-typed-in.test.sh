@@ -119,10 +119,22 @@ typed_in "$TMP_ROOT/stock-late.1.result"
 [ "$(wc -l < "$STATE/board-note-devices.log")" -le 400 ] || fail "the board-note log grew past its bound"
 assert_grep "	stock-late.1.result	" "$STATE/board-note-devices.log" "the newest round was trimmed away"
 assert_no_grep "	old-1.1.result	" "$STATE/board-note-devices.log" "the oldest rounds were kept past the bound"
+for n in $(seq 1 390); do printf '2026-01-01T00:00:00Z\told-%s.1.result\tlost\n' "$n"; done > "$STATE/board-note-devices.log"
+for n in $(seq 1 30); do
+  cp "$TMP_ROOT/stock.1.result" "$TMP_ROOT/race-$n.1.result"
+  FM_STATE_OVERRIDE="$STATE" "$ROOT/bin/fm-procevent-lavish.sh" typed-in "$TMP_ROOT/race-$n.1.result" >/dev/null &
+  FM_STATE_OVERRIDE="$STATE" "$ROOT/bin/fm-procevent-lavish.sh" typed-in "$TMP_ROOT/race-$n.1.result" >/dev/null &
+done
+wait
+for n in $(seq 1 30); do
+  [ "$(grep -c "	race-$n.1.result	" "$STATE/board-note-devices.log")" = 1 ] \
+    || fail "concurrent readers did not log round race-$n exactly once: $(grep -c "	race-$n.1.result	" "$STATE/board-note-devices.log")"
+done
+[ "$(wc -l < "$STATE/board-note-devices.log")" -le 400 ] || fail "concurrent writers let the board-note log grow past its bound"
 printf 'not a lavish result\nprompts: what\n' > "$TMP_ROOT/garbage.1.result"
 typed_in "$TMP_ROOT/garbage.1.result"
 expect_code 1 "$RC" "an unreadable result is an error"
-pass "typed-in: a home that saw browsers logs a typed round without one once, keeps that log bounded, and a stock Lavish home logs nothing"
+pass "typed-in: a home that saw browsers logs a typed round without one once, even read at the same time, keeps that log bounded, and a stock Lavish home logs nothing"
 
 # --- a worker's board round keeps the browser in its inbox record -----------
 STUB_BIN=$(fm_fakebin "$TMP_ROOT/stub")

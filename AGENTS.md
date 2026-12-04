@@ -86,6 +86,7 @@ After the one session-start digest, reconcile reality with durable records befor
 Reconcile only this home's recorded direct reports and their recorded backend inventory; never sweep a shared endpoint namespace for matching names or claim another home's work.
 
 A restart must be a non-event because durable state and live backend inventory, not conversation memory, are authoritative.
+Surface only captain-relevant decisions, review-ready PRs, failures, and credential needs; otherwise resume the emitted supervision protocol silently.
 
 ## 6. Project and knowledge management
 

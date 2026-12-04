@@ -2799,7 +2799,11 @@ follow_key_one() {  # <task-id>
     write_hold_key "$id" "$(show_field "$show" body)" "$key2" "$log" \
       "${FM_CAPTAIN_HOLD_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" \
       || fail "could not record key $key2 on $id"
-    printf 'carried: %s (key %s resolved in %s; now follows %s)\n' "$id" "$key" "$log" "$key2"
+    if [ "$hold_kind" = parked ]; then
+      printf 'carried: %s (key %s resolved in %s; now follows %s; it stays parked)\n' "$id" "$key" "$log" "$key2"
+    else
+      printf 'carried: %s (key %s resolved in %s; now follows %s)\n' "$id" "$key" "$log" "$key2"
+    fi
     return 0
   fi
   if [ "$mode" = key-closed ]; then
