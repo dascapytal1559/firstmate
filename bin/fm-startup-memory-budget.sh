@@ -24,10 +24,10 @@
 #     that does not exist). status=absent when the home has no CLAUDE.local.md,
 #     so its rules ride the full session-start digest instead.
 #   channel=per-brief chars=N ceiling_chars=18000 status=S
-#     the standing text bin/fm-brief.sh adds to every ship and scout brief: the
-#     code root's preferences/crew.md and preferences/workers-howto.md and the
-#     home's config/brief-include.md; one "part=<path> chars=N" line follows per
-#     file that exists. 18,000 is a budget (about one more section above the
+#     the standing text bin/fm-brief.sh adds to every ship and scout brief, as
+#     bin/fm-brief-standing-lib.sh lists it: the code root's shared preferences
+#     and the home's config/brief-include.md; one "part=<path> chars=N" line
+#     follows per file that exists. 18,000 is a budget (about one more section above the
 #     16,356 characters of 4 Dec 2026), not a harness limit.
 #   channel=startup-summary chars=N target_chars=6000 ceiling_chars=9000 status=S
 #     a saved copy of the session-start summary given with --summary FILE (- for
@@ -50,6 +50,8 @@ DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 . "$SCRIPT_DIR/fm-startup-memory-budget-lib.sh"
 # shellcheck source=bin/fm-claude-local-lib.sh
 . "$SCRIPT_DIR/fm-claude-local-lib.sh"
+# shellcheck source=bin/fm-brief-standing-lib.sh
+. "$SCRIPT_DIR/fm-brief-standing-lib.sh"
 
 CONTRACT_CEILING_BYTES=32000
 ALWAYS_LOADED_CEILING_CHARS=22000
@@ -189,7 +191,7 @@ EOF
 
   total=0
   parts=''
-  for path in "$FM_ROOT/preferences/crew.md" "$FM_ROOT/preferences/workers-howto.md" "$CONFIG/brief-include.md"; do
+  while IFS= read -r path; do
     [ -f "$path" ] || continue
     case "$path" in
       "$CONFIG"/*) label="config/${path#"$CONFIG"/}" ;;
@@ -199,7 +201,10 @@ EOF
     total=$((total + n))
     parts="${parts}part=$label chars=$n
 "
-  done
+  done <<EOF
+$(fm_brief_preference_files "$FM_ROOT")
+$(fm_brief_include_file "$CONFIG")
+EOF
   status=$(within "$total" "$PER_BRIEF_CEILING_CHARS")
   [ "$status" = within ] || over=1
   printf 'channel=per-brief chars=%s ceiling_chars=%s status=%s\n' "$total" "$PER_BRIEF_CEILING_CHARS" "$status"

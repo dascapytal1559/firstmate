@@ -13,8 +13,6 @@ Load this before changing firstmate's shared, tracked material, as defined by `A
 It exists because `AGENTS.md` grew from 585 to 958 lines between its last two restructures, entirely from conditional detail added inline instead of routed to its right home.
 Applying the rules below on every change is what keeps that from happening again.
 
-Ship shared tracked changes through this repo's no-mistakes pipeline and PR path, with the same merge authority as any other project.
-
 ## Maintaining AGENTS.md
 
 These lines moved word for word from the closing section of `AGENTS.md`.
@@ -62,7 +60,7 @@ That is the trigger condition for loading the skill, plus any safety-critical fa
 Everything else - the procedure, the mechanism, the surrounding detail - moves out completely.
 Do not leave a partial restatement behind "just in case".
 A partial copy is exactly the duplication the one-owner rule forbids.
-The model to copy is `AGENTS.md` section 8's "Away-mode and quiet-mode stub": it keeps only the skill-invocation triggers inline and points everything else at the `/afk`, `/quiet`, and `away-quiet-supervision` skills.
+The model to copy is `AGENTS.md` section 8's "Away-mode and quiet-mode stub": it keeps only the one line that loads `away-quiet-supervision` inline, while the `/afk` and `/quiet` invocation triggers live in those skills' descriptions, the always-loaded trigger index.
 
 ## Size discipline
 

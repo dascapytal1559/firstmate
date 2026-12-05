@@ -77,7 +77,12 @@
 # moves to the newest other worker-raised needs-decision still open in that log
 # (its words become the reason) or is released, and a decision-only row (kind
 # captain) closes, each recording the resolved line as `key-released` or
-# `key-closed` reconciliation evidence, never as the captain's words. It is
+# `key-closed` reconciliation evidence, never as the captain's words. A call
+# the captain parked settles the same way, since nothing is left for him to
+# decide, except that a released key never takes it off his pile: a parked work
+# item carried to a new decision stays parked with that decision as its
+# question, and one released stays parked as it was. `diverged` reports a
+# parked call it could not settle. It is
 # not gated on the away posture: it records no captain answer, and the call it
 # ends was already settled on the status side. bin/fm-send.sh runs it after a
 # --resolve-key close, limited by --on to the holds that follow the keys that
@@ -97,7 +102,8 @@
 # body is preserved and archived through tasks-axi --archive-body). It closes
 # a question with `tasks-axi done` - or, with `--release`, lifts the hold with
 # `tasks-axi unhold` so a captain-gated WORK item resumes without closing - and
-# restores resolution-first body ordering. `--release` is attended-only: while
+# restores resolution-first body ordering, dropping a park's record line once
+# the row is no longer parked. `--release` is attended-only: while
 # the away-posture record exists (state/.afk-contract, or the daemon flag
 # state/.afk, read as away; a quiet record is a present captain) it is refused
 # before anything is written, so an unattended supervisor cannot free held work
@@ -268,6 +274,12 @@
 # unfinished work. `terminal` accepts either merge or unmerged closure.
 # No policy is inferred from links or prose. Re-holding invalidates the policy,
 # and editing the reason or title makes it stale; linking another PR does not.
+# A parked call keeps its policy, which settles it as it would an active hold,
+# except that a `release` leaves it parked, since only the captain takes an
+# item off his pile; so does the same call given back by bin/fm-parked-pile.sh
+# unpark: that
+# re-hold keeps a policy still matching the call and moves it to the new
+# hold-set stamp.
 # A policy that can no longer settle is removed: silently once the task is done
 # or no longer a captain hold, and with a non-zero exit naming the cause when
 # the question changed or the PR ended in the other terminal state.
@@ -949,6 +961,29 @@ body_hold_set_timestamp() {  # <decoded-task-body>
     | head -1
 }
 
+# The head of a held call's body: its hold-set stamp, then its origin line,
+# then its key line, each read from wherever the body carries it, then the rest
+# of the body after a blank line. bin/fm-fleet-snapshot.sh reads the origin
+# only from the line under the stamp, so every write of the stamp, the origin or
+# the key goes through here.
+compose_hold_body() {  # <stamp-line> <body-below-stamp>
+  local head=$1 origin key rest
+  origin=$(printf '%s\n' "$2" | sed -n '/^Captain hold origin: /{p;q;}')
+  key=$(printf '%s\n' "$2" | sed -n '/^Captain hold key: /{p;q;}')
+  rest=$(printf '%s\n' "$2" \
+    | awk '/^Captain hold (origin|key): / { dropped = 1; next }
+           $0 == "" && dropped && blank { next }
+           { dropped = 0; print; blank = ($0 == "") }' \
+    | awk 'NF || started { started = 1; print }')
+  [ -z "$origin" ] || head=$(printf '%s\n%s' "$head" "$origin")
+  [ -z "$key" ] || head=$(printf '%s\n%s' "$head" "$key")
+  if [ -n "$rest" ]; then
+    printf '%s\n\n%s' "$head" "$rest"
+  else
+    printf '%s' "$head"
+  fi
+}
+
 write_hold_set_stamp() {  # <task-id> <shown-body> <timestamp> <preserve-existing-0-or-1>
   local id=$1 body=$2 hold_set=$3 preserve=$4 existing new_body tmp
   body=$(decode_shown_value "$body") \
@@ -964,10 +999,7 @@ write_hold_set_stamp() {  # <task-id> <shown-body> <timestamp> <preserve-existin
       $'\n'*) body=${body#$'\n'} ;;
     esac
   fi
-  new_body=$(printf 'Captain hold set: %s' "$hold_set")
-  if [ -n "$body" ]; then
-    new_body=$(printf '%s\n\n%s' "$new_body" "$body")
-  fi
+  new_body=$(compose_hold_body "Captain hold set: $hold_set" "$body")
   tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-captain-hold-stamp.XXXXXX") \
     || fail "cannot stage the hold-set stamp"
   if ! printf '%s\n' "$new_body" > "$tmp"; then
@@ -1006,12 +1038,8 @@ write_hold_origin() {  # <task-id> <shown-body> <origin>
   stamp=$(printf '%s\n' "$body" | sed -n 1p)
   [ -n "$(body_hold_set_timestamp "$body")" ] \
     || fail "task $id lost its hold-set stamp before its origin was recorded"
-  rest=$(printf '%s\n' "$body" | sed 1d | awk '!/^Captain hold origin: /' \
-    | awk 'NF || started { started = 1; print }')
-  new_body=$(printf '%s\nCaptain hold origin: %s' "$stamp" "$origin")
-  if [ -n "$rest" ]; then
-    new_body=$(printf '%s\n\n%s' "$new_body" "$rest")
-  fi
+  rest=$(printf '%s\n' "$body" | sed 1d | awk '!/^Captain hold origin: /')
+  new_body=$(compose_hold_body "$stamp" "$(printf 'Captain hold origin: %s\n%s' "$origin" "$rest")")
   tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-captain-hold-origin.XXXXXX") \
     || fail "cannot stage the hold origin"
   if ! printf '%s\n' "$new_body" > "$tmp"; then
@@ -1042,8 +1070,8 @@ key_open_in_log() {  # <status-task> <key>
   _fm_open_set_has "$(status_open_decisions "$STATE/$1.status")" "$2"
 }
 
-# Replace whatever key line the body carries with the one for <key>, directly
-# below the leading hold-set stamp; an empty <key> only removes it. A
+# Replace whatever key line the body carries with the one for <key>, in the
+# head compose_hold_body writes; an empty <key> only removes it. A
 # <new-hold-set> timestamp replaces the stamp in the same write.
 write_hold_key() {  # <task-id> <shown-body> <key-or-empty> <status-task> [new-hold-set]
   local id=$1 body=$2 key=$3 log=$4 stamp rest new_body tmp
@@ -1053,13 +1081,9 @@ write_hold_key() {  # <task-id> <shown-body> <key-or-empty> <status-task> [new-h
   [ -n "$(body_hold_set_timestamp "$body")" ] \
     || fail "task $id lost its hold-set stamp before its key was recorded"
   [ -z "${5:-}" ] || stamp="Captain hold set: $5"
-  rest=$(printf '%s\n' "$body" | sed 1d | awk '!/^Captain hold key: /' \
-    | awk 'NF || started { started = 1; print }')
-  new_body=$stamp
-  [ -z "$key" ] || new_body=$(printf '%s\nCaptain hold key: %s on %s' "$stamp" "$key" "$log")
-  if [ -n "$rest" ]; then
-    new_body=$(printf '%s\n\n%s' "$new_body" "$rest")
-  fi
+  rest=$(printf '%s\n' "$body" | sed 1d | awk '!/^Captain hold key: /')
+  [ -z "$key" ] || rest=$(printf 'Captain hold key: %s on %s\n%s' "$key" "$log" "$rest")
+  new_body=$(compose_hold_body "$stamp" "$rest")
   [ "$new_body" != "$body" ] || return 0
   tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-captain-hold-key.XXXXXX") \
     || fail "cannot stage the hold key"
@@ -1278,7 +1302,7 @@ verify_entry_durable() {  # <origin-or-empty> <entry>; prints "<id> <how> <origi
 command_hold() {
   local id=${1:-} title='' reason='' repo='' origin='' until='' show state existing_title body='' hold_kind hold_set occurrence
   local existing_hold_kind='' existing_held='' preserve_hold_set=0 stored_reason original_body='' hold_status=0
-  local key='' key_log='' link
+  local key='' key_log='' link policy="$DATA/$id/hold-pr-policy.json" keep_policy=0 tmp
   [ "$#" -ge 1 ] || { usage >&2; exit 2; }
   shift
   while [ "$#" -gt 0 ]; do
@@ -1356,7 +1380,15 @@ command_hold() {
     fi
   fi
   # A repeated hold may ask a different question even if it keeps its timestamp.
-  rm -f -- "$DATA/$id/hold-pr-policy.json"
+  # A parked call given back with its own reason (bin/fm-parked-pile.sh unpark)
+  # is the same call, so a PR policy that still matches it is kept.
+  if [ "$existing_hold_kind" = parked ] && [ "$(show_field_value "$show" hold_reason)" = "$stored_reason" ] \
+    && [ -f "$policy" ] && [ ! -L "$policy" ] && [ ! -L "$DATA/$id" ] \
+    && [ "$(jq -r .fingerprint "$policy" 2>/dev/null)" = "$(pr_hold_fingerprint "$show")" ]; then
+    keep_policy=1
+  else
+    rm -f -- "$policy"
+  fi
   # Publish the timestamp before the captain-hold annotation. A concurrent
   # snapshot may see the harmless stamp by itself, but can never see a newly
   # held task without the timestamp that defines this hold lifecycle's age.
@@ -1420,6 +1452,14 @@ command_hold() {
   [ "$hold_kind" = captain ] || fail "task $id did not retain its captain hold"
   [ -n "$(body_hold_set_timestamp "$(show_field_value "$show" body)")" ] \
     || fail "task $id lost its hold-set stamp while being held"
+  if [ "$keep_policy" = 1 ]; then
+    tmp=$(umask 077; mktemp "$DATA/$id/.hold-pr-policy.XXXXXX") || fail "could not keep the PR policy of $id"
+    if ! jq --arg fingerprint "$(pr_hold_fingerprint "$show")" '.fingerprint = $fingerprint' "$policy" > "$tmp" \
+      || ! mv -f -- "$tmp" "$policy"; then
+      rm -f -- "$tmp"
+      fail "could not keep the PR policy of $id"
+    fi
+  fi
   occurrence=$(( $(resolution_record_count "$(show_field "$show" body)") + 1 ))
   publish_parent_hold "$id" "$occurrence" needs-decision "$reason" "$until"
   if [ -n "$origin" ]; then
@@ -1514,7 +1554,8 @@ close_answered() {  # <task-id> <release-0-or-1>
 }
 
 # Restore resolution-first ordering once a call has ended: drop the leading
-# hold-set stamp and the key line the ended call followed. Idempotent, so an
+# hold-set stamp, the key line the ended call followed, and, unless the row
+# stays parked, bin/fm-parked-pile.sh's record line. Idempotent, so an
 # exact retry finishes a normalization an earlier run left unfinished.
 normalize_resolved_body() {  # <task-id>
   local id=$1 show body existing new_body tmp
@@ -1536,6 +1577,12 @@ normalize_resolved_body() {  # <task-id>
         | awk 'NF || started { started = 1; print }')
       ;;
   esac
+  if printf '%s\n' "$new_body" | grep -Eq "$FM_PARKED_RECORD_RE" \
+    && { [ "$(show_field "$show" state)" = "done" ] || [ "$(show_field_value "$show" held)" != yes ] \
+      || [ "$(show_field_value "$show" hold_kind)" != parked ]; }; then
+    new_body=$(printf '%s\n' "$new_body" | grep -Ev "$FM_PARKED_RECORD_RE" \
+      | awk 'NF { for (; blank > 0; blank--) print ""; print; started = 1; next } started { blank++ }')
+  fi
   [ "$new_body" != "$body" ] || return 0
   tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-captain-hold-normalize.XXXXXX") \
     || fail "cannot stage the closed body for $id"
@@ -2142,7 +2189,7 @@ Settlement policy: $(jq -r .on "$policy") -> $action"
     && [ "$(resolution_record_count "$body")" = "$occurrence" ]; then
     : # Resume an interrupted settlement after its evidence was recorded.
   else
-    if [ "$(show_field "$show" state)" = "done" ] || [ "$(show_field_value "$show" hold_kind)" != captain ]; then
+    if [ "$(show_field "$show" state)" = "done" ] || ! captain_or_parked_hold "$(show_field_value "$show" hold_kind)"; then
       rm -f -- "$policy"
       return 0
     fi
@@ -2154,7 +2201,7 @@ Settlement policy: $(jq -r .on "$policy") -> $action"
   fi
   CARD_SYNC_DETACHED=1
   if [ "$action" = close ]; then close_answered "$id" 0
-  else tasks_axi unhold "$id" >/dev/null; fi
+  elif [ "$(show_field_value "$show" hold_kind)" != parked ]; then tasks_axi unhold "$id" >/dev/null; fi
   normalize_resolved_body "$id"
   publish_parent_hold "$id" "$occurrence" resolved "PR $event: $url ($action)"
   [ "$PARENT_HOLD_PUBLISHED" = 1 ] || fail "could not publish PR settlement for $id"
@@ -2571,7 +2618,7 @@ command_diverged() {
         task_show "$id" || continue
         show=$TASK_SHOW_OUTPUT
         [ "$(show_field "$show" state)" != "done" ] || continue
-        [ "$(show_field_value "$show" hold_kind)" = captain ] || continue
+        captain_or_parked_hold "$(show_field_value "$show" hold_kind)" || continue
         # The title is the only free-text field here, and the report is
         # TAB-separated, so it goes through the same sanitizer every other
         # emitted field uses rather than being trusted to stay one clean line.
@@ -2595,7 +2642,7 @@ EOF
     task_show "$id" || continue
     show=$TASK_SHOW_OUTPUT
     [ "$(show_field "$show" state)" != "done" ] || continue
-    [ "$(show_field_value "$show" hold_kind)" = captain ] || continue
+    captain_or_parked_hold "$(show_field_value "$show" hold_kind)" || continue
     link=$(body_hold_key "$(decode_shown_value "$(show_field "$show" body)")")
     [ -n "$link" ] || continue
     key=${link%% *}
@@ -2619,7 +2666,10 @@ EOF
 # the resolve verb settles: a `captain-held` close is the verified transfer to
 # a durable call, and a terminal `done:`/`failed:` line clears the fold without
 # answering anything, so neither ends a call. A hold that recorded no key is
-# never touched here. docs/captain-hold-lifecycle.md owns the semantics.
+# never touched here. A parked call (bin/fm-parked-pile.sh) is settled as an
+# active one is, except that a released key leaves it parked: carried, it stays
+# parked with the new decision as its question; released, it stays parked as it
+# was. docs/captain-hold-lifecycle.md owns the semantics.
 
 # Open rows whose body records a followed key, one id per line. The listing
 # only nominates rows by their escaped body text; follow_key_one re-reads each.
@@ -2669,13 +2719,13 @@ key_followed_elsewhere() {  # <task-id> <status-task> <key>
   local id=$1 log=$2 key=$3 other
   if [ "$key" != "$id" ] && task_show "$key" \
     && [ "$(show_field "$TASK_SHOW_OUTPUT" state)" != "done" ] \
-    && [ "$(show_field_value "$TASK_SHOW_OUTPUT" hold_kind)" = captain ]; then
+    && captain_or_parked_hold "$(show_field_value "$TASK_SHOW_OUTPUT" hold_kind)"; then
     return 0
   fi
   for other in $(keyed_hold_candidates); do
     [ "$other" != "$id" ] || continue
     task_show "$other" || continue
-    [ "$(show_field_value "$TASK_SHOW_OUTPUT" hold_kind)" = captain ] || continue
+    captain_or_parked_hold "$(show_field_value "$TASK_SHOW_OUTPUT" hold_kind)" || continue
     [ "$(body_hold_key "$(decode_shown_value "$(show_field "$TASK_SHOW_OUTPUT" body)")")" = "$key $log" ] \
       && return 0
   done
@@ -2735,7 +2785,7 @@ follow_key_one() {  # <task-id>
       [ "$(recorded_decision_digest "$body" || true)" != "$DECISION_DIGEST" ] || resume=1
       ;;
   esac
-  if [ "$hold_kind" != captain ]; then
+  if ! captain_or_parked_hold "$hold_kind"; then
     # Released before its body was normalized: finish that, nothing else.
     [ "$resume" = 1 ] && [ "$recorded_mode" = key-released ] || return 0
     CREW_CARD_SYNC=1
@@ -2764,24 +2814,32 @@ follow_key_one() {  # <task-id>
     key2=${target%%$'\t'*}
     note2=${target#*$'\t'}
     publish_parent_resolution_then_retire "$id" "$n" "key $key resolved"
-    tasks_axi hold "$id" --reason "$(fm_hold_reason_encode "$note2")" --kind captain >/dev/null \
+    tasks_axi hold "$id" --reason "$(fm_hold_reason_encode "$note2")" --kind "$hold_kind" >/dev/null \
       || fail "could not move the hold on $id to key $key2"
     publish_parent_hold "$id" $((n + 1)) needs-decision "$note2"
     task_show_or_fail "$id" "task $id disappeared while moving its hold"
     write_hold_key "$id" "$(show_field "$show" body)" "$key2" "$log" \
       "${FM_CAPTAIN_HOLD_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" \
       || fail "could not record key $key2 on $id"
-    printf 'carried: %s (key %s resolved in %s; now follows %s)\n' "$id" "$key" "$log" "$key2"
+    if [ "$hold_kind" = parked ]; then
+      printf 'carried: %s (key %s resolved in %s; now follows %s; it stays parked)\n' "$id" "$key" "$log" "$key2"
+    else
+      printf 'carried: %s (key %s resolved in %s; now follows %s)\n' "$id" "$key" "$log" "$key2"
+    fi
     return 0
   fi
   if [ "$mode" = key-closed ]; then
     close_answered "$id" 0 || fail "could not close captain-held task $id after its key resolved"
-  else
+  elif [ "$hold_kind" != parked ]; then
     tasks_axi unhold "$id" >/dev/null || fail "could not release captain-held task $id after its key resolved"
   fi
   normalize_resolved_body "$id"
   publish_parent_resolution_then_retire "$id" "$n" "key $key resolved"
-  printf '%s: %s (key %s resolved in %s)\n' "${mode#key-}" "$id" "$key" "$log"
+  if [ "$mode" = key-released ] && [ "$hold_kind" = parked ]; then
+    printf 'settled: %s (key %s resolved in %s; it stays parked)\n' "$id" "$key" "$log"
+  else
+    printf '%s: %s (key %s resolved in %s)\n' "${mode#key-}" "$id" "$key" "$log"
+  fi
 }
 
 # With no argument, settle every keyed hold whose key is resolved, each in its

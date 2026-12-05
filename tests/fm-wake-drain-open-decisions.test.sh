@@ -319,6 +319,34 @@ test_set_aside_task_decision_is_not_shown_as_waiting() {
   pass "a parked or put-off task's decision is marked, never shown as waiting on the captain, and left out of the compact list"
 }
 
+# A park follows the call, not the whole worker: when the captain parks the
+# call one decision of a worker raised, that worker's other open decision is
+# still waiting and is listed as such, in the drain and in the compact list.
+test_parked_call_marks_only_its_own_decision() {
+  local dir out
+  command -v tasks-axi >/dev/null 2>&1 || { pass "skip: tasks-axi not found"; return; }
+  dir=$(backlog_home parked-call-key)
+  out="$dir/drain.out"
+  printf 'needs-decision [key=pen]: pick a pen
+needs-decision [key=ink]: pick an ink
+' > "$dir/state/multi-w.status"
+  in_home "$dir" "$ROOT/bin/fm-captain-hold.sh" hold pen-call --title "Pen design" --reason "pick a pen"     --origin multi-w --key pen --repo s >/dev/null || fail "holding the pen call failed"
+  in_home "$dir" "$ROOT/bin/fm-parked-pile.sh" park pen-call --words "not now" >/dev/null || fail "parking the pen call failed"
+
+  FM_HOME="$dir" "$DRAIN" > "$out" || fail "drain failed over a parked keyed call"
+  grep -Fx 'multi-w [key=pen] needs-decision (parked, not waiting on the captain): pick a pen' "$out" >/dev/null \
+    || fail "the parked call's own decision was not marked parked: $(cat "$out")"
+  grep -Fx 'multi-w [key=ink] needs-decision: pick an ink' "$out" >/dev/null \
+    || fail "a decision the captain did not park was marked by its sibling's park: $(cat "$out")"
+
+  FM_HOME="$dir" "$DRAIN" --preview "$dir/preview.summary" --compact > "$out" \
+    || fail "the compact preview failed over a parked keyed call"
+  grep -Fx '  multi-w [ink]: pick an ink' "$out" >/dev/null \
+    || fail "the compact preview hid a decision the captain did not park: $(cat "$out")"
+  grep -E '^  multi-w \[pen\]' "$out" >/dev/null && fail "the compact preview listed the parked call's decision: $(cat "$out")"
+  pass "a parked call marks only the decision it follows, not its worker's other decisions"
+}
+
 # A new session must not read a days-old decision as fresh news: every entry
 # carries when its task last reported, from that status line's own [at=]
 # stamp, in local time and as an age. A line with no stamp gains no time.
@@ -351,6 +379,20 @@ test_open_decision_carries_its_time() {
     || fail "the compact preview did not carry the decision's time: $(cat "$out")"
   grep -Fx '  unstamped [api-shape]: pick REST or RPC' "$out" >/dev/null \
     || fail "the compact preview gave an unstamped decision a time: $(cat "$out")"
+
+  # Two open decisions with no later event: each shows its own opening note,
+  # so the newer one's time must not dress the 13-day-old one as fresh.
+  printf 'needs-decision [key=old-pick] [at=%s]: choose the old layout\n' "$((now - 13 * 86400))" > "$state/two.status"
+  printf 'needs-decision [key=new-pick] [at=%s]: choose the new layout\n' "$at" >> "$state/two.status"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" || fail "drain failed over two open decisions"
+  grep -Fx "two [key=new-pick] needs-decision, last update $when, 14 h ago: choose the new layout" "$out" >/dev/null \
+    || fail "the newest decision lost its own time: $(cat "$out")"
+  grep -Fx 'two [key=old-pick] needs-decision: choose the old layout' "$out" >/dev/null \
+    || fail "an older decision took a newer decision's time: $(cat "$out")"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" --preview "$dir/preview.summary" --compact > "$out" \
+    || fail "the compact preview failed over two open decisions"
+  grep -Fx '  two [old-pick]: choose the old layout' "$out" >/dev/null \
+    || fail "the compact preview gave an older decision a newer decision's time: $(cat "$out")"
   pass "each open decision says when its task last reported, in the drain and in the compact preview"
 }
 
@@ -457,6 +499,7 @@ test_unreadable_backlog_is_disclosed() {
 }
 
 test_set_aside_task_decision_is_not_shown_as_waiting
+test_parked_call_marks_only_its_own_decision
 test_captain_held_call_with_an_open_hold_appears
 test_put_off_park_and_blocked_call_are_told_apart
 test_unreadable_backlog_is_disclosed

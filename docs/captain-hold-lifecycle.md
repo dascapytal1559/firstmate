@@ -451,7 +451,7 @@ That aging is a projection safety net only.
 The durable deferral remains re-holding with `--until`.
 
 A call the captain sets aside with no date is parked, not deferred: [`bin/fm-parked-pile.sh`](../bin/fm-parked-pile.sh) holds it with kind `parked`, keeping its question, origin and key, so it has no bucket, never ages into a view, and waits only on his word ([configuration.md](configuration.md#parked)).
-The completion gate accepts a parked call as recorded, `answer` and the keyed-answer intake accept it as they accept a captain hold, and cleanup keeps a parked row parked instead of closing it.
+The completion gate accepts a parked call as recorded, `answer` and the keyed-answer intake accept it as they accept a captain hold, `follow-keys` and `settle-pr` settle it as they would an active call (`diverged` reports one left unsettled), except that a released key or a PR release leaves it parked, a released key carrying the worker's next decision as its question when there is one, and cleanup keeps a parked call parked instead of closing it; parked work whose worker finished closes with its park lifted.
 
 The fleet snapshot's secondmate-home summary classifies an actionable captain hold as `captain_decision`.
 It preserves every captain hold in the bounded queued inventory of the owning home.

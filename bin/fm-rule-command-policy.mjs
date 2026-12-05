@@ -36,6 +36,13 @@
 //                     rsync (the last operand or a -t/--target-directory
 //                     directory), plus <destination>/<basename of each source>
 //                     in case the destination is a directory; and dd's of=.
+//                     A >| redirection counts as >. A brace form such as
+//                     a/{b,c}.md is reported once per expansion; a glob is
+//                     reported as written for the caller to match. A relative
+//                     path after a literal `cd <dir>` or `pushd <dir>` earlier
+//                     in the same command (or the same subshell) is reported
+//                     joined onto that directory; after any other cd, pushd
+//                     or popd it is reported under an unresolvable `$PWD/`.
 //                     It over-reports on purpose (a sed script, an option's
 //                     value): the caller keeps only paths that name a file it
 //                     guards. A script that writes a file itself is not seen.
@@ -60,6 +67,13 @@ const WRITE_ALL = new Set(["tee", "rm", "unlink", "truncate", "shred", "patch", 
 const IN_PLACE = new Set(["sed", "gsed", "perl"]);
 // Writers whose last operand (or -t directory) is the destination.
 const WRITE_DESTINATION = new Set(["cp", "install", "ln", "rsync"]);
+const CD_BUILTINS = new Set(["cd", "pushd", "popd"]);
+// The directory after an unreadable cd: the caller cannot resolve a path
+// holding `$`, so it leaves such a path alone rather than guess.
+const UNKNOWN_DIRECTORY = "$PWD";
+const MAX_BRACE_EXPANSIONS = 64;
+// The home variables the caller resolves at the start of a path.
+const HOME_PREFIX_RE = /^\$(?:HOME|\{HOME\}|FM_HOME|\{FM_HOME\})(?=\/|$)/;
 
 function basename(value) {
   const parts = String(value).split("/");
@@ -110,10 +124,89 @@ function redirectionTargets(tokens) {
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index];
     if (token.type !== "redir" || token.inlineTarget || !WRITE_REDIRECTIONS.has(token.value)) continue;
-    const next = tokens[index + 1];
-    if (next && next.type === "word" && !/^[0-9-]+$/.test(next.value)) targets.push(next.value);
+    const following = tokens[index + 1];
+    if (following && following.type === "word" && !/^[0-9-]+$/.test(following.value)) targets.push(following.value);
   }
   return targets;
+}
+
+// The shared tokenizer reads `>|` as `>` then a pipe. A node ending in a bare
+// output redirection before a `|` is joined with the next node, whose first
+// word is that redirection's target, so neither half reads as a pipeline.
+function joinNoclobber({ nodes, separators }) {
+  const joinedNodes = [];
+  const joinedSeparators = [];
+  for (let index = 0; index < nodes.length; index += 1) {
+    let tokens = nodes[index];
+    while (separators[index] === "|" && index + 1 < nodes.length && endsInBareWrite(tokens)) {
+      index += 1;
+      tokens = [...tokens, ...nodes[index]];
+    }
+    joinedNodes.push(tokens);
+    if (separators[index] !== undefined) joinedSeparators.push(separators[index]);
+  }
+  return { nodes: joinedNodes, separators: joinedSeparators };
+}
+
+function endsInBareWrite(tokens) {
+  const last = tokens[tokens.length - 1];
+  return Boolean(last) && last.type === "redir" && !last.inlineTarget && WRITE_REDIRECTIONS.has(last.value);
+}
+
+// Every word a shell brace expansion makes of <word> (a{b,c} -> ab ac), or the
+// word itself. `${` opens a parameter expansion, never a brace expansion.
+function expandBraces(word, budget = { left: MAX_BRACE_EXPANSIONS }) {
+  for (let open = 0; open < word.length; open += 1) {
+    if (word[open] !== "{" || (open > 0 && word[open - 1] === "$")) continue;
+    let depth = 0;
+    const commas = [];
+    let close = -1;
+    for (let index = open; index < word.length; index += 1) {
+      if (word[index] === "{") depth += 1;
+      else if (word[index] === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          close = index;
+          break;
+        }
+      } else if (word[index] === "," && depth === 1) commas.push(index);
+    }
+    if (close === -1) return [word];
+    if (commas.length === 0) continue;
+    const head = word.slice(0, open);
+    const tail = word.slice(close + 1);
+    const bounds = [open, ...commas, close];
+    const words = [];
+    for (let part = 0; part + 1 < bounds.length; part += 1) {
+      for (const expanded of expandBraces(head + word.slice(bounds[part] + 1, bounds[part + 1]) + tail, budget)) {
+        if (budget.left <= 0) return words;
+        budget.left -= 1;
+        words.push(expanded);
+      }
+    }
+    return words;
+  }
+  return [word];
+}
+
+// <target> as the command would reach it from <directory>, the directory a
+// cd earlier in the command left it in ("" for the command's own).
+function fromDirectory(target, directory) {
+  if (directory === "" || target.startsWith("/") || target.startsWith("~") || target.startsWith("$")) return target;
+  return `${directory.replace(/\/+$/, "")}/${target}`;
+}
+
+// The directory a cd, pushd or popd leaves the shell in, given <directory>
+// before it. A leading home variable is kept as written for the caller to
+// resolve; any other expansion makes the directory unknown.
+function nextDirectory(run, directory) {
+  if (run.name === "popd") return UNKNOWN_DIRECTORY;
+  const operands = operandsOf(run.args);
+  if (operands.length === 0) return run.name === "cd" ? "~" : UNKNOWN_DIRECTORY;
+  const target = operands[0];
+  if (operands.length > 1 || target === "-" || /^[+-][0-9]/.test(target)
+    || /[$`*?[{]/.test(target.replace(HOME_PREFIX_RE, ""))) return UNKNOWN_DIRECTORY;
+  return fromDirectory(target, directory);
 }
 
 function operandsOf(args) {
@@ -184,19 +277,21 @@ function setsPipefail(tokens) {
   return false;
 }
 
-export function analyze(command, facts = [], depth = 0) {
+export function analyze(command, facts = [], depth = 0, directory = "") {
   if (depth > 12) return facts;
   const lexed = new Lexer(command).tokenize();
   if (lexed.error) {
     if (depth === 0) facts.push(["unparsed", lexed.error]);
     return facts;
   }
-  const { nodes, separators } = splitProgram(lexed.tokens);
+  const { nodes, separators } = joinNoclobber(splitProgram(lexed.tokens));
   const runs = nodes.map(runOf);
   let pipefail = false;
   for (let index = 0; index < nodes.length; index += 1) {
     const tokens = nodes[index];
     const run = runs[index];
+    const piped = separators[index] === "|" || separators[index] === "|&";
+    if (CD_BUILTINS.has(run.name)) directory = nextDirectory(run, directory);
     if (setsPipefail(stripKeywords(tokens))) pipefail = true;
     if (SCRIPT_RE.test(run.name)) {
       const flags = flagsFor(run.args);
@@ -209,15 +304,16 @@ export function analyze(command, facts = [], depth = 0) {
         if (match) facts.push(["skill-read", match[1]]);
       }
     }
-    for (const target of [...redirectionTargets(tokens), ...writeTargets(run)]) {
-      if (target !== "") facts.push(["writes", target]);
+    for (const written of [...redirectionTargets(tokens), ...writeTargets(run)]) {
+      for (const target of expandBraces(written)) {
+        if (target !== "") facts.push(["writes", fromDirectory(target, directory)]);
+      }
     }
-    for (const payload of run.payloads) analyze(payload, facts, depth + 1);
+    for (const payload of run.payloads) analyze(payload, facts, depth + 1, directory);
     for (const token of tokens) {
-      if (token.type === "group") analyze(token.content, facts, depth + 1);
-      if (token.type === "word") for (const substitution of token.subs) analyze(substitution.content, facts, depth + 1);
+      if (token.type === "group") analyze(token.content, facts, depth + 1, directory);
+      if (token.type === "word") for (const substitution of token.subs) analyze(substitution.content, facts, depth + 1, directory);
     }
-    const piped = separators[index] === "|" || separators[index] === "|&";
     if (piped && run.name === "fm-wake-drain.sh" && !flagsFor(run.args).includes("ack")) {
       const next = runs[index + 1];
       if (next && FILTERS.has(next.name)) facts.push(["drain-filtered", next.name]);

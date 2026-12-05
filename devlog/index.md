@@ -2677,7 +2677,8 @@ FirstMate recommended tightening the one runbook rather than adding a second, an
 
 What was built in the fork:
 
-- The rule check that already refused a gated step until its skill was loaded now also refuses any edit, write or shell write to a rule file until the home's rules runbook is loaded in that session, every time, for FirstMate and for its workers.
+- The rule check that already refused a gated step until its skill was loaded now also refuses any edit, write or shell write to a rule file until the home's rules runbook is loaded in that session, every time, for FirstMate and for its Claude workers.
+  On Codex it checks only the primary's shell commands: Codex workers run with hooks off, and a Codex file edit is not a shell command.
   It acts only in a home that has the runbook, so a copy without one is never stuck.
 - The rule files are one list: the fork's shared preferences plus the home's own list, which `bin/fm-rule-pretool-check.sh --rule-files` prints, so the gate and the home's post-change check never disagree about which files count.
 - The startup size report gained a per-brief channel: the shared preferences and the home's brief text that every worker's instructions carry, with an 18,000 character ceiling beside the contract and always-loaded ceilings.

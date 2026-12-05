@@ -53,6 +53,11 @@ SESSION_START_HERDR_SECOND_MATE_TMP="/tmp/fm-$SESSION_START_HERDR_SECOND_MATE_ID
 FM_TEST_CLEANUP_DIRS+=("$TMP_ROOT" "$SESSION_START_SECOND_MATE_TMP" "$SESSION_START_HERDR_SECOND_MATE_TMP")
 trap fm_test_cleanup EXIT
 fm_git_identity fmtest fmtest@example.invalid
+# Claude's own config, where the captain's yes to external CLAUDE.md imports is
+# recorded per project; never the real one.
+export CLAUDE_CONFIG_DIR="$TMP_ROOT/claude-config"
+mkdir -p "$CLAUDE_CONFIG_DIR"
+printf '{}\n' > "$CLAUDE_CONFIG_DIR/.claude.json"
 
 # --- world builders ----------------------------------------------------------
 
@@ -206,6 +211,10 @@ case "${1:-}" in
       *'--state queued'*'--blocked'*)
         task_header 1
         printf '%s\n' '  blocked-followup,queued,scout,firstmate,Follow compact startup,compact-startup,"-","-"'
+        ;;
+      *'--state queued --fields hold_kind'*)
+        printf 'count: 1\ntasks[1]{id,state,kind,repo,title,hold_kind}:\n'
+        printf '%s\n' '  held-queued,queued,ship,firstmate,Held queued work,captain'
         ;;
       *)
         printf '%s\n' 'startup recovery must not request an unfiltered whole-backlog listing' >&2
@@ -2273,7 +2282,7 @@ EOF
   out=$(FM_FAKE_TASKS_AXI_LOG="$log" FM_FAKE_TASKS_AXI_READY=3 \
     run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
 
-  assert_contains "$out" "compact backlog listing (tasks-axi; done rows omitted; every in-flight, held, and blocked row shown in full; ready queued bounded to 20; task bodies omitted)" \
+  assert_contains "$out" "compact backlog listing (tasks-axi; done rows omitted; every in-flight, held, and blocked row shown in full except the parked pile, which is only counted; ready queued bounded to 20; task bodies omitted)" \
     "compatible tasks-axi backend did not render the compact backlog listing"
   assert_contains "$out" "tasks[1]{id,state,kind,repo,title,blocked_by,hold_kind,hold_reason}:" \
     "tasks-axi compact listing omitted the expected structured field header"
@@ -2311,6 +2320,56 @@ EOF
     "session start did not ask tasks-axi for the dispatchable queued set"
 
   pass "compatible tasks-axi backlog rendering drops done rows and keeps every in-flight, held, and blocked row"
+}
+
+# The captain's parked pile is never named at session start, only counted
+# (docs/configuration.md "Parked"): neither listing renderer shows a parked
+# row, and each counts the whole pile once, a park whose date has passed and an
+# in-flight one included.
+test_backlog_compact_leaves_the_parked_pile_out() {
+  local rec root home fakebin out
+  command -v tasks-axi >/dev/null 2>&1 || { pass "skip: tasks-axi not found"; return; }
+  command -v node >/dev/null 2>&1 || { pass "skip: node not found"; return; }
+  rec=$(new_world backlog-parked)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  ln -sf "$(command -v node)" "$fakebin/node"
+  ln -sf "$(command -v tasks-axi)" "$fakebin/tasks-axi"
+  fm_test_tasks_toml "$home/.tasks.toml"
+  printf '## In flight\n\n## Queued\n\n## Done\n' > "$home/data/backlog.md"
+  (cd "$home" && tasks-axi add waiting-call 'A call, still waiting' --file data/backlog.md >/dev/null \
+    && tasks-axi hold waiting-call --reason 'pick a or b' --kind captain --file data/backlog.md >/dev/null \
+    && tasks-axi add shelved 'Shelved, with a comma' --file data/backlog.md >/dev/null \
+    && tasks-axi hold shelved --reason 'Parked: 2026-07-01T00:00:00Z: not now, later' --kind parked --file data/backlog.md >/dev/null \
+    && tasks-axi add stray 'Snoozed with a date' --file data/backlog.md >/dev/null \
+    && tasks-axi hold stray --reason 'Snoozed in T3' --kind parked --until 2020-01-01 --file data/backlog.md >/dev/null \
+    && tasks-axi add underway 'Parked while underway' --file data/backlog.md >/dev/null \
+    && tasks-axi start underway --file data/backlog.md >/dev/null \
+    && tasks-axi hold underway --reason 'Parked: 2026-07-01T00:00:00Z: pause it' --kind parked --file data/backlog.md >/dev/null) \
+    || fail "could not seed the backlog"
+  (cd "$home" && tasks-axi ready --file data/backlog.md) | grep -q '^  stray,' \
+    || fail "fixture: a park dated in the past is not ready by tasks-axi itself, so this case proves nothing"
+
+  out=$(run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_contains "$out" "waiting-call,queued,task" "the held listing lost a call still waiting"
+  assert_contains "$out" "tasks[1]{id,state,kind,repo,title,blocked_by,hold_kind,hold_reason}:" "the held listing still counted the parked row"
+  assert_not_contains "$out" "shelved" "the session start named an item the captain parked"
+  assert_not_contains "$out" "stray" "the session start listed a dated park as ready work"
+  assert_not_contains "$out" "underway" "the session start named in-flight work the captain parked"
+  assert_contains "$out" "parked: 3 left out, not named until the captain asks for the pile (bin/fm-parked-pile.sh list)" \
+    "the listing did not count the whole parked pile once"
+  [ "$(printf '%s\n' "$out" | grep -c '^parked: ')" = 1 ] || fail "the listing counted the parked pile more than once: $out"
+
+  printf '%s\n' manual > "$home/config/backlog-backend"
+  out=$(run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_contains "$out" "- [ ] waiting-call - A call, still waiting" "the manual listing lost a call still waiting"
+  assert_not_contains "$out" "shelved" "the manual listing named an item the captain parked"
+  assert_contains "$out" "(3 parked item(s) left out, not named until the captain asks for the pile)" \
+    "the manual listing did not count the parked pile"
+  pass "the startup backlog leaves the parked pile out and only counts it"
 }
 
 # The bound may only ever cut the dispatchable-now listing, and whatever it cuts
@@ -2775,6 +2834,19 @@ SH
       14) ;;
     esac
   done
+  set_external_imports_approval "$root" true
+}
+
+# set_external_imports_approval <root> <true|false>: record, as Claude's
+# "Allow external CLAUDE.md file imports?" answer does, whether the project at
+# <root> may load imports from outside itself.
+set_external_imports_approval() {
+  local project tmp
+  project=$(cd -P "$1" && pwd -P)
+  tmp="$CLAUDE_CONFIG_DIR/.claude.json.new"
+  jq --arg p "$project" --argjson v "$2" \
+    '.projects[$p] = ((.projects[$p] // {}) + {hasClaudeMdExternalIncludesApproved: $v, hasClaudeMdExternalIncludesWarningShown: true})' \
+    "$CLAUDE_CONFIG_DIR/.claude.json" > "$tmp" && mv "$tmp" "$CLAUDE_CONFIG_DIR/.claude.json"
 }
 
 # Offset just past the end of the first line starting with <prefix>, or empty.
@@ -2824,6 +2896,7 @@ EOF
   assert_contains "$out" "  no status yet (1): task-14" "a task with no status was not named"
   assert_not_contains "$out" "endpoint dead" "a live endpoint was reported dead"
   assert_contains "$out" "PROJECTS: 25 registered" "the project count is missing"
+  assert_contains "$out" "WORKER ADDITIONS: config/brief-include.md" "the summary must point at the worker additions it leaves out"
   [ "${#out}" -le 6000 ] || printf '# note: summary is %s characters, above its 6000-character target\n' "${#out}"
   saved="$home/state/.session-start-last.txt"
   [ -f "$saved" ] || fail "the session start did not save what it printed"
@@ -2893,8 +2966,22 @@ EOF
   # 08: a closed decision whose worker is mid-turn - running.
   printf 'needs-decision [key=pick]: choose\nresolved [key=pick]: go with A\n' > "$state/task-08.status"
   arm_summary_busy_record "$state" task-08 busy
+  # 15: working by its line, but its window is gone - dead, in no status group.
+  printf 'kind=ship\nwindow=fm-sess:task-15\nbackend=tmux\nharness=claude\n' > "$state/task-15.meta"
+  printf 'working: building\n' > "$state/task-15.status"
+  # 16: no window recorded at all - not running, in no status group.
+  printf 'kind=ship\nbackend=tmux\nharness=claude\n' > "$state/task-16.meta"
+  printf 'needs-decision [key=pick]: choose\n' > "$state/task-16.status"
+  # A park with a date written around the pile is ready by tasks-axi's own
+  # rule, but never ready work.
+  (cd "$home" && tasks-axi add stray 'Snoozed with a date' --file data/backlog.md >/dev/null \
+    && tasks-axi hold stray --reason 'Snoozed in T3' --kind parked --until 2020-01-01 --file data/backlog.md >/dev/null) \
+    || fail "could not seed the dated park"
 
   out=$(FM_FAKE_HARNESS_PID=$$ run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_contains "$out" "  endpoint dead (stuck-crewmate-recovery) (1): task-15" "a dead worker was not named on its own line"
+  assert_contains "$out" "  endpoint unknown (no window recorded) (1): task-16" "a worker with no window was not named on its own line"
+  assert_contains "$out" "READY TO DISPATCH: none." "the summary listed a dated park as ready work"
   assert_contains "$out" "  working (3): task-01, task-05, task-08" "busy workers with no declared state were not counted as working"
   group=$(summary_group_line "$out" 'working')
   assert_contains "$group" "task-01" "a busy worker with no status line yet is not working"
@@ -2917,6 +3004,8 @@ EOF
       match($0, /\([0-9]+\)/); total += substr($0, RSTART + 1, RLENGTH - 2) }
     END { print total + 0 }')
   [ "$running" -eq 14 ] || fail "the groups add up to $running, not the 14 live workers: $out"
+  printf '%s\n' "$out" | grep -E '^  (working|open decision) \(' | grep -E 'task-1[56]' >/dev/null \
+    && fail "a worker that is not running sits in a status group: $out"
   pass "a busy worker with no declared state counts as working, a handed-over call counts as finished, and the groups add up to the live count"
 }
 
@@ -2947,6 +3036,39 @@ EOF
   pass "the summary names a finished worker's held call at its current question"
 }
 
+# The summary prints its own stages in its own order, so once the summary is
+# chosen a truncation must name the summary's stages, even when the digest dies
+# before it prints the rules line (here the rule check's self-test hangs).
+test_summary_truncated_before_its_rules_line_names_its_own_stages() {
+  local rec root home fakebin out status=0 real_node
+  command -v tasks-axi >/dev/null 2>&1 || { pass "skip: tasks-axi not found"; return; }
+  command -v node >/dev/null 2>&1 || { pass "skip: node not found"; return; }
+  rec=$(new_world summary-truncated)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_summary_fleet "$root" "$home" "$fakebin"
+  real_node=$(command -v node)
+  rm -f "$fakebin/node"
+  cat > "$fakebin/node" <<SH
+#!/usr/bin/env bash
+case "\$*" in
+  *fm-rule-command-policy.mjs*) trap '' TERM; sleep 600 ;;
+esac
+exec "$real_node" "\$@"
+SH
+  chmod +x "$fakebin/node"
+
+  out=$(FM_FAKE_HARNESS_PID=$$ FM_TIMEOUT_MECHANISM_OVERRIDE=bash FM_SESSION_START_TIMEOUT=8 \
+    run_session_start "$home" "$root" "$fakebin:$BASE_PATH") || status=$?
+  expect_code 0 "$status" "a truncated summary must still exit 0 so the session can open"
+  assert_contains "$out" 'stopped during the "role" stage' "the truncation did not happen in the role stage: $out"
+  assert_contains "$out" "role rules bootstrap wake-queue supervision-instructions state network-checks waiting fleet-state previous-dialog context" \
+    "a summary truncated before its rules line did not name the summary's own stages"
+  assert_not_contains "$out" "read-once" "a truncated summary named a stage only the full digest prints"
+  pass "a summary truncated before its rules line names the summary's own stages"
+}
+
 test_summary_falls_back_to_the_full_digest_loudly() {
   local rec root home fakebin out
   command -v tasks-axi >/dev/null 2>&1 || { pass "skip: tasks-axi not found"; return; }
@@ -2973,6 +3095,54 @@ EOF
   assert_not_contains "$out" "RULES: " "another harness checked a file only Claude loads"
   assert_contains "$out" "captain rule 0299" "another harness did not get the rule files in full"
   pass "an incomplete CLAUDE.local.md, or another harness, gets the full digest, and the gap is named"
+}
+
+# Claude loads no import from outside the project until the captain says yes
+# once, so without that recorded yes the rule files the home keeps outside the
+# code root are not loaded, and the summary must not claim they are. The check
+# runs before anything prints, so a session that also lost the lock gets the
+# full read-only banner, and a re-emit its cue. An import whose path merely
+# ends in a rule file's path is not that file.
+test_summary_check_fails_before_anything_prints() {
+  local rec root home fakebin out holder_pid physical
+  command -v tasks-axi >/dev/null 2>&1 || { pass "skip: tasks-axi not found"; return; }
+  command -v node >/dev/null 2>&1 || { pass "skip: node not found"; return; }
+  rec=$(new_world summary-unapproved)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_summary_fleet "$root" "$home" "$fakebin"
+  set_external_imports_approval "$root" false
+
+  sleep 300 &
+  holder_pid=$!
+  printf '%s\n' "$holder_pid" > "$home/state/.lock"
+  out=$(FM_FAKE_HARNESS_PID=$$ FM_FAKE_LIVE_HOLDER_PID="$holder_pid" run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  kill "$holder_pid" 2>/dev/null || true
+  wait "$holder_pid" 2>/dev/null || true
+  assert_contains "$out" "RULES: CLAUDE.local.md is not complete for this session" "an unapproved external import did not fail the rules check"
+  assert_contains "$out" "it imports $home/data/captain.md, $home/data/learnings.md from outside $root, and Claude's config records no approval to load imports from outside this project" \
+    "the unapproved external imports were not named"
+  assert_contains "$out" "captain rule 0299" "the rule files Claude does not load were not printed in full"
+  assert_contains "$out" "●  READ-ONLY SESSION - FLEET LOCK OWNERSHIP WAS NOT VERIFIED" "a failed rules check lost the full read-only banner"
+  assert_contains "$out" "Skipping every mutating step" "a failed rules check lost the list of skipped steps"
+  assert_not_contains "$out" "LOCK: " "a failed rules check still printed the summary's lock line"
+  rm -f "$home/state/.lock"
+
+  out=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_FAKE_HARNESS_PID=$$ PATH="$fakebin:$BASE_PATH" \
+    env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT \
+    "$SESSION_START" --reemit --source compact)
+  assert_contains "$out" "RE-EMIT CUE" "a re-emit whose rules check failed lost its cue"
+
+  set_external_imports_approval "$root" true
+  physical=$(cd -P "$root" && pwd -P)
+  mkdir -p "$root/sub$physical/preferences"
+  cp "$root/preferences/crew.md" "$root/sub$physical/preferences/crew.md"
+  sed "s|^@preferences/crew.md\$|@sub$physical/preferences/crew.md|" "$root/CLAUDE.local.md" > "$root/CLAUDE.local.md.new"
+  mv "$root/CLAUDE.local.md.new" "$root/CLAUDE.local.md"
+  out=$(FM_FAKE_HARNESS_PID=$$ run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_contains "$out" "it does not import $root/preferences/crew.md" "an import that only ends in a rule file's path was taken for it"
+  pass "the rules check needs Claude's approval for outside imports, matches whole paths, and fails before anything prints"
 }
 
 # --- context re-emit (--reemit) ----------------------------------------------
@@ -4136,6 +4306,7 @@ test_branch_outcome_replay_respects_captain_barrier_and_lease_sweep
 test_non_pi_session_start_leaves_branch_state_untouched
 test_session_start_seeds_the_outcome_display_tail_while_away
 test_backlog_compact_tasks_axi_omits_bodies_and_keeps_metadata
+test_backlog_compact_leaves_the_parked_pile_out
 test_backlog_queued_bound_discloses_its_remainder
 test_backlog_compact_leaves_ideas_out_of_ready
 test_backlog_compact_manual_backend_skips_indented_bodies
@@ -4164,7 +4335,9 @@ test_codex_sessionstart_hook_chain_selects_the_codex_protocol
 test_summary_fits_its_budget_at_a_realistic_fleet
 test_summary_groups_a_live_worker_by_what_it_is_doing
 test_summary_names_a_finished_workers_call_at_its_current_question
+test_summary_truncated_before_its_rules_line_names_its_own_stages
 test_summary_falls_back_to_the_full_digest_loudly
+test_summary_check_fails_before_anything_prints
 test_reemit_skips_startup_sweeps_but_keeps_the_wake_drain
 test_reemit_fits_the_hook_output_cap_and_points_to_bulky_sections
 test_reemit_bounds_a_large_wake_preview_under_the_hook_output_cap

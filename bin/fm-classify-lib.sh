@@ -363,8 +363,7 @@ status_is_paused() {  # <status-line>
 # The run state a status line declares: paused, working, parked
 # (needs-decision), blocked, done, failed, or unknown for anything else, a
 # decision-closing resolved: line included. The one verb-to-state map, read by
-# bin/fm-crew-state.sh for its status-log state and by bin/fm-t3-crew-status.sh
-# for a card whose thread T3 holds waiting.
+# bin/fm-crew-state.sh for its status-log state.
 status_line_state() {  # <status-line>
   if status_is_paused "$1"; then
     echo paused

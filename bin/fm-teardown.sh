@@ -35,9 +35,11 @@
 # NOTE: this uses `open`'s silent default and depends only on its unchanged
 # 0/1/2 exit-code contract. The optional `--identity` output that bin/fm-watch.sh
 # asks for prints only on an exit 0 and changes nothing read here.
-# A row in the captain's parked pile (hold kind parked, bin/fm-parked-pile.sh)
+# A call in the captain's parked pile (hold kind parked, bin/fm-parked-pile.sh)
 # is retained the same way: it leaves the pile only on his word, never because
-# its worker was cleaned up.
+# its worker was cleaned up. So is a park with no record, which may be a call.
+# Parked work is finished work: its close lifts the park, so it leaves the pile
+# and shows as landed instead of reading as free to start again.
 # The same pending-close record carries that intent as
 # `mode=retain`, so an interrupted cleanup replays the retention rather than a
 # close. "Cannot tell" refuses before any destructive step, --force does not
@@ -896,7 +898,8 @@ if [ "$TEARDOWN_BACKLOG_APPLIES" = 1 ]; then
     0) TEARDOWN_BACKLOG_TRANSITION=retain ;;
     1)
       if fm_backlog_row_probe "$DATA" "$ID"; then
-        if [ "${FM_BACKLOG_ROW_STATE%% *}" != "done" ] && [ "$FM_BACKLOG_ROW_HOLD_KIND" = parked ]; then
+        if [ "${FM_BACKLOG_ROW_STATE%% *}" != "done" ] && [ "$FM_BACKLOG_ROW_HOLD_KIND" = parked ] \
+          && [ "$FM_BACKLOG_ROW_PARKED_WORK" != 1 ]; then
           TEARDOWN_BACKLOG_TRANSITION=retain
           TEARDOWN_RETAINED_PARKED=1
         fi

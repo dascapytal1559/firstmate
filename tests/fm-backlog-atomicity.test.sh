@@ -997,6 +997,43 @@ SH
   pass "dispatch refuses held rows before creating resources"
 }
 
+# A park never comes back by a date (docs/configuration.md "Parked"): tasks-axi
+# reads a parked row whose date has passed as unheld, yet dispatch still reads
+# it as held and refuses it before creating anything.
+test_dispatch_refuses_a_dated_parked_row_before_creating_resources() {
+  local case_dir id out rc=0
+  id=atomic-dispatch-parked-b1
+  case_dir=$(make_home dispatch-parked "$id")
+  add_item "$case_dir" "$id"
+  tasks-axi hold "$id" --reason "parked around the pile" --kind parked --until 2020-01-01 \
+    --file "$(backlog_of "$case_dir")" >/dev/null
+  cat > "$case_dir/fakebin/tmux" <<SH
+#!/usr/bin/env bash
+case "\$*" in
+  *new-window*) : > "$case_dir/task-endpoint-created" ;;
+  *treehouse\\ get*) : > "$case_dir/local-copy-requested" ;;
+  *"#{pane_current_path}"*) printf '%s\n' "\${FM_FAKE_PANE_PATH:-}"; exit 0 ;;
+esac
+case "\${1:-}" in display-message) printf 'firstmate\n'; exit 0 ;; esac
+exit 0
+SH
+  chmod +x "$case_dir/fakebin/tmux"
+
+  out=$(run_ship_spawn "$case_dir" "$id") || rc=$?
+  [ "$rc" -ne 0 ] || fail "spawn accepted a parked row whose date had passed"
+  assert_contains "$out" "state queued yes" \
+    "parked-row refusal did not read the row as held"
+  assert_absent "$(home_of "$case_dir")/state/$id.meta" \
+    "parked-row refusal published a task record"
+  assert_absent "$case_dir/task-endpoint-created" \
+    "parked-row refusal created an unowned endpoint"
+  assert_absent "$case_dir/local-copy-requested" \
+    "parked-row refusal requested an unowned local copy"
+  [ "$(row_state "$case_dir" "$id")" = queued ] \
+    || fail "parked-row refusal changed the backlog state"
+  pass "dispatch refuses a parked row whatever its date, before creating resources"
+}
+
 test_dispatch_refuses_an_idea_before_creating_resources() {
   local case_dir id out rc=0
   id=atomic-dispatch-idea-b1
@@ -3152,6 +3189,7 @@ test_a_leftover_markdown_symlink_does_not_brick_a_beads_home
 test_completion_omits_the_file_for_a_beads_done
 test_dispatch_refuses_a_pending_authoritative_close
 test_dispatch_refuses_a_held_row_before_creating_resources
+test_dispatch_refuses_a_dated_parked_row_before_creating_resources
 test_dispatch_refuses_an_idea_before_creating_resources
 test_dispatch_refuses_a_blocked_row_before_creating_resources
 test_dispatch_refuses_a_held_in_flight_row_before_relaunch

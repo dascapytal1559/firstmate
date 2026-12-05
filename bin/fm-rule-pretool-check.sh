@@ -16,8 +16,9 @@
 # Rule-file gate (main session and task workers). A change to a rule file goes
 # through the home's rules runbook, the captain-rules skill, so an Edit, Write,
 # MultiEdit or NotebookEdit of a rule file, or a shell command that writes one
-# (see the writes fact in bin/fm-rule-command-policy.mjs), is refused every
-# time until that skill has been loaded in the session. A command that both
+# (see the writes fact in bin/fm-rule-command-policy.mjs; a glob there counts
+# when it matches an existing rule file), is refused every time until that
+# skill has been loaded in the session. A command that both
 # loads the skill and writes a rule file is refused: the skill was not read when
 # the write was composed. The gate acts only when the home (FM_HOME) has
 # .agents/skills/captain-rules/SKILL.md, so a copy without the runbook is never
@@ -54,8 +55,11 @@
 # task worker, FM_TASK_ID set, or a linked worktree of the repository) only the
 # rule-file gate acts, with marks under that checkout's own git-ignored state/,
 # so a worker never writes into the home and session start's reset never clears
-# a worker's marks. That is why the hook registrations do not stop at
-# FM_TASK_ID for this script, unlike every other primary hook.
+# a worker's marks. That is why the Claude registration does not stop at
+# FM_TASK_ID for this script, unlike every other primary hook. Codex workers
+# run with hooks disabled (bin/fm-spawn.sh), so the Codex registration stops at
+# FM_TASK_ID like the others and covers the Codex primary's Bash commands only:
+# a Codex file edit is apply_patch, which this check does not read.
 #
 # What a command runs and writes is decided by bin/fm-rule-command-policy.mjs
 # (which uses firstmate's shell tokenizer), so a script merely named in an echo
@@ -85,7 +89,8 @@
 #          deny object on stdout unless --claude was supplied.
 #   FAIL OPEN - empty or malformed stdin, missing jq or Node, or a policy error;
 #               the session-start self-test is what reports that state.
-# Registered for Claude (.claude/settings.json) and Codex (.codex/hooks.json).
+# Registered for Claude (.claude/settings.json) and for the Codex primary's
+# Bash tool (.codex/hooks.json).
 set -u
 
 CLAUDE_MODE=0
@@ -123,6 +128,7 @@ DEFAULT_RULE_FILES='preferences/*.md'
 # The physical form of an absolute path whose tail may not exist yet.
 canonical_path() {  # <absolute path>
   local dir=$1 rest=""
+  case "$dir" in /*) ;; *) return 1 ;; esac
   while [ ! -d "$dir" ]; do
     rest="/${dir##*/}$rest"
     dir=${dir%/*}
@@ -211,13 +217,30 @@ EOF
   RULE_EXCLUDES=$excludes
 }
 
+# Whether a physical path matches a pattern as pathname expansion would: one
+# component at a time, so * never crosses a /, and a leading dot only where the
+# pattern's component starts with one.
+matches_pattern() {  # <physical path> <pattern>
+  local -a parts globs
+  local index
+  IFS=/ read -r -a parts <<<"$1"
+  IFS=/ read -r -a globs <<<"$2"
+  [ "${#parts[@]}" -eq "${#globs[@]}" ] || return 1
+  for index in "${!parts[@]}"; do
+    case "${parts[$index]}" in
+      .*) case "${globs[$index]}" in .*) ;; *) return 1 ;; esac ;;
+    esac
+    # shellcheck disable=SC2053 # the right side is a glob on purpose
+    [[ ${parts[$index]} == ${globs[$index]} ]] || return 1
+  done
+}
+
 # Whether a physical path matches one of the patterns on the lines of <list>.
 matches_any() {  # <physical path> <list>
   local pattern
   while IFS= read -r pattern; do
     [ -n "$pattern" ] || continue
-    # shellcheck disable=SC2053 # the right side is a glob on purpose
-    [[ $1 == $pattern ]] && return 0
+    matches_pattern "$1" "$pattern" && return 0
   done <<EOF
 $2
 EOF
@@ -278,18 +301,42 @@ EOF
   return 1
 }
 
+# Whether <cwd> is a rule file's folder or below it, where a relative path
+# reaches a rule file without naming that folder.
+cwd_in_rule_folder() {  # <cwd>
+  local physical pattern dir prefix
+  local -a parts globs
+  [ -n "$1" ] || return 1
+  physical=$(canonical_path "$1") || return 1
+  load_rule_patterns
+  IFS=/ read -r -a parts <<<"$physical"
+  while IFS= read -r pattern; do
+    [ -n "$pattern" ] || continue
+    dir=${pattern%/*}
+    IFS=/ read -r -a globs <<<"$dir"
+    [ "${#parts[@]}" -ge "${#globs[@]}" ] || continue
+    prefix=$(IFS=/; printf '%s' "${parts[*]:0:${#globs[@]}}")
+    matches_pattern "$prefix" "$dir" && return 0
+  done <<EOF
+$RULE_PATTERNS
+EOF
+  return 1
+}
+
 # A path as the session wrote it, made absolute and physical, or nothing when it
 # holds an expansion this check cannot resolve.
 resolve_target() {  # <path> <cwd>
   # shellcheck disable=SC2088,SC2016 # literal ~ and $HOME prefixes as written in the command
-  local path=$1 tilde='~' home_var='$HOME' home_brace='${HOME}' fm_home_var='$FM_HOME'
+  local path=$1 tilde='~' home_var='$HOME' home_brace='${HOME}' fm_home_var='$FM_HOME' fm_home_brace='${FM_HOME}'
   case "$path" in
     "$tilde") path=$HOME ;;
     "$tilde"/*) path="$HOME/${path#"$tilde"/}" ;;
     "$home_var"|"$home_brace") path=$HOME ;;
     "$home_var"/*) path="$HOME/${path#"$home_var"/}" ;;
     "$home_brace"/*) path="$HOME/${path#"$home_brace"/}" ;;
+    "$fm_home_var"|"$fm_home_brace") path=$FM_HOME ;;
     "$fm_home_var"/*) path="$FM_HOME/${path#"$fm_home_var"/}" ;;
+    "$fm_home_brace"/*) path="$FM_HOME/${path#"$fm_home_brace"/}" ;;
   esac
   case "$path" in
     ''|*'$'*|*'`'*) return 1 ;;
@@ -419,12 +466,29 @@ mark() {  # <skill>
   return 0
 }
 
+# The first rule file a glob target expands to. Only pathname expansion runs
+# (compgen -G), on a path resolve_target already cleared of $ and `.
+glob_rule_file() {  # <physical glob>
+  local file
+  while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    file=$(canonical_path "$file") || continue
+    is_rule_file "$file" && { printf '%s' "$file"; return 0; }
+  done <<EOF
+$(compgen -G "$1" 2>/dev/null)
+EOF
+  return 1
+}
+
 # Refuse a write to a rule file while the runbook is not loaded.
 rule_gate() {  # <path as written> <cwd>
   local target shown
   rule_gate_active || return 0
   target=$(resolve_target "$1" "$2") || return 0
-  is_rule_file "$target" || return 0
+  if ! is_rule_file "$target"; then
+    case "$target" in *[\*\?\[]*) ;; *) return 0 ;; esac
+    target=$(glob_rule_file "$target") || return 0
+  fi
   [ -e "$MARKS/$RULES_SKILL" ] && return 0
   shown=$target
   case "$shown" in "$FM_HOME"/*) shown=${shown#"$FM_HOME"/} ;; esac
@@ -488,8 +552,13 @@ case "$CMD" in
   *SKILL.md*) WANT=1 ;;
   *fm-*) [ "$WORKER" -eq 1 ] || WANT=1 ;;
 esac
-if [ "$WANT" -eq 0 ] && rule_gate_active && command_names_rule_file "$CMD"; then
-  WANT=1
+# A glob or brace form can reach a rule file without naming it, and so can a
+# relative path from inside a rule file's folder.
+if [ "$WANT" -eq 0 ] && rule_gate_active; then
+  case "$CMD" in
+    *[\*\?\[\{]*) WANT=1 ;;
+    *) ! { command_names_rule_file "$CMD" || cwd_in_rule_folder "$CWD"; } || WANT=1 ;;
+  esac
 fi
 [ "$WANT" -eq 1 ] || exit 0
 command -v node >/dev/null 2>&1 || exit 0

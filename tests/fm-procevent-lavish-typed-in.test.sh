@@ -78,6 +78,21 @@ expect_code 0 "$RC" "typed-in read an ended session"
 assert_equals "" "$OUT" "an ended session with nothing said carries no browser"
 pass "typed-in: picks, layout fixes, and whiteboard summaries are clicks; a note beside a pick is typed"
 
+# T3 takes a user agent of at most 512 UTF-16 code units (bin/fm-t3-mcp.mjs's
+# typedIn), so a longer one is cut to that many, never through a character
+# outside the basic plane (two units each).
+WIDE_UA="M$(printf '\360\237\230\200%.0s' $(seq 1 300))"
+capture wide "\"\",\"go with B\",\"\",message,\"\",\"$WIDE_UA\""
+typed_in "$RESULT"
+expect_code 0 "$RC" "typed-in read a round whose browser is past T3's length"
+TYPED_IN="$OUT" T3_MCP="$ROOT/bin/fm-t3-mcp.mjs" node --input-type=module -e '
+  const { parseTypedIn } = await import(process.env.T3_MCP);
+  const want = "M" + "\u{1F600}".repeat(255);
+  const got = parseTypedIn(process.env.TYPED_IN);
+  if (!got || got.userAgent !== want) { console.error(process.env.TYPED_IN); process.exit(1); }
+' || fail "a long user agent was not cut to the 512 UTF-16 code units T3 takes"
+pass "typed-in: a user agent past T3's length is cut to the 512 UTF-16 code units T3 takes, whole characters only"
+
 # --- a Lavish that records no browser ---------------------------------------
 rm -f "$STATE/board-note-devices.seen" "$STATE/board-note-devices.log"
 printf 'session:\n  file: /board.html\n  status: feedback\nprompts[1]{uid,prompt,selector,tag,text}:\n  "","go with B","",message,""\n' \
@@ -98,10 +113,43 @@ printf 'session:\n  file: /board.html\n  status: feedback\nprompts[1]{uid,prompt
   > "$TMP_ROOT/stock-click.1.result"
 typed_in "$TMP_ROOT/stock-click.1.result"
 assert_no_grep "stock-click" "$STATE/board-note-devices.log" "a round of clicks is never logged"
+for n in $(seq 1 450); do printf '2026-01-01T00:00:00Z\told-%s.1.result\tlost\n' "$n"; done > "$STATE/board-note-devices.log"
+cp "$TMP_ROOT/stock.1.result" "$TMP_ROOT/stock-late.1.result"
+typed_in "$TMP_ROOT/stock-late.1.result"
+[ "$(wc -l < "$STATE/board-note-devices.log")" -le 400 ] || fail "the board-note log grew past its bound"
+assert_grep "	stock-late.1.result	" "$STATE/board-note-devices.log" "the newest round was trimmed away"
+assert_no_grep "	old-1.1.result	" "$STATE/board-note-devices.log" "the oldest rounds were kept past the bound"
+printf '2026-01-01T00:00:00Z\tcut.1.result\tlost' > "$STATE/board-note-devices.log"
+cp "$TMP_ROOT/stock.1.result" "$TMP_ROOT/after-cut.1.result"
+typed_in "$TMP_ROOT/after-cut.1.result"
+assert_equals "2026-01-01T00:00:00Z	cut.1.result	lost" "$(sed -n 1p "$STATE/board-note-devices.log")" \
+  "a log whose last line was cut short had the next entry glued onto it"
+sed -n 2p "$STATE/board-note-devices.log" | grep -q "	after-cut.1.result	" \
+  || fail "the entry after a cut-short line is not its own line: $(cat "$STATE/board-note-devices.log")"
+for n in $(seq 1 450); do printf '2026-01-01T00:00:00Z\told-%s.1.result\tlost\n' "$n"; done > "$STATE/board-note-devices.log"
+printf '2026-01-01T00:00:00Z\tcut-long.1.result\tlost' >> "$STATE/board-note-devices.log"
+cp "$TMP_ROOT/stock.1.result" "$TMP_ROOT/after-cut-long.1.result"
+typed_in "$TMP_ROOT/after-cut-long.1.result"
+[ "$(tail -n 2 "$STATE/board-note-devices.log" | head -n 1)" = "2026-01-01T00:00:00Z	cut-long.1.result	lost" ] \
+  || fail "a trimmed log glued the next entry onto a cut-short line: $(tail -n 2 "$STATE/board-note-devices.log")"
+tail -n 1 "$STATE/board-note-devices.log" | grep -q "	after-cut-long.1.result	" \
+  || fail "the entry after a cut-short line in a trimmed log is not its own line"
+for n in $(seq 1 390); do printf '2026-01-01T00:00:00Z\told-%s.1.result\tlost\n' "$n"; done > "$STATE/board-note-devices.log"
+for n in $(seq 1 30); do
+  cp "$TMP_ROOT/stock.1.result" "$TMP_ROOT/race-$n.1.result"
+  FM_STATE_OVERRIDE="$STATE" "$ROOT/bin/fm-procevent-lavish.sh" typed-in "$TMP_ROOT/race-$n.1.result" >/dev/null &
+  FM_STATE_OVERRIDE="$STATE" "$ROOT/bin/fm-procevent-lavish.sh" typed-in "$TMP_ROOT/race-$n.1.result" >/dev/null &
+done
+wait
+for n in $(seq 1 30); do
+  [ "$(grep -c "	race-$n.1.result	" "$STATE/board-note-devices.log")" = 1 ] \
+    || fail "concurrent readers did not log round race-$n exactly once: $(grep -c "	race-$n.1.result	" "$STATE/board-note-devices.log")"
+done
+[ "$(wc -l < "$STATE/board-note-devices.log")" -le 400 ] || fail "concurrent writers let the board-note log grow past its bound"
 printf 'not a lavish result\nprompts: what\n' > "$TMP_ROOT/garbage.1.result"
 typed_in "$TMP_ROOT/garbage.1.result"
 expect_code 1 "$RC" "an unreadable result is an error"
-pass "typed-in: a home that saw browsers logs a typed round without one once, and a stock Lavish home logs nothing"
+pass "typed-in: a home that saw browsers logs a typed round without one once, even read at the same time, keeps that log bounded, and a stock Lavish home logs nothing"
 
 # --- a worker's board round keeps the browser in its inbox record -----------
 STUB_BIN=$(fm_fakebin "$TMP_ROOT/stub")

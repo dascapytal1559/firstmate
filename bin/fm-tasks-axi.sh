@@ -15,13 +15,15 @@
 # that same root.
 #
 # `ready` leaves out ideas, which are never dispatchable, and `start <id>` refuses
-# one (docs/configuration.md "Ideas").
+# one (docs/configuration.md "Ideas"). It leaves out parked rows too, which a
+# date written around the pile would otherwise bring back.
 #
 # The captain's parked pile has one owner, bin/fm-parked-pile.sh
 # (docs/configuration.md "Parked"), so this command refuses `hold` with
-# `--kind parked`, and `unhold` or `start` of a parked row, each naming the
-# pile's command instead. tasks-axi itself would start a held row and would
-# date a park, which then comes back as ready work by itself.
+# `--kind parked`, and `hold`, `unhold` or `start` of a parked row, each naming
+# the pile's command instead. tasks-axi itself would start a held row, would
+# replace a park's question with another hold, and would date a park, which
+# then comes back as ready work by itself.
 #
 # `add` (or `create`) run inside a T3 turn also records where the item comes
 # from, that turn's thread and time, as state/<id>.queued-origin
@@ -56,7 +58,8 @@
 #   - tasks-axi missing from PATH;
 #   - a caller-supplied --file, because this command owns the addressing and
 #     tasks-axi would silently let the last --file win;
-#   - `hold --kind parked`, and `unhold` or `start` of a parked row (above);
+#   - `hold --kind parked`, and `hold`, `unhold` or `start` of a parked row
+#     (above);
 #   - `add` (or its `create` alias) with --start, so neither spelling places a
 #     row In flight without the dispatch artifacts bin/fm-spawn.sh creates -
 #     the task record, status file, and inbox that go with the row - which such
@@ -175,13 +178,13 @@ if [ "${1:-}" = hold ]; then
   done
 fi
 case "${1:-}" in
-  start|unhold)
+  hold|start|unhold)
     if fm_backlog_row_probe "$DATA" "${2:-}"; then
       if [ "$1" = start ] && [ "${FM_BACKLOG_ROW_STATE%% *}" = idea ]; then
         fail "$2 is an idea, which is never dispatched; to start it, change its kind first (update $2 --kind ship)"
       fi
       if [ "${FM_BACKLOG_ROW_STATE%% *}" != "done" ] && [ "$FM_BACKLOG_ROW_HOLD_KIND" = parked ]; then
-        fail "$2 is in the captain's parked pile, which is never started and leaves it only on his word; bring it back with bin/fm-parked-pile.sh unpark $2"
+        fail "$2 is in the captain's parked pile, which is never started, never held another way, and leaves it only on his word; bring it back with bin/fm-parked-pile.sh unpark $2, which names the way back for a park made with no record"
       fi
     fi
     ;;
@@ -195,8 +198,10 @@ case "${1:-}" in
     exit $?
     ;;
   ready)
+    parked=$(set -o pipefail; tasks-axi list --state queued --fields hold_kind | fm_tasks_axi_list_without_parked ids) \
+      || fail "the parked rows could not be listed, so ready cannot leave them out"
     set -o pipefail
-    tasks-axi ${ARGS[@]+"${ARGS[@]}"} | fm_tasks_axi_ready_without_ideas
+    tasks-axi ${ARGS[@]+"${ARGS[@]}"} | fm_tasks_axi_ready_without_ideas "$parked"
     exit $?
     ;;
   add|create)

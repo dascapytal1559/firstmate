@@ -229,7 +229,8 @@ for meta in "$STATE"/*.meta; do
 done
 
 # Work planned for after a T3 restart (bin/fm-hold-count-lib.sh's t3-restart).
-if waiting=$(env FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-fleet-snapshot.sh" --contribution-input 2>/dev/null | fm_hold_counts 2>/dev/null); then
+if snapshot=$(env FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-fleet-snapshot.sh" --contribution-input 2>/dev/null) \
+  && waiting=$(printf '%s\n' "$snapshot" | fm_hold_counts 2>/dev/null); then
   printf '%s\n' "$waiting" | awk -F '\t' '$1 == "t3-restart" && $2 == $3 {
     print "t3-restart: " $3 " waited on a T3 restart: " $7 "; if the running build has what it needs, release its hold and do it now"
   }'

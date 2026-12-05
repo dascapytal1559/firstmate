@@ -75,11 +75,12 @@ test_attended_routine_wake_is_handled_on_the_engine_and_stays_off_main() {
 
 # The engine runs with every hook off, so the host runs the session-register
 # hook config/session-register names before each turn: under the woken task
-# and this home, never under the primary's own thread. The primary carries no
-# task marker (every primary hook stands down under one), so none is modelled.
-test_engine_turn_registers_its_session_under_the_woken_task() {
+# and this home, never under the primary's own thread or any task marker the
+# host inherited. The primary's own hooks never carry a marker (every primary
+# hook stands down under one), so the fixture's mirror writer runs without it.
+engine_register_case() {  # <name>
   local home register session
-  home=$(make_home register-session attended)
+  home=$(make_home "$1" attended)
   register="$home/register"
   mkdir -p "$register"
   cat > "$home/register-hook" <<'SH'
@@ -105,7 +106,16 @@ SH
   assert_grep "home=$home" "$register/call" "and under this home"
   assert_grep "thread=unset" "$register/call" "never under the primary's own thread"
   stop_home_processes "$home"
+}
+
+test_engine_turn_registers_its_session_under_the_woken_task() {
+  engine_register_case register-session
   pass "host: each engine turn registers its session under the woken task through the configured hook"
+}
+
+test_engine_turn_registers_under_the_woken_task_not_an_inherited_one() {
+  FM_TASK_ID=primary-task engine_register_case register-inherited-task
+  pass "host: an engine turn registers under the woken task even when the host inherited another task marker"
 }
 
 
@@ -1134,6 +1144,7 @@ fm_test_run \
   test_park_exit_probe_uses_half_second_child_sleeps \
   test_attended_routine_wake_is_handled_on_the_engine_and_stays_off_main \
   test_engine_turn_registers_its_session_under_the_woken_task \
+  test_engine_turn_registers_under_the_woken_task_not_an_inherited_one \
   test_host_stopped_right_after_a_handled_wake_exits_and_frees_the_queue \
   test_engine_in_another_time_zone_handles_its_granted_rows \
   test_attended_captain_outcome_reaches_main_through_branch_outcomes \

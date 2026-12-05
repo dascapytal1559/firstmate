@@ -8,7 +8,7 @@ metadata:
 
 # Task dispatch: profile, flags, spawn and brief
 
-Every line below was moved word for word from `AGENTS.md` (its sections 4, 7, 8, 10 and 11), which keeps intake, steering and merge authority.
+Every rule below was moved from `AGENTS.md` (its sections 4, 7, 8, 10 and 11), which keeps intake, steering and merge authority.
 `harness-adapters` owns the harness consequences and `quota-array-dispatch` the choice among several profiles or accounts.
 
 ## Dispatch profile and backend (from section 4)
@@ -31,12 +31,11 @@ On a `no-mistakes-prod-only` project, classify the task's surface: internal-only
 An unregistered project or absent registry resolves to `no-mistakes` with yolo off, and the registration gap goes to the captain.
 Record the resulting mode, `yolo` merge posture, and the one-line reason for any deviation in the backlog item note.
 A project's declared machine capacity (`config/project-capacity`) still bounds that dispatch: a spawn beyond it exits 75 without launching, and its item stays queued rather than blocked.
-Write the task-specific brief under section 11 before spawning.
-Fill the task subsections according to section 11.
-
-Never hold work outside no-mistakes for a manual clean verdict, stack serial manual reviews, or infer authority for one from security, architecture, or risk alone.
+Write the task-specific brief under "The brief" below before spawning.
+Fill the task subsections according to "The brief".
 A separate review or audit is allowed only when the captain explicitly requests that deliverable or the authorized task is a knowledge-only review; one named question remains scoped to that question.
 If fast-path risk needs more rigor, escalate whether to use no-mistakes instead of inventing a manual gate.
+`ship-landing` owns the rules against holding work outside no-mistakes for a manual review.
 
 ## Spawn (from sections 7, 8 and 10)
 

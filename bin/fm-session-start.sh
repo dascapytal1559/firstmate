@@ -193,7 +193,9 @@
 #   - Every in-flight, held, and blocked row is listed IN FULL, with its
 #     hold_kind/hold_reason and blocked_by. Those are the rows AGENTS.md
 #     sections 7 and 10 make actionable at startup, so they are never bounded
-#     away.
+#     away. The one exception is the captain's parked pile: both renderers
+#     leave a parked row out and count the whole pile once (docs/configuration.md
+#     "Parked"; fm_tasks_axi_list_without_parked).
 #   - Only the plain queued (dispatchable-now) listing is bounded, by
 #     FM_SESSION_START_QUEUED_LIMIT, default 20. Anything it omits is disclosed
 #     with an exact remainder count and the command that shows the rest, so a
@@ -208,7 +210,9 @@
 # `tasks-axi ready`), so this script never reimplements task state; the groups
 # can overlap, because an in-flight item that is also held appears under both.
 # Ideas are not dispatchable, so both renderers leave them out of the ready rows
-# and say how many (docs/configuration.md "Ideas").
+# and say how many (docs/configuration.md "Ideas"); the tasks-axi renderer also
+# leaves out a parked row that a date written around the pile made ready
+# (fm_tasks_axi_list_without_parked ids).
 # When manual mode is selected, or tasks-axi is unavailable or incompatible,
 # this script prints only backlog section headings and item title lines, so
 # title-line hold and blocked-by metadata remain visible while indented bodies
@@ -255,8 +259,12 @@
 # digest first checks that it really does: every import exists, every rule file
 # this home has (data/captain.md, data/captain-shared.md, preferences/firstmate.md,
 # preferences/crew.md, data/learnings.md) is imported, and so is every core file
-# bin/fm-supervision-instructions.sh --core-files names for this session. One
-# RULES line reports the result.
+# bin/fm-supervision-instructions.sh --core-files names for this session, and
+# when an import lies outside the code root, Claude's own config records the
+# captain's yes to loading external imports for that project
+# (fm_claude_external_imports_approved), since Claude loads none without it. The
+# check runs right after the lock, before anything prints, so a failed check
+# gets the full digest from its first line. One RULES line reports the result.
 # When all of it holds, a short summary replaces the full digest. The lines a
 # session relies on come first, inside the head a harness shows (Claude: about
 # 2,000 characters): lock, role, RULES, the wake-queue verdict, the SUPERVISION
@@ -267,9 +275,10 @@
 # state with the time of that state), the count of live workers and the work
 # under way grouped by each task's newest status line with dead endpoints
 # named and each finished worker's due call at its current question, the ready rows, the previous dialog, and the registries as counts and
-# pointers. The read-once contract, backlog and status listings, worker
-# additions, rule files, full supervision protocol and closing reminder are
-# left out, because the session already has them or reads them by pointer. A
+# pointers, the worker additions (config/brief-include.md) among them. The
+# read-once contract, backlog and status listings, rule files, full
+# supervision protocol and closing reminder are left out, because the session
+# already has them or reads them by pointer. A
 # compact re-emit takes the same path. The summary aims at 6,000 characters and its test fails above
 # 9,000 (bin/fm-startup-memory-budget.sh channels owns the ceilings).
 # When any check fails, the RULES line names each gap and the full digest
@@ -618,6 +627,7 @@ print_backlog_manual_compact() {
       if (state != "" && state != "done") print $0
       next
     }
+    state != "done" && /^[-*][[:space:]]+/ && /[(]hold-kind: parked[)]/ { parked++; next }
     state == "in_flight" && /^[-*][[:space:]]+/ { in_flight++; print $0; next }
     state == "done" && /^[-*][[:space:]]+/ { done_total++; next }
     state == "queued" && /^[-*][[:space:]]+/ && /[(]kind: idea[)]/ { ideas++; next }
@@ -629,7 +639,7 @@ print_backlog_manual_compact() {
     }
     END {
       plain_total = queued_total - gated
-      if (in_flight + queued_total + done_total + ideas == 0) {
+      if (in_flight + queued_total + done_total + ideas + parked == 0) {
         print "(no backlog item title lines found)"
       } else {
         printf "(shown %d in-flight, %d held or blocked queued, %d of %d other queued title line(s); %d done row(s) omitted)\n", \
@@ -638,6 +648,7 @@ print_backlog_manual_compact() {
           printf "(%d more queued - raise FM_SESSION_START_QUEUED_LIMIT or read data/backlog.md for the rest)\n", plain_total - plain_shown
         }
         if (ideas > 0) printf "(%d idea(s) left out, never dispatchable)\n", ideas
+        if (parked > 0) printf "(%d parked item(s) left out, not named until the captain asks for the pile)\n", parked
       }
     }
   ' "$path" | fm_hold_reason_decode_stream markdown
@@ -679,7 +690,7 @@ print_ready_queued_bounded() {
 }
 
 print_backlog_tasks_axi_compact() {
-  local path=$1 in_flight held blocked ready err
+  local path=$1 in_flight held blocked ready parked err
   if ! in_flight=$(tasks-axi list --file "$path" --state in_flight --fields "$BACKLOG_FIELDS" 2>&1); then
     err=$in_flight
   elif ! held=$(tasks-axi list --file "$path" --state held --fields "$BACKLOG_FIELDS" 2>&1); then
@@ -688,17 +699,23 @@ print_backlog_tasks_axi_compact() {
     err=$blocked
   elif ! ready=$(tasks-axi ready --file "$path" 2>&1); then
     err=$ready
+  elif ! parked=$(tasks-axi list --file "$path" --state queued --fields hold_kind 2>&1); then
+    err=$parked
   else
-    printf 'compact backlog listing (tasks-axi; done rows omitted; every in-flight, held, and blocked row shown in full; ready queued bounded to %s; task bodies omitted)\n' \
+    parked=$( { printf '%s\n' "$in_flight" | fm_tasks_axi_list_without_parked ids
+      printf '%s\n' "$parked" | fm_tasks_axi_list_without_parked ids; } | sort -u)
+    printf 'compact backlog listing (tasks-axi; done rows omitted; every in-flight, held, and blocked row shown in full except the parked pile, which is only counted; ready queued bounded to %s; task bodies omitted)\n' \
       "$QUEUED_LIMIT"
     printf '\nin flight:\n'
-    printf '%s\n' "$in_flight" | fm_hold_reason_decode_stream | strip_axi_help
+    printf '%s\n' "$in_flight" | fm_tasks_axi_list_without_parked | fm_hold_reason_decode_stream | strip_axi_help
     printf '\nheld (captain- or time-gated; an in-flight item that is also held appears in both groups):\n'
-    printf '%s\n' "$held" | fm_hold_reason_decode_stream | strip_axi_help
+    printf '%s\n' "$held" | fm_tasks_axi_list_without_parked | fm_hold_reason_decode_stream | strip_axi_help
     printf '\nblocked queued:\n'
-    printf '%s\n' "$blocked" | fm_hold_reason_decode_stream | strip_axi_help
+    printf '%s\n' "$blocked" | fm_tasks_axi_list_without_parked | fm_hold_reason_decode_stream | strip_axi_help
     printf '\nready queued (dispatchable now):\n'
-    print_ready_queued_bounded "$(printf '%s\n' "$ready" | fm_tasks_axi_ready_without_ideas)"
+    print_ready_queued_bounded "$(printf '%s\n' "$ready" | fm_tasks_axi_ready_without_ideas "$parked")"
+    [ -z "$parked" ] || printf '\nparked: %s left out, not named until the captain asks for the pile (bin/fm-parked-pile.sh list)\n' \
+      "$(printf '%s\n' "$parked" | grep -c .)"
     return 0
   fi
   printf 'tasks-axi compact listing failed; falling back to title-line rendering.\n'
@@ -743,43 +760,44 @@ print_status_tail() {
   done < <(tail -n "$STATUS_TAIL" "$status")
 }
 
-# fm_session_start_endpoint_read <backend> <target> [expected-label]: ONE
-# bounded, crash-isolated endpoint-liveness read. The read runs in its own
+# fm_session_start_worker_read <meta-file> <id> <busy>: ONE bounded,
+# crash-isolated read of a task's recorded endpoint. The read runs in its own
 # bash under fm_run_timed's bound instead of in this digest process, because
 # a per-task backend liveness read that dies mid-read would otherwise take
 # every later stage with it. Isolation turns any death, hang, or nonzero
 # surprise in one task's read into that task's own endpoint line - never a
-# silently missing rest of digest. The inner bash re-sources fm-backend.sh
+# silently missing rest of digest. The inner bash re-sources its libraries
 # per read; that cost is a few milliseconds per task and buys the isolation.
-fm_session_start_endpoint_read() {  # <backend> <target> [expected-label]
-  local backend=$1 target=$2 label=${3:-}
-  # shellcheck disable=SC2016  # Positional parameters expand inside the child bash, not here.
-  fm_run_timed "$ENDPOINT_TIMEOUT" bash -c '
-    . "$1"
-    fm_backend_target_exists "$2" "$3" "$4"
-  ' _ "$SCRIPT_DIR/fm-backend.sh" "$backend" "$target" "$label"
-}
-
-# fm_session_start_busy_read <meta-file> <id>: whether a live worker's turn is
-# running right now, by the same busy reading bin/fm-crew-state.sh reports as
-# "harness busy": bin/fm-busy-lib.sh's fm_busy_classify_captured, the one owner
-# of the semantic busy contract. Only an exact busy verdict counts; idle,
-# unknown, a failed read, and a read past the endpoint bound all answer no, so
-# nothing is promoted to working on a guess. Bounded and crash-isolated like
-# the endpoint read above, for the same reason.
-fm_session_start_busy_read() {  # <meta-file> <id>
-  local meta=$1 id=$2 backend target harness verdict
+# When <busy> is 1 and the endpoint is alive, the same read also asks whether
+# the worker's turn is running right now, by the same busy reading
+# bin/fm-crew-state.sh reports as "harness busy": bin/fm-busy-lib.sh's
+# fm_busy_classify_captured, the one owner of the semantic busy contract. Only
+# an exact busy verdict counts; idle, unknown, a failed busy read, and one cut
+# off by the bound answer no, so nothing is promoted to working on a guess.
+# Prints "alive", then "busy" on its own line when it is, and exits 0 when the
+# endpoint answered alive; otherwise exits with the read's own status: 124 for
+# the bound, 128 and above for a signal death, any other nonzero for an
+# endpoint that is gone.
+fm_session_start_worker_read() {  # <meta-file> <id> <busy>
+  local meta=$1 id=$2 backend target harness out rc=0
   backend=$(fm_backend_of_meta "$meta")
   target=$(fm_backend_target_of_meta "$meta")
   [ -n "$target" ] || target=$(fm_meta_get "$meta" window)
   harness=$(fm_meta_get "$meta" harness)
   # shellcheck disable=SC2016  # Positional parameters expand inside the child bash, not here.
-  verdict=$(fm_run_timed "$ENDPOINT_TIMEOUT" bash -c '
+  out=$(fm_run_timed "$ENDPOINT_TIMEOUT" bash -c '
     . "$1"; . "$2"; . "$3"
-    fm_busy_classify_captured "$4" "$5" "$6" "$7" "$8" "fm-$7"
+    fm_backend_target_exists "$4" "$5" "fm-$7" >/dev/null || exit $?
+    printf "alive\n"
+    [ "$9" = 1 ] || exit 0
+    verdict=$(fm_busy_classify_captured "$4" "$5" "$6" "$7" "$8" "fm-$7" 2>/dev/null) || exit 0
+    [ "${verdict%% *}" != busy ] || printf "busy\n"
   ' _ "$SCRIPT_DIR/fm-tmux-lib.sh" "$SCRIPT_DIR/fm-backend.sh" "$SCRIPT_DIR/fm-busy-lib.sh" \
-    "$backend" "$target" "$harness" "$id" "$STATE" 2>/dev/null) || return 1
-  [ "${verdict%% *}" = busy ]
+    "$backend" "$target" "$harness" "$id" "$STATE" "$3") || rc=$?
+  case "$out" in
+    alive*) printf '%s\n' "$out" ;;
+    *) [ "$rc" -ne 0 ] || rc=1; return "$rc" ;;
+  esac
 }
 
 hash_file_sha256() {
@@ -892,12 +910,14 @@ summary_physical_path() {  # <path>
 # Check this home's always-loaded rules: CLAUDE.local.md's every import exists,
 # it imports every rule file the full digest would print, and it imports the
 # supervision core files this session needs (bin/fm-supervision-instructions.sh
-# --core-files owns which). Sets SUMMARY=1 and prints the confirming RULES line
-# when all of that holds; otherwise prints one loud RULES line naming each gap
-# and leaves SUMMARY=0, so the full digest follows.
+# --core-files owns which), and Claude may load every import it reaches outside
+# the code root. Sets SUMMARY=1 and RULES_LINE to the confirming RULES line
+# when all of that holds; otherwise sets RULES_LINE to one loud RULES line
+# naming each gap and leaves SUMMARY=0, so the full digest follows.
 check_always_loaded_rules() {
   local file="$FM_ROOT/CLAUDE.local.md" target path imported='' rule_names='' cores='' found=0
-  local problems='' notes='' want core needed core_name targets
+  local problems='' notes='' want core needed core_name targets external='' root
+  root=$(CDPATH='' cd -P -- "$FM_ROOT" 2>/dev/null && pwd -P) || root=$FM_ROOT
   targets=$(fm_claude_local_imports "$file")
   while IFS= read -r target; do
     [ -n "$target" ] || continue
@@ -907,8 +927,10 @@ check_always_loaded_rules() {
       continue
     fi
     found=$((found + 1))
-    imported="$imported$(summary_physical_path "$path")
+    path=$(summary_physical_path "$path")
+    imported="$imported$path
 "
+    case "$path" in "$root"/*) ;; *) external="$external${external:+, }$target" ;; esac
     case "$target" in
       docs/supervision-protocols/core/*.md)
         core_name=${target#docs/supervision-protocols/core/}
@@ -922,8 +944,8 @@ EOF
   for want in "$DATA/captain.md" "$DATA/captain-shared.md" "$FM_ROOT/preferences/firstmate.md" \
     "$FM_ROOT/preferences/crew.md" "$DATA/learnings.md"; do
     [ -f "$want" ] || continue
-    case "$imported" in
-      *"$(summary_physical_path "$want")"$'\n'*) ;;
+    case $'\n'"$imported" in
+      *$'\n'"$(summary_physical_path "$want")"$'\n'*) ;;
       *) problems="$problems; it does not import ${want#"$FM_HOME"/}" ;;
     esac
   done
@@ -931,8 +953,8 @@ EOF
     || problems="$problems; the supervision core files this session needs could not be listed"
   while IFS= read -r core; do
     [ -n "$core" ] || continue
-    case "$imported" in
-      *"$(summary_physical_path "$FM_ROOT/$core")"$'\n'*) ;;
+    case $'\n'"$imported" in
+      *$'\n'"$(summary_physical_path "$FM_ROOT/$core")"$'\n'*) ;;
       *) problems="$problems; it does not import $core, which this session needs" ;;
     esac
   done <<EOF
@@ -945,14 +967,17 @@ EOF
       *) notes="$notes Its $core core does not apply to this session, so set it aside." ;;
     esac
   done
+  if [ -n "$external" ] && ! fm_claude_external_imports_approved "$FM_ROOT"; then
+    problems="$problems; it imports $external from outside $FM_ROOT, and Claude's config records no approval to load imports from outside this project"
+  fi
   if [ -n "$problems" ]; then
-    printf 'RULES: CLAUDE.local.md is not complete for this session (%s), so its rules may be missing here: the rule files and the full supervision protocol are printed below in full instead. Fix CLAUDE.local.md before relying on it.\n' \
-      "${problems#; }"
+    RULES_LINE=$(printf 'RULES: CLAUDE.local.md is not complete for this session (%s), so its rules may be missing here: the rule files and the full supervision protocol are printed below in full instead. Fix CLAUDE.local.md before relying on it.' \
+      "${problems#; }")
     return 0
   fi
   SUMMARY=1
-  printf 'RULES: loaded with every request from CLAUDE.local.md: %s%s. All %s files found.%s\n' \
-    "${rule_names:-no rule files}" "${cores:+, supervision core ($cores)}" "$found" "$notes"
+  RULES_LINE=$(printf 'RULES: loaded with every request from CLAUDE.local.md: %s%s. All %s files found.%s' \
+    "${rule_names:-no rule files}" "${cores:+, supervision core ($cores)}" "$found" "$notes")
 }
 
 # One "<label> (<n>): a, b, and N more" line, its names cut to a budget.
@@ -1009,19 +1034,20 @@ EOF
   [ "$n" -le 4 ] || printf '    and %s more finished workers'"'"' calls (bin/fm-tasks-axi.sh show <call> --full)\n' $((n - 4))
 }
 
-# WORK UNDER WAY: every task record, grouped by its newest status declaration
-# (fm-classify-lib.sh's status_current_line, which keeps an open decision ahead
-# of later events), with each recorded endpoint read once, bounded, exactly as
-# the full digest reads it. A dead or unreadable endpoint is named on its own
-# line, since stuck-crewmate-recovery starts from it. One count says how many
-# workers are running: every task record (second mates aside) whose endpoint
-# answered alive, whatever its newest line, since a worker paused on a job, a
-# lock, or a resolved line is still running; the finished ones among them are
-# named in that count, because they only wait for cleanup.
+# WORK UNDER WAY: every task record, with each recorded endpoint read once,
+# bounded, exactly as the full digest reads it. A dead or unreadable endpoint,
+# or none recorded, is named on its own line only, since stuck-crewmate-recovery
+# starts from it. Every live worker (second mates aside) is grouped by its
+# newest status declaration (fm-classify-lib.sh's status_current_line, which
+# keeps an open decision ahead of later events), so the groups add up to one
+# count of the workers running: every one whose endpoint answered alive,
+# whatever its newest line, since a worker paused on a job, a lock, or a
+# resolved line is still running; the finished ones among them are named in
+# that count, because they only wait for cleanup.
 print_work_under_way() {
-  local meta id kind window target backend endpoint_rc status line verb total=0 orphans=''
-  local live=0 live_finished=0 alive
-  local working='' finished='' deciding='' blocked='' paused='' failed='' fresh='' other='' mates='' dead='' unreadable=''
+  local meta id kind window endpoint_rc status line verb total=0 orphans='' read_out want_busy
+  local live=0 live_finished=0
+  local working='' finished='' deciding='' blocked='' paused='' failed='' fresh='' other='' mates='' dead='' unreadable='' unknown=''
   local paused_verb=${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}
   local captain_held_verb=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}
   for meta in "$STATE"/*.meta; do
@@ -1030,20 +1056,33 @@ print_work_under_way() {
     id=$(basename "$meta" .meta)
     kind=$(fm_meta_get "$meta" kind)
     window=$(fm_meta_get "$meta" window)
-    alive=0
+    verb=
+    want_busy=0
+    if [ "$kind" != secondmate ]; then
+      status="$STATE/$id.status"
+      line=''
+      [ ! -f "$status" ] || line=$(status_current_line "$status" "$kind")
+      verb=$(status_line_verb "$line")
+      case "$verb" in
+        ''|working|done|needs-decision|blocked|failed|"$paused_verb"|"$captain_held_verb") ;;
+        *) verb=other ;;
+      esac
+      # A live worker whose newest line says nothing about what it is doing is
+      # running when its endpoint is busy: a freshly spawned worker has not
+      # written its first line yet, and a note or a closed decision is no stop.
+      # An idle worker keeps the group its line names.
+      case "$verb" in ''|other) want_busy=1 ;; esac
+    fi
+    read_out=
+    endpoint_rc=0
     if [ -n "$window" ]; then
-      target=$(fm_backend_target_of_meta "$meta")
-      backend=$(fm_backend_of_meta "$meta")
-      endpoint_rc=0
-      fm_session_start_endpoint_read "$backend" "${target:-$window}" "fm-$id" || endpoint_rc=$?
+      read_out=$(fm_session_start_worker_read "$meta" "$id" "$want_busy") || endpoint_rc=$?
       if [ "$endpoint_rc" -eq 124 ] || [ "$endpoint_rc" -ge 128 ]; then
         unreadable="$unreadable$id
 "
       elif [ "$endpoint_rc" -ne 0 ]; then
         dead="$dead$id
 "
-      else
-        alive=1
       fi
     fi
     if [ "$kind" = secondmate ]; then
@@ -1051,32 +1090,21 @@ print_work_under_way() {
 "
       continue
     fi
-    live=$((live + alive))
-    status="$STATE/$id.status"
-    line=''
-    [ ! -f "$status" ] || line=$(status_current_line "$status" "$kind")
-    verb=$(status_line_verb "$line")
-    # A live worker whose newest line says nothing about what it is doing is
-    # running when its endpoint is busy: a freshly spawned worker has not
-    # written its first line yet, and a note or a closed decision is no stop.
-    # The same busy reading as bin/fm-crew-state.sh; an idle worker keeps the
-    # group its line names.
-    case "$verb" in
-      ''|working|done|needs-decision|blocked|failed|"$paused_verb"|"$captain_held_verb") ;;
-      *) verb=other ;;
-    esac
-    if [ "$alive" -eq 1 ]; then
-      case "$verb" in
-        ''|other) ! fm_session_start_busy_read "$meta" "$id" || verb=working ;;
-      esac
+    if [ -z "$window" ]; then
+      unknown="$unknown$id
+"
+      continue
     fi
+    [ "$endpoint_rc" -eq 0 ] || continue
+    live=$((live + 1))
+    case "$read_out" in *busy*) verb=working ;; esac
     case "$verb" in
       working) working="$working$id
 " ;;
       done|"$captain_held_verb")
         # A captain-held line hands the call to another record and the worker
         # stops there: it waits for cleanup like finished work.
-        live_finished=$((live_finished + alive))
+        live_finished=$((live_finished + 1))
         finished="$finished$id
 " ;;
       needs-decision) deciding="$deciding$id
@@ -1118,13 +1146,14 @@ print_work_under_way() {
   summary_group 'second mates' "$mates"
   summary_group 'endpoint dead (stuck-crewmate-recovery)' "$dead"
   summary_group "endpoint unreadable within ${ENDPOINT_TIMEOUT}s" "$unreadable"
+  summary_group 'endpoint unknown (no window recorded)' "$unknown"
   summary_group 'status logs with no task record' "$orphans"
 }
 
 # READY TO DISPATCH: the backlog's dispatchable-now items by id, ideas left out,
 # through the same tasks-axi listing the full digest uses.
 print_ready_to_dispatch() {
-  local path="$DATA/backlog.md" ready ids
+  local path="$DATA/backlog.md" ready ids parked
   if [ ! -s "$path" ]; then
     printf 'READY TO DISPATCH: none (no backlog file).\n'
     return 0
@@ -1133,11 +1162,12 @@ print_ready_to_dispatch() {
     printf 'READY TO DISPATCH: read data/backlog.md (the backlog is not read through tasks-axi here).\n'
     return 0
   fi
-  if ! ready=$(tasks-axi ready --file "$path" 2>&1); then
+  if ! ready=$(tasks-axi ready --file "$path" 2>&1) \
+    || ! parked=$(set -o pipefail; tasks-axi list --file "$path" --state queued --fields hold_kind 2>/dev/null | fm_tasks_axi_list_without_parked ids); then
     printf 'READY TO DISPATCH: the listing failed; run bin/fm-tasks-axi.sh ready.\n'
     return 0
   fi
-  ids=$(printf '%s\n' "$ready" | fm_tasks_axi_ready_without_ideas | awk '
+  ids=$(printf '%s\n' "$ready" | fm_tasks_axi_ready_without_ideas "$parked" | awk '
     /^ready\[/ { rows = 1; next }
     rows && /^[[:space:]]/ { sub(/^[[:space:]]+/, ""); split($0, f, ","); print f[1]; next }
     { rows = 0 }')
@@ -1170,6 +1200,8 @@ EOF
   else
     printf 'PROJECTS: data/projects.md is absent; session-start-recovery owns rebuilding it.\n'
   fi
+  [ ! -f "$CONFIG/brief-include.md" ] \
+    || printf "WORKER ADDITIONS: config/brief-include.md (in every worker's instructions; read it before writing one that touches it).\n"
 }
 
 # The away posture, after its label: the record (bin/fm-afk-contract.sh) and
@@ -1256,7 +1288,8 @@ record_session_start_completion() {
 # relies on first, then what waits, then the fleet.
 print_summary_tail() {
   stage state
-  "$SCRIPT_DIR/fm-supervision-instructions.sh" "${SUPERVISION_ARGS[@]}" --state-line
+  "$SCRIPT_DIR/fm-supervision-instructions.sh" "${SUPERVISION_ARGS[@]}" --state-line \
+    || printf 'SUPERVISION: the state could not be read (bin/fm-supervision-instructions.sh --state-line failed); run bin/fm-supervision-instructions.sh for the full protocol before supervising.\n'
   printf 'AWAY: '
   print_away_posture
 
@@ -1309,7 +1342,19 @@ if [ "$REEMIT" -eq 0 ] && [ "$SESSION_SOURCE" = startup ]; then
   AGENTS_START_HASH=$(hash_file_sha256 "$FM_ROOT/AGENTS.md" 2>/dev/null || true)
 fi
 
-if [ "$SUMMARY_CANDIDATE" -eq 1 ]; then
+# --- 1. lock -----------------------------------------------------------
+# Taken before anything prints, so the rules check below can use its verdict
+# and the summary is chosen before its header is.
+stage lock
+LOCK_OUT=$("$SCRIPT_DIR/fm-lock.sh" 2>&1)
+LOCK_RC=$?
+READ_ONLY=0
+[ "$LOCK_RC" -eq 0 ] || READ_ONLY=1
+RULES_LINE=
+[ "$SUMMARY_CANDIDATE" -eq 0 ] || check_always_loaded_rules
+[ "$SUMMARY" -eq 0 ] || stage_list "$SESSION_START_SUMMARY_STAGES"
+
+if [ "$SUMMARY" -eq 1 ]; then
   if [ "$REEMIT" -eq 1 ]; then
     printf 'SESSION START (CONTEXT RE-EMIT) - %s: this session took the helm at its own startup and only lost its context, so the sweeps startup ran are not repeated; queued wakes are still this turn'"'"'s to drain.\n' "$FM_HOME"
   else
@@ -1332,22 +1377,15 @@ elif [ "$REEMIT" -eq 1 ]; then
 else
   section "SESSION START - $FM_HOME"
 fi
-# --- 1. lock -----------------------------------------------------------
-stage lock
-[ "$SUMMARY_CANDIDATE" -eq 1 ] || subsection "LOCK"
-LOCK_OUT=$("$SCRIPT_DIR/fm-lock.sh" 2>&1)
-LOCK_RC=$?
-if [ "$SUMMARY_CANDIDATE" -eq 1 ]; then
+[ "$SUMMARY" -eq 1 ] || subsection "LOCK"
+if [ "$SUMMARY" -eq 1 ]; then
   printf '%s\n' "$LOCK_OUT" | sed 's/^/LOCK: /'
 else
   printf '%s\n' "$LOCK_OUT"
 fi
-READ_ONLY=0
-if [ "$LOCK_RC" -ne 0 ] && [ "$SUMMARY_CANDIDATE" -eq 1 ]; then
-  READ_ONLY=1
+if [ "$READ_ONLY" -eq 1 ] && [ "$SUMMARY" -eq 1 ]; then
   printf 'READ-ONLY SESSION: fleet lock ownership was not verified, so this session skipped every mutating step and must not spawn, steer, merge, drain, or otherwise change fleet state until that resolves.\n'
-elif [ "$LOCK_RC" -ne 0 ]; then
-  READ_ONLY=1
+elif [ "$READ_ONLY" -eq 1 ]; then
   BAR='●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━'
   {
     printf '%s\n' "$BAR"
@@ -1370,7 +1408,7 @@ print_agents_refresh_if_required "$REBUILDING_SESSION_PID"
 # local or receipt-proven inherited grant says otherwise (bin/fm-role-lib.sh).
 # Purely local resolution - no network, no gh call.
 stage role
-if [ "$SUMMARY_CANDIDATE" -eq 1 ]; then
+if [ "$SUMMARY" -eq 1 ]; then
   printf 'ROLE: '
 else
   subsection "HOME ROLE"
@@ -1413,8 +1451,7 @@ RULE_CHECK_OUT=$("$SCRIPT_DIR/fm-rule-pretool-check.sh" --self-test 2>&1) || tru
 
 if [ "$SUMMARY_CANDIDATE" -eq 1 ]; then
   stage rules
-  check_always_loaded_rules
-  [ "$SUMMARY" -eq 0 ] || stage_list "$SESSION_START_SUMMARY_STAGES"
+  printf '%s\n' "$RULES_LINE"
 fi
 
 # --- 2. bootstrap --------------------------------------------------------
@@ -1442,7 +1479,7 @@ fi
 [ -z "$RULE_CHECK_OUT" ] || BOOT_OUT="${BOOT_OUT:+$BOOT_OUT
 }$RULE_CHECK_OUT"
 if [ "$SUMMARY" -eq 1 ]; then
-  : # printed after the state lines (summary_print_deferred)
+  : # printed after the state lines (print_summary_tail)
 elif [ -n "$BOOT_OUT" ]; then
   printf '%s\n' "$BOOT_OUT"
 else
@@ -1741,11 +1778,10 @@ for meta in "$STATE"/*.meta; do
   [ "$REEMIT" -eq 1 ] || cat "$meta"
 
   window=$(fm_meta_get "$meta" window)
-  target=$(fm_backend_target_of_meta "$meta")
   if [ -n "$window" ]; then
     backend=$(fm_backend_of_meta "$meta")
     endpoint_rc=0
-    fm_session_start_endpoint_read "$backend" "${target:-$window}" "fm-$id" || endpoint_rc=$?
+    fm_session_start_worker_read "$meta" "$id" 0 >/dev/null || endpoint_rc=$?
     # Only the timeout owner's own statuses mean the read itself failed: 124 is
     # the bound firing and >=128 is a signal death. Every other nonzero status
     # is the probe's own verdict that the endpoint is gone.

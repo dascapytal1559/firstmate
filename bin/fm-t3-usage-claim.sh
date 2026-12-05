@@ -72,21 +72,6 @@ usage() {
   exit 2
 }
 
-# keep_tail <file> <max-lines>: trim <file> to its newest half once it grows
-# past <max-lines>.
-keep_tail() {
-  local file=$1 max=$2 lines tmp
-  [ -f "$file" ] || return 0
-  lines=$(awk 'END { print NR }' "$file" 2>/dev/null) || return 0
-  [ "${lines:-0}" -gt "$max" ] || return 0
-  tmp="$file.$$"
-  if tail -n "$((max / 2))" "$file" > "$tmp" 2>/dev/null; then
-    mv -f "$tmp" "$file" 2>/dev/null || rm -f "$tmp"
-  else
-    rm -f "$tmp"
-  fi
-}
-
 log_failure() {  # <what> <helper-output>
   local message
   # shellcheck disable=SC2016 # A literal Node program; ${...} is JavaScript.
@@ -94,8 +79,7 @@ log_failure() {  # <what> <helper-output>
 let d; try { d = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch { process.exit(0); }
 if (d && d.error) process.stdout.write(`${d.error.code}: ${d.error.message}`);' 2>/dev/null)
   [ -n "$message" ] || message="no answer from bin/fm-t3-mcp.mjs"
-  printf '%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$(printf '%s' "$message" | tr '\t\n' '  ')" >> "$LOG" 2>/dev/null || true
-  keep_tail "$LOG" 400
+  fm_t3_log_append "$LOG" "$(printf '%s\t%s\t%s' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$(printf '%s' "$message" | tr '\t\n' '  ')")"
 }
 
 # t3_ready: this home can call T3 at all.

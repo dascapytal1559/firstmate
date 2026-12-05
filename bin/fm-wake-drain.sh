@@ -606,13 +606,14 @@ load_hold_counts() {
   HOLD_COUNTS_STATE=ok
 }
 
-# The mark on an OPEN DECISIONS entry whose task the captain set aside: parked,
-# or put off to a date. Exit 1 when neither counts for <task>.
-set_aside_mark() {  # <task>
+# The mark on an OPEN DECISIONS entry the captain set aside: parked, or put
+# off to a date, by its task or by the call that follows its key. Exit 1 when
+# neither counts for <task> and <key>.
+set_aside_mark() {  # <task> <key>
   local until
-  if printf '%s\n' "$HOLD_COUNTS" | fm_hold_counted parked "$1"; then
+  if printf '%s\n' "$HOLD_COUNTS" | fm_hold_counted parked "$1" "$2"; then
     printf 'parked'
-  elif until=$(printf '%s\n' "$HOLD_COUNTS" | fm_hold_put_off "$1"); then
+  elif until=$(printf '%s\n' "$HOLD_COUNTS" | fm_hold_put_off "$1" "$2"); then
     printf 'put off until %s' "$until"
   else
     return 1
@@ -656,7 +657,7 @@ print_waiting_for_captain_section() {
   # The tasks a due call already counts for, so a board or landing of the same
   # task is not listed twice.
   due=$(printf '%s\n' "$HOLD_COUNTS" | awk -F '\t' '$1 == "captain" { print $2 }')
-  while IFS=$tab read -r kind task row origin until blockers title; do
+  while IFS=$tab read -r kind task row origin until blockers title _; do
     case "$kind" in
       captain|behind|put-off)
         [ "$task" = "$row" ] || continue
@@ -769,13 +770,12 @@ print_waiting_compact() {  # <calls> <boards> <landings> <landing-names> <board-
 }
 
 # The words for when a task last reported, for an OPEN DECISIONS entry: its
-# newest crew status line's [at=] stamp as local day and time and how long ago,
-# like "last update 3 Dec 01:39, 14 h ago". Nothing when that line carries no
-# stamp, so an old line is never dressed as new.
-decision_update_words() {  # <status-file> <now-epoch>
-  local line at age when ago
-  [ ! -L "$1" ] || return 0
-  line=$(last_crew_status_line "$1")
+# newest crew status line's [at=] stamp (<line>, last_crew_status_line) as
+# local day and time and how long ago, like "last update 3 Dec 01:39, 14 h
+# ago". Nothing when that line carries no stamp, so an old line is never
+# dressed as new.
+decision_update_words() {  # <newest-crew-line> <now-epoch>
+  local line=$1 at age when ago
   at=$(status_line_at_epoch "$line") || return 0
   when=$(date -r "$at" '+%e %b %H:%M' 2>/dev/null || date -d "@$at" '+%e %b %H:%M' 2>/dev/null) || return 0
   age=$(($2 - at))
@@ -803,8 +803,9 @@ decision_update_words() {  # <status-file> <now-epoch>
 # Bounded and silent: prints nothing when no decision is open, which is the
 # common case.
 #
-# An entry whose task the captain parked or put off to a date (load_hold_counts
-# above) is marked so (set_aside_mark), with the date of a put-off, and listed
+# An entry the captain parked or put off to a date (load_hold_counts above) -
+# its task, or the call that follows its key - is marked so (set_aside_mark),
+# with the date of a put-off, and listed
 # after every unmarked entry, so firstmate still sees it as context but never
 # reads it as a call waiting on the captain and the byte cap drops it first.
 # The captain's waiting calls are WAITING FOR CAPTAIN's.
@@ -823,7 +824,7 @@ print_open_decisions_section() {
   local snapshot=${1:-} open task key verb note line item_bytes=220 global_bytes=4000
   local output='' used=0 shown=0 omitted=0 bytes mark waiting='' set_aside='' tab
   local newest newest_task='' newest_value='' compact_bytes=1500
-  local update update_value='' now n_set_aside=0
+  local update update_value='' now n_set_aside=0 newest_line newest_key=''
 
   if [ -n "$snapshot" ]; then
     open=$(scan_open_decisions_snapshot "$STATE" "$snapshot") || return 1
@@ -838,7 +839,7 @@ print_open_decisions_section() {
   tab=$(printf '\t')
   while IFS=$tab read -r task key verb note; do
     [ -n "$task" ] || continue
-    if [ "$HOLD_COUNTS_STATE" = ok ] && mark=$(set_aside_mark "$task"); then
+    if [ "$HOLD_COUNTS_STATE" = ok ] && mark=$(set_aside_mark "$task" "$key"); then
       n_set_aside=$((n_set_aside + 1))
       [ "$PREVIEW_COMPACT" = true ] && continue
       set_aside="$set_aside$task$tab$key$tab$verb ($mark, not waiting on the captain)$tab$note
@@ -864,10 +865,18 @@ EOF
     if [ "$task" != "$newest_task" ]; then
       newest_task=$task
       newest_value=$(status_open_decision_newest "$STATE/$task.status")
-      update_value=$(decision_update_words "$STATE/$task.status" "$now")
+      newest_line=
+      [ -L "$STATE/$task.status" ] || newest_line=$(last_crew_status_line "$STATE/$task.status")
+      update_value=$(decision_update_words "$newest_line" "$now")
+      # When that newest line is itself a decision, an entry shows its own
+      # opening note, so the time is only that entry's: another open decision
+      # of the task shows no time rather than a newer one's.
+      newest_key=
+      [ -n "$newest_value" ] || _fm_decision_key "$newest_line" default newest_key || newest_key=
     fi
     newest=$newest_value
     update=$update_value
+    [ -n "$newest" ] || [ "$key" = "$newest_key" ] || update=
     if [ "$PREVIEW_COMPACT" = true ]; then
       line="  $task [$key]${update:+ $update}: ${newest:-$note}"
       fm_cap_line_var "$line" 199
