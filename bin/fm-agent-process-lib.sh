@@ -173,6 +173,16 @@ fm_agent_process_classify() {  # <name> <argv0> <args> [pid] -> agent|shell|othe
 #   - Codex: <CODEX_HOME or ~/.codex>/config.toml `[mcp_servers.<name>]`, with
 #     every `-c mcp_servers.<name>.<command|args|enabled>=<toml>` override from
 #     the command line applied; a disabled server is not declared.
+#   - An agent T3 Code starts over ACP (Antigravity, the ACP registry agents):
+#     T3 declares its own `t3-code` bridge in the session it opens, as T3's
+#     own executable, then its script when it runs as one, then
+#     `acp-mcp-bridge`, with T3_ACP_MCP_ENDPOINT in the server's environment
+#     (T3's `acpMcpContext`; verified live on T3 Code fork 0.1.13 with
+#     Antigravity 1.5.25, docs/verification/agy.md). That
+#     configuration is read from T3 itself, the agent's direct parent: the
+#     server's first word must be the parent's executable and its script one
+#     of the parent's own arguments, resolved against the parent's working
+#     directory as T3 resolves it.
 # A server matches when the process argv equals its command and arguments, with
 # the command compared by basename when the harness resolved it to a path, or
 # when an interpreter (node, bun, deno, python*, ruby, perl, uv, uvx) ran it
@@ -454,7 +464,56 @@ def matches(argv, server):
     interpreter = runner in INTERPRETERS or re.match(r"^python[0-9.]*$", runner)
     return bool(interpreter) and len(argv) == len(server) + 1 and same(argv[1]) and argv[2:] == args
 
-declared = {}
+def parent_of(pid):
+    try:
+        with open("/proc/%s/stat" % pid) as f:
+            return f.read().rsplit(")", 1)[1].split()[1]
+    except (OSError, IndexError):
+        pass
+    try:
+        out = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)],
+                             capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out if out.isdigit() else None
+
+def same_executable(word, parent_word):
+    if word == parent_word:
+        return True
+    if "/" not in parent_word:
+        return os.path.basename(word) == parent_word
+    return os.path.isabs(word) and os.path.isabs(parent_word) \
+        and os.path.realpath(word) == os.path.realpath(parent_word)
+
+def t3_bridges(agent):
+    # The bridge argv T3 would declare, as (executable, scripts) from the
+    # agent's parent; None when that parent cannot be read.
+    parent = parent_of(agent)
+    info = proc(parent) if parent and parent != "1" else None
+    if not info or not info[0]:
+        return None
+    argv, cwd = info[0], cwd_of(parent)
+    scripts = set()
+    for word in argv[1:]:
+        if not word or word.startswith("-"):
+            continue
+        if not os.path.isabs(word):
+            if not cwd:
+                continue
+            word = os.path.join(cwd, word)
+        scripts.add(os.path.realpath(word))
+    return argv[0], scripts
+
+def is_t3_bridge(argv, env, bridge):
+    if bridge is None or len(argv) not in (2, 3) or argv[-1] != "acp-mcp-bridge":
+        return False
+    if not env.get("T3_ACP_MCP_ENDPOINT"):
+        return False
+    executable, scripts = bridge
+    return same_executable(argv[0], executable) and \
+        (len(argv) == 2 or (os.path.isabs(argv[1]) and os.path.realpath(argv[1]) in scripts))
+
+declared, bridges = {}, {}
 for line in sys.argv[1].splitlines():
     fields = line.split()
     if len(fields) != 2 or not all(f.isdigit() for f in fields):
@@ -470,10 +529,16 @@ for line in sys.argv[1].splitlines():
             elif family == "codex":
                 servers = codex_servers(argv, env)
         declared[agent] = servers
-    if not declared[agent]:
-        continue
     info = proc(child)
-    if info and any(matches(info[0], s) for s in declared[agent]):
+    if not info:
+        continue
+    if any(matches(info[0], s) for s in declared[agent]):
         print(child)
+        continue
+    if info[0] and info[0][-1] == "acp-mcp-bridge":
+        if agent not in bridges:
+            bridges[agent] = t3_bridges(agent)
+        if is_t3_bridge(info[0], info[1], bridges[agent]):
+            print(child)
 PY
 }

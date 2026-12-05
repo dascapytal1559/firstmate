@@ -266,6 +266,55 @@ else
     kill "$SERVER_PID" "$EXTRA_PID" "$AGENT_PID" 2>/dev/null; wait "$AGENT_PID" 2>/dev/null
     pass "an idle Codex worker's MCP servers, started from outside its worktree, do not hold it active"
   fi
+
+  # T3 Code declares its own MCP bridge to an ACP agent such as Antigravity in
+  # the session it opens: T3's executable, its script, then acp-mcp-bridge.
+  # The same command under another executable is not T3's bridge.
+  if [ -L "$MCP" ]; then
+    pass "T3's ACP bridge does not hold an idle Antigravity worker active (skipped: no C compiler for an argument-blind stand-in)"
+  else
+    ln -s "$(command -v bash)" "$TMP_ROOT/shellbin/antigravity"
+    mkdir -p "$TMP_ROOT/t3app"
+    APP=$(cd -P "$TMP_ROOT/t3app" && pwd)
+    : > "$APP/bin.mjs"
+    OTHER=$(fm_agent_standin "$TMP_ROOT/otherbin") || fail "no long-running stand-in survives a foreign name here"
+    H=$(new_home mcp-t3)
+    WT6=$(mkdir -p "$TMP_ROOT/wt6" && cd -P "$TMP_ROOT/wt6" && pwd)
+    add_task "$H" w1 ship "worktree=$WT6"; busy "$H" w1 idle
+    mkfifo "$TMP_ROOT/t3-go"
+    # T3 runs from its app folder with its script as a relative argument and
+    # starts the agent in the worktree.
+    # shellcheck disable=SC2016 # the shells expand their own parameters
+    printf '%s\n' '(cd "$2" && exec "$3" "$4" "$5" "$6" "$7" "$8") &' 'wait' > "$APP/t3.sh"
+    # shellcheck disable=SC2016 # the agent's shell expands its own parameters
+    printf '%s\n' \
+      'export T3_ACP_MCP_ENDPOINT=http://127.0.0.1:9/mcp' \
+      'perl -e "setpgrp(0, 0); exec @ARGV or die" "$1" "$2" acp-mcp-bridge &' \
+      'read -r _ < "$4"' \
+      'perl -e "setpgrp(0, 0); exec @ARGV or die" "$3" "$2" acp-mcp-bridge &' \
+      'wait' > "$APP/agent.sh"
+    ( cd "$APP" && exec perl -e 'setpgrp(0, 0); exec { "bash" } @ARGV or die' \
+      "$MCP" "$APP/t3.sh" bin.mjs "$WT6" "$TMP_ROOT/shellbin/antigravity" "$APP/agent.sh" \
+      "$MCP" "$APP/bin.mjs" "$OTHER" "$TMP_ROOT/t3-go" ) >/dev/null 2>&1 &
+    T3_PID=$!
+    for _ in $(seq 1 50); do
+      AGENT_PID=$(pgrep -P "$T3_PID" | head -1)
+      [ -z "$AGENT_PID" ] || break
+      sleep 0.1
+    done
+    [ -n "$AGENT_PID" ] || fail "the Antigravity agent fixture never started"
+    SERVER_PID=$(child_with_args "$AGENT_PID" "$MCP $APP/bin.mjs acp-mcp-bridge") || fail "the T3 bridge fixture never started"
+    wait_cwd "$SERVER_PID" "$WT6" || fail "the T3 bridge fixture never reached the worktree"
+    idle_rc "$H"; rc=$?
+    assert_rc "$rc" 0 "an idle Antigravity worker's T3 bridge is not running work"
+    printf 'go\n' > "$TMP_ROOT/t3-go"
+    FAKE_PID=$(child_with_args "$AGENT_PID" "$OTHER $APP/bin.mjs acp-mcp-bridge") || fail "the lookalike bridge fixture never started"
+    idle_rc "$H"; rc=$?
+    assert_rc "$rc" 1 "a bridge command under another executable still counts"
+    assert_contains "$OUT" "(pid $FAKE_PID " "the lookalike, not T3's bridge, is named"
+    kill "$SERVER_PID" "$FAKE_PID" "$AGENT_PID" "$T3_PID" 2>/dev/null; wait "$T3_PID" 2>/dev/null
+    pass "an idle Antigravity worker's T3 bridge does not hold it active, a lookalike does"
+  fi
 fi
 
 # A worker whose agent has exited leaves its pane's shell sitting at a prompt

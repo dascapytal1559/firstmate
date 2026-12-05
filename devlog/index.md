@@ -2879,3 +2879,31 @@ The choices made:
 - The gate checks the output is complete, not that it was taken of the exact commit landing: the screen check's output names no commit yet.
 
 The evidence is a new suite covering the refusals, the marks, the landing record, the nightly lines and the brief, all passing, and a dry run of the nightly report over the screen check's real proof run, which named all 22 unmarked pictures and the 14 new overlaps.
+
+## 105. A finished Antigravity worker cleans up like a Claude one (5 December 2026)
+
+The captain's ask:
+
+> I see evidence of [upstream's author] using anti gravity in his first mate. I'm eager to try it out. ... Can you assess if anti-gravity is all good to go and tell me if it'll run both as first mate or just as workers for now.
+>
+> Maybe let's wait for the limits reading to come in and also yeah you fix whatever needs to be fixed ... We can either just use upstreams or um if it's a bug very specific to our crossover we'll just implement our own fix
+>
+> (5 December 2026)
+
+The first Antigravity worker, on 1 December, finished its work but its cleanup was refused: it named the worker's own Antigravity agent and a T3 Code process under it as work still running, and had to be cleared by hand.
+Upstream had already fixed the first half: its #8941 taught FirstMate that a process named `antigravity` is the agent, and that reached this fork on 4 December.
+The second half is ours alone: the process under the agent is T3 Code's own MCP bridge, which T3 hands every agent it starts over ACP in the session itself, not in a file, so the 1 December rule for Claude's and Codex's MCP servers, which reads their configuration files, could not see it.
+Upstream never needs to tell it apart, because it stops whatever a worker leaves in its copy.
+
+What was built:
+
+- The shared test for "this process is part of the agent" (`fm_agent_mcp_server_pids`) now also proves T3's bridge: its command must be T3's own executable and script, read from the T3 server that is the agent's parent, followed by `acp-mcp-bridge`, with T3's endpoint in its environment.
+  Cleanup and the fleet-idle check both use it, so an idle Antigravity worker no longer reads as busy either.
+- The same command under any other executable, and anything the agent runs from its shell, still holds cleanup, as before.
+- It covers every agent T3 starts over ACP, such as the ACP registry agents, not only Antigravity.
+
+The evidence: a live Antigravity thread on Gemini 4 Neon in T3 Code showed exactly that shape (agent, bridge, and its `sleep` command), and the new test named only the bridge as part of the agent, where the old code named nothing.
+New stand-in tests in the cleanup and fleet-idle suites fail on the old code and pass now; both suites pass in full.
+
+Antigravity's limits are not read yet.
+T3 Code reads them with `agy usage`, which needs the sign-in in T3's own profile; from the T3 build staged today (upstream T3 Code's open #41982) new sign-ins go there instead of the macOS Keychain, so the reading waits for that build to install and one more sign-in.

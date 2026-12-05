@@ -6068,6 +6068,65 @@ test_codex_mcp_servers_do_not_hold_cleanup() {
   pass "a Codex agent outside the copy holds nothing through its configured MCP servers, which are stopped by name"
 }
 
+# T3 Code starts an ACP agent such as Antigravity and declares its own MCP
+# bridge in the session it opens, not in a file: T3's own executable, its
+# script, then acp-mcp-bridge. The agent starts it in the worker's copy. The
+# same command under another executable is not T3's bridge and still holds.
+test_t3_acp_bridge_does_not_hold_cleanup() {
+  local case_dir rc rc_done held t3 agent t3bin other app entry bridge_pid fake_pid work_pid token pid alive=''
+  case_dir=$(make_case live-process-mcp-t3-acp)
+  write_meta "$case_dir" no-mistakes ship
+  land_shippable_commit "$case_dir"
+  t3bin=$(fm_agent_standin "$case_dir/t3bin") || fail "mcp-t3: no long-running stand-in survives a foreign name here"
+  other=$(fm_agent_standin "$case_dir/otherbin") || fail "mcp-t3: no long-running stand-in survives a foreign name here"
+  if [ -L "$t3bin" ]; then
+    pass "T3's ACP bridge holds nothing (skipped: no C compiler for an argument-blind stand-in)"
+    return 0
+  fi
+  mkdir -p "$case_dir/t3app"
+  app=$(cd -P "$case_dir/t3app" && pwd)
+  entry="$app/bin.mjs"
+  : > "$entry"
+  # T3 runs from its app folder with its script as a relative argument, as a
+  # dev server does, and starts the agent in the copy.
+  # shellcheck disable=SC2016 # the stand-in shells expand their own parameters
+  printf '%s\n' '(cd "$2" && exec -a antigravity bash "$3" "$4" "$5" "$6") &' 'wait' > "$app/t3.sh"
+  # shellcheck disable=SC2016 # the stand-in shells expand their own parameters
+  printf '%s\n' \
+    '(T3_ACP_MCP_ENDPOINT=http://127.0.0.1:9/mcp exec "$1" "$2" acp-mcp-bridge) &' \
+    '(T3_ACP_MCP_ENDPOINT=http://127.0.0.1:9/mcp exec "$3" "$2" acp-mcp-bridge) &' \
+    'sleep 301 &' 'wait' > "$app/agent.sh"
+  t3=$(start_detached_in "$app" "$t3bin" bash "$app/t3.sh" bin.mjs "$case_dir/wt" "$app/agent.sh" "$t3bin" "$entry" "$other")
+  sleep 0.3
+  agent=$(pgrep -P "$t3" | head -1)
+  bridge_pid=$(child_with_args "$agent" "$t3bin $entry acp-mcp-bridge")
+  fake_pid=$(child_with_args "$agent" "$other $entry acp-mcp-bridge")
+  work_pid=$(child_with_args "$agent" "sleep 301")
+  [ -n "$agent" ] && [ -n "$bridge_pid" ] && [ -n "$fake_pid" ] && [ -n "$work_pid" ] \
+    || { pkill -KILL -P "${agent:-0}" 2>/dev/null; kill -KILL "$t3" ${agent:+"$agent"} 2>/dev/null; fail "mcp-t3: fixture did not start"; }
+
+  rc=0
+  run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  held=$(cat "$case_dir/stderr")
+  token=$(held_token "$case_dir/stderr")
+  rc_done=0
+  run_teardown "$case_dir" --stop-leftovers "$token" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc_done=$?
+  for pid in "$bridge_pid" "$fake_pid" "$work_pid"; do
+    ! kill -0 "$pid" 2>/dev/null || alive="$alive $pid"
+  done
+  kill -KILL "$bridge_pid" "$fake_pid" "$work_pid" "$agent" "$t3" 2>/dev/null || true
+  [ "$rc" = 7 ] && [ "$rc_done" = 0 ] \
+    || fail "mcp-t3: expected a hold, then a finished cleanup (got $rc, $rc_done): $held $(cat "$case_dir/stderr")"
+  assert_contains "$held" "pid $work_pid," "mcp-t3: the background command did not hold cleanup"
+  assert_contains "$held" "pid $fake_pid," "mcp-t3: a bridge command under another executable did not hold cleanup"
+  assert_not_contains "$held" "pid $bridge_pid," "mcp-t3: T3's own bridge held cleanup"
+  assert_not_contains "$held" "pid $agent," "mcp-t3: the Antigravity agent held cleanup"
+  [ -z "$alive" ] || fail "mcp-t3: cleanup left processes running:$alive"
+  grep -Eq "stopping the worker's own processes:.* $bridge_pid \(" "$case_dir/stderr" \
+    || fail "mcp-t3: T3's bridge was not named with the worker's own processes: $(cat "$case_dir/stderr")"
+  pass "an Antigravity agent under T3 and T3's own ACP bridge hold nothing; a lookalike bridge and a background command still hold"
+}
+
 test_detached_job_is_stopped_and_its_records_removed() {
   local case_dir rc runner pgid
   case_dir=$(make_case detached-job-reap)
@@ -7462,6 +7521,7 @@ test_agent_outliving_its_pane_is_not_reported_as_interrupted
 test_command_under_the_agent_holds_cleanup
 test_claude_mcp_server_does_not_hold_cleanup
 test_codex_mcp_servers_do_not_hold_cleanup
+test_t3_acp_bridge_does_not_hold_cleanup
 test_detached_job_is_stopped_and_its_records_removed
 test_lsof_absent_reaps_tmux_process_group
 test_lsof_absent_reports_the_group_work_it_interrupts

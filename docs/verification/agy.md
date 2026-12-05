@@ -218,6 +218,21 @@ Read on macOS on 2026-11-20 from a T3 Code (Fork) install whose managed Antigrav
 | Transcript format | `<appDataDir>/brain/<conversation>/.system_generated/logs/transcript.jsonl` and `transcript_full.jsonl`, one step per line with `step_index`, `source`, `type`, `content`, and `tool_calls`; a captain prompt is a `USER_INPUT` step wrapped in `<USER_REQUEST>`, the first one of a T3 Code session around T3's instructions with the prompt in `<user_request>`, and a final reply is a `PLANNER_RESPONSE` with content and no tool calls. The mirror writer's parser returned every prompt and final reply of that transcript. |
 | Thread id in tool shells | The installed app bundle (built 01:25 that day) merges only the thread's own environment into the CLI's spawn environment, so `T3CODE_THREAD_ID` never reaches it; [pingdotgg/t3code#36495](https://github.com/pingdotgg/t3code/pull/36495), merged 2026-11-18 and in the fork from its 20 Nov upstream merge, passes it. |
 
+### A worker's processes under T3 Code
+
+Read on macOS on 2026-12-05 from T3 Code (Fork) 0.1.13 with its managed Antigravity CLI 1.5.25, while a delegated Antigravity thread on `gemini-4-neon` ran `sleep 120` in a FirstMate worktree.
+`ps -axww -o pid=,ppid=,pgid=,comm=,args=` showed three processes working in that worktree:
+
+```
+31762 71143 31762 .../tools/antigravity-acp/darwin-arm64/versions/<release>/antigravity acp --gemini-dir .../providers/antigravity/<profile> ...
+31850 31762 31762 /Applications/T3 Code (Fork).app/Contents/MacOS/T3 Code (Fork) /Applications/T3 Code (Fork).app/Contents/Resources/app.asar/apps/server/dist/bin.mjs acp-mcp-bridge
+33756 31762 33756 sleep 120
+```
+
+Pid 71143 is the T3 server, `T3 Code (Fork) --require .../compileCache.cjs .../app.asar/apps/server/dist/bin.mjs --bootstrap-fd 3`.
+The agent classifies as `agent`, and `fm_agent_mcp_server_pids` in `bin/fm-agent-process-lib.sh` given `31850 31762` and `33756 31762` printed only `31850`: T3's bridge is part of the agent, while the agent's own command stays work.
+`tests/fm-teardown.test.sh` and `tests/fm-fleet-idle.test.sh` pin that rule with stand-ins of this shape.
+
 `tests/fm-agy-t3-ring.test.sh` pins the ring with a compiled process named `antigravity` and a fake T3 Code server that models each turn as a run active while its Stop hook runs, and T3's started and steered replies; `tests/fm-host-mirror.test.sh` pins the transcript writer on made-up transcripts in the format above.
 
 ## What is still unproven
