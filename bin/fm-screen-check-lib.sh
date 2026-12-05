@@ -113,35 +113,35 @@ fm_screen_check_pathspecs() {  # <project-name>
 }
 
 fm_screen_check_folder_verdict() {  # <folder>
-  local dir=$1 missing=() unmarked new_findings changed
+  local dir=$1 screen_gaps=() unmarked new_findings changed
   if [ ! -d "$dir" ]; then
     printf 'the folder is missing\n'
     return 1
   fi
-  [ -s "$dir/review.html" ] || missing+=("review.html is missing or empty")
+  [ -s "$dir/review.html" ] || screen_gaps+=("review.html is missing or empty")
   if [ ! -f "$dir/changes.tsv" ]; then
-    missing+=("changes.tsv is missing")
+    screen_gaps+=("changes.tsv is missing")
   elif [ "$(head -n 1 "$dir/changes.tsv")" != "$FM_SCREEN_CHECK_CHANGES_HEADER" ]; then
-    missing+=("changes.tsv does not start with the header screen, state, theme, changed_pixels, before_png, after_png")
+    screen_gaps+=("changes.tsv does not start with the header screen, state, theme, changed_pixels, before_png, after_png")
   elif [ "$(awk 'NR > 1 && NF' "$dir/changes.tsv" | wc -l | tr -d ' ')" = 0 ]; then
-    missing+=("changes.tsv has no rows, so nothing was pictured")
+    screen_gaps+=("changes.tsv has no rows, so nothing was pictured")
   fi
   if [ ! -f "$dir/audit.json" ]; then
-    missing+=("audit.json is missing")
+    screen_gaps+=("audit.json is missing")
   elif ! command -v jq >/dev/null 2>&1; then
-    missing+=("audit.json cannot be read: jq is not installed")
+    screen_gaps+=("audit.json cannot be read: jq is not installed")
   elif ! jq -e 'type == "array"' "$dir/audit.json" >/dev/null 2>&1; then
-    missing+=("audit.json is not a JSON list of findings")
+    screen_gaps+=("audit.json is not a JSON list of findings")
   else
     new_findings=$(jq -r '[.[] | select(.new_vs_main == true)] | (length | tostring) + "\t" + ([.[:5][] | "\(.kind) on \(.screen)/\(.state) \(.theme)"] | join(", "))' "$dir/audit.json")
     if [ "${new_findings%%$'\t'*}" != 0 ]; then
-      missing+=("audit.json has ${new_findings%%$'\t'*} new layout finding(s) the default branch does not have (${new_findings#*$'\t'}); fix them and run the check again")
+      screen_gaps+=("audit.json has ${new_findings%%$'\t'*} new layout finding(s) the default branch does not have (${new_findings#*$'\t'}); fix them and run the check again")
     fi
   fi
   if [ ! -f "$dir/marks.tsv" ]; then
-    missing+=("marks.tsv is missing")
+    screen_gaps+=("marks.tsv is missing")
   elif [ "$(head -n 1 "$dir/marks.tsv")" != "$FM_SCREEN_CHECK_MARKS_HEADER" ]; then
-    missing+=("marks.tsv does not start with the header screen, state, theme, verdict, note")
+    screen_gaps+=("marks.tsv does not start with the header screen, state, theme, verdict, note")
   elif [ -f "$dir/changes.tsv" ] && [ "$(head -n 1 "$dir/changes.tsv")" = "$FM_SCREEN_CHECK_CHANGES_HEADER" ]; then
     changed=$(awk -F'\t' 'NR > 1 && NF && $4 != "0"' "$dir/changes.tsv" | wc -l | tr -d ' ')
     unmarked=$(awk -F'\t' '
@@ -153,14 +153,14 @@ fm_screen_check_folder_verdict() {  # <folder>
       }
       END { if (n) printf "%d\t%s", n, list }' "$dir/marks.tsv" "$dir/changes.tsv")
     if [ -n "$unmarked" ]; then
-      missing+=("marks.tsv leaves ${unmarked%%$'\t'*} of $changed changed picture(s) unmarked (${unmarked#*$'\t'}); mark each meant or fixed")
+      screen_gaps+=("marks.tsv leaves ${unmarked%%$'\t'*} of $changed changed picture(s) unmarked (${unmarked#*$'\t'}); mark each meant or fixed")
     fi
   fi
-  [ "${#missing[@]}" -eq 0 ] && return 0
+  [ "${#screen_gaps[@]}" -eq 0 ] && return 0
   local i
-  for ((i = 0; i < ${#missing[@]}; i++)); do
+  for ((i = 0; i < ${#screen_gaps[@]}; i++)); do
     [ "$i" -eq 0 ] || printf ' | '
-    printf '%s' "${missing[$i]}"
+    printf '%s' "${screen_gaps[$i]}"
   done
   printf '\n'
   return 1
