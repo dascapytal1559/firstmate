@@ -25,8 +25,10 @@
 #     hold_age_days, and hold_bucket fields. hold_origin is the task a hold
 #     was raised for (`hold --origin`, the body line right after the hold-set
 #     stamp, written only by bin/fm-captain-hold.sh), else null.
-#     Repeated blocker tokens remain ordered; a blocker resolves only when its
-#     structured record is Done, and missing ids stay open.
+#     Repeated blocker tokens remain ordered; a blocker stays open only while a
+#     structured record for it exists that is not Done. A blocker with no record
+#     (finished and pruned to the done archive) is resolved, as tasks-axi ready
+#     treats it, so unresolved_blocker_ids never names finished work.
 #     There is no separate decision type: any captain-held task is the same
 #     primitive, whatever kind its row carries.
 #     hold_bucket is the single classification for every captain hold, decided
@@ -574,7 +576,7 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
           . as $record
           | .unresolved_blocker_ids = [
               $record.blocked_by_ids[] as $blocker
-              | select($resolved_ids[$blocker] != true)
+              | select($resolved_ids[$blocker] == false)
               | $blocker
             ]
           | .current_role =
@@ -1049,7 +1051,8 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file>
              question:(.title + ": " + .hold_reason),
             hold_until:(.hold_until // null),
             hold_bucket:(.hold_bucket // null),
-            hold_age_days:(.hold_age_days // null),source:"backlog"} ]) as $captain_holds_all
+            hold_age_days:(.hold_age_days // null),
+            since:((.since // null) | if . == null then null else trunc(40) end),source:"backlog"} ]) as $captain_holds_all
     | ([ $backlog.records[]? | select(landed_record)
          | {id:(.id | trunc(120)),title:(.title | trunc(120)),
             kind:((.kind // null) | if . == null then null else trunc(40) end),
@@ -1152,7 +1155,7 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file>
         invalidity:$invalidity,
         state:$state,
         active_children:$active_all[:$child_n],
-        decisions_open:$decisions_all[:$decisions_n],
+        decisions_open:($decisions_all | newest_filed_first | .[:$decisions_n]),
         holds:$holds_all[:$queued_n],
         queued:([$queued_all[] | {id:(.id | trunc(120)),title:(.title | tostring | gsub("\\s+"; " ")),
           question:(if .hold_kind == "captain" then (.title + ": " + .hold_reason) else null end),

@@ -347,6 +347,7 @@ write_domain_alpha_fixture() {  # <parent-home> <secondmate-home>
 ## In flight
 
 ## Queued
+- [ ] external-legal - Legal review (repo: sample) (kind: task)
 - [ ] legal-release - Release approval blocked-by: external-legal - external legal dependency (repo: sample) (kind: ship)
 
 ## Done
@@ -796,6 +797,7 @@ test_parent_evidence_reconciles_by_verb_and_key() {
 ## In flight
 
 ## Queued
+- [ ] external-legal - Legal review (repo: sample) (kind: task)
 - [ ] legal-release - Legal release blocked-by: external-legal - legal review (repo: sample) (kind: ship)
 
 ## Done
@@ -804,6 +806,7 @@ EOF
 ## In flight
 
 ## Queued
+- [ ] external-vendor - Vendor review (repo: sample) (kind: task)
 - [ ] vendor-release - Vendor release blocked-by: external-vendor - vendor review (repo: sample) (kind: ship)
 
 ## Done
@@ -1372,6 +1375,7 @@ test_undated_hold_phrasing_and_aging_projection() {
 
 ## Queued
 - [ ] mate-parked - Remote parked call (repo: firstmate) (kind: captain) (hold: parked) (hold-kind: captain)
+- [ ] missing-remote-blocker - Remote open blocker (repo: firstmate) (kind: task)
 - [ ] mate-blocked-parked - Remote blocked parked call blocked-by: missing-remote-blocker (repo: firstmate) (kind: captain) (hold: parked) (hold-kind: captain)
 - [ ] mate-future-parked - Remote parked call for later (repo: firstmate) (kind: captain) (hold: parked) (hold-kind: captain) (hold-until: 2026-08-01)
 - [ ] mate-due-parked - Remote parked call now due (repo: firstmate) (kind: captain) (hold: parked) (hold-kind: captain) (hold-until: 2026-07-11)
@@ -1387,6 +1391,7 @@ EOF
 
 ## Queued
 - [ ] parked-hold - Parked style call (repo: firstmate) (kind: ship) (since 2026-07-10) (hold: not urgent) (hold-kind: captain)
+- [ ] missing-blocker - Open blocker (repo: firstmate) (kind: task)
 - [ ] blocked-parked - Blocked parked call blocked-by: missing-blocker (repo: firstmate) (kind: captain) (hold: parked) (hold-kind: captain)
 - [ ] future-parked - Parked style call for later (repo: firstmate) (kind: captain) (hold: parked) (hold-kind: captain) (hold-until: 2026-08-01)
 - [ ] due-parked - Parked style call now due (repo: firstmate) (kind: captain) (hold: parked) (hold-kind: captain) (hold-until: 2026-07-11)
@@ -1508,6 +1513,7 @@ test_blocked_deferred_hold_has_concrete_disclosure() {
 ## In flight
 
 ## Queued
+- [ ] missing-blocker - Open blocker (repo: firstmate) (kind: task)
 - [ ] only-blocked-parked - Blocked parked call blocked-by: missing-blocker (repo: firstmate) (kind: captain) (hold: parked) (hold-kind: captain) (hold-until: 2026-07-11)
 
 ## Done
@@ -1534,6 +1540,7 @@ test_revealed_deferred_holds_show_their_deferral_reason() {
 ## In flight
 
 ## Queued
+- [ ] missing-blocker-1234567890123456789012345678901234567890 - Open blocker (repo: firstmate) (kind: task)
 - [ ] reveal-blocked - Blocked parked call blocked-by: missing-blocker-1234567890123456789012345678901234567890 (repo: firstmate) (kind: captain) (hold: parked) (hold-kind: captain)
 - [ ] reveal-future - 1234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890 (repo: firstmate) (kind: captain) (hold: parked) (hold-kind: captain) (hold-until: 2026-12-01)
 - [ ] reveal-aged - Aged undated call (repo: firstmate) (kind: captain) (since 2026-06-01) (hold: choose a route) (hold-kind: captain)
@@ -1662,8 +1669,15 @@ write_large_fixture() {  # <home> <count>
     id="dead-$i"
     mkdir -p "$home/projects/$id" "$home/data/$id"
     printf '# Report\n' > "$home/data/$id/report.md"
-    printf -- '- [ ] gate-%s - Gate %s blocked-by: task-%s (repo: repo-%s) (kind: ship)\n' "$i" "$i" "$i" "$i" >> "$home/data/backlog.md"
-    printf -- '- [ ] decision-%s - Decision %s (repo: repo-%s) (kind: captain) (hold: captain choice pending) (hold-kind: captain)\n' "$i" "$i" "$i" >> "$home/data/backlog.md"
+    {
+      # Each gate but the last waits on the next one, which stays queued, so its blocker is still open.
+      if [ "$i" -lt "$count" ]; then
+        printf -- '- [ ] gate-%s - Gate %s blocked-by: gate-%s (repo: repo-%s) (kind: ship)\n' "$i" "$i" "$((i + 1))" "$i"
+      else
+        printf -- '- [ ] gate-%s - Gate %s (repo: repo-%s) (kind: ship)\n' "$i" "$i" "$i"
+      fi
+      printf -- '- [ ] decision-%s - Decision %s (repo: repo-%s) (kind: captain) (hold: captain choice pending) (hold-kind: captain)\n' "$i" "$i" "$i"
+    } >> "$home/data/backlog.md"
     fm_write_meta "$home/state/$id.meta" \
       "window=firstmate:fm-$id" \
       "worktree=$home/projects/$id" \
@@ -2482,6 +2496,8 @@ test_working_captain_holds_keep_their_bucket_surfaces() {
   Captain hold set: 2026-06-01T00:00:00Z
 
 ## Queued
+- [ ] blocker-alpha-123456789012345678901234567890 - Open blocker alpha (repo: sample) (kind: task)
+- [ ] blocker-beta-123456789012345678901234567890 - Open blocker beta (repo: sample) (kind: task)
 
 ## Done
 EOF
@@ -2696,6 +2712,76 @@ EOF
   pass "newest filed gates are selected before snapshot bounds"
 }
 
+# The default bound on captain calls must drop the oldest: the newest filed calls are
+# the ones a captain asking "what's open still" is least likely to remember.
+test_decisions_cut_keeps_the_newest_filed_calls() {
+  local home mate fakebin json
+  home=$(make_home newest-calls)
+  : > "$home/data/secondmates.md"
+  mate="$TMP_ROOT/newest-calls-mate"
+  make_valid_secondmate_home call-mate "$mate"
+  append_secondmate_registry "$home" call-mate "$mate"
+  cat > "$home/data/backlog.md" <<'EOF'
+## In flight
+
+## Queued
+- [ ] call-a - Oldest call (repo: sample) (kind: captain) (hold: choose a) (hold-kind: captain) (since 2026-07-01)
+- [ ] call-b - Middle call (repo: sample) (kind: captain) (hold: choose b) (hold-kind: captain) (since 2026-07-05)
+- [ ] call-c - Newest call (repo: sample) (kind: captain) (hold: choose c) (hold-kind: captain) (since 2026-07-09)
+- [ ] call-d - Undated call (repo: sample) (kind: captain) (hold: choose d) (hold-kind: captain)
+
+## Done
+EOF
+  cat > "$mate/data/backlog.md" <<'EOF'
+## In flight
+
+## Queued
+- [ ] mate-call - Remote newer call (repo: sample) (kind: captain) (hold: choose remote) (hold-kind: captain) (since 2026-07-10)
+
+## Done
+EOF
+  fakebin=$(make_fakebin "$home")
+  json=$(FM_BEARINGS_DECISIONS=3 run "$home" "$fakebin" --json)
+  printf '%s' "$json" | jq -e '
+    ([.decisions_open[].id] == ["call-mate/mate-call", "call-c", "call-b"])
+      and all(.decisions_open[]; has("filed") | not)
+      and ([.omitted[].surface] | index("decisions_open showing 3 of 5") != null)
+  ' >/dev/null || fail "the call bound did not keep the newest filed calls: $json"
+  json=$(FM_BEARINGS_DECISIONS=3 run "$home" "$fakebin" --json --all-decisions)
+  printf '%s' "$json" | jq -e '
+    [.decisions_open[].id] == ["call-mate/mate-call", "call-c", "call-b", "call-a", "call-d"]
+  ' >/dev/null || fail "all calls must stay newest filed first, undated last: $json"
+  pass "the captain call bound keeps the newest filed calls and drops the oldest"
+}
+
+# A blocker with no record left (finished and pruned to the done archive) is resolved,
+# as tasks-axi ready treats it, so a gate never claims to wait on finished work.
+test_gate_blocked_by_lists_only_open_blockers() {
+  local home fakebin json
+  home=$(make_home pruned-blocker)
+  : > "$home/data/secondmates.md"
+  cat > "$home/data/backlog.md" <<'EOF'
+## In flight
+
+## Queued
+- [ ] open-dep - Still running dependency (repo: sample) (kind: ship)
+- [ ] ready-gate - Dependency pruned (repo: sample) (kind: ship) blocked-by: pruned-dep (since 2026-07-02)
+- [ ] mixed-gate - One open, one pruned (repo: sample) (kind: ship) blocked-by: pruned-dep blocked-by: open-dep (since 2026-07-03)
+- [ ] ready-call - Call whose dependency is gone (repo: sample) (kind: captain) (hold: choose now) (hold-kind: captain) blocked-by: pruned-dep (since 2026-07-04)
+
+## Done
+- [x] done-dep - Finished dependency (repo: sample) (kind: ship) (done 2026-07-01)
+EOF
+  fakebin=$(make_fakebin "$home")
+  json=$(run "$home" "$fakebin" --json)
+  printf '%s' "$json" | jq -e '
+    (.gates | any(.[]; .id == "ready-gate" and .blocked_by == "-"))
+      and (.gates | any(.[]; .id == "mixed-gate" and .blocked_by == "open-dep"))
+      and (.decisions_open | any(.[]; .id == "ready-call"))
+  ' >/dev/null || fail "a gate named a blocker that is no longer open: $json"
+  pass "a gate's blocked_by lists only blockers that are still open"
+}
+
 # A captain scanning Underway must be able to tell WHICH task a row is, and the
 # board orders Charted Next by the durable filed date, so both facts have to come
 # out of fleet state rather than being invented at render time.
@@ -2763,8 +2849,11 @@ test_gate_text_carries_the_full_gate_title_and_reason() {
 ## In flight
 
 ## Queued
+- [ ] blocker-alpha-123456789012345678901234567890 - Open blocker alpha (repo: firstmate) (kind: task)
+- [ ] blocker-beta-123456789012345678901234567890 - Open blocker beta (repo: firstmate) (kind: task)
+- [ ] blocker-gamma-123456789012345678901234567890 - Open blocker gamma (repo: firstmate) (kind: task)
 - [ ] long-gate - $long_title (repo: firstmate) (kind: ship) (since 2026-07-10)
-- [ ] long-hold - Choose the scanner warning route blocked-by: $blockers (repo: firstmate) (kind: captain) (hold: waiting on the scanner vendor to confirm which firmware ships next quarter) (hold-kind: captain)
+- [ ] long-hold - Choose the scanner warning route blocked-by: ${blockers//,/ blocked-by: } (repo: firstmate) (kind: captain) (hold: waiting on the scanner vendor to confirm which firmware ships next quarter) (hold-kind: captain)
 
 ## Done
 EOF
@@ -3058,9 +3147,18 @@ EOF
   mv "$ha/data/backlog.next" "$ha/data/backlog.md"
   json=$(run "$home" "$fakebin" --json)
   printf '%s' "$json" | jq -e '
+    ([.decisions_open[] | select(.id == "home-assistant/captain-run")] | length) == 1
+      and (.gates | any(.id == "captain-run" and .owner == "home-assistant") | not)
+  ' >/dev/null || fail "a Home Assistant blocker with no record stayed open, unlike tasks-axi ready: $json"
+
+  sed 's/^## Queued$/## Queued\n- [ ] missing - Open blocker (repo: home-assistant) (kind: ship)/' \
+    "$ha/data/backlog.md" > "$ha/data/backlog.next"
+  mv "$ha/data/backlog.next" "$ha/data/backlog.md"
+  json=$(run "$home" "$fakebin" --json)
+  printf '%s' "$json" | jq -e '
     (.decisions_open | any(.id == "home-assistant/captain-run") | not)
       and (.gates | any(.id == "captain-run" and .owner == "home-assistant" and .blocked_by == "missing"))
-  ' >/dev/null || fail "a missing Home Assistant blocker was treated as Done: $json"
+  ' >/dev/null || fail "an open Home Assistant blocker was treated as Done: $json"
 
   sed 's/(kind: program)/(kind: mystery)/' "$hibit/data/backlog.md" > "$hibit/data/backlog.next"
   mv "$hibit/data/backlog.next" "$hibit/data/backlog.md"
@@ -3721,6 +3819,8 @@ fm_test_run \
   test_active_children_project_independent_of_home_captain_hold \
   test_nameless_legacy_summary_uses_its_durable_identifier \
   test_newest_filed_gates_are_selected_before_snapshot_bounds \
+  test_decisions_cut_keeps_the_newest_filed_calls \
+  test_gate_blocked_by_lists_only_open_blockers \
   test_underway_and_gate_rows_carry_the_durable_name_and_filed_date \
   test_gate_text_carries_the_full_gate_title_and_reason \
   test_mixed_secondmate_roles_partial_state_and_captain_readiness \
