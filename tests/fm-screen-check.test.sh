@@ -273,13 +273,24 @@ test_nightly_names_changes_no_task_marked() {
   assert_grep '1 picture(s) not taken (queue/one light)' "$briefing" 'the missing picture was not named'
   assert_grep "$night/review.html" "$briefing" 'the line does not point at the review page'
   assert_present "$(dirname "$night")/reported" 'a reported night stayed open'
-  # The next night starts where this one ended.
+  # The next night starts where this one ended, and never takes over it, even
+  # when planned in the same second: date stamps the new night with the
+  # reported night's name.
   commit_file server/next.ts >/dev/null
   report
   land >/dev/null 2>&1 || fail 'the next change did not land'
-  out=$(screen_cli nightly plan phone) || fail "the next plan refused: $out"
-  assert_contains "$out" "before=$(sed -n 's/^after=//p' "$(dirname "$night")/range")" \
-    'the next night did not start where the last ended'
+  local shim="$CASE/same-second" last_after
+  last_after=$(sed -n 's/^after=//p' "$(dirname "$night")/range")
+  mkdir -p "$shim"
+  # shellcheck disable=SC2016 # $1 and $@ belong to the shim
+  printf '#!/bin/sh\nif [ "$1" = +%%Y%%m%%d-%%H%%M%%S ]; then echo %s; else exec /bin/date "$@"; fi\n' \
+    "$(basename "$(dirname "$night")")" > "$shim/date"
+  chmod +x "$shim/date"
+  out=$(PATH="$shim:$PATH" screen_cli nightly plan phone) || fail "the next plan refused: $out"
+  assert_contains "$out" "before=$last_after" 'the next night did not start where the last ended'
+  [ "$(sed -n 's/^after=//p' "$(dirname "$night")/range")" = "$last_after" ] \
+    || fail 'a night planned in the same second overwrote the reported night'
+  case "$out" in *"out=$(dirname "$night")/screens"*) fail 'the next night reused the reported night' ;; esac
   pass 'the nightly report names changed pictures no landed task marked, new findings and missing pictures'
 }
 

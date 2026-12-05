@@ -178,8 +178,20 @@ cmd_plan() {
   done <<EOF
 $(nights "$name")
 EOF
-  night=${open:-$(night_root "$name")/$(date +%Y%m%d-%H%M%S)}
-  mkdir -p "$night" || die "cannot create $night"
+  if [ -n "$open" ]; then
+    night=$open
+  else
+    # A new night never takes over an existing one, even one stamped this same
+    # second; a suffix keeps it sorting after that night.
+    mkdir -p "$(night_root "$name")" || die "cannot create $(night_root "$name")"
+    night="$(night_root "$name")/$(date +%Y%m%d-%H%M%S)"
+    local n=0 stem=$night
+    until mkdir "$night" 2>/dev/null; do
+      [ -d "$night" ] || die "cannot create $night"
+      n=$((n + 1))
+      night="$stem-$n"
+    done
+  fi
   if ! printf 'project=%s\nbefore=%s\nafter=%s\nplanned=%s\n' "$name" "$before" "$after" "$(date +%s)" > "$night/range.tmp" \
     || ! mv "$night/range.tmp" "$night/range"; then
     die "cannot write $night/range"
