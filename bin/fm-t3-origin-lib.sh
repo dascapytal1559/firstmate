@@ -230,6 +230,8 @@ fm_t3_log_append() {
     if (defined $needle && length $needle) {
       for (@lines) { exit 0 if index($_, $needle) >= 0; }
     }
+    my $cut = @lines && $lines[-1] !~ /\n\z/ ? "\n" : "";
+    $lines[-1] .= $cut if length $cut;
     if (@lines + 1 > 400) {
       push @lines, "$line\n";
       my $tmp = "$file.$$";
@@ -239,7 +241,7 @@ fm_t3_log_append() {
       rename $tmp, $file or unlink $tmp;
     } else {
       open(my $out, ">>", $file) or exit 0;
-      print $out "$line\n";
+      print $out $cut, "$line\n";
       close $out;
     }
   ' "$@" 2>/dev/null || true

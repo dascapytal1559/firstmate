@@ -119,6 +119,21 @@ typed_in "$TMP_ROOT/stock-late.1.result"
 [ "$(wc -l < "$STATE/board-note-devices.log")" -le 400 ] || fail "the board-note log grew past its bound"
 assert_grep "	stock-late.1.result	" "$STATE/board-note-devices.log" "the newest round was trimmed away"
 assert_no_grep "	old-1.1.result	" "$STATE/board-note-devices.log" "the oldest rounds were kept past the bound"
+printf '2026-01-01T00:00:00Z\tcut.1.result\tlost' > "$STATE/board-note-devices.log"
+cp "$TMP_ROOT/stock.1.result" "$TMP_ROOT/after-cut.1.result"
+typed_in "$TMP_ROOT/after-cut.1.result"
+assert_equals "2026-01-01T00:00:00Z	cut.1.result	lost" "$(sed -n 1p "$STATE/board-note-devices.log")" \
+  "a log whose last line was cut short had the next entry glued onto it"
+sed -n 2p "$STATE/board-note-devices.log" | grep -q "	after-cut.1.result	" \
+  || fail "the entry after a cut-short line is not its own line: $(cat "$STATE/board-note-devices.log")"
+for n in $(seq 1 450); do printf '2026-01-01T00:00:00Z\told-%s.1.result\tlost\n' "$n"; done > "$STATE/board-note-devices.log"
+printf '2026-01-01T00:00:00Z\tcut-long.1.result\tlost' >> "$STATE/board-note-devices.log"
+cp "$TMP_ROOT/stock.1.result" "$TMP_ROOT/after-cut-long.1.result"
+typed_in "$TMP_ROOT/after-cut-long.1.result"
+[ "$(tail -n 2 "$STATE/board-note-devices.log" | head -n 1)" = "2026-01-01T00:00:00Z	cut-long.1.result	lost" ] \
+  || fail "a trimmed log glued the next entry onto a cut-short line: $(tail -n 2 "$STATE/board-note-devices.log")"
+tail -n 1 "$STATE/board-note-devices.log" | grep -q "	after-cut-long.1.result	" \
+  || fail "the entry after a cut-short line in a trimmed log is not its own line"
 for n in $(seq 1 390); do printf '2026-01-01T00:00:00Z\told-%s.1.result\tlost\n' "$n"; done > "$STATE/board-note-devices.log"
 for n in $(seq 1 30); do
   cp "$TMP_ROOT/stock.1.result" "$TMP_ROOT/race-$n.1.result"

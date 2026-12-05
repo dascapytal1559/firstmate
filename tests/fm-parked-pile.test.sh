@@ -47,6 +47,20 @@ body_facts() {  # <body>
   printf '%s\n' "$1" | awk 'NF && !/^Captain hold set: /' | LC_ALL=C sort
 }
 
+# The origin bin/fm-fleet-snapshot.sh reads for a held row, which is what counts
+# a call against the worker that raised it; "null" when it reads none.
+hold_origin_of() {  # <home> <id>
+  PATH="$1/fakebin:$PATH" FM_HOME="$1" FM_STATE_OVERRIDE="$1/state" FM_DATA_OVERRIDE="$1/data" \
+    FM_CONFIG_OVERRIDE="$1/config" FM_PROJECTS_OVERRIDE="$1/projects" \
+    "$ROOT/bin/fm-fleet-snapshot.sh" --json \
+    | jq -r --arg id "$2" '.backlog.records[] | select(.id == $id) | .hold_origin // "null"'
+}
+
+run_drain() {  # <home>
+  PATH="$1/fakebin:$PATH" FM_HOME="$1" FM_STATE_OVERRIDE="$1/state" FM_DATA_OVERRIDE="$1/data" \
+    FM_CONFIG_OVERRIDE="$1/config" "$ROOT/bin/fm-wake-drain.sh"
+}
+
 # A call with a multi-line question, options in parentheses, an origin, a key
 # its origin still has open, and a date he named.
 make_call() {  # <home> <id>
@@ -304,7 +318,10 @@ test_a_parked_item_stays_parked_when_its_key_is_released() {
   assert_equals "" "$out" "the settled item still reads as divergent"
   run_captain "$home" follow-keys > "$home/follow.out" || fail "a second follow-keys failed"
   assert_equals parked "$(shown "$home" pen hold_kind)" "a second follow-keys took the item off the pile"
-  pass "a parked item stays parked as it was when its key is released"
+  run_pile "$home" unpark pen > "$home/unpark.out" || fail "unpark after a settled key failed: $(cat "$home/unpark.out")"
+  assert_equals captain "$(shown "$home" pen hold_kind)" "the settled item did not come back as a call"
+  assert_equals origin-pen "$(hold_origin_of "$home" pen)" "the call given back after its key settled lost its origin"
+  pass "a parked item stays parked as it was when its key is released, and comes back with its origin"
 }
 
 # Released while the worker waits on another decision, the parked item carries
@@ -325,7 +342,50 @@ needs-decision [key=ink] [at=2]: pick an ink, blue or black
   assert_grep "Captain hold key: ink on origin-pen" <(shown "$home" pen body) "the parked item does not follow the next key"
   run_pile "$home" list > "$home/list.out" || fail "list failed"
   grep -Eq '^pen  parked .*  call  Voice pen build: lets park this$' "$home/list.out" || fail "the carried item left the pile: $(cat "$home/list.out")"
+  assert_equals origin-pen "$(hold_origin_of "$home" pen)" "the carried item lost its origin"
+  run_drain "$home" > "$home/drain.out" || fail "drain failed: $(cat "$home/drain.out")"
+  assert_grep "origin-pen [key=ink] needs-decision (parked, not waiting on the captain), " \
+    "$home/drain.out" "the drain did not mark the carried decision parked: $(cat "$home/drain.out")"
   pass "a parked item carried to its worker's next decision stays parked with that question"
+}
+
+# A carried call that was never parked keeps its origin as well, so it still
+# counts as waiting on the worker that raised it.
+test_a_carried_call_keeps_its_origin() {
+  local home
+  home=$(make_home carry-origin)
+  printf 'needs-decision [key=pick] [at=1]: pick a or b\nneeds-decision [key=ink] [at=2]: pick an ink\n' \
+    > "$home/state/origin-pen.status"
+  tasks_in "$home" add pen "Voice pen build" --kind ship --repo sample >/dev/null || fail "could not add pen"
+  run_captain "$home" hold pen --reason "Pick a pen (A or B)" --origin origin-pen --key pick >/dev/null \
+    || fail "could not hold pen for the captain"
+  printf 'resolved [key=pick]: the worker picked a\n' >> "$home/state/origin-pen.status"
+  run_captain "$home" follow-keys > "$home/follow.out" || fail "follow-keys failed: $(cat "$home/follow.out")"
+  assert_grep "carried: pen" "$home/follow.out" "follow-keys did not carry the call"
+  assert_equals captain "$(shown "$home" pen hold_kind)" "the carried call is not held for the captain"
+  assert_equals origin-pen "$(hold_origin_of "$home" pen)" "the carried call lost its origin"
+  run_drain "$home" > "$home/drain.out" || fail "drain failed: $(cat "$home/drain.out")"
+  assert_grep "origin-pen [key=ink] needs-decision, " "$home/drain.out" \
+    "the drain did not list the carried decision as waiting on the captain: $(cat "$home/drain.out")"
+  pass "a call carried to its worker's next decision keeps its origin"
+}
+
+# His answer that releases a parked call ends the park, so its record line goes
+# with it: unpark then reads the row as not parked, not as an interrupted unpark.
+test_a_released_parked_call_drops_its_record() {
+  local home rc
+  home=$(make_home park-answer-release)
+  make_call "$home" pen
+  run_pile "$home" park pen --words "lets park this" >/dev/null || fail "could not park the call"
+  printf 'Go with A.\n' > "$home/answer.txt"
+  run_captain "$home" answer pen --decision-file "$home/answer.txt" --release > "$home/answer.out" \
+    || fail "answer --release failed: $(cat "$home/answer.out")"
+  assert_equals no "$(shown "$home" pen held)" "the released call is still held"
+  assert_equals 0 "$(shown "$home" pen body | grep -c '^Parked: ')" "the released call kept its park record"
+  rc=0; run_pile "$home" unpark pen > "$home/unpark.out" 2> "$home/unpark.err" || rc=$?
+  expect_code 1 "$rc" "unpark of a released call"
+  assert_grep "pen is not parked" "$home/unpark.err" "unpark did not read the released call as not parked"
+  pass "his release of a parked call drops its park record"
 }
 
 test_list_prints_the_pile_oldest_first() {
@@ -359,4 +419,6 @@ fm_test_run \
   test_a_parked_call_settles_when_its_key_resolves \
   test_a_parked_item_stays_parked_when_its_key_is_released \
   test_a_parked_item_stays_parked_when_its_key_carries \
+  test_a_carried_call_keeps_its_origin \
+  test_a_released_parked_call_drops_its_record \
   test_list_prints_the_pile_oldest_first

@@ -128,6 +128,7 @@ DEFAULT_RULE_FILES='preferences/*.md'
 # The physical form of an absolute path whose tail may not exist yet.
 canonical_path() {  # <absolute path>
   local dir=$1 rest=""
+  case "$dir" in /*) ;; *) return 1 ;; esac
   while [ ! -d "$dir" ]; do
     rest="/${dir##*/}$rest"
     dir=${dir%/*}

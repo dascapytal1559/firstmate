@@ -3009,6 +3009,39 @@ EOF
   pass "a busy worker with no declared state counts as working, a handed-over call counts as finished, and the groups add up to the live count"
 }
 
+# The summary prints its own stages in its own order, so once the summary is
+# chosen a truncation must name the summary's stages, even when the digest dies
+# before it prints the rules line (here the rule check's self-test hangs).
+test_summary_truncated_before_its_rules_line_names_its_own_stages() {
+  local rec root home fakebin out status=0 real_node
+  command -v tasks-axi >/dev/null 2>&1 || { pass "skip: tasks-axi not found"; return; }
+  command -v node >/dev/null 2>&1 || { pass "skip: node not found"; return; }
+  rec=$(new_world summary-truncated)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_summary_fleet "$root" "$home" "$fakebin"
+  real_node=$(command -v node)
+  rm -f "$fakebin/node"
+  cat > "$fakebin/node" <<SH
+#!/usr/bin/env bash
+case "\$*" in
+  *fm-rule-command-policy.mjs*) trap '' TERM; sleep 600 ;;
+esac
+exec "$real_node" "\$@"
+SH
+  chmod +x "$fakebin/node"
+
+  out=$(FM_FAKE_HARNESS_PID=$$ FM_TIMEOUT_MECHANISM_OVERRIDE=bash FM_SESSION_START_TIMEOUT=8 \
+    run_session_start "$home" "$root" "$fakebin:$BASE_PATH") || status=$?
+  expect_code 0 "$status" "a truncated summary must still exit 0 so the session can open"
+  assert_contains "$out" 'stopped during the "role" stage' "the truncation did not happen in the role stage: $out"
+  assert_contains "$out" "role rules bootstrap wake-queue supervision-instructions state network-checks waiting fleet-state previous-dialog context" \
+    "a summary truncated before its rules line did not name the summary's own stages"
+  assert_not_contains "$out" "read-once" "a truncated summary named a stage only the full digest prints"
+  pass "a summary truncated before its rules line names the summary's own stages"
+}
+
 test_summary_falls_back_to_the_full_digest_loudly() {
   local rec root home fakebin out
   command -v tasks-axi >/dev/null 2>&1 || { pass "skip: tasks-axi not found"; return; }
@@ -4274,6 +4307,7 @@ test_runtime_bound_leaves_harness_ancestry_headroom
 test_codex_sessionstart_hook_chain_selects_the_codex_protocol
 test_summary_fits_its_budget_at_a_realistic_fleet
 test_summary_groups_a_live_worker_by_what_it_is_doing
+test_summary_truncated_before_its_rules_line_names_its_own_stages
 test_summary_falls_back_to_the_full_digest_loudly
 test_summary_check_fails_before_anything_prints
 test_reemit_skips_startup_sweeps_but_keeps_the_wake_drain

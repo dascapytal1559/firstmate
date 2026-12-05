@@ -33,6 +33,8 @@ Record the resulting mode, `yolo` merge posture, and the one-line reason for any
 A project's declared machine capacity (`config/project-capacity`) still bounds that dispatch: a spawn beyond it exits 75 without launching, and its item stays queued rather than blocked.
 Write the task-specific brief under "The brief" below before spawning.
 Fill the task subsections according to "The brief".
+A separate review or audit is allowed only when the captain explicitly requests that deliverable or the authorized task is a knowledge-only review; one named question remains scoped to that question.
+If fast-path risk needs more rigor, escalate whether to use no-mistakes instead of inventing a manual gate.
 `ship-landing` owns the rules against holding work outside no-mistakes for a manual review.
 
 ## Spawn (from sections 7, 8 and 10)

@@ -403,6 +403,18 @@ test_excluded_file_is_not_gated() {
   pass "a file a ! entry removes from the rule-file list is not gated"
 }
 
+# A relative FM_HOME that does not resolve from where the hook runs names no
+# rule file; listing the rule files must still finish, not hang the session.
+test_relative_home_that_does_not_resolve_lists_promptly() {
+  local cwd="$TMP_ROOT/relative-home-cwd" rc=0
+  mkdir -p "$cwd"
+  (cd "$cwd" && env -u FM_TASK_ID -u FM_CONFIG_OVERRIDE -u FM_STATE_OVERRIDE HOME="$TMP_ROOT/user" FM_HOME=missing-home \
+    timeout 10 "$CHECK" --rule-files >/dev/null 2>&1) || rc=$?
+  [ "$rc" -ne 124 ] || fail "--rule-files hung on a relative FM_HOME that does not resolve"
+  expect_code 0 "$rc" "--rule-files on a relative FM_HOME that does not resolve must succeed"
+  pass "a relative FM_HOME that does not resolve lists its rule files without hanging"
+}
+
 test_rule_file_gate_needs_the_runbook_in_the_home() {
   local home="$TMP_ROOT/rules-none"
   make_rules_home "$home"
@@ -467,4 +479,5 @@ fm_test_run \
   test_rule_file_list_is_the_tracked_default_plus_the_home_list \
   test_excluded_file_is_not_gated \
   test_rule_file_gate_needs_the_runbook_in_the_home \
+  test_relative_home_that_does_not_resolve_lists_promptly \
   test_worker_runs_only_the_rule_file_gate

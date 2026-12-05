@@ -1318,6 +1318,7 @@ READ_ONLY=0
 [ "$LOCK_RC" -eq 0 ] || READ_ONLY=1
 RULES_LINE=
 [ "$SUMMARY_CANDIDATE" -eq 0 ] || check_always_loaded_rules
+[ "$SUMMARY" -eq 0 ] || stage_list "$SESSION_START_SUMMARY_STAGES"
 
 if [ "$SUMMARY" -eq 1 ]; then
   if [ "$REEMIT" -eq 1 ]; then
@@ -1417,7 +1418,6 @@ RULE_CHECK_OUT=$("$SCRIPT_DIR/fm-rule-pretool-check.sh" --self-test 2>&1) || tru
 if [ "$SUMMARY_CANDIDATE" -eq 1 ]; then
   stage rules
   printf '%s\n' "$RULES_LINE"
-  [ "$SUMMARY" -eq 0 ] || stage_list "$SESSION_START_SUMMARY_STAGES"
 fi
 
 # --- 2. bootstrap --------------------------------------------------------

@@ -550,7 +550,7 @@ The rest of FirstMate reads a parked row as follows:
 - [`bin/fm-tasks-axi.sh`](../bin/fm-tasks-axi.sh) refuses `hold --kind parked`, and `hold`, `start` or `unhold` of a parked row, each naming the pile's command, and its `ready` leaves parked rows out, from the held group of `--include-held` too.
 - Dispatch reads a parked row as held whatever date it carries, so `bin/fm-spawn.sh` never starts one.
 - Bearings leaves parked rows out of Charted Next and shows only their count, and the waiting list, the return brief, and session start's backlog listing and compact decisions list never name one, nor an open decision that a parked task or call stands for, and the return brief and session start's backlog listing count them; a parked hold never comes back by a date, even one written around the pile.
-- [`bin/fm-captain-hold.sh`](../bin/fm-captain-hold.sh) accepts a parked call in the completion gate and answers it directly, so he can archive or decide it without bringing it back first; a parked call's key or PR policy settles it as it would an active call, except that a released key never takes it off the pile (carried to the worker's next decision, it stays parked with that question; with none, it stays parked as it was), and its PR policy survives `unpark`.
+- [`bin/fm-captain-hold.sh`](../bin/fm-captain-hold.sh) accepts a parked call in the completion gate and answers it directly, so he can archive or decide it without bringing it back first; a parked call's key or PR policy settles it as it would an active call, except that neither a released key nor a PR release ever takes it off the pile (a key carried to the worker's next decision keeps it parked with that question; otherwise it stays parked as it was), and its PR policy survives `unpark`; an answer or close that does end the park also removes its `Parked:` line.
 - The waiting list sets a task aside only when its own row is parked or put off; a parked call it raised hides that call alone, not its landing or review board.
 - Cleanup keeps a parked call open on the pile, and a park with no record too, since it may be a call; parked work whose worker finished is closed with its park lifted, so it shows as landed and is never started again.
 - A T3 card reads `Parked`.
@@ -1480,6 +1480,7 @@ The rule files are this fork's tracked `preferences/*.md` plus what the home lis
 A line starting with `!` removes the files it matches, as in `.gitignore`, for example the upstream `captain-hold-lifecycle` skill under a `.agents/skills/captain-*/SKILL.md` glob.
 `bin/fm-rule-pretool-check.sh --rule-files` prints the resolved list, so a home's own post-change check reads the same list the gate does.
 A home without the skill is never gated, and the script header owns the mechanics.
+Unlike the skill gate, which counts a skill read in the same command as the step it guards (`cat <skill> && bin/fm-spawn.sh ...` passes), this gate refuses a rule-file write in the same command that reads the runbook: the runbook must be loaded in an earlier call.
 [FORK.md](../FORK.md#rule-changes-checked-on-the-way-in) says why this fork departs from upstream.
 
 ## Operational learnings (data/learnings.md)
@@ -1540,7 +1541,8 @@ The helper's header owns exact parsing, publication, and report output mechanics
 The contract (`AGENTS.md`, loaded by every harness) stays under 32,000 bytes because Codex cuts project instructions at 32,768 bytes, and a test fails above that ceiling; the tracked `.codex/config.toml` raises Codex's cut as a second guard.
 On Claude, a home's `CLAUDE.local.md` and the rule files it imports load with every request and stay under 22,000 characters.
 Every ship and scout brief carries `preferences/crew.md`, `preferences/workers-howto.md` and the home's `config/brief-include.md`, which together stay under 18,000 characters, a budget rather than a harness limit.
-The session-start summary that such a home prints aims at 6,000 characters and must stay under 9,000, which its test measures at a realistic fleet; `--summary FILE` measures a saved copy.
+The session-start summary that such a home prints aims at 6,000 characters and stays under 9,000 at a realistic fleet, which its test measures; nothing caps it at runtime, so a larger fleet can push it past Claude's 10,000-character hook cap, where it spills safely to a file with the state lines kept inside the first 2,000 characters.
+`--summary FILE` measures a saved copy; `state/.session-start-last.txt` begins with a two-line header, which that measure counts too.
 
 ### Daily startup growth check
 
@@ -2840,7 +2842,7 @@ The same deferred network stage performs guarded tracked-file sync and propagate
 Local routes use direct guarded filesystem operations, while remote routes delegate sync and allowlisted transfer through their configured SSH host without probing any unconfigured fleet.
 
 - It emits `SECONDMATE_SYNC:` only when a home was skipped for an actionable sync reason, inheritance failed, or a divergent shared captain-preference copy was quarantined.
-- When a running home advances and its loaded instruction surface (`AGENTS.md`, `bin/`, `.agents/skills/`, or `preferences/`) changed, bootstrap sends the re-read nudge itself through the stable `fm-<id>` selector and reports the exact completed send as `BOOTSTRAP_INFO:`.
+- When a running home advances and its loaded instruction surface (`AGENTS.md`, `bin/`, `.agents/skills/`, `docs/supervision-protocols/core/`, or `preferences/`) changed, bootstrap sends the re-read nudge itself through the stable `fm-<id>` selector and reports the exact completed send as `BOOTSTRAP_INFO:`.
 - If that send fails, bootstrap keeps an idempotent retry marker and emits `NUDGE_SECONDMATES:` with the failure reason.
 - The same bootstrap run emits `SECONDMATE_LIVENESS:` only when a registered secondmate is skipped or its relaunch fails; already-live and successfully relaunched secondmates are handled silently.
 
@@ -3967,7 +3969,7 @@ FM_BACKEND=             # optional runtime backend override for new spawns; tmux
 FM_T3CODE_ORIGIN=       # optional T3 Code server origin for bin/fm-t3-mcp.mjs login; the default is read from ~/.t3/userdata/server-runtime.json
 FM_T3_FROM_THREAD=      # optional origin reference for the next spawn, steer, note, queued item, or follow-up: off for none, or {"threadId","at"?} JSON; unset means this T3 thread now (docs/t3code-backend.md "Where work comes from")
 FM_TRACE_CONTEXT=       # optional trace-context override; see "Trace context propagation"
-FM_TASK_ID=             # internal task-worker marker fm-spawn.sh delivers to ship and scout environments, never set by hand; inherited primary hooks stand down, and bin/fm-test-run.sh refuses to execute in the repository primary checkout, while it is set
+FM_TASK_ID=             # internal task-worker marker fm-spawn.sh delivers to ship and scout environments, never set by hand; inherited primary hooks stand down, except the rule-file gate, and bin/fm-test-run.sh refuses to execute in the repository primary checkout, while it is set
 FM_TASK_INBOX=          # internal: absolute path of the task's steering inbox (state/<id>.inbox) that fm-spawn.sh exports into every ship, scout, and secondmate launch, never set by hand; the steering doorbell names "$FM_TASK_INBOX"
 HERDR_SESSION=default  # herdr-only: named session for normal backend ops; not enough for destructive cleanup (docs/herdr-backend.md)
 FM_BACKEND_HERDR_SUBMIT_POLLS=6  # herdr-only: agent-state samples spread across each Enter attempt's budget when confirming a submit (docs/herdr-backend.md "Current transport behavior")

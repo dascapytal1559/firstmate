@@ -360,7 +360,7 @@ Only a named non-default branch checked out in `FM_ROOT` is a worktree tangle.
 If another live session holds the fleet lock, both surfaces keep the alarm but switch to read-only wording with no repair command.
 Ship briefs also tell the crewmate to verify `pwd -P` and `git rev-parse --show-toplevel` before creating its ship branch (`fm/<id>` by default, or the project's registered prefix), then stop with a blocked status if it landed in the primary checkout.
 Placement is proven only at launch, so `bin/fm-spawn.sh` also delivers the task id as `FM_TASK_ID` to every ship and scout through its backend-specific environment channel.
-The tracked primary hooks stand down under that marker when a firstmate-repo task worktree inherits them, and `bin/fm-test-run.sh` refuses to execute the behavior suite from the primary checkout while it is set; the runner's header owns that refusal.
+The tracked primary hooks stand down under that marker when a firstmate-repo task worktree inherits them, except the rule-file gate, and `bin/fm-test-run.sh` refuses to execute the behavior suite from the primary checkout while it is set; the runner's header owns that refusal.
 [`tests/fm-primary-hook-scope.test.sh`](../tests/fm-primary-hook-scope.test.sh) pins both hook directions, and [`tests/fm-test-run.test.sh`](../tests/fm-test-run.test.sh) pins the runner refusal.
 
 ## No-mistakes gate authority boundary

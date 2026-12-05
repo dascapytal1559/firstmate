@@ -2105,9 +2105,9 @@ test_forge_hold_policy_guards() {
 
 # A PR policy follows the call it was declared for through the parked pile: a
 # parked call settles by it as an active one does, and so does the same call
-# given back by unpark.
+# given back by unpark. A release never takes a parked call off the pile.
 test_forge_policy_survives_the_parked_pile() {
-  local home mode body state
+  local home mode body state list
   for mode in parked unparked; do
     home=$(new_home "hold-policy-$mode")
     forge_home "$home"
@@ -2127,7 +2127,25 @@ test_forge_policy_survives_the_parked_pile() {
     printf '%s\n' "$body" | grep -F 'Forge PR merged: https://github.com/o/r/pull/8' >/dev/null \
       || fail "the $mode call closed without the forge evidence"
   done
-  pass 'a PR policy settles a parked call, and survives unpark'
+  home=$(new_home hold-policy-parked-release)
+  forge_home "$home"
+  touch "$home/config/hold-pr-settle"
+  with_home "$home" "$ROOT/bin/fm-captain-hold.sh" hold delivery --reason 'Merge this PR?' >/dev/null || fail 'hold failed'
+  with_home "$home" "$ROOT/bin/fm-captain-hold.sh" pr-policy delivery https://github.com/o/r/pull/8 merged release >/dev/null || fail 'policy failed'
+  with_home "$home" "$ROOT/bin/fm-parked-pile.sh" park delivery --words 'later' >/dev/null || fail 'park failed'
+  printf 'merged\n' > "$home/forge/state"
+  with_home "$home" "$ROOT/bin/fm-contributions.sh" poll >/dev/null || fail 'terminal poll failed'
+  body=$(with_home "$home" "$ROOT/bin/fm-tasks-axi.sh" show delivery --full)
+  if ! printf '%s\n' "$body" | grep -Fx '  held: yes' >/dev/null \
+    || ! printf '%s\n' "$body" | grep -Fx '  hold_kind: parked' >/dev/null; then
+    fail "a PR release took the parked call off the pile: $body"
+  fi
+  printf '%s\n' "$body" | grep -F 'Forge PR merged: https://github.com/o/r/pull/8' >/dev/null \
+    || fail 'the released parked call kept no forge evidence'
+  [ ! -e "$home/data/delivery/hold-pr-policy.json" ] || fail 'the spent release policy was kept'
+  list=$(with_home "$home" "$ROOT/bin/fm-parked-pile.sh" list) || fail 'list failed'
+  printf '%s\n' "$list" | grep -E '^delivery  parked .*: later$' >/dev/null || fail "the released call left the pile: $list"
+  pass 'a PR policy settles a parked call, survives unpark, and a release keeps it parked'
 }
 
 test_forge_hold_settlement_retry() {
