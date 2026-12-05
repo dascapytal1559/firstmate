@@ -574,6 +574,8 @@ With `config/worker-sizing.json` set, every Claude ship or scout is sized agains
 Among the accounts where it fits, the pick is upstream's ranking: the highest `spendPriority`, quota-axi's measure of allowance on pace to reach its reset unused, while enough is kept back that a worker is rarely cut off midway.
 When no account has room, the start waits for the soonest reset where it fits and FirstMate is woken then; a wait over about an hour is reported to the captain.
 The sizing is a script inside the start, printing one short line per account, so it costs FirstMate almost nothing however many workers start in a day.
+Review runs follow the same rule: the review pipeline starts claude through a launcher that sizes each run at its first start and keeps that account for the whole run, so reviews follow the pace through the week instead of sitting on one configured account.
+Upstream no-mistakes routes a run between agents by quota (claude or codex), not between several accounts of one agent, so the per-run account pick is this fork's.
 Every start and every cleanup is recorded, and `bin/fm-size.sh report` and `refit` show how estimates compared with what workers actually spent and update the cost table from that data.
 The multi-account list and measuring each account are upstream's, with an optional mid-task quota watch, but upstream leaves account eligibility to FirstMate's judgement, with quota-axi as data only; deterministic sizing, and applying upstream's `spendPriority` ranking inside it on T3 Code too, are this fork's.
 The fork makes that judgement a deterministic step because doing it by hand cost thousands of tokens per start that stayed in FirstMate's context all session.

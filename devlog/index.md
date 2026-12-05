@@ -2780,3 +2780,30 @@ The choices made:
 - The fit check, the reserves, queueing when nothing fits, and the records' other fields are unchanged.
 
 The evidence is the sizing suite: an under-paced account with a later reset now beats an over-paced one that resets sooner, an unknown `spendPriority` ranks after an overdrawn measured one, and a tie goes to the soonest reset, beside the existing cases, all passing.
+
+## 102. Each review picks its own account (5 December 2026)
+
+The captain's ask, on hearing that the review pipeline ran on one fixed account:
+
+> Yeah, we should be making the review account selection dynamic. Makes me think if we've Over solidified the review pipeline.
+>
+> (5 December 2026)
+
+Workers already started on the most under-paced account where they fit, but every review ran on whichever single account the review pipeline's config named, so it never followed the pace as the week moved.
+Upstream no-mistakes can reorder agents by quota (claude against codex), but not choose between several accounts of one agent.
+
+What was built:
+
+- **A launcher that picks.** The pipeline can now start claude through `bin/fm-nm-claude.sh`, which asks the sizing step for the account and then runs that account's existing launcher.
+  The pick is the workers' own: the same quota reading, the same fit check, the same `spendPriority` ranking, sized as a review.
+- **One run, one account.** A review run is known by the folder the pipeline starts its agents in; the first claude start of a run picks and every later start of that run gets the same account, so a run never moves mid-way.
+- **Sizing counts reviews where they really run.** A running review is held on the account its run picked, not the one the config names.
+
+The choices made:
+
+- A review cannot wait, so when no account has room it runs on the most under-paced one rather than queueing.
+- When quota cannot be read it stays on the most recent pick, and the record says so; nothing in the pick ever stops a review.
+- The pick takes about a second at a run's first start (with quota-axi's cache) and a few milliseconds at every later one.
+- The pipeline's own background service does not have quota-axi on its path, so the sizing file can name it.
+
+The evidence is three new cases in the sizing suite, run with stand-in launchers and fixture quota readings: a run's first start picks the under-paced account and keeps it when the pace changes, two simultaneous first starts land on one account, no room picks the most under-paced, unreadable quota stays on the last pick, and a running review is counted on its own pick.

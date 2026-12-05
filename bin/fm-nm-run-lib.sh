@@ -4,7 +4,9 @@
 # ONE owner for the no-mistakes run-attribution primitives used by
 # fm-crew-state.sh (read-only current-state reporting), fm-teardown.sh
 # (pre-teardown run abort, see its "Fix 1" header comment), and fm-dod-lib.sh
-# (the custody check a Gerrit no-mistakes ready report must pass). Crew-state binds
+# (the custody check a Gerrit no-mistakes ready report must pass), plus
+# fm_nm_run_of_folder at the end, which names the run a pipeline agent was
+# started for (fm-nm-agent-env.sh, fm-size.sh). Crew-state binds
 # an EXECUTING run (pending, running, fixing or ci) on the task's branch
 # regardless of head (fm_nm_run_is_executing); every other run still needs
 # strict branch-and-head identity. Both callers then recognize a provable
@@ -712,5 +714,32 @@ fm_nm_runs_newest_for_branch() {  # <branch> <runs-list-output>
     printf '%s|%s|%s' "$st" "$sha" "$pr"
     return 0
   done <<< "$list"
+  return 0
+}
+
+# The run a pipeline agent was started for, read from the folder the daemon
+# starts it in. The no-mistakes daemon starts every review and fix agent of a
+# run in that run's own folder, <no-mistakes home>/worktrees/<repo>/<run>, with
+# the daemon's own environment, which names neither the run nor a task; the
+# folder is the one thing every agent start of a run shares and no other run
+# has. Used by fm-nm-agent-env.sh and fm-size.sh's per-run account pick.
+# Sets FM_NM_ROOT (the no-mistakes home, NM_HOME else ~/.no-mistakes, physical
+# path) and FM_NM_RUN (the run id: letters, digits, _ and - only) and returns 0
+# when [folder] (default the current one) is a run folder or inside one;
+# returns 1 with both empty otherwise.
+# shellcheck disable=SC2034  # FM_NM_ROOT and FM_NM_RUN are the caller's outputs.
+fm_nm_run_of_folder() {  # [folder]
+  local root here rel run
+  FM_NM_ROOT=
+  FM_NM_RUN=
+  root=${NM_HOME:-${HOME:-}/.no-mistakes}
+  root=$(cd "$root" 2>/dev/null && pwd -P) || return 1
+  here=$(cd "${1:-.}" 2>/dev/null && pwd -P) || return 1
+  case "$here/" in "$root"/worktrees/*/*/) ;; *) return 1 ;; esac
+  rel=${here#"$root"/worktrees/*/}
+  run=${rel%%/*}
+  case "$run" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
+  FM_NM_ROOT=$root
+  FM_NM_RUN=$run
   return 0
 }

@@ -498,6 +498,142 @@ test_t3_spawn_instance_rides_the_backend_lookup() {
   pass "a per-start T3 instance overrides the standing mapping for that harness without rewriting it"
 }
 
+# pipeline_case <name>: two accounts, each naming a stand-in launcher that
+# logs which account it is and the arguments it got, a no-mistakes home with
+# run folders, and quota-axi only where quota_axi_path names it, as on a
+# daemon whose PATH lacks it.
+pipeline_case() {
+  new_case "$1"
+  sizing_config "[{\"id\":\"$CASE/a1\",\"plan\":\"small\",\"pipeline_launcher\":\"$CASE/launch-a1\"},{\"id\":\"$CASE/a2\",\"plan\":\"big\",\"pipeline_launcher\":\"$CASE/launch-a2\"}]"
+  jq --arg qa "$CASE/qa/quota-axi" '. + {quota_axi_path: $qa}' "$HOME_DIR/config/worker-sizing.json" > "$CASE/c" &&
+    mv "$CASE/c" "$HOME_DIR/config/worker-sizing.json"
+  mkdir -p "$CASE/qa"
+  mv "$FAKEBIN/quota-axi" "$CASE/qa/quota-axi"
+  local a
+  for a in a1 a2; do
+    printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" %s "$*" >> %q\n' "$a" "$CASE/launched" > "$CASE/launch-$a"
+    chmod +x "$CASE/launch-$a"
+  done
+  mkdir -p "$CASE/nm/worktrees/repo/01RUNA/sub" "$CASE/nm/worktrees/repo/01RUNB" "$CASE/nm/worktrees/repo/01RUNC" "$CASE/elsewhere"
+  LAUNCH_PATH="$FAKEBIN:$(dirname "$(command -v jq)"):/usr/bin:/bin"
+}
+
+# launch <folder> [claude args...]: start the pipeline's claude launcher there
+# as the no-mistakes daemon does, in the case's home.
+launch() {
+  local dir=$1
+  shift
+  ( cd "$dir" && env -i HOME="$USER_HOME" PATH="$LAUNCH_PATH" NM_HOME="$CASE/nm" FM_HOME=/nonexistent \
+      FM_STATE_OVERRIDE="$HOME_DIR/state" FM_DATA_OVERRIDE="$HOME_DIR/data" FM_CONFIG_OVERRIDE="$HOME_DIR/config" \
+      FM_SIZE_NOW="${SIZE_NOW:-$NOW}" "$ROOT/bin/fm-nm-claude.sh" "$@" )
+}
+pipeline_records() { jq -c 'select(.event == "pipeline")' "$HOME_DIR/data/worker-sizing/records.jsonl" 2>/dev/null; }
+reads() { wc -l < "$CASE/reads" 2>/dev/null | tr -d ' '; }
+
+test_pipeline_run_picks_once_and_keeps_its_account() {
+  local rc rec n
+  pipeline_case pipeline-pick
+  if env PATH="$LAUNCH_PATH" bash -c 'command -v quota-axi' >/dev/null 2>&1; then
+    fail "the launch PATH must lack quota-axi for this test to prove quota_axi_path"
+  fi
+  account "$CASE/a1" 90 300 90 48 - 0.2
+  account "$CASE/a2" - 0 90 24 - 0.6
+  launch "$CASE/nm/worktrees/repo/01RUNA/sub" -p "review this" --model opus; rc=$?
+  expect_code 0 "$rc" "the launcher returns the agent's own status"
+  assert_equals "a2 -p review this --model opus" "$(cat "$CASE/launched")" "the run starts on the most under-paced account where a review fits, arguments untouched"
+  rec=$(pipeline_records | tail -1)
+  [ "$(printf '%s' "$rec" | jq -r '[.run, .account, .launcher, .fallback, .class.kind, (.accounts | length)] | join(" ")')" = "01RUNA $CASE/a2 $CASE/launch-a2 false pipeline 2" ] ||
+    fail "the pick is recorded with its run, account, launcher and the pipeline class: $rec"
+  assert_contains "$(printf '%s' "$rec" | jq -r .why)" "highest spendPriority of the accounts that fit, 0.6 on all_models" "the record says why"
+  assert_grep "account=$CASE/a2" "$HOME_DIR/state/worker-sizing/pipeline/01RUNA" "the run's pick is kept for its later starts"
+  n=$(reads)
+
+  # Mid-run the other account becomes the more under-paced one: the run stays.
+  account "$CASE/a1" 90 300 90 48 - 0.9
+  launch "$CASE/nm/worktrees/repo/01RUNA" --resume x
+  assert_equals "a2 --resume x" "$(tail -1 "$CASE/launched")" "a later start of the same run stays on its account"
+  assert_equals "$n" "$(reads)" "a later start reads no quota"
+  assert_equals 1 "$(pipeline_records | wc -l | tr -d ' ')" "and records no second pick"
+
+  launch "$CASE/nm/worktrees/repo/01RUNB" -p next
+  assert_equals "a1 -p next" "$(tail -1 "$CASE/launched")" "a new run picks afresh"
+
+  # Two first starts of one run at once still land on one account.
+  printf 'sleep 1\n' >> "$CASE/qa/quota-axi"
+  launch "$CASE/nm/worktrees/repo/01RUNC" one &
+  launch "$CASE/nm/worktrees/repo/01RUNC" two
+  wait
+  [ "$(grep -E ' (one|two)$' "$CASE/launched" | cut -d' ' -f1 | sort -u | wc -l | tr -d ' ')" = 1 ] ||
+    fail "simultaneous first starts of one run split across accounts: $(cat "$CASE/launched")"
+  assert_equals 1 "$(pipeline_records | jq -r 'select(.run == "01RUNC") | .run' | wc -l | tr -d ' ')" "one pick is recorded for the run"
+  pass "a review run picks the most under-paced account where it fits at its first claude start and keeps it for the whole run"
+}
+
+test_pipeline_falls_back_and_never_stops_a_review() {
+  local rec rc
+  pipeline_case pipeline-fallback
+  # Both accounts are short: a review cannot wait, so the most under-paced one.
+  account "$CASE/a1" 12 300 90 48 - 0.1
+  account "$CASE/a2" - 0 3 24 - 0.5
+  launch "$CASE/nm/worktrees/repo/01RUNA"
+  assert_equals "a2 " "$(tail -1 "$CASE/launched")" "with no room anywhere the review runs on the most under-paced account"
+  rec=$(pipeline_records | tail -1)
+  [ "$(printf '%s' "$rec" | jq -r '[.decision, .fallback] | join(" ")')" = "queue false" ] || fail "the record keeps the would-be queue: $rec"
+  assert_contains "$(printf '%s' "$rec" | jq -r .why)" "no account fits now and a review cannot wait, so the most under-paced account, spendPriority 0.5 on all_models" "the record says why"
+
+  # No quota can be read: stay on the most recent pick, and say so.
+  rm -f "$CASE/a1/quota.json" "$CASE/a2/quota.json"
+  launch "$CASE/nm/worktrees/repo/01RUNB"
+  assert_equals "a2 " "$(tail -1 "$CASE/launched")" "unreadable quota keeps the most recent pick"
+  rec=$(pipeline_records | tail -1)
+  [ "$(printf '%s' "$rec" | jq -r '.fallback')" = true ] || fail "the record marks the fallback: $rec"
+  assert_contains "$(printf '%s' "$rec" | jq -r .why)" "quota could not be read ($CASE/a1: quota-axi could not measure it; $CASE/a2: quota-axi could not measure it); staying on the most recent pick, $CASE/a2, from run 01RUNA" "the record says quota could not be read and what it fell back to"
+
+  # Outside a run folder: the most recent pick, nothing recorded.
+  launch "$CASE/elsewhere" --version
+  assert_equals "a2 --version" "$(tail -1 "$CASE/launched")" "a start outside a run uses the most recent pick"
+  assert_equals 2 "$(pipeline_records | wc -l | tr -d ' ')" "and records nothing"
+
+  # With no earlier pick, unreadable quota takes the first account of the ranking.
+  rm -rf "${HOME_DIR:?}/state/worker-sizing/pipeline"
+  launch "$CASE/nm/worktrees/repo/01RUNC"
+  assert_equals "a1 " "$(tail -1 "$CASE/launched")" "with nothing to stay on, the first ranked account"
+  assert_contains "$(pipeline_records | tail -1 | jq -r .why)" "no earlier pick to stay on, so $CASE/a1" "the record says so"
+
+  # A malformed sizing file and no earlier pick: claude still starts.
+  rm -rf "${HOME_DIR:?}/state/worker-sizing/pipeline"
+  printf '{' > "$HOME_DIR/config/worker-sizing.json"
+  rm -f "$CASE/claude-worker"
+  launch "$CASE/nm/worktrees/repo/01RUNA/sub" -p x; rc=$?
+  expect_code 0 "$rc" "claude still starts"
+  assert_grep "CLAUDE_CONFIG_DIR=unset" "$CASE/claude-worker" "with no launcher to name, claude on PATH runs"
+  pass "a review never waits or stops: no room runs on the most under-paced account, unreadable quota stays on the most recent pick"
+}
+
+test_pipeline_runs_count_on_their_own_pick() {
+  local out
+  pipeline_case pipeline-count
+  account "$CASE/a1" 90 300 90 24 - 0.2
+  account "$CASE/a2" - 0 90 48 - 0.6
+  running_ship gated "$CASE/a1" claude-opus-5-5 0
+  printf 'mode=no-mistakes\nbranch=fm/gated\n' >> "$HOME_DIR/state/gated.meta"
+  cat > "$FAKEBIN/no-mistakes" <<'SH'
+#!/usr/bin/env bash
+[ "$1 $2" = "axi status" ] || exit 2
+printf 'runs[2]{id,branch,status,head,pr}:\n  "01RUNA",fm/gated,running,abc,""\n  "01RUNOLD",fm/gated,completed,abd,""\n'
+SH
+  chmod +x "$FAKEBIN/no-mistakes"
+  nm_config "$ROOT/bin/fm-nm-claude.sh"
+  out=$(pick cnt-1 2>&1)
+  assert_contains "$out" "sizing: no-mistakes run of gated not counted: it has not picked its account yet" "a run before its first claude start is not placed"
+  launch "$CASE/nm/worktrees/repo/01RUNA"
+  assert_equals "a2 " "$(tail -1 "$CASE/launched")" "the run picked the under-paced account"
+  pick cnt-2 >/dev/null 2>&1
+  assert_equals "$CASE/a2" "$(pipeline_record_account)" "the executing run is held on the account it picked, not one the config names"
+  [ "$(last_record | jq -r '.running[] | select(.source == "pipeline") | .run')" = 01RUNA ] || fail "the held run is named: $(last_record | jq -c .running)"
+  pass "a running review is counted against the account its run picked"
+}
+
 test_absent_config_reads_nothing
 test_fit_picks_the_highest_spend_priority
 test_fit_ranks_unknown_spend_priority_last
@@ -505,6 +641,9 @@ test_fit_tie_picks_the_soonest_weekly_reset
 test_no_fit_queues_until_the_soonest_reset
 test_running_work_is_counted
 test_pipeline_runs_count_on_the_launchers_account
+test_pipeline_run_picks_once_and_keeps_its_account
+test_pipeline_falls_back_and_never_stops_a_review
+test_pipeline_runs_count_on_their_own_pick
 test_fable_allowance_is_checked
 test_unmeasured_account_proceeds_with_a_warning
 test_explicit_account_wins_and_is_recorded

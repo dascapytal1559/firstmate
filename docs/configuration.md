@@ -2134,12 +2134,21 @@ The file is local, gitignored, and not inherited into secondmate homes.
 | `max_age_seconds`, `read_seconds` | how old a reused quota reading may be (default 120) and how long one read may take (default 20) |
 | `queue_notice_minutes`, `pending_minutes` | the wait after which the captain hears of a queued start (default 60), and how long a just-picked start is counted before its task record exists (default 15) |
 | `default_model`, `default_effort`, `prices`, `t3_home` | the family and effort a `default` model or effort is sized as (opus, high), per-family list prices per million input and output tokens, and T3's data folder as for the [Fable quota floor](#fable-quota-floor-configfable-quota-floor) |
+| `quota_axi_path` | the quota-axi to read with, when the caller's PATH may lack it, as the no-mistakes daemon's can; default quota-axi on PATH |
 
 A malformed file, an undefined plan, a missing weekly rate, or the retired `pipeline_account` key refuses the start and names the problem.
 
-No-mistakes runs are held on the account no-mistakes itself runs claude on: the launcher its own config names as `agent_path_override.claude` (in `${NM_HOME:-~/.no-mistakes}/config.yaml`), matched to the account whose `pipeline_launcher` is that path.
-Moving the pipeline to another account is then one edit, to the no-mistakes config, and sizing follows it.
-Without any `pipeline_launcher`, pipeline runs are not counted; a run executing while the launcher matches no account is not counted either, and a `sizing:` line says why.
+With [`bin/fm-nm-claude.sh`](../bin/fm-nm-claude.sh) as no-mistakes' `agent_path_override.claude` (in `${NM_HOME:-~/.no-mistakes}/config.yaml`), each review run picks its own account.
+The run's first claude start is sized like a worker, as the `pipeline` class, against the accounts that name a `pipeline_launcher`, and runs claude through the launcher of the fitting account with the highest `spendPriority`.
+Every later claude start of that run, found by the run folder the daemon starts it in, gets the same account without a new reading, so a run never moves between accounts mid-way.
+A review cannot wait, so when no account fits it runs on the most under-paced account rather than queueing.
+When no quota can be read it stays on the most recent run's pick, and the record says so; outside a run folder it uses that pick without recording one.
+Nothing about this ever stops a review: with no account to name, claude runs as an ordinary launcher would run it.
+Each run's pick is kept in `state/worker-sizing/pipeline/<run>` for a week and recorded as a `pipeline` record in `data/worker-sizing/records.jsonl`.
+
+A running review is held on the account its run picked.
+A run with no pick is held on the account whose `pipeline_launcher` is the launcher the no-mistakes config names, which is how a pipeline pinned to one account's launcher is counted.
+Without any `pipeline_launcher`, pipeline runs are not counted; a run executing while it cannot be placed (the config names no launcher, a launcher no account names, or `fm-nm-claude.sh` before the run's first claude start) is not counted either, and a `sizing:` line says why.
 
 For each account, read once with quota-axi's cache, the new job is sized at its class's 90th percentile, its 5-hour share scaled by the minutes left to that window's reset over the class's busy minutes.
 Every live Claude worker on the account, every no-mistakes run executing for one of them, and every start picked moments ago is held at its class's 75th percentile less what its transcripts show it has spent.
@@ -2156,7 +2165,7 @@ An explicit `--t3-instance <id>` or `--account <entry>` from firstmate is still 
 `--t3-instance` also works without the file, for one start on another T3 instance, and is recorded as `t3_instance=` in the task record.
 
 Every start or queue decision appends a record to `data/worker-sizing/records.jsonl`, naming each account's `spendPriority` and the one the pick used, and cleanup appends the actual: duration, transcript tokens, weight and busy minutes, the account's reading then, and whether a usage limit cut the task off.
-`bin/fm-size.sh report [--since <date>]` sets estimates against actuals per class and counts cut-offs, queued starts and their waits, and the sizing step's own time and printed lines.
+`bin/fm-size.sh report [--since <date>]` sets estimates against actuals per class and counts cut-offs, queued starts and their waits, review runs per picked account and how many fell back, and the sizing step's own time and printed lines.
 `bin/fm-size.sh refit [--min <n>] [--write]` recomputes each class's percentiles from finished records, keeping classes with fewer than `--min` (default 5), and with `--write` saves them beside a backup.
 The [Fable quota floor](#fable-quota-floor-configfable-quota-floor) stays a backstop on the account sizing picked.
 
