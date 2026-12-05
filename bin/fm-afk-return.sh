@@ -77,6 +77,9 @@ CONTRACT="$SCRIPT_DIR/fm-afk-contract.sh"
 # Functions only: decodes the stored hold reasons the catch-up listing shows.
 # shellcheck source=bin/fm-hold-reason-lib.sh
 . "$SCRIPT_DIR/fm-hold-reason-lib.sh"
+# Functions only: the one rule for which open decisions the captain parked.
+# shellcheck source=bin/fm-hold-count-lib.sh
+. "$SCRIPT_DIR/fm-hold-count-lib.sh"
 
 usage() {
   sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
@@ -537,7 +540,7 @@ scan_landed_awaiting_cleanup() {  # -> <task>\t<url> rows
 
 render_return_brief() {  # <evidence-file> <blockers-file> <since-epoch> <drain-ok>
   local evidence=$1 blockers=$2 since=$3 drain_ok=$4 now record superseded superseded_at archive_dir stamp dropped why
-  local tag task key summary count routine routine_visible captain handed handed_part visible_outcomes live held_err last verb rows status url drained=0 pointer
+  local tag task key summary count routine routine_visible captain handed handed_part visible_outcomes live held_err last verb rows status url drained=0 pointer held queued parked holds snapshot holds_ok
   now=$(date +%s)
   # Where main processes outcomes through the drain's BRANCH OUTCOMES section
   # (the supervision host off Pi, docs/supervision-host.md "Captain outcomes"),
@@ -605,28 +608,50 @@ EOF
   count=0
   HELD_READ_FAILED=0
   HELD_READ_PATH=$(fm_backlog_file "$DATA" 2>/dev/null || printf '%s/backlog.md' "$DATA")
-  if held=$(fm_backlog_row_list "$DATA" --state held --fields hold_kind,hold_reason,hold_until 2>&1); then
-    rows=$(printf '%s\n' "$held" | strip_axi_help | grep -v '^count: ' | grep -v '^tasks\[0\]' || true)
-    if printf '%s\n' "$held" | grep -q '^count: 0'; then
-      :
-    elif [ -n "$rows" ]; then
+  # The captain's parked pile is never brought up, only counted
+  # (docs/configuration.md "Parked"): neither its rows nor the open decisions
+  # a parked task or call stands for.
+  parked=0
+  if ! held=$(fm_backlog_row_list "$DATA" --state held --fields hold_reason,hold_until,hold_kind 2>&1); then
+    HELD_READ_FAILED=1
+    held_err=$held
+  elif ! queued=$(fm_backlog_row_list "$DATA" --state queued --fields hold_kind 2>&1); then
+    HELD_READ_FAILED=1
+    held_err=$queued
+  else
+    held=$(printf '%s\n' "$held" | strip_axi_help)
+    parked=$( { printf '%s\n' "$held" | fm_tasks_axi_list_without_parked ids
+      printf '%s\n' "$queued" | fm_tasks_axi_list_without_parked ids; } | sort -u | grep -c . || true)
+    held=$(printf '%s\n' "$held" | fm_tasks_axi_list_without_parked | grep -E '^(tasks\[|  )' || true)
+    if [ -n "$held" ]; then
       count=$((count + 1))
       printf '  held in the backlog:\n'
-      printf '%s\n' "$rows" | fm_hold_reason_decode_stream | sed 's/^/    /'
+      printf '%s\n' "$held" | fm_hold_reason_decode_stream | sed 's/^/    /'
     fi
-  else
-    held_err=$(printf '%s' "$held" | head -1 | clean_field)
+  fi
+  if [ "$HELD_READ_FAILED" -eq 1 ]; then
+    held_err=$(printf '%s' "$held_err" | head -1 | clean_field)
     count=$((count + 1))
-    HELD_READ_FAILED=1
     printf '  held listing unavailable: %s: %s; catch-up stays gated\n' "$HELD_READ_PATH" "$held_err"
   fi
+  holds_ok=1
+  if ! snapshot=$(FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" FM_STATE_OVERRIDE="$STATE" \
+    "$SCRIPT_DIR/fm-fleet-snapshot.sh" --contribution-input 2>/dev/null) \
+    || ! holds=$(printf '%s\n' "$snapshot" | fm_hold_counts 2>/dev/null); then
+    count=$((count + 1))
+    HELD_READ_FAILED=1
+    holds_ok=0
+    printf '  open decisions unavailable: the holds in %s could not be read, so the parked ones cannot be left out; catch-up stays gated\n' "$HELD_READ_PATH"
+  fi
   for meta in "$STATE"/*.meta; do
+    [ "$holds_ok" = 1 ] || break
     [ -f "$meta" ] || continue
     task=$(basename "$meta"); task=${task%.meta}
     status="$STATE/$task.status"
     status_path_readable "$status" || continue
     while IFS="$(printf '\t')" read -r key verb summary; do
       [ "$verb" = needs-decision ] || continue
+      ! printf '%s\n' "$holds" | fm_hold_counted parked "$task" "$key" || continue
       count=$((count + 1))
       printf '  - %s [key=%s] needs your decision: %s\n' "$task" "$key" "$(printf '%s' "$summary" | clean_field)"
     done <<EOF
@@ -644,6 +669,7 @@ EOF
     printf '%s\n' "$rows" | sed 's/^/  /'
   fi
   [ "$count" -gt 0 ] || printf '  (nothing)\n'
+  [ "$parked" -eq 0 ] || printf '  %s item(s) parked, not listed until you ask for the pile\n' "$parked"
 
   # 4. tried and failed, or could not be fixed.
   printf 'Tried and failed, or could not be fixed:\n'

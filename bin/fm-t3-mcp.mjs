@@ -109,12 +109,15 @@
 //     gate, before t3_thread_launch is requested, exits 8: no thread was
 //     launched. Without --message-file the thread is created idle.
 //   fm-t3-mcp.mjs send --thread <id> --message-file <file> --client-request-id <id>
-//       [--from-thread <reference> | --caused-by <cause-json>]
+//       [--from-thread <reference> | --caused-by <cause-json> | --typed-in <typed-in-json>]
 //     t3_thread_send mode auto: start an idle thread's next turn or steer the
-//     running one. --from-thread rides as fromThread, and --caused-by as
-//     causedBy, where the send schema declares it; T3 refusing that
-//     reference or cause is exit 3 (origin_refused or cause_refused), proven
-//     non-delivery. T3 derives the message and command ids from the client
+//     running one. --from-thread rides as fromThread, --caused-by as
+//     causedBy, and --typed-in as typedIn, where the send schema declares
+//     it; T3 refusing that reference, cause, or typed-in value is exit 3
+//     (origin_refused, or cause_refused for a cause), proven non-delivery.
+//     A typed-in value is {"userAgent":<string>}: the browser the captain
+//     typed a review-board note in (parseTypedIn), so T3 moves the work the
+//     message reaches to the device that browser is on. T3 derives the message and command ids from the client
 //     request id within the auth session that sent it, so a retry with the
 //     same id under the same sign-in is the same delivery; after a fresh
 //     sign-in it is a new delivery and can duplicate. T3 commits a send
@@ -126,13 +129,15 @@
 //     T3's refusal of the send itself, so a typed failure of the gate's reads
 //     exits 1.
 //   fm-t3-mcp.mjs usage-claim (--turn <thread-id> | --thread <id> --run <run-id> | --session <id> [--from <iso-time>] | --directory <abs-path>)
-//       (--from-thread <reference> | --caused-by <cause-json|null> | --device phone|computer | --process incident) [--if-unclaimed]
+//       (--from-thread <reference> | --caused-by <cause-json|null> | --device phone|computer | --process incident | --typed-in <typed-in-json>) [--if-unclaimed]
 //     The T3 Code fork's t3_usage_claim (its fork/README.md "Phone vs
 //     computer split"): count work Usage cannot trace on its own with that
 //     reference's work (bound by value when T3 takes the claim), as that
 //     cause (one recorded before references existed), straight to that
 //     device, or as that process: incident, Firstmate's incident response,
-//     which T3 counts to the computer as incident work. --turn sends the thread alone, and T3 picks its turn running
+//     which T3 counts to the computer as incident work, or as typed in that
+//     browser (a review-board note; see send), which T3 counts to that
+//     browser's device as typed input, so what the turn sends moves work. --turn sends the thread alone, and T3 picks its turn running
 //     now (a thread with none is T3's typed refusal); --thread with --run
 //     names a run; a session (native id) or folder covers work run outside
 //     T3, such as a pipeline. A session claim with --from (a zoned ISO time)
@@ -146,13 +151,13 @@
 //     --caused-by null removes (not with --if-unclaimed). Prints {claimed,
 //     the target, causedBy, device, reason} as T3 answered them: a device
 //     claim must answer that device, a cause that cause, a process the
-//     computer with that process as its reason, and a reference a device
-//     with T3's reason for it, unless kept, else exit 1
+//     computer with that process as its reason, and a reference or a
+//     typed-in value a device with T3's reason for it, unless kept, else exit 1
 //     (usage_claim_unproven). Exit 3 (origin_refused or cause_refused) for a
 //     reference or cause T3 refuses, such as a thread whose work counts to
 //     no device, with nothing claimed; exit 4 (usage_claim_unsupported)
-//     where T3 has no t3_usage_claim, or none that takes fromThread, process
-//     or ifUnclaimed when the call needs it.
+//     where T3 has no t3_usage_claim, or none that takes fromThread, process,
+//     typedIn or ifUnclaimed when the call needs it.
 //   fm-t3-mcp.mjs usage-reasons [--days <n>] [--until-day <YYYY-MM-DD>] [--time-zone <iana>]
 //     The T3 Code fork's read-only t3_usage_reasons, the labels watchdog:
 //     Usage tokens over <n> days (T3's default 7, at most 366) ending
@@ -323,15 +328,19 @@
 //     tool the verb needs.
 //   fm-t3-mcp.mjs crew-status --file <json-file>
 //     One pass of bin/fm-t3-crew-status.sh over the crew cards, in one
-//     session. <json-file> is {cards: [{thread, between, working}]}: the
-//     status label a card should carry while its worker is between turns and
-//     while it works, "" for none, or null to leave the card as it is; other
-//     fields are ignored. Each thread is read once. It is working while T3 is
-//     preparing, queueing, starting, or running a turn with no pending
-//     request, and between turns when idle, completed, interrupted,
-//     cancelled, rolled back, or holding a pending request (the busy and idle
-//     split of fm_backend_t3code_state_row); a failed or unrecognized status
-//     leaves the card when the two labels differ. The label changes through
+//     session. <json-file> is {cards: [{thread, between, waiting, working}]}:
+//     the status label a card should carry while its worker is between turns,
+//     while T3 holds its thread waiting, and while it works, "" for none, or
+//     null to leave the card as it is; other fields are ignored. Each thread
+//     is read once. It is working while T3 is preparing, queueing, starting,
+//     or running a turn with no pending request; waiting while T3 reads it
+//     waiting with no pending request (the turn ended while a background job
+//     the worker started still runs, and T3 wakes the worker when it ends);
+//     and between turns when idle, completed, interrupted, cancelled, rolled
+//     back, or holding a pending request. fm_backend_t3code_state_row counts
+//     waiting as busy, since nobody needs to act; only the card tells it
+//     apart. A failed or unrecognized status leaves the card when the three
+//     labels differ. The label changes through
 //     t3_thread_update only when that changes it, so a repeat is harmless,
 //     T3 keeps the label's start time, and a retry after a lost reply lands on
 //     the same label; T3's reply must name the new label. A label is display
@@ -1399,6 +1408,7 @@ async function launch(flags) {
   const environment = launchEnvironment(flags);
   const instructions = launchInstructions(flags);
   if (flags.parent !== undefined && !flags.parent) usage("--parent needs a thread id");
+  if (flags["typed-in"] !== undefined) usage("--typed-in goes only with send or usage-claim");
   const wanted = originFlags(flags);
   const labels = LAUNCH_LABELS.filter((k) => flags[k] === true);
   if (labels.length > 1) usage(`--${labels.join(" and --")} are exclusive`);
@@ -1509,9 +1519,10 @@ async function send(flags) {
     if (err instanceof Refusal && err.exit === 3) throw new Refusal(err.code, err.message, 1, err.extra);
     throw err;
   }
-  const { from, cause } = declaredOrigin(session, "t3_thread_send", wanted);
+  const { from, cause, typedIn } = declaredOrigin(session, "t3_thread_send", wanted);
   if (from !== null) args.fromThread = from;
   if (cause !== null) args.causedBy = cause;
+  if (typedIn !== null) args.typedIn = typedIn;
   let out;
   try {
     out = await session.call("t3_thread_send", args);
@@ -1520,7 +1531,7 @@ async function send(flags) {
     // message was not taken; anything else happened after the request went
     // out.
     if (err instanceof Refusal && (err.exit === 3 || err.exit === 4) && err.code !== UNPROVEN_TOOL_ERROR) {
-      throw originRefusal(err, from, cause, "the message was not sent");
+      throw originRefusal(err, from, cause, "the message was not sent", typedIn);
     }
     throw new Refusal(
       "delivery_unconfirmed",
@@ -1531,7 +1542,7 @@ async function send(flags) {
   }
   return {
     ok: true, threadId: args.threadId, clientRequestId: args.clientRequestId, delivery: out?.delivery ?? null, status: out?.status ?? null,
-    runId: out?.runId ?? null, messageId: out?.messageId ?? null, fromThread: from, causedBy: cause,
+    runId: out?.runId ?? null, messageId: out?.messageId ?? null, fromThread: from, causedBy: cause, typedIn,
   };
 }
 
@@ -1541,9 +1552,14 @@ async function send(flags) {
 // where Firstmate records one). A cause is what T3's causedBy takes:
 // {threadId, runId?, messageId}, the prompt behind the work; only things
 // recorded before references existed still carry one, passed through
-// unchanged when they fire.
+// unchanged when they fire. A typed-in value is what T3's typedIn takes,
+// {userAgent}: the browser the captain typed a review-board note in, which T3
+// reads the way it reads the browser of a message typed in T3
+// (bin/fm-procevent-lavish.sh typed-in finds it).
 
 const FROM_THREAD_KEYS = ["threadId", "at"];
+// Lavish keeps at most this much of a browser's user agent.
+const USER_AGENT_MAX = 512;
 const CAUSE_KEYS = ["threadId", "runId", "messageId"];
 
 // A reference from JSON text: an object of a non-empty string threadId and
@@ -1594,14 +1610,40 @@ function causeFlag(flags) {
   return cause;
 }
 
-// --from-thread or --caused-by, at most one: {from, cause}, each or both null.
+// A typed-in value from JSON text: an object of exactly a non-empty string
+// userAgent of at most USER_AGENT_MAX UTF-16 code units. Null for anything
+// else.
+export function parseTypedIn(text) {
+  let v;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  if (Object.keys(v).length !== 1 || typeof v.userAgent !== "string") return null;
+  if (!v.userAgent || v.userAgent.length > USER_AGENT_MAX) return null;
+  return { userAgent: v.userAgent };
+}
+
+function typedInFlag(flags) {
+  if (flags["typed-in"] === undefined) return null;
+  const typedIn = parseTypedIn(flags["typed-in"]);
+  if (!typedIn) usage(`a typed-in value must be a JSON object of exactly a non-empty userAgent string of at most ${USER_AGENT_MAX} UTF-16 code units`);
+  return typedIn;
+}
+
+// --from-thread, --caused-by, or --typed-in, at most one: {from, cause,
+// typedIn}, each null unless given.
 function originFlags(flags) {
-  if (flags["from-thread"] !== undefined && flags["caused-by"] !== undefined) usage("give at most one of --from-thread or --caused-by");
-  return { from: fromThreadFlag(flags), cause: causeFlag(flags) };
+  if (["from-thread", "caused-by", "typed-in"].filter((k) => flags[k] !== undefined).length > 1) {
+    usage("give at most one of --from-thread, --caused-by, or --typed-in");
+  }
+  return { from: fromThreadFlag(flags), cause: causeFlag(flags), typedIn: typedInFlag(flags) };
 }
 
 // An origin that names nothing.
-const NO_ORIGIN = { from: null, cause: null };
+const NO_ORIGIN = { from: null, cause: null, typedIn: null };
 
 // What of <wanted> rides <tool>: each only where its schema declares it, since
 // an older T3 refuses an undeclared key.
@@ -1609,21 +1651,27 @@ function declaredOrigin(session, tool, wanted) {
   return {
     from: wanted.from !== null && toolOffers(session, tool, "fromThread") ? wanted.from : null,
     cause: wanted.cause !== null && toolOffers(session, tool, "causedBy") ? wanted.cause : null,
+    typedIn: wanted.typedIn !== null && toolOffers(session, tool, "typedIn") ? wanted.typedIn : null,
   };
 }
 
 const sameCause = (a, b) =>
   Boolean(b) && typeof b === "object" && CAUSE_KEYS.every((k) => (k === "runId" && a.runId === undefined) || (a[k] ?? null) === (b[k] ?? null));
 
-// T3 refuses a reference or cause it cannot bind with a typed error whose
-// message starts "fromThread:" (the T3 Code fork's bindUsageOrigin, and its
-// claim of a thread whose work counts to no device) or "causedBy:" (its
-// verifyCause), before anything is created, sent, or claimed.
-function originRefusal(err, from, cause, consequence) {
+// T3 refuses a reference, cause, or typed-in value it cannot bind with a
+// typed error whose message starts "fromThread:" (the T3 Code fork's
+// bindUsageOrigin, and its claim of a thread whose work counts to no device),
+// "causedBy:" (its verifyCause), or "typedIn:" (a browser on no device it
+// knows), before anything is created, sent, or claimed. A refused typed-in
+// value is a refused origin, so its callers send again without it.
+function originRefusal(err, from, cause, consequence, typedIn = null) {
   if (!(err instanceof Refusal) || err.exit !== 3) return err;
   const reason = err.message.replace(/^T3 \S+ failed: /, "");
   if (from !== null && /fromThread:/.test(err.message)) {
     return new Refusal("origin_refused", `T3 refused the origin ${JSON.stringify(from)} (${reason}); ${consequence}`, 3, err.extra);
+  }
+  if (typedIn !== null && /typedIn:/.test(err.message)) {
+    return new Refusal("origin_refused", `T3 refused the origin ${JSON.stringify(typedIn)} (${reason}); ${consequence}`, 3, err.extra);
   }
   if (cause !== null && /causedBy:/.test(err.message)) {
     return new Refusal("cause_refused", `T3 refused the cause ${JSON.stringify(cause)} (${reason}); ${consequence}`, 3, err.extra);
@@ -1658,10 +1706,11 @@ async function usageClaim(flags) {
   const targets = ["turn", "run", "session", "directory"].filter((k) => flags[k] !== undefined);
   if (targets.length !== 1) usage("give exactly one of --turn, --run (with --thread), --session, or --directory");
   if ((flags.run !== undefined) !== (flags.thread !== undefined)) usage("--thread goes with --run, and only with --run");
-  const values = ["from-thread", "caused-by", "device", "process"].filter((k) => flags[k] !== undefined);
-  if (values.length !== 1) usage("give exactly one of --from-thread, --caused-by, --device, or --process");
+  const values = ["from-thread", "caused-by", "device", "process", "typed-in"].filter((k) => flags[k] !== undefined);
+  if (values.length !== 1) usage("give exactly one of --from-thread, --caused-by, --device, --process, or --typed-in");
   const value = flags.device !== undefined ? { device: flags.device }
     : flags.process !== undefined ? { process: flags.process }
+    : flags["typed-in"] !== undefined ? { typedIn: typedInFlag(flags) }
     : flags["from-thread"] !== undefined ? { fromThread: fromThreadFlag(flags) }
     : flags["caused-by"] === "null" ? { causedBy: null } : { causedBy: causeFlag(flags) };
   if (value.device !== undefined && !USAGE_DEVICES.includes(value.device)) usage(`--device must be one of ${USAGE_DEVICES.join(", ")}`);
@@ -1682,6 +1731,9 @@ async function usageClaim(flags) {
   if (value.process !== undefined && !toolOffers(session, USAGE_CLAIM_TOOL, "process")) {
     throw new Refusal("usage_claim_unsupported", `this T3 cannot count a claim as a process (${USAGE_CLAIM_TOOL} takes no process)`, 4);
   }
+  if (value.typedIn !== undefined && !toolOffers(session, USAGE_CLAIM_TOOL, "typedIn")) {
+    throw new Refusal("usage_claim_unsupported", `this T3 cannot count a claim as typed in a browser (${USAGE_CLAIM_TOOL} takes no typedIn)`, 4);
+  }
   // A T3 whose claim takes no from (before per-start session claims) gets
   // the whole-session claim, which replaces that session's earlier one.
   const sendFrom = from !== undefined && toolOffers(session, USAGE_CLAIM_TOOL, "from");
@@ -1700,7 +1752,7 @@ async function usageClaim(flags) {
   try {
     out = await session.call(USAGE_CLAIM_TOOL, { ...target, ...value, ...(ifUnclaimed ? { ifUnclaimed: true } : {}) });
   } catch (err) {
-    throw originRefusal(err, value.fromThread ?? null, value.causedBy ?? null, "nothing was claimed");
+    throw originRefusal(err, value.fromThread ?? null, value.causedBy ?? null, "nothing was claimed", value.typedIn ?? null);
   }
   const device = out?.device ?? null;
   const causedBy = out?.causedBy ?? null;
@@ -1712,10 +1764,11 @@ async function usageClaim(flags) {
     return { ok: true, claimed: false, ...target, causedBy, device, reason: "already claimed" };
   }
   // A reference is bound by value: T3 answers the device that thread's work
-  // counts to, and why; a process answers its device with itself as why.
+  // counts to, and why, as it answers the device a typed-in browser is on; a
+  // process answers its device with itself as why.
   const proven = value.device !== undefined ? device === value.device
     : value.process !== undefined ? device === USAGE_PROCESSES[value.process] && reason === value.process && causedBy === null
-    : value.fromThread !== undefined ? USAGE_DEVICES.includes(device) && Boolean(reason) && causedBy === null
+    : value.fromThread !== undefined || value.typedIn !== undefined ? USAGE_DEVICES.includes(device) && Boolean(reason) && causedBy === null
     : value.causedBy === null ? causedBy === null && device === null : sameCause(value.causedBy, causedBy);
   if (!proven) throw new Refusal("usage_claim_unproven", "T3 accepted the usage claim but answered with another value", 1);
   if (sendFrom && Date.parse(out?.from ?? "") !== Date.parse(from)) {
@@ -2411,7 +2464,8 @@ async function pinCoordinator(flags) {
   return { ok: true, pinned: true, threadId };
 }
 
-const CREW_WORKING = new Set(["preparing", "queued", "starting", "running", "waiting"]);
+const CREW_WORKING = new Set(["preparing", "queued", "starting", "running"]);
+const CREW_WAITING = "waiting";
 const CREW_BETWEEN = new Set(["idle", "completed", "interrupted", "cancelled", "rolled_back"]);
 
 // The label <card> wants on thread <t>: a string, null for none, or
@@ -2419,8 +2473,9 @@ const CREW_BETWEEN = new Set(["idle", "completed", "interrupted", "cancelled", "
 function crewCardLabel(t, card) {
   if (t.archived === true || Boolean(t.archivedAt)) return null;
   let want;
-  if (card.between === card.working) want = card.between;
+  if (card.between === card.working && card.waiting === card.working) want = card.between;
   else if ((t.pendingRequestCount ?? 0) > 0 || CREW_BETWEEN.has(t.status)) want = card.between;
+  else if (t.status === CREW_WAITING) want = card.waiting;
   else if (CREW_WORKING.has(t.status)) want = card.working;
   if (want === null || want === undefined) return undefined;
   return want === "" ? null : want;
@@ -2455,8 +2510,8 @@ async function crewStatus(flags) {
     usage(`--file is not readable JSON: ${err.message}`);
   }
   const labelOk = (v) => v === null || typeof v === "string";
-  if (!Array.isArray(input?.cards) || !input.cards.every((c) => typeof c?.thread === "string" && labelOk(c.between) && labelOk(c.working))) {
-    usage("--file needs cards[], each {thread, between, working} with a label, \"\", or null");
+  if (!Array.isArray(input?.cards) || !input.cards.every((c) => typeof c?.thread === "string" && labelOk(c.between) && labelOk(c.waiting) && labelOk(c.working))) {
+    usage("--file needs cards[], each {thread, between, waiting, working} with a label, \"\", or null");
   }
   const { session } = await verifiedSession(flags);
   const cards = [];

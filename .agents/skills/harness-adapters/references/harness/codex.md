@@ -54,3 +54,7 @@ The script owns version and native-session selection under the [minimum-version 
 Homes without the opt-in, unsupported versions, and sessions without the native registration keep [`codex-checkpoint.md`](../../../../../docs/supervision-protocols/codex-checkpoint.md), the unchanged bounded foreground protocol.
 The [supervision host](../../../../../docs/supervision-host.md) retains its existing posture decisions on both paths.
 Codex's PreToolUse watcher-arm seatbelt blocks directly through its project hook.
+
+Codex cuts project instructions at `project_doc_max_bytes`, 32,768 bytes by default, and drops the rest without a word.
+The tracked `.codex/config.toml` raises that limit for a trusted firstmate home as a second guard behind the contract's 32,000-byte ceiling (`bin/fm-startup-memory-budget.sh channels`).
+Verified on 2026-12-04 with codex-cli 0.173.0 through `codex debug prompt-input`, which sends nothing to a model: a 37,617-byte AGENTS.md arrived whole in a trusted project carrying that file, and cut near 32,700 bytes without it or in an untrusted project.

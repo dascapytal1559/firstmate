@@ -88,7 +88,8 @@
 #                       script points back to the emitted harness supervision
 #                       block and deliberately never arms the watcher itself.
 #
-# Those eleven names are also the runtime-bound stage list below, so a truncated
+# Those eleven names are also the runtime-bound stage list below (the summary
+# has its own, SESSION_START_SUMMARY_STAGES), so a truncated
 # startup can name exactly which of them never ran - and the parent banners
 # EVERY nonzero child exit, not only the bound: a child that dies or is killed
 # mid-stage must never truncate the digest silently.
@@ -192,7 +193,9 @@
 #   - Every in-flight, held, and blocked row is listed IN FULL, with its
 #     hold_kind/hold_reason and blocked_by. Those are the rows AGENTS.md
 #     sections 7 and 10 make actionable at startup, so they are never bounded
-#     away.
+#     away. The one exception is the captain's parked pile: both renderers
+#     leave a parked row out and count the whole pile once (docs/configuration.md
+#     "Parked"; fm_tasks_axi_list_without_parked).
 #   - Only the plain queued (dispatchable-now) listing is bounded, by
 #     FM_SESSION_START_QUEUED_LIMIT, default 20. Anything it omits is disclosed
 #     with an exact remainder count and the command that shows the rest, so a
@@ -207,7 +210,9 @@
 # `tasks-axi ready`), so this script never reimplements task state; the groups
 # can overlap, because an in-flight item that is also held appears under both.
 # Ideas are not dispatchable, so both renderers leave them out of the ready rows
-# and say how many (docs/configuration.md "Ideas").
+# and say how many (docs/configuration.md "Ideas"); the tasks-axi renderer also
+# leaves out a parked row that a date written around the pile made ready
+# (fm_tasks_axi_list_without_parked ids).
 # When manual mode is selected, or tasks-axi is unavailable or incompatible,
 # this script prints only backlog section headings and item title lines, so
 # title-line hold and blocked-by metadata remain visible while indented bodies
@@ -248,11 +253,47 @@
 # Hosts without timeout, gtimeout, or perl use the shared pure-Bash watchdog, so
 # the digest never runs without the same hard bound and process-group cleanup.
 #
+# SUMMARY: on a Claude primary whose code root holds CLAUDE.local.md, the rule
+# files and the supervision core already load with every request, because that
+# file imports them (bin/fm-claude-local-lib.sh reads its imports). So the
+# digest first checks that it really does: every import exists, every rule file
+# this home has (data/captain.md, data/captain-shared.md, preferences/firstmate.md,
+# preferences/crew.md, data/learnings.md) is imported, and so is every core file
+# bin/fm-supervision-instructions.sh --core-files names for this session, and
+# when an import lies outside the code root, Claude's own config records the
+# captain's yes to loading external imports for that project
+# (fm_claude_external_imports_approved), since Claude loads none without it. The
+# check runs right after the lock, before anything prints, so a failed check
+# gets the full digest from its first line. One RULES line reports the result.
+# When all of it holds, a short summary replaces the full digest. The lines a
+# session relies on come first, inside the head a harness shows (Claude: about
+# 2,000 characters): lock, role, RULES, the wake-queue verdict, the SUPERVISION
+# state line (fm-supervision-instructions.sh --state-line), the away posture and
+# the network checks. Then what waits (bootstrap diagnostics, T3 restart
+# recovery, and fm-wake-drain.sh --preview --compact: the waiting list's totals
+# and names, and each open decision the captain has not parked or put off at its newest
+# state with the time of that state), the count of live workers and the work
+# under way grouped by each task's newest status line with dead endpoints
+# named, the ready rows, the previous dialog, and the registries as counts and
+# pointers, the worker additions (config/brief-include.md) among them. The
+# read-once contract, backlog and status listings, rule files, full
+# supervision protocol and closing reminder are left out, because the session
+# already has them or reads them by pointer. A
+# compact re-emit takes the same path. The summary aims at 6,000 characters and its test fails above
+# 9,000 (bin/fm-startup-memory-budget.sh channels owns the ceilings).
+# When any check fails, the RULES line names each gap and the full digest
+# follows, rule files and full supervision protocol included. Every other
+# harness, and a home without the file, gets the full digest.
+#
 # Usage: fm-session-start.sh [--reemit] [--source <source>]
-#   Prints the full ordered digest to stdout and always exits 0: this is a
+#   Prints the ordered digest, or the summary above, to stdout and always exits 0: this is a
 #   reporting command, not a gate. A lock refusal is reported as a loud
 #   banner inline, never a silent failure or a non-zero exit that would make
 #   an agent skip the rest of the digest.
+#   Every start but a --reemit also writes that whole output, truncation
+#   banner included, under a one-line time-and-source header, to
+#   state/.session-start-last.txt, replaced at each start, so a later check
+#   can read what a session was told.
 #
 #   --reemit  This process ALREADY took the helm at its own startup and has
 #             only compacted its context. Skip the
@@ -333,11 +374,19 @@ done
 # The ordered stage list is the contract behind the truncation banner: the child
 # names the stage it is entering, and the parent reports every stage at or after
 # that one as never emitted. Keep it in the exact order the digest prints.
+# The summary (see the SUMMARY note in this file's header) prints its own order,
+# and records that list beside the breadcrumb once it is chosen.
 SESSION_START_STAGES='lock role bootstrap wake-queue supervision-instructions read-once fleet-state network-checks previous-dialog context next-step'
+SESSION_START_SUMMARY_STAGES='lock role rules bootstrap wake-queue supervision-instructions state network-checks waiting fleet-state previous-dialog context'
 
 stage() {  # <stage-name>: breadcrumb for the parent's truncation banner
   [ -n "${FM_SESSION_START_STAGE_FILE:-}" ] || return 0
   printf '%s\n' "$1" > "$FM_SESSION_START_STAGE_FILE" 2>/dev/null || true
+}
+
+stage_list() {  # <stage-list>: the order this digest prints, for that banner
+  [ -n "${FM_SESSION_START_STAGE_FILE:-}" ] && [ "$FM_SESSION_START_STAGE_FILE" != /dev/null ] || return 0
+  printf '%s\n' "$1" > "$FM_SESSION_START_STAGE_FILE.list" 2>/dev/null || true
 }
 
 # shellcheck source=bin/fm-timeout-lib.sh
@@ -345,7 +394,10 @@ stage() {  # <stage-name>: breadcrumb for the parent's truncation banner
 # shellcheck source=bin/fm-session-lock-lib.sh
 . "$SCRIPT_DIR/fm-session-lock-lib.sh"
 
-if [ -z "${FM_SESSION_START_STAGE_FILE:-}" ]; then
+# The bounded parent: runs the digest as a child under the runtime bound and
+# banners any truncation. Its whole output, banner included, is what the
+# session was told at start.
+session_start_bounded() {
   SESSION_START_BUDGET=${FM_SESSION_START_TIMEOUT:-120}
   # A non-positive or non-numeric budget is not a budget (`timeout 0` disables
   # the deadline outright), so an unusable value falls back to the default
@@ -385,8 +437,10 @@ if [ -z "${FM_SESSION_START_STAGE_FILE:-}" ]; then
   if [ "$SESSION_START_RC" -ne 0 ]; then
     SESSION_START_LAST_STAGE=$(cat "$SESSION_START_STAGE_FILE" 2>/dev/null) || SESSION_START_LAST_STAGE=
     [ -n "$SESSION_START_LAST_STAGE" ] || SESSION_START_LAST_STAGE=unknown
+    SESSION_START_ORDER=$(cat "$SESSION_START_STAGE_FILE.list" 2>/dev/null) || SESSION_START_ORDER=
+    [ -n "$SESSION_START_ORDER" ] || SESSION_START_ORDER=$SESSION_START_STAGES
     SESSION_START_PENDING=$(
-      printf '%s\n' "$SESSION_START_STAGES" | tr ' ' '\n' |
+      printf '%s\n' "$SESSION_START_ORDER" | tr ' ' '\n' |
         awk -v from="$SESSION_START_LAST_STAGE" '$0 == from {seen = 1} seen' | tr '\n' ' '
     )
     [ -n "${SESSION_START_PENDING# }" ] || SESSION_START_PENDING='(unknown - the digest may be incomplete anywhere)'
@@ -411,7 +465,32 @@ if [ -z "${FM_SESSION_START_STAGE_FILE:-}" ]; then
     fi
     printf '%s\n' "$BAR"
   fi
-  rm -f "$SESSION_START_STAGE_FILE" 2>/dev/null || true
+  [ "$SESSION_START_STAGE_FILE" = /dev/null ] || rm -f "$SESSION_START_STAGE_FILE" "$SESSION_START_STAGE_FILE.list" 2>/dev/null || true
+}
+
+# A session start (not a compaction's re-emit) also keeps its output in
+# SESSION_START_SAVED, replaced at each start, so a later check of what a
+# session said can read what it was told. The output still streams to the
+# harness as it prints; saving is best effort and never changes this
+# reporting command's output or exit status.
+SESSION_START_SAVED="$STATE/.session-start-last.txt"
+if [ -z "${FM_SESSION_START_STAGE_FILE:-}" ]; then
+  SESSION_START_SAVE_TMP=
+  if [ "$REEMIT" -eq 0 ] && [ -d "$STATE" ] && [ ! -L "$STATE" ] && [ ! -L "$SESSION_START_SAVED" ]; then
+    # A start killed before its rename leaves its scratch copy; one an hour
+    # old outlived any start's runtime bound, so it is no one's.
+    find "$STATE" -maxdepth 1 -type f -name '.session-start-last.??????' -mmin +60 -exec rm -f {} + 2>/dev/null || true
+    SESSION_START_SAVE_TMP=$(umask 077 && mktemp "$STATE/.session-start-last.XXXXXX" 2>/dev/null) || SESSION_START_SAVE_TMP=
+  fi
+  if [ -z "$SESSION_START_SAVE_TMP" ]; then
+    session_start_bounded
+    exit 0
+  fi
+  printf 'session start at %s UTC (%s local), source %s\n\n' \
+    "$(date -u '+%Y-%m-%d %H:%M:%S')" "$(date '+%Y-%m-%d %H:%M:%S %Z')" "${SESSION_SOURCE:-none}" \
+    > "$SESSION_START_SAVE_TMP" 2>/dev/null || true
+  session_start_bounded | tee -a "$SESSION_START_SAVE_TMP"
+  mv -f "$SESSION_START_SAVE_TMP" "$SESSION_START_SAVED" 2>/dev/null || rm -f "$SESSION_START_SAVE_TMP" 2>/dev/null || true
   exit 0
 fi
 
@@ -431,6 +510,10 @@ PRIMARY_HARNESS=$("$SCRIPT_DIR/fm-harness.sh" 2>/dev/null || printf unknown)
 . "$SCRIPT_DIR/fm-line-cap-lib.sh"
 # shellcheck source=bin/fm-hold-reason-lib.sh
 . "$SCRIPT_DIR/fm-hold-reason-lib.sh"
+# shellcheck source=bin/fm-classify-lib.sh
+. "$SCRIPT_DIR/fm-classify-lib.sh"
+# shellcheck source=bin/fm-claude-local-lib.sh
+. "$SCRIPT_DIR/fm-claude-local-lib.sh"
 
 # One tasks-axi compatibility verdict per session start. The probe costs three
 # tasks-axi subprocesses and this digest needs the same answer twice - here for
@@ -495,7 +578,7 @@ print_wake_preview() {  # <preview>
 # subsection, or an explicit ABSENT marker. Absence is semantically
 # meaningful for every one of these files (captain.md absent = firstmate
 # repo built-in defaults, projects.md absent = rebuild from clones, etc. -
-# AGENTS.md section 3) and must never be confused with an empty-but-present
+# the session-start-recovery skill) and must never be confused with an empty-but-present
 # file, so the two cases print differently.
 print_file_or_absent() {
   local path=$1 label=$2
@@ -544,6 +627,7 @@ print_backlog_manual_compact() {
       if (state != "" && state != "done") print $0
       next
     }
+    state != "done" && /^[-*][[:space:]]+/ && /[(]hold-kind: parked[)]/ { parked++; next }
     state == "in_flight" && /^[-*][[:space:]]+/ { in_flight++; print $0; next }
     state == "done" && /^[-*][[:space:]]+/ { done_total++; next }
     state == "queued" && /^[-*][[:space:]]+/ && /[(]kind: idea[)]/ { ideas++; next }
@@ -555,7 +639,7 @@ print_backlog_manual_compact() {
     }
     END {
       plain_total = queued_total - gated
-      if (in_flight + queued_total + done_total + ideas == 0) {
+      if (in_flight + queued_total + done_total + ideas + parked == 0) {
         print "(no backlog item title lines found)"
       } else {
         printf "(shown %d in-flight, %d held or blocked queued, %d of %d other queued title line(s); %d done row(s) omitted)\n", \
@@ -564,6 +648,7 @@ print_backlog_manual_compact() {
           printf "(%d more queued - raise FM_SESSION_START_QUEUED_LIMIT or read data/backlog.md for the rest)\n", plain_total - plain_shown
         }
         if (ideas > 0) printf "(%d idea(s) left out, never dispatchable)\n", ideas
+        if (parked > 0) printf "(%d parked item(s) left out, not named until the captain asks for the pile)\n", parked
       }
     }
   ' "$path" | fm_hold_reason_decode_stream markdown
@@ -605,7 +690,7 @@ print_ready_queued_bounded() {
 }
 
 print_backlog_tasks_axi_compact() {
-  local path=$1 in_flight held blocked ready err
+  local path=$1 in_flight held blocked ready parked err
   if ! in_flight=$(tasks-axi list --file "$path" --state in_flight --fields "$BACKLOG_FIELDS" 2>&1); then
     err=$in_flight
   elif ! held=$(tasks-axi list --file "$path" --state held --fields "$BACKLOG_FIELDS" 2>&1); then
@@ -614,17 +699,23 @@ print_backlog_tasks_axi_compact() {
     err=$blocked
   elif ! ready=$(tasks-axi ready --file "$path" 2>&1); then
     err=$ready
+  elif ! parked=$(tasks-axi list --file "$path" --state queued --fields hold_kind 2>&1); then
+    err=$parked
   else
-    printf 'compact backlog listing (tasks-axi; done rows omitted; every in-flight, held, and blocked row shown in full; ready queued bounded to %s; task bodies omitted)\n' \
+    parked=$( { printf '%s\n' "$in_flight" | fm_tasks_axi_list_without_parked ids
+      printf '%s\n' "$parked" | fm_tasks_axi_list_without_parked ids; } | sort -u)
+    printf 'compact backlog listing (tasks-axi; done rows omitted; every in-flight, held, and blocked row shown in full except the parked pile, which is only counted; ready queued bounded to %s; task bodies omitted)\n' \
       "$QUEUED_LIMIT"
     printf '\nin flight:\n'
-    printf '%s\n' "$in_flight" | fm_hold_reason_decode_stream | strip_axi_help
+    printf '%s\n' "$in_flight" | fm_tasks_axi_list_without_parked | fm_hold_reason_decode_stream | strip_axi_help
     printf '\nheld (captain- or time-gated; an in-flight item that is also held appears in both groups):\n'
-    printf '%s\n' "$held" | fm_hold_reason_decode_stream | strip_axi_help
+    printf '%s\n' "$held" | fm_tasks_axi_list_without_parked | fm_hold_reason_decode_stream | strip_axi_help
     printf '\nblocked queued:\n'
-    printf '%s\n' "$blocked" | fm_hold_reason_decode_stream | strip_axi_help
+    printf '%s\n' "$blocked" | fm_tasks_axi_list_without_parked | fm_hold_reason_decode_stream | strip_axi_help
     printf '\nready queued (dispatchable now):\n'
-    print_ready_queued_bounded "$(printf '%s\n' "$ready" | fm_tasks_axi_ready_without_ideas)"
+    print_ready_queued_bounded "$(printf '%s\n' "$ready" | fm_tasks_axi_ready_without_ideas "$parked")"
+    [ -z "$parked" ] || printf '\nparked: %s left out, not named until the captain asks for the pile (bin/fm-parked-pile.sh list)\n' \
+      "$(printf '%s\n' "$parked" | grep -c .)"
     return 0
   fi
   printf 'tasks-axi compact listing failed; falling back to title-line rendering.\n'
@@ -669,21 +760,44 @@ print_status_tail() {
   done < <(tail -n "$STATUS_TAIL" "$status")
 }
 
-# fm_session_start_endpoint_read <backend> <target> [expected-label]: ONE
-# bounded, crash-isolated endpoint-liveness read. The read runs in its own
+# fm_session_start_worker_read <meta-file> <id> <busy>: ONE bounded,
+# crash-isolated read of a task's recorded endpoint. The read runs in its own
 # bash under fm_run_timed's bound instead of in this digest process, because
 # a per-task backend liveness read that dies mid-read would otherwise take
 # every later stage with it. Isolation turns any death, hang, or nonzero
 # surprise in one task's read into that task's own endpoint line - never a
-# silently missing rest of digest. The inner bash re-sources fm-backend.sh
+# silently missing rest of digest. The inner bash re-sources its libraries
 # per read; that cost is a few milliseconds per task and buys the isolation.
-fm_session_start_endpoint_read() {  # <backend> <target> [expected-label]
-  local backend=$1 target=$2 label=${3:-}
+# When <busy> is 1 and the endpoint is alive, the same read also asks whether
+# the worker's turn is running right now, by the same busy reading
+# bin/fm-crew-state.sh reports as "harness busy": bin/fm-busy-lib.sh's
+# fm_busy_classify_captured, the one owner of the semantic busy contract. Only
+# an exact busy verdict counts; idle, unknown, a failed busy read, and one cut
+# off by the bound answer no, so nothing is promoted to working on a guess.
+# Prints "alive", then "busy" on its own line when it is, and exits 0 when the
+# endpoint answered alive; otherwise exits with the read's own status: 124 for
+# the bound, 128 and above for a signal death, any other nonzero for an
+# endpoint that is gone.
+fm_session_start_worker_read() {  # <meta-file> <id> <busy>
+  local meta=$1 id=$2 backend target harness out rc=0
+  backend=$(fm_backend_of_meta "$meta")
+  target=$(fm_backend_target_of_meta "$meta")
+  [ -n "$target" ] || target=$(fm_meta_get "$meta" window)
+  harness=$(fm_meta_get "$meta" harness)
   # shellcheck disable=SC2016  # Positional parameters expand inside the child bash, not here.
-  fm_run_timed "$ENDPOINT_TIMEOUT" bash -c '
-    . "$1"
-    fm_backend_target_exists "$2" "$3" "$4"
-  ' _ "$SCRIPT_DIR/fm-backend.sh" "$backend" "$target" "$label"
+  out=$(fm_run_timed "$ENDPOINT_TIMEOUT" bash -c '
+    . "$1"; . "$2"; . "$3"
+    fm_backend_target_exists "$4" "$5" "fm-$7" >/dev/null || exit $?
+    printf "alive\n"
+    [ "$9" = 1 ] || exit 0
+    verdict=$(fm_busy_classify_captured "$4" "$5" "$6" "$7" "$8" "fm-$7" 2>/dev/null) || exit 0
+    [ "${verdict%% *}" != busy ] || printf "busy\n"
+  ' _ "$SCRIPT_DIR/fm-tmux-lib.sh" "$SCRIPT_DIR/fm-backend.sh" "$SCRIPT_DIR/fm-busy-lib.sh" \
+    "$backend" "$target" "$harness" "$id" "$STATE" "$3") || rc=$?
+  case "$out" in
+    alive*) printf '%s\n' "$out" ;;
+    *) [ "$rc" -ne 0 ] || rc=1; return "$rc" ;;
+  esac
 }
 
 hash_file_sha256() {
@@ -778,12 +892,441 @@ record_t3_main_thread() {
   rm -f "$tmp" 2>/dev/null || true
 }
 
+# --- the summary (Claude with CLAUDE.local.md) ----------------------------------
+# The SUMMARY note in this file's header owns what this path prints and why.
+SUMMARY=0
+SUMMARY_CANDIDATE=0
+if [ "$PRIMARY_HARNESS" = claude ] && [ -f "$FM_ROOT/CLAUDE.local.md" ]; then
+  SUMMARY_CANDIDATE=1
+fi
+
+# <path> with its folder resolved physically, so two spellings of one file match.
+summary_physical_path() {  # <path>
+  local dir
+  dir=$(CDPATH='' cd -P -- "$(dirname -- "$1")" 2>/dev/null && pwd -P) || { printf '%s' "$1"; return 0; }
+  printf '%s/%s' "$dir" "$(basename -- "$1")"
+}
+
+# Check this home's always-loaded rules: CLAUDE.local.md's every import exists,
+# it imports every rule file the full digest would print, and it imports the
+# supervision core files this session needs (bin/fm-supervision-instructions.sh
+# --core-files owns which), and Claude may load every import it reaches outside
+# the code root. Sets SUMMARY=1 and RULES_LINE to the confirming RULES line
+# when all of that holds; otherwise sets RULES_LINE to one loud RULES line
+# naming each gap and leaves SUMMARY=0, so the full digest follows.
+check_always_loaded_rules() {
+  local file="$FM_ROOT/CLAUDE.local.md" target path imported='' rule_names='' cores='' found=0
+  local problems='' notes='' want core needed core_name targets external='' root
+  root=$(CDPATH='' cd -P -- "$FM_ROOT" 2>/dev/null && pwd -P) || root=$FM_ROOT
+  targets=$(fm_claude_local_imports "$file")
+  while IFS= read -r target; do
+    [ -n "$target" ] || continue
+    path=$(fm_claude_local_import_path "$target" "$FM_ROOT")
+    if [ ! -f "$path" ]; then
+      problems="$problems; it imports $target, which does not exist"
+      continue
+    fi
+    found=$((found + 1))
+    path=$(summary_physical_path "$path")
+    imported="$imported$path
+"
+    case "$path" in "$root"/*) ;; *) external="$external${external:+, }$target" ;; esac
+    case "$target" in
+      docs/supervision-protocols/core/*.md)
+        core_name=${target#docs/supervision-protocols/core/}
+        cores="$cores${cores:+, }${core_name%.md}"
+        ;;
+      *) rule_names="$rule_names${rule_names:+, }$target" ;;
+    esac
+  done <<EOF
+$targets
+EOF
+  for want in "$DATA/captain.md" "$DATA/captain-shared.md" "$FM_ROOT/preferences/firstmate.md" \
+    "$FM_ROOT/preferences/crew.md" "$DATA/learnings.md"; do
+    [ -f "$want" ] || continue
+    case $'\n'"$imported" in
+      *$'\n'"$(summary_physical_path "$want")"$'\n'*) ;;
+      *) problems="$problems; it does not import ${want#"$FM_HOME"/}" ;;
+    esac
+  done
+  needed=$("$SCRIPT_DIR/fm-supervision-instructions.sh" --harness "$PRIMARY_HARNESS" --read-only "$READ_ONLY" --core-files 2>/dev/null) \
+    || problems="$problems; the supervision core files this session needs could not be listed"
+  while IFS= read -r core; do
+    [ -n "$core" ] || continue
+    case $'\n'"$imported" in
+      *$'\n'"$(summary_physical_path "$FM_ROOT/$core")"$'\n'*) ;;
+      *) problems="$problems; it does not import $core, which this session needs" ;;
+    esac
+  done <<EOF
+$needed
+EOF
+  for core in claude supervision-host t3-thread; do
+    case ",${cores// /}," in *",$core,"*) ;; *) continue ;; esac
+    case "$needed" in
+      *"core/$core.md"*) ;;
+      *) notes="$notes Its $core core does not apply to this session, so set it aside." ;;
+    esac
+  done
+  if [ -n "$external" ] && ! fm_claude_external_imports_approved "$FM_ROOT"; then
+    problems="$problems; it imports $external from outside $FM_ROOT, and Claude's config records no approval to load imports from outside this project"
+  fi
+  if [ -n "$problems" ]; then
+    RULES_LINE=$(printf 'RULES: CLAUDE.local.md is not complete for this session (%s), so its rules may be missing here: the rule files and the full supervision protocol are printed below in full instead. Fix CLAUDE.local.md before relying on it.' \
+      "${problems#; }")
+    return 0
+  fi
+  SUMMARY=1
+  RULES_LINE=$(printf 'RULES: loaded with every request from CLAUDE.local.md: %s%s. All %s files found.%s' \
+    "${rule_names:-no rule files}" "${cores:+, supervision core ($cores)}" "$found" "$notes")
+}
+
+# One "<label> (<n>): a, b, and N more" line, its names cut to a budget.
+summary_group() {  # <label> <names, one per line>
+  local label=$1 group_names=$2 kept='' name n=0 shown=0 budget=600
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    n=$((n + 1))
+    if [ $(( ${#kept} + ${#name} + 2 )) -le "$budget" ]; then
+      kept="$kept${kept:+, }$name"
+      shown=$((shown + 1))
+    fi
+  done <<EOF
+$group_names
+EOF
+  [ "$n" -gt 0 ] || return 0
+  if [ "$shown" -lt "$n" ]; then
+    printf '  %s (%s): %s, and %s more\n' "$label" "$n" "$kept" $((n - shown))
+  else
+    printf '  %s (%s): %s\n' "$label" "$n" "$kept"
+  fi
+}
+
+# WORK UNDER WAY: every task record, with each recorded endpoint read once,
+# bounded, exactly as the full digest reads it. A dead or unreadable endpoint,
+# or none recorded, is named on its own line only, since stuck-crewmate-recovery
+# starts from it. Every live worker (second mates aside) is grouped by its
+# newest status declaration (fm-classify-lib.sh's status_current_line, which
+# keeps an open decision ahead of later events), so the groups add up to one
+# count of the workers running: every one whose endpoint answered alive,
+# whatever its newest line, since a worker paused on a job, a lock, or a
+# resolved line is still running; the finished ones among them are named in
+# that count, because they only wait for cleanup.
+print_work_under_way() {
+  local meta id kind window endpoint_rc status line verb total=0 orphans='' read_out want_busy
+  local live=0 live_finished=0
+  local working='' finished='' deciding='' blocked='' paused='' failed='' fresh='' other='' mates='' dead='' unreadable='' unknown=''
+  local paused_verb=${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}
+  local captain_held_verb=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}
+  for meta in "$STATE"/*.meta; do
+    [ -f "$meta" ] || continue
+    total=$((total + 1))
+    id=$(basename "$meta" .meta)
+    kind=$(fm_meta_get "$meta" kind)
+    window=$(fm_meta_get "$meta" window)
+    verb=
+    want_busy=0
+    if [ "$kind" != secondmate ]; then
+      status="$STATE/$id.status"
+      line=''
+      [ ! -f "$status" ] || line=$(status_current_line "$status" "$kind")
+      verb=$(status_line_verb "$line")
+      case "$verb" in
+        ''|working|done|needs-decision|blocked|failed|"$paused_verb"|"$captain_held_verb") ;;
+        *) verb=other ;;
+      esac
+      # A live worker whose newest line says nothing about what it is doing is
+      # running when its endpoint is busy: a freshly spawned worker has not
+      # written its first line yet, and a note or a closed decision is no stop.
+      # An idle worker keeps the group its line names.
+      case "$verb" in ''|other) want_busy=1 ;; esac
+    fi
+    read_out=
+    endpoint_rc=0
+    if [ -n "$window" ]; then
+      read_out=$(fm_session_start_worker_read "$meta" "$id" "$want_busy") || endpoint_rc=$?
+      if [ "$endpoint_rc" -eq 124 ] || [ "$endpoint_rc" -ge 128 ]; then
+        unreadable="$unreadable$id
+"
+      elif [ "$endpoint_rc" -ne 0 ]; then
+        dead="$dead$id
+"
+      fi
+    fi
+    if [ "$kind" = secondmate ]; then
+      mates="$mates$id
+"
+      continue
+    fi
+    if [ -z "$window" ]; then
+      unknown="$unknown$id
+"
+      continue
+    fi
+    [ "$endpoint_rc" -eq 0 ] || continue
+    live=$((live + 1))
+    case "$read_out" in *busy*) verb=working ;; esac
+    case "$verb" in
+      working) working="$working$id
+" ;;
+      done|"$captain_held_verb")
+        # A captain-held line hands the call to another record and the worker
+        # stops there: it waits for cleanup like finished work.
+        live_finished=$((live_finished + 1))
+        finished="$finished$id
+" ;;
+      needs-decision) deciding="$deciding$id
+" ;;
+      blocked) blocked="$blocked$id
+" ;;
+      failed) failed="$failed$id
+" ;;
+      "$paused_verb") paused="$paused$id
+" ;;
+      '') fresh="$fresh$id
+" ;;
+      *) other="$other$id
+" ;;
+    esac
+  done
+  for status in "$STATE"/*.status; do
+    [ -f "$status" ] || continue
+    id=$(basename "$status" .status)
+    [ -f "$STATE/$id.meta" ] || orphans="$orphans$id
+"
+  done
+  if [ "$total" -eq 0 ]; then
+    printf 'WORK UNDER WAY: none recorded.\n'
+  else
+    printf 'WORK UNDER WAY: %s task records (not %s in progress), grouped by each one'"'"'s newest status line; bin/fm-crew-state.sh <id> owns its current state\n' "$total" "$total"
+    printf '  live workers (endpoint alive, whatever the newest line; the number running): %s, of which %s finished and wait for cleanup or landing\n' \
+      "$live" "$live_finished"
+  fi
+  summary_group working "$working"
+  summary_group 'finished, waiting for cleanup or landing' "$finished"
+  summary_group 'open decision' "$deciding"
+  summary_group blocked "$blocked"
+  summary_group paused "$paused"
+  summary_group failed "$failed"
+  summary_group 'no status yet' "$fresh"
+  summary_group 'other status' "$other"
+  summary_group 'second mates' "$mates"
+  summary_group 'endpoint dead (stuck-crewmate-recovery)' "$dead"
+  summary_group "endpoint unreadable within ${ENDPOINT_TIMEOUT}s" "$unreadable"
+  summary_group 'endpoint unknown (no window recorded)' "$unknown"
+  summary_group 'status logs with no task record' "$orphans"
+}
+
+# READY TO DISPATCH: the backlog's dispatchable-now items by id, ideas left out,
+# through the same tasks-axi listing the full digest uses.
+print_ready_to_dispatch() {
+  local path="$DATA/backlog.md" ready ids parked
+  if [ ! -s "$path" ]; then
+    printf 'READY TO DISPATCH: none (no backlog file).\n'
+    return 0
+  fi
+  if ! fm_tasks_axi_backend_available "$CONFIG"; then
+    printf 'READY TO DISPATCH: read data/backlog.md (the backlog is not read through tasks-axi here).\n'
+    return 0
+  fi
+  if ! ready=$(tasks-axi ready --file "$path" 2>&1) \
+    || ! parked=$(set -o pipefail; tasks-axi list --file "$path" --state queued --fields hold_kind 2>/dev/null | fm_tasks_axi_list_without_parked ids); then
+    printf 'READY TO DISPATCH: the listing failed; run bin/fm-tasks-axi.sh ready.\n'
+    return 0
+  fi
+  ids=$(printf '%s\n' "$ready" | fm_tasks_axi_ready_without_ideas "$parked" | awk '
+    /^ready\[/ { rows = 1; next }
+    rows && /^[[:space:]]/ { sub(/^[[:space:]]+/, ""); split($0, f, ","); print f[1]; next }
+    { rows = 0 }')
+  if [ -z "$ids" ]; then
+    printf 'READY TO DISPATCH: none.\n'
+    return 0
+  fi
+  printf 'READY TO DISPATCH: bin/fm-tasks-axi.sh ready shows titles\n'
+  summary_group queued "$ids"
+}
+
+# SECOND MATES and PROJECTS: each second-mate route line in full (routing reads
+# its scope), and the project count with where the registry is.
+print_registries() {
+  local routes projects=0 line
+  routes=$(grep -E '^[-*][[:space:]]+' "$DATA/secondmates.md" 2>/dev/null || true)
+  if [ -z "$routes" ]; then
+    printf 'SECOND MATES: none registered.\n'
+  else
+    printf 'SECOND MATES (data/secondmates.md; route by scope):\n'
+    while IFS= read -r line; do
+      fm_cap_line "  $line" 400
+    done <<EOF
+$routes
+EOF
+  fi
+  if [ -f "$DATA/projects.md" ]; then
+    projects=$(grep -cE '^[-*][[:space:]]+' "$DATA/projects.md" 2>/dev/null || true)
+    printf 'PROJECTS: %s registered (data/projects.md: read it to match a request to a project).\n' "${projects:-0}"
+  else
+    printf 'PROJECTS: data/projects.md is absent; session-start-recovery owns rebuilding it.\n'
+  fi
+  [ ! -f "$CONFIG/brief-include.md" ] \
+    || printf "WORKER ADDITIONS: config/brief-include.md (in every worker's instructions; read it before writing one that touches it).\n"
+}
+
+# The away posture, after its label: the record (bin/fm-afk-contract.sh) and
+# the legacy daemon flag.
+print_away_posture() {
+  # The away posture is the record (bin/fm-afk-contract.sh); the legacy flag
+  # still marks a running daemon on the harnesses that launch one.
+  # A quiet record (bin/fm-afk-contract.sh mode) is a present captain: it holds
+  # nothing for a return.
+  if [ -f "$STATE/.afk-contract" ]; then
+    if [ "$("$SCRIPT_DIR/fm-afk-contract.sh" mode 2>/dev/null)" = quiet ]; then
+      printf 'present - quiet mode recorded at %s (the captain is present and nothing is held for a return: requested actions proceed under ordinary attended authority; only an explicit /quiet off exits it)' \
+        "$("$SCRIPT_DIR/fm-afk-contract.sh" field entered 2>/dev/null || printf unknown)"
+    else
+      printf 'present - away posture recorded at %s (hold-for-return only; bin/fm-afk-contract.sh readback for the mandate)' \
+        "$("$SCRIPT_DIR/fm-afk-contract.sh" field entered 2>/dev/null || printf unknown)"
+    fi
+    if [ -e "$STATE/.afk" ]; then
+      if [ "$AFK_MODE" = quiet ]; then
+        printf '; the quiet daemon owns the watcher.\n'
+      else
+        printf '; the away daemon owns the watcher.\n'
+      fi
+    else
+      printf '; no daemon runs, the ordinary supervision session continues.\n'
+    fi
+  elif [ -e "$STATE/.afk" ]; then
+    if [ "$AFK_MODE" = quiet ]; then
+      printf 'present - quiet-mode supervision is active; the daemon owns the watcher, only an explicit /quiet off exits it (legacy flag with no posture record).\n'
+    else
+      printf 'present - away-mode supervision is active; the daemon owns the watcher (legacy flag with no posture record).\n'
+    fi
+  else
+    printf 'absent\n'
+  fi
+}
+
+# Public commitments made through the myfirstmate relay. A promise to reply in a
+# public thread must survive compaction and restart, so it is surfaced from disk
+# here rather than from conversation memory. fm-public-followup-lib.sh owns both
+# gates: a home that never opted into the relay runs one [ -f ] test, prints no
+# subsection, and never reaches fm-public-followup.sh.
+print_public_commitments() {
+  if fm_pf_relay_active "$FM_HOME" \
+    && { fm_pf_has_registrations "$STATE" || fm_pf_has_events "$STATE"; }; then
+    PUBLIC_FOLLOWUP=$("$SCRIPT_DIR/fm-public-followup.sh" pending 2>/dev/null) || PUBLIC_FOLLOWUP=
+    if [ -n "$PUBLIC_FOLLOWUP" ]; then
+      subsection "Public commitments"
+      printf '%s\n' "$PUBLIC_FOLLOWUP"
+      printf '\nEach line is a public loop this home still holds: a reply still owed, or an open loop with nothing owed.\n'
+      printf 'Reconcile terminal results with %s/bin/fm-public-followup.sh consume, then deliver a ready one with\n' "$FM_ROOT"
+      printf '%s/bin/fm-public-followup.sh deliver <id>. Hand a delivered loop on with rechain, or close it with\n' "$FM_ROOT"
+      printf '%s/bin/fm-public-followup.sh retire <id> --reason "...". Load fmx-respond for the procedure.\n' "$FM_ROOT"
+    fi
+  fi
+}
+
+# A locked full start records that it finished, which is what lets a later
+# compaction re-emit instead of starting over, and its AGENTS.md baseline.
+record_session_start_completion() {
+  if [ "$READ_ONLY" -eq 0 ] && [ "$REEMIT" -eq 0 ]; then
+    COMPLETION_RECORDED=0
+    COMPLETION_PID=$(cat "$STATE/.lock" 2>/dev/null || true)
+    fm_session_pid_valid "$COMPLETION_PID" || COMPLETION_PID=
+    COMPLETION_TMP=$(mktemp "$STATE/.session-start-complete.XXXXXX" 2>/dev/null || true)
+    if [ -n "$COMPLETION_PID" ] && [ -n "$COMPLETION_TMP" ] \
+      && printf '%s\n' "$COMPLETION_PID" > "$COMPLETION_TMP" 2>/dev/null \
+      && mv -f "$COMPLETION_TMP" "$COMPLETION_FILE" 2>/dev/null; then
+      COMPLETION_RECORDED=1
+    else
+      [ -z "$COMPLETION_TMP" ] || rm -f "$COMPLETION_TMP" 2>/dev/null || true
+      printf '\nSESSION_START_COMPLETION: not recorded - the next compaction will run a full startup.\n'
+    fi
+    if [ "$SESSION_SOURCE" = startup ] && [ "$COMPLETION_RECORDED" -eq 1 ] && [ -n "$AGENTS_START_HASH" ]; then
+      if ! write_agents_baseline "$COMPLETION_PID" "$AGENTS_START_HASH"; then
+        printf '\nSESSION_START_AGENTS_BASELINE: not recorded - a later supported rebuild will re-emit AGENTS.md.\n'
+      fi
+    fi
+  fi
+}
+
+# The rest of the summary, after the supervision arguments are known. The
+# SUMMARY note in this file's header owns this order: every line a session
+# relies on first, then what waits, then the fleet.
+print_summary_tail() {
+  stage state
+  "$SCRIPT_DIR/fm-supervision-instructions.sh" "${SUPERVISION_ARGS[@]}" --state-line \
+    || printf 'SUPERVISION: the state could not be read (bin/fm-supervision-instructions.sh --state-line failed); run bin/fm-supervision-instructions.sh for the full protocol before supervising.\n'
+  printf 'AWAY: '
+  print_away_posture
+
+  stage network-checks
+  printf 'NETWORK CHECKS: '
+  if [ "$READ_ONLY" -eq 1 ]; then
+    printf 'skipped (read-only session); the session holding the lock runs them.\n'
+  else
+    "$SCRIPT_DIR/fm-startup-network.sh" harvest --pid $$ 2>&1 || true
+  fi
+
+  stage waiting
+  if [ -n "$BOOT_OUT" ]; then
+    printf 'BOOTSTRAP:\n%s\n' "$BOOT_OUT"
+  else
+    printf 'BOOTSTRAP: silent - all good.\n'
+  fi
+  [ -z "$SUMMARY_T3_OUT" ] || printf 'T3 RESTART:\n%s\n' "$SUMMARY_T3_OUT"
+  if [ -n "$WAKE_PREVIEW_OUT" ]; then
+    printf '\n'
+    print_wake_preview "$WAKE_PREVIEW_OUT"
+  fi
+
+  stage fleet-state
+  printf '\n'
+  print_work_under_way
+  printf '  (state of one task: bin/fm-crew-state.sh <id>; the backlog: bin/fm-tasks-axi.sh list)\n'
+  print_ready_to_dispatch
+  print_public_commitments
+
+  stage previous-dialog
+  PREV_KEY=
+  if [ "$SESSION_SOURCE" != compact ]; then
+    PREV_KEY=$("$SCRIPT_DIR/fm-host-mirror.sh" previous 2>/dev/null) || PREV_KEY=
+  fi
+  if [ -n "$PREV_KEY" ]; then
+    printf "PREVIOUS DIALOG: read it only if the captain's first message refers to something it does not quote: FM_HOME=%q %q dialog %q\n" \
+      "$FM_HOME" "$SCRIPT_DIR/fm-host-mirror.sh" "$PREV_KEY"
+  fi
+
+  stage context
+  print_registries
+  if [ -e "$CONFIG/pr-follow" ]; then
+    printf 'PR following is enabled: for follow or unfollow requests, read %s/docs/configuration.md (Explicit PR follows).\n' "$FM_ROOT"
+  fi
+}
+
 AGENTS_START_HASH=
 if [ "$REEMIT" -eq 0 ] && [ "$SESSION_SOURCE" = startup ]; then
   AGENTS_START_HASH=$(hash_file_sha256 "$FM_ROOT/AGENTS.md" 2>/dev/null || true)
 fi
 
-if [ "$REEMIT" -eq 1 ]; then
+# --- 1. lock -----------------------------------------------------------
+# Taken before anything prints, so the rules check below can use its verdict
+# and the summary is chosen before its header is.
+stage lock
+LOCK_OUT=$("$SCRIPT_DIR/fm-lock.sh" 2>&1)
+LOCK_RC=$?
+READ_ONLY=0
+[ "$LOCK_RC" -eq 0 ] || READ_ONLY=1
+RULES_LINE=
+[ "$SUMMARY_CANDIDATE" -eq 0 ] || check_always_loaded_rules
+[ "$SUMMARY" -eq 0 ] || stage_list "$SESSION_START_SUMMARY_STAGES"
+
+if [ "$SUMMARY" -eq 1 ]; then
+  if [ "$REEMIT" -eq 1 ]; then
+    printf 'SESSION START (CONTEXT RE-EMIT) - %s: this session took the helm at its own startup and only lost its context, so the sweeps startup ran are not repeated; queued wakes are still this turn'"'"'s to drain.\n' "$FM_HOME"
+  else
+    printf 'SESSION START - %s\n' "$FM_HOME"
+  fi
+elif [ "$REEMIT" -eq 1 ]; then
   # First in the output on purpose: a harness that spills a large hook output
   # delivers only a short head inline (Claude: about 2,000 characters), so this
   # cue is the part that must survive a spill the pointers below did not prevent.
@@ -800,15 +1343,15 @@ if [ "$REEMIT" -eq 1 ]; then
 else
   section "SESSION START - $FM_HOME"
 fi
-# --- 1. lock -----------------------------------------------------------
-stage lock
-subsection "LOCK"
-LOCK_OUT=$("$SCRIPT_DIR/fm-lock.sh" 2>&1)
-LOCK_RC=$?
-printf '%s\n' "$LOCK_OUT"
-READ_ONLY=0
-if [ "$LOCK_RC" -ne 0 ]; then
-  READ_ONLY=1
+[ "$SUMMARY" -eq 1 ] || subsection "LOCK"
+if [ "$SUMMARY" -eq 1 ]; then
+  printf '%s\n' "$LOCK_OUT" | sed 's/^/LOCK: /'
+else
+  printf '%s\n' "$LOCK_OUT"
+fi
+if [ "$READ_ONLY" -eq 1 ] && [ "$SUMMARY" -eq 1 ]; then
+  printf 'READ-ONLY SESSION: fleet lock ownership was not verified, so this session skipped every mutating step and must not spawn, steer, merge, drain, or otherwise change fleet state until that resolves.\n'
+elif [ "$READ_ONLY" -eq 1 ]; then
   BAR='●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━'
   {
     printf '%s\n' "$BAR"
@@ -831,7 +1374,11 @@ print_agents_refresh_if_required "$REBUILDING_SESSION_PID"
 # local or receipt-proven inherited grant says otherwise (bin/fm-role-lib.sh).
 # Purely local resolution - no network, no gh call.
 stage role
-subsection "HOME ROLE"
+if [ "$SUMMARY" -eq 1 ]; then
+  printf 'ROLE: '
+else
+  subsection "HOME ROLE"
+fi
 FM_HOME="$FM_HOME" FM_CONFIG_OVERRIDE="$CONFIG" "$SCRIPT_DIR/fm-role.sh" report 2>/dev/null \
   || printf 'fm-role: unknown (bin/fm-role.sh report failed)\n'
 
@@ -860,6 +1407,17 @@ if [ "$READ_ONLY" -eq 0 ]; then
   [ "$REEMIT" -eq 0 ] || NETWORK_STAGE_LOCKED=0
   "$SCRIPT_DIR/fm-startup-network.sh" start \
     --locked "$NETWORK_STAGE_LOCKED" --harvest-pid $$ >/dev/null 2>&1 || true
+  # The rule check's skill marks describe what the context held before this
+  # start or compaction, so they go (bin/fm-rule-pretool-check.sh owns them).
+  "$SCRIPT_DIR/fm-rule-pretool-check.sh" --reset --state-dir "$STATE" >/dev/null 2>&1 || true
+fi
+# A rule check that cannot run lets every command through, so prove it here;
+# only a failure prints, as a RULE_CHECK line in the BOOTSTRAP section.
+RULE_CHECK_OUT=$("$SCRIPT_DIR/fm-rule-pretool-check.sh" --self-test 2>&1) || true
+
+if [ "$SUMMARY_CANDIDATE" -eq 1 ]; then
+  stage rules
+  printf '%s\n' "$RULES_LINE"
 fi
 
 # --- 2. bootstrap --------------------------------------------------------
@@ -867,7 +1425,7 @@ fi
 # the deferred stage above is running right now, and running it twice would both
 # re-block this digest and race the worker's sweeps against themselves.
 stage bootstrap
-subsection "BOOTSTRAP"
+[ "$SUMMARY" -eq 1 ] || subsection "BOOTSTRAP"
 if [ "$READ_ONLY" -eq 1 ]; then
   BOOT_OUT=$(FM_BOOTSTRAP_DETECT_ONLY=1 FM_BOOTSTRAP_NETWORK=skip \
     FM_TASKS_AXI_COMPATIBLE="$TASKS_AXI_COMPATIBLE" \
@@ -884,7 +1442,11 @@ else
       "$SCRIPT_DIR/fm-bootstrap.sh" 2>&1
   )
 fi
-if [ -n "$BOOT_OUT" ]; then
+[ -z "$RULE_CHECK_OUT" ] || BOOT_OUT="${BOOT_OUT:+$BOOT_OUT
+}$RULE_CHECK_OUT"
+if [ "$SUMMARY" -eq 1 ]; then
+  : # printed after the state lines (print_summary_tail)
+elif [ -n "$BOOT_OUT" ]; then
   printf '%s\n' "$BOOT_OUT"
 else
   printf '(silent - all good)\n'
@@ -930,7 +1492,13 @@ wake_count_words() {  # <n> <singular> <plural>
 }
 
 stage wake-queue
-subsection "WAKE QUEUE"
+if [ "$SUMMARY" -eq 1 ]; then
+  printf 'WAKE QUEUE: '
+else
+  subsection "WAKE QUEUE"
+fi
+SUMMARY_T3_OUT=
+WAKE_PREVIEW_OUT=
 if [ "$READ_ONLY" -eq 1 ]; then
   QLEN=0
   [ -s "$STATE/.wake-queue" ] && QLEN=$(grep -c . "$STATE/.wake-queue" 2>/dev/null || printf '0')
@@ -954,7 +1522,11 @@ else
   WAKE_SUMMARY=$(mktemp "${TMPDIR:-/tmp}/fm-wake-preview.XXXXXX" 2>/dev/null) || WAKE_SUMMARY=
   DRAIN_OUT=
   if [ -n "$WAKE_SUMMARY" ]; then
-    DRAIN_OUT=$("$SCRIPT_DIR/fm-wake-drain.sh" --preview "$WAKE_SUMMARY" 2>&1) || true
+    if [ "$SUMMARY" -eq 1 ]; then
+      DRAIN_OUT=$("$SCRIPT_DIR/fm-wake-drain.sh" --preview "$WAKE_SUMMARY" --compact 2>&1) || true
+    else
+      DRAIN_OUT=$("$SCRIPT_DIR/fm-wake-drain.sh" --preview "$WAKE_SUMMARY" 2>&1) || true
+    fi
   fi
   WAKE_ROWS=$(wake_summary_value "$WAKE_SUMMARY" rows)
   WAKE_UNUSABLE=$(wake_summary_value "$WAKE_SUMMARY" unusable)
@@ -1016,7 +1588,7 @@ else
   WAKE_PREVIEW_OUT=$BRANCH_REPLAY_OUT
   [ -z "$DRAIN_OUT" ] || WAKE_PREVIEW_OUT="${WAKE_PREVIEW_OUT:+$WAKE_PREVIEW_OUT
 }$DRAIN_OUT"
-  print_wake_preview "$WAKE_PREVIEW_OUT"
+  [ "$SUMMARY" -eq 1 ] || print_wake_preview "$WAKE_PREVIEW_OUT"
   # A home signed in to T3 Code recovers the T3 workers a server restart ended
   # (bin/fm-t3-restart.sh owns detection and recovery); silent unless the
   # server restarted since this home last recorded it. Other homes run nothing.
@@ -1026,7 +1598,9 @@ else
       "$SCRIPT_DIR/fm-t3-restart.sh" recover 2>&1) \
       || T3_RESTART_OUT="${T3_RESTART_OUT:+$T3_RESTART_OUT
 }t3-restart: recovery stopped before it finished; rerun bin/fm-t3-restart.sh recover"
-    if [ -n "$T3_RESTART_OUT" ]; then
+    if [ -n "$T3_RESTART_OUT" ] && [ "$SUMMARY" -eq 1 ]; then
+      SUMMARY_T3_OUT=$T3_RESTART_OUT
+    elif [ -n "$T3_RESTART_OUT" ]; then
       subsection "T3 RESTART"
       printf '%s\n' "$T3_RESTART_OUT"
     fi
@@ -1089,6 +1663,11 @@ if [ "$PRIMARY_HARNESS" = omp ]; then
 fi
 SUPERVISION_ARGS=(--harness "$PRIMARY_HARNESS" --read-only "$READ_ONLY" --afk "$AFK_PRESENT" \
   --afk-mode "$AFK_MODE" --x-mode "$X_MODE_PRESENT")
+if [ "$SUMMARY" -eq 1 ]; then
+  print_summary_tail
+  record_session_start_completion
+  exit 0
+fi
 if [ "$REEMIT" -eq 1 ]; then
   section "SUPERVISION OPERATING INSTRUCTIONS - primary harness: $PRIMARY_HARNESS"
   printf 'Not reprinted in a context re-emit; print them before arming, repairing, or ending a\n'
@@ -1128,7 +1707,8 @@ data/backlog.md or state/*.status: re-reading everything defeats the entire
 point of this command.
 
 Go to a source directly only when:
-  - this digest flagged it ABSENT (then rebuild or create it per AGENTS.md),
+  - this digest flagged it ABSENT (then rebuild or create it per the
+    session-start-recovery skill),
   - its contents looked unparseable or corrupt,
   - an individual full status log is needed for older wake-event history, or a
     status line was capped and its tail matters (each task's full log path is
@@ -1164,11 +1744,10 @@ for meta in "$STATE"/*.meta; do
   [ "$REEMIT" -eq 1 ] || cat "$meta"
 
   window=$(fm_meta_get "$meta" window)
-  target=$(fm_backend_target_of_meta "$meta")
   if [ -n "$window" ]; then
     backend=$(fm_backend_of_meta "$meta")
     endpoint_rc=0
-    fm_session_start_endpoint_read "$backend" "${target:-$window}" "fm-$id" || endpoint_rc=$?
+    fm_session_start_worker_read "$meta" "$id" 0 >/dev/null || endpoint_rc=$?
     # Only the timeout owner's own statuses mean the read itself failed: 124 is
     # the bound firing and >=128 is a signal death. Every other nonzero status
     # is the probe's own verdict that the endpoint is gone.
@@ -1207,54 +1786,9 @@ done
 [ "$ORPHAN_STATUS_FOUND" -eq 1 ] || printf '(none)\n'
 
 subsection "AFK"
-# The away posture is the record (bin/fm-afk-contract.sh); the legacy flag
-# still marks a running daemon on the harnesses that launch one.
-# A quiet record (bin/fm-afk-contract.sh mode) is a present captain: it holds
-# nothing for a return.
-if [ -f "$STATE/.afk-contract" ]; then
-  if [ "$("$SCRIPT_DIR/fm-afk-contract.sh" mode 2>/dev/null)" = quiet ]; then
-    printf 'present - quiet mode recorded at %s (the captain is present and nothing is held for a return: requested actions proceed under ordinary attended authority; only an explicit /quiet off exits it)' \
-      "$("$SCRIPT_DIR/fm-afk-contract.sh" field entered 2>/dev/null || printf unknown)"
-  else
-    printf 'present - away posture recorded at %s (hold-for-return only; bin/fm-afk-contract.sh readback for the mandate)' \
-      "$("$SCRIPT_DIR/fm-afk-contract.sh" field entered 2>/dev/null || printf unknown)"
-  fi
-  if [ -e "$STATE/.afk" ]; then
-    if [ "$AFK_MODE" = quiet ]; then
-      printf '; the quiet daemon owns the watcher.\n'
-    else
-      printf '; the away daemon owns the watcher.\n'
-    fi
-  else
-    printf '; no daemon runs, the ordinary supervision session continues.\n'
-  fi
-elif [ -e "$STATE/.afk" ]; then
-  if [ "$AFK_MODE" = quiet ]; then
-    printf 'present - quiet-mode supervision is active; the daemon owns the watcher, only an explicit /quiet off exits it (legacy flag with no posture record).\n'
-  else
-    printf 'present - away-mode supervision is active; the daemon owns the watcher (legacy flag with no posture record).\n'
-  fi
-else
-  printf 'absent\n'
-fi
+print_away_posture
 
-# Public commitments made through the myfirstmate relay. A promise to reply in a
-# public thread must survive compaction and restart, so it is surfaced from disk
-# here rather than from conversation memory. fm-public-followup-lib.sh owns both
-# gates: a home that never opted into the relay runs one [ -f ] test, prints no
-# subsection, and never reaches fm-public-followup.sh.
-if fm_pf_relay_active "$FM_HOME" \
-  && { fm_pf_has_registrations "$STATE" || fm_pf_has_events "$STATE"; }; then
-  PUBLIC_FOLLOWUP=$("$SCRIPT_DIR/fm-public-followup.sh" pending 2>/dev/null) || PUBLIC_FOLLOWUP=
-  if [ -n "$PUBLIC_FOLLOWUP" ]; then
-    subsection "Public commitments"
-    printf '%s\n' "$PUBLIC_FOLLOWUP"
-    printf '\nEach line is a public loop this home still holds: a reply still owed, or an open loop with nothing owed.\n'
-    printf 'Reconcile terminal results with %s/bin/fm-public-followup.sh consume, then deliver a ready one with\n' "$FM_ROOT"
-    printf '%s/bin/fm-public-followup.sh deliver <id>. Hand a delivered loop on with rechain, or close it with\n' "$FM_ROOT"
-    printf '%s/bin/fm-public-followup.sh retire <id> --reason "...". Load fmx-respond for the procedure.\n' "$FM_ROOT"
-  fi
-fi
+print_public_commitments
 
 # --- 7. network checks ------------------------------------------------------
 # Deliberately here and not later: these lines are actionable (a stuck clone, a
@@ -1370,24 +1904,5 @@ The digest above is complete for this session start. The READ-ONCE CONTRACT
 section near the top of it governs what may still be read from disk.
 EOF
 
-if [ "$READ_ONLY" -eq 0 ] && [ "$REEMIT" -eq 0 ]; then
-  COMPLETION_RECORDED=0
-  COMPLETION_PID=$(cat "$STATE/.lock" 2>/dev/null || true)
-  fm_session_pid_valid "$COMPLETION_PID" || COMPLETION_PID=
-  COMPLETION_TMP=$(mktemp "$STATE/.session-start-complete.XXXXXX" 2>/dev/null || true)
-  if [ -n "$COMPLETION_PID" ] && [ -n "$COMPLETION_TMP" ] \
-    && printf '%s\n' "$COMPLETION_PID" > "$COMPLETION_TMP" 2>/dev/null \
-    && mv -f "$COMPLETION_TMP" "$COMPLETION_FILE" 2>/dev/null; then
-    COMPLETION_RECORDED=1
-  else
-    [ -z "$COMPLETION_TMP" ] || rm -f "$COMPLETION_TMP" 2>/dev/null || true
-    printf '\nSESSION_START_COMPLETION: not recorded - the next compaction will run a full startup.\n'
-  fi
-  if [ "$SESSION_SOURCE" = startup ] && [ "$COMPLETION_RECORDED" -eq 1 ] && [ -n "$AGENTS_START_HASH" ]; then
-    if ! write_agents_baseline "$COMPLETION_PID" "$AGENTS_START_HASH"; then
-      printf '\nSESSION_START_AGENTS_BASELINE: not recorded - a later supported rebuild will re-emit AGENTS.md.\n'
-    fi
-  fi
-fi
-
+record_session_start_completion
 exit 0

@@ -434,7 +434,7 @@ test_bootstrap_sweep_nudges_only_instruction_change() {
 
   info_line=$(printf '%s\n' "$out" | grep '^BOOTSTRAP_INFO: nudged fm-sm-instr ' || true)
   [ -n "$info_line" ] || fail "no BOOTSTRAP_INFO nudge line emitted (got: $out)"
-  assert_contains "$info_line" "firstmate was updated to the latest - please re-read your AGENTS.md and preferences/ to pick up the new instructions." \
+  assert_contains "$info_line" "firstmate was updated to the latest - please re-read your AGENTS.md, preferences/ and docs/supervision-protocols/core/ to pick up the new instructions." \
     "successful nudge report should include the exact message sent"
   assert_not_contains "$out" "NUDGE_SECONDMATES:" "successful nudge must not leave a firstmate action item"
   assert_not_contains "$out" "sm-readme" "readme-only advance is not nudged"
@@ -502,7 +502,7 @@ test_bootstrap_nudge_retry_rejects_malformed_marker_id() {
     printf 'home=%s\n' "$evil"
     printf 'commit=%s\n' "$c1"
     printf 'instructions=AGENTS.md\n'
-    printf 'message=firstmate was updated to the latest - please re-read your AGENTS.md and preferences/ to pick up the new instructions.\n'
+    printf 'message=firstmate was updated to the latest - please re-read your AGENTS.md, preferences/ and docs/supervision-protocols/core/ to pick up the new instructions.\n'
   } > "$marker"
   {
     printf 'window=firstmate:fm-evil\n'
@@ -545,7 +545,7 @@ test_bootstrap_nudge_failure_records_retry_marker() {
   marker="$w/home/state/.secondmate-nudge-pending/sm-instr.pending"
   assert_present "$marker" "failed nudge should leave a retry marker"
   assert_grep "selector=fm-sm-instr" "$marker" "retry marker should pin the stable selector"
-  assert_grep "message=firstmate was updated to the latest - please re-read your AGENTS.md and preferences/ to pick up the new instructions." \
+  assert_grep "message=firstmate was updated to the latest - please re-read your AGENTS.md, preferences/ and docs/supervision-protocols/core/ to pick up the new instructions." \
     "$marker" "retry marker should pin the exact message"
   pass "T8c failed bootstrap nudge is surfaced and recorded for retry"
 }
@@ -1339,7 +1339,7 @@ remote_marker() {  # <w> <owed:0|1|legacy>
   mkdir -p "${marker%/*}"
   {
     printf 'id=sm\nselector=fm-sm\nhome=%s\ncommit=\ninstructions=remote\n' "$1/sm"
-    printf 'message=%s\nremote=1\n' 'Firstmate instructions or inherited config changed on this host. Re-read AGENTS.md, preferences/ and the inherited config files before further work.'
+    printf 'message=%s\nremote=1\n' 'Firstmate instructions or inherited config changed on this host. Re-read AGENTS.md, preferences/, docs/supervision-protocols/core/ and the inherited config files before further work.'
     [ "$2" = legacy ] || printf 'owed=%s\n' "$2"
   } > "$marker"
 }

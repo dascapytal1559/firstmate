@@ -360,6 +360,25 @@ status_is_paused() {  # <status-line>
   [ "$verb" = "${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}" ]
 }
 
+# The run state a status line declares: paused, working, parked
+# (needs-decision), blocked, done, failed, or unknown for anything else, a
+# decision-closing resolved: line included. The one verb-to-state map, read by
+# bin/fm-crew-state.sh for its status-log state.
+status_line_state() {  # <status-line>
+  if status_is_paused "$1"; then
+    echo paused
+    return
+  fi
+  case "$(status_line_verb "$1")" in
+    working)        echo working ;;
+    needs-decision) echo parked ;;
+    blocked)        echo blocked ;;
+    done)           echo "done" ;;
+    failed)         echo failed ;;
+    *)              echo unknown ;;
+  esac
+}
+
 # 0 if a status line's leading verb is the verified captain-held transfer verb.
 # The same pure verb read as status_is_paused, and the discriminator a supervisor
 # needs once a declared wait has already been recognized: the two declarations get
@@ -1167,6 +1186,24 @@ EOF
   [ -n "$current" ] || current=$(status_declared_wait_line "$1")
   [ -n "$current" ] || current=$(last_status_line "$1")
   printf '%s\n' "$current"
+}
+
+# What the task says now, beside its open decisions: the newest crew-declared
+# event (last_crew_status_line, so a supervisor's resolved or captain-held
+# annotation is never it) as "<verb>: <note>", or nothing when that event is
+# itself a needs-decision or blocked declaration, which the open set already
+# shows. A decision opened at round 0 of a review board whose worker has since
+# written "note: round 3 live" therefore reads at round 3. Point-in-time and
+# cursor-free, like status_open_decisions.
+status_open_decision_newest() {  # <status-file>
+  local line verb note
+  [ ! -L "$1" ] || return 0
+  line=$(last_crew_status_line "$1")
+  [ -n "$line" ] || return 0
+  status_line_verb "$line" verb
+  case "$verb" in needs-decision|blocked|'') return 0 ;; esac
+  status_line_note "$line" note
+  printf '%s: %s\n' "$verb" "$note"
 }
 
 # The subset of status_open_decisions the task raised about its own work: a
@@ -2948,6 +2985,11 @@ crew_is_paused() {  # <id>
 # crew_gate_awaits_human_decision below is its only consumer.
 FM_GATE_HUMAN_DECISION='ask-user: authority decision'
 
+# The prefix of the component bin/fm-crew-state.sh mints right after
+# FM_GATE_HUMAN_DECISION, carrying a digest of that gate's raw findings table;
+# crew_parked_human_gate below is its only consumer.
+FM_GATE_FINDINGS_CHECKSUM_PREFIX='ask-user findings checksum: '
+
 # 0 if crew <id>'s authoritative current state is a no-mistakes gate whose answer
 # is owed by a human rather than by the crewmate itself.
 #
@@ -2988,6 +3030,34 @@ crew_gate_awaits_human_decision() {  # <id> [state-line] -> <run-id> on stdout
   [ -n "$human" ] && [ -n "$run" ] || return 1
   case "$run" in *[[:space:]]*) return 1 ;; esac
   printf '%s\n' "$run"
+}
+
+# Prints "<run>\t<step>\t<findings-checksum>" when crew <id>'s authoritative
+# current state is a gate owed a human, by exactly the test
+# crew_gate_awaits_human_decision applies, else fails. <step> is the gate name
+# from the verdict's `parked at <step>` component, which is the <step> of the
+# `nm-<run>-<step>` key the brief mandates for a gate escalation, and the
+# checksum is the FM_GATE_FINDINGS_CHECKSUM_PREFIX component. A verdict naming no
+# step or no checksum cannot key a once-per-gate notice, so it fails.
+# Same cost and caveat as crew_absorb_class: one fm-crew-state.sh read.
+crew_parked_human_gate() {  # <id> <read-budget-seconds> -> "<run>\t<step>\t<checksum>"
+  local id=$1 line run step='' checksum='' rest part
+  [ -n "$id" ] || return 1
+  line=$(fm_run_timed "$2" "$FM_CREW_STATE_BIN" "$id" 2>/dev/null) || return 1
+  [ -n "$line" ] || return 1
+  run=$(crew_gate_awaits_human_decision "$id" "$line") || return 1
+  rest="$line · "
+  while [ -n "$rest" ]; do
+    part=${rest%% · *}
+    rest=${rest#* · }
+    case "$part" in
+      "parked at "?*) step=${part#parked at }; step=${step%%:*} ;;
+      "$FM_GATE_FINDINGS_CHECKSUM_PREFIX"?*) checksum=${part#"$FM_GATE_FINDINGS_CHECKSUM_PREFIX"} ;;
+    esac
+  done
+  case "$step" in ''|*[[:space:]]*) return 1 ;; esac
+  case "$checksum" in ''|*[[:space:]]*) return 1 ;; esac
+  printf '%s\t%s\t%s\n' "$run" "$step" "$checksum"
 }
 
 # 0 if crew <id>'s authoritative current state is an attributed no-mistakes run

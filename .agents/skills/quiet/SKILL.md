@@ -2,6 +2,7 @@
 name: quiet
 description: >-
   Enter quiet supervision mode when the captain invokes /quiet or asks for quiet mode, quiet-while-present, or fewer routine wake turns while they stay in the session.
+  Also load it when `state/.afk` already exists in quiet mode (`fm_afk_mode` in `bin/fm-wake-lib.sh`).
   Unlike /afk, ordinary captain chat does not exit it; only an explicit `/quiet off` does.
 user-invocable: true
 metadata:
@@ -50,7 +51,7 @@ For captain-held rechecks under quiet, see [architecture](../../../docs/architec
 ## How to exit quiet mode
 
 Unlike `/afk`, ordinary chat is never the exit signal - that is the entire
-point of this mode (AGENTS.md section 8's away-mode stub, quiet branch).
+point of this mode (this skill's description).
 
 - Only an explicit `/quiet off` (or the captain plainly asking to leave quiet
   mode / resume normal supervision) exits it: run `bin/fm-afk-return.sh`

@@ -694,6 +694,18 @@
       "audience": "maintainer-verification"
     },
     {
+      "path": "tests/fixtures/codex-0.172.0-hooks/browser.txt",
+      "audience": "maintainer-verification"
+    },
+    {
+      "path": "tests/fixtures/codex-0.172.0-hooks/event.txt",
+      "audience": "maintainer-verification"
+    },
+    {
+      "path": "tests/fixtures/codex-0.172.0-hooks/picker.txt",
+      "audience": "maintainer-verification"
+    },
+    {
       "path": ".agents/skills/agent-skill-trigger-index/SKILL.md",
       "audience": "agent-runtime"
     },
@@ -723,6 +735,26 @@
     },
     {
       "path": ".agents/skills/validation-supervision/SKILL.md",
+      "audience": "agent-runtime"
+    },
+    {
+      "path": ".agents/skills/knowledge-routing/SKILL.md",
+      "audience": "agent-runtime"
+    },
+    {
+      "path": ".agents/skills/task-dispatch/SKILL.md",
+      "audience": "agent-runtime"
+    },
+    {
+      "path": "docs/supervision-protocols/core/claude.md",
+      "audience": "agent-runtime"
+    },
+    {
+      "path": "docs/supervision-protocols/core/supervision-host.md",
+      "audience": "agent-runtime"
+    },
+    {
+      "path": "docs/supervision-protocols/core/t3-thread.md",
       "audience": "agent-runtime"
     }
   ]

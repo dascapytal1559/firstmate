@@ -97,6 +97,9 @@
 #     reconcile_inventory independently of projection trust.
 #     Actionable captain holds appear in decisions_open; every captain hold remains
 #     in the bounded queued inventory with its structured classification metadata.
+#     A row the captain parked (hold kind parked, docs/configuration.md "Parked")
+#     is never one of the home's holds: it stays only in queued, where Bearings
+#     counts it, so a home whose only held rows are parked has no active work.
 #     Generated captain-hold rows in decisions_open and queued carry the full
 #     question for presentation; their overview summary, reason, title, and
 #     hold_reason fields stay bounded.
@@ -1102,6 +1105,7 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file>
             | {id:$t.id,key,verb,summary:(.summary | trunc(160)),reason:null,source:"status"} ])) as $decisions_all
     | ([ $queued_all[]
          | select((.unresolved_blocker_ids | length) > 0 or (.hold_reason != null and .hold_kind != null))
+         | select(.hold_kind != "parked")
          | {id:(.id | trunc(120)),title:(.title | trunc(90)),
             blocked_by:((.unresolved_blocker_ids | join(",")) | if . == "" then null else trunc(120) end),
             blocked_by_ids:(.blocked_by_ids | map(trunc(120))),
@@ -1998,19 +2002,17 @@ secondmate_landed_from_current_json() {  # <secondmate-current-json-file> <outpu
     | .records |= sort_by([(.completion.date // ""), .id]) | .records |= reverse' > "$2"
 }
 
+# One find and one jq for all reports: a process per report cost seconds on a
+# home with a thousand historical reports. find's exact-case -name, its default
+# of not following symlinks, and its read diagnostics on stderr are the contract;
+# the status is jq's, so an unreadable folder reports and the list still builds.
 scout_report_lines() {
-  local report id
   if [ ! -d "$DATA" ]; then
     jq -n '[]'
     return 0
   fi
-  LC_ALL=C find "$DATA" -mindepth 2 -maxdepth 2 -type f -name report.md -print \
-    | sort \
-    | while IFS= read -r report; do
-      id=$(basename "$(dirname "$report")")
-      jq -n --arg id "$id" --arg path "$report" '{id:$id,path:$path}'
-    done \
-    | jq -s 'sort_by(.id)'
+  LC_ALL=C find "$DATA" -mindepth 2 -maxdepth 2 -type f -name report.md -print0 \
+    | jq -Rs 'split("\u0000") | map(select(length > 0) | {id:(split("/")[-2]),path:.}) | sort_by(.id)'
 }
 
 BACKLOG_JSON=$(backlog_json) || { echo "fm-fleet-snapshot: backlog read failed" >&2; exit 1; }

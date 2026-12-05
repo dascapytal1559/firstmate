@@ -36,11 +36,13 @@ Outside T3 Code:
 
 - [Priorities and objectives](FORK.md#priorities-and-objectives): every check-in opens with this home's priorities and high level objectives.
 - [Ideas in the backlog](FORK.md#ideas-in-the-backlog): the backlog keeps ideas the captain may pick up apart from work, never dispatched.
+- [Parked pile](FORK.md#parked-pile): what the captain parks has no date, is never started or brought up, and comes back exactly as it was when he asks.
 - ["When no worker is running"](FORK.md#when-no-worker-is-running): "do X when the fleet goes idle" fires the moment the last worker's turn ends.
 - [No CI by default](FORK.md#no-ci-by-default): no-mistakes runs here do not wait for CI, and clones inherit that.
 - [Live review boards](FORK.md#live-review-boards): a worker's review board passes on each message the captain sends at once, and the worker says "got it" right away.
 - [Designed review boards](FORK.md#designed-review-boards): a worker's review board is designed for its own subject, in day and night and at phone width, from one short guide.
 - [Local midnight](FORK.md#local-midnight): a decision put off to a date returns at the start of that day where the captain is.
+- [Quick report list](FORK.md#quick-report-list): Bearings lists past reports in one pass, a fraction of a second instead of seconds on a home with a thousand reports.
 - [Reported landings](FORK.md#reported-landings): a `local-only` ready report names its commit and exactly that commit lands, stage after stage, with no stored record to go stale.
 - [Trusted review wakes](FORK.md#trusted-review-wakes): a worker parked on review restarts only for review activity from trusted people.
 - [Codex efforts](FORK.md#codex-efforts): a Codex model's efforts come from Codex's own catalog, not a model name.
@@ -52,6 +54,8 @@ Outside T3 Code:
 - [Overnight starts](FORK.md#overnight-starts): the away worker limit counts only working workers and is a fixed number per home, a start it refuses runs by itself once a worker stops, and nightly upstream merges land overnight; a start dropped at its deadline is named, with why.
 - [Inbox notes stay in view](FORK.md#inbox-notes-stay-in-view): an inbox note nobody has acknowledged is listed with its age at every queue read and session start.
 - [The night's journal reaches main](FORK.md#the-nights-journal-reaches-main): the overnight supervisor hands the main session's own work back to it at once, the night's journal joins the away words, and a home can keep a turn from ending until its own check passes.
+- [A lean contract](FORK.md#a-lean-contract): each session starts with less to read, a rule that binds at one moment loads at that moment, and a Claude home's session start is a short summary.
+- [Rule changes checked on the way in](FORK.md#rule-changes-checked-on-the-way-in): a change to one of the captain's rule files is refused until the rules runbook is loaded, for FirstMate and its Claude workers alike.
 
 Details and pictures: [FORK.md](FORK.md). The rest of this README is upstream's.
 
@@ -136,7 +140,7 @@ Codex uses bounded foreground checkpoints by default and offers a [model-free na
 OpenCode uses a TUI plugin.
 Cursor Agent CLI is verified as a primary too, using a tracked project-scope `.cursor/hooks.json` whose `stop` hook parks on the watcher between turns, closest in shape to Claude Code's.
 Launch it with `--trust`, or none of its project hooks load; it also has no turn-end hook in headless `cursor-agent -p`, so run the primary session interactively.
-Antigravity CLI (`agy`) is verified as a primary too, using a tracked project-local `.agents/hooks.json` whose Stop hook parks on the watcher between turns like Cursor's.
+Antigravity CLI (`agy`) is verified as a primary too, using a tracked project-local `.agents/hooks.json` whose Stop hook parks on the watcher between turns like Cursor's by default and offers an opt-in background rewaker (`config/agy-async`) so the session idles between turns like Claude Code's; see [its supervision protocol](docs/supervision-protocols/agy.md).
 
 ### Install and launch
 

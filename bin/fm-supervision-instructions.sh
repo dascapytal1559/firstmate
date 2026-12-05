@@ -15,6 +15,15 @@
 # treat a reply T3 forwarded from a worker's thread; a secondmate
 # home never does, since a secondmate reaches the captain only through its
 # parent channel.
+#
+# A Claude home whose CLAUDE.local.md loads the supervision core files
+# (docs/supervision-protocols/core/, the always-loaded part of the protocols
+# above) needs only the state, not the block: --core-files prints, one per
+# line and relative to the checkout, the core files this session needs (the
+# harness's own, supervision-host.md when the host runs, t3-thread.md in a T3
+# thread under the rule above), and --state-line prints the current state as
+# one SUPERVISION: line. bin/fm-session-start.sh checks the first against the
+# home's imports and prints the second when they match.
 set -eu
 
 # Template replacements must stay literal on Bash 5.2+ and stock macOS Bash.
@@ -35,14 +44,20 @@ AFK=0
 AFK_MODE=away
 X_MODE=0
 REPAIR_LINE=0
+STATE_LINE=0
+CORE_FILES=0
 QUEUE_PENDING=0
 
 usage() {
   cat <<'EOF'
-Usage: fm-supervision-instructions.sh [--harness <name>] [--read-only 0|1] [--afk 0|1] [--afk-mode away|quiet] [--x-mode 0|1] [--repair-line] [--queue-pending 0|1]
+Usage: fm-supervision-instructions.sh [--harness <name>] [--read-only 0|1] [--afk 0|1] [--afk-mode away|quiet] [--x-mode 0|1] [--repair-line|--state-line|--core-files] [--queue-pending 0|1]
 
 Print the current primary harness's supervision operating instructions.
 With --repair-line, print one concise repair instruction for guard and hook messages.
+With --state-line, print only the current state as one SUPERVISION: line, for a
+session whose always-loaded rules hold the protocol core.
+With --core-files, print the docs/supervision-protocols/core/ files this session
+needs, one per line, relative to the checkout.
 --afk-mode only matters when --afk 1 (present); it selects the away-mode vs
 quiet-mode (kunchenguid/firstmate#2356) wording, and defaults to away.
 EOF
@@ -92,6 +107,14 @@ while [ "$#" -gt 0 ]; do
       ;;
     --repair-line)
       REPAIR_LINE=1
+      shift
+      ;;
+    --state-line)
+      STATE_LINE=1
+      shift
+      ;;
+    --core-files)
+      CORE_FILES=1
       shift
       ;;
     -h|--help)
@@ -257,7 +280,13 @@ repair_line() {
       printf '%s%s\n' "$prefix" 'watcher supervision is owned by the stop-hook park; inspect the hook registration and watcher startup path before ending the turn.'
       ;;
     agy)
-      if [ -n "$HOST_SNIPPET" ]; then
+      if [ -e "$CONFIG/agy-async" ]; then
+        if [ -n "$HOST_SNIPPET" ]; then
+          printf '%s%s\n' "$prefix" 'supervision is owned by the Stop hook (.agents/hooks.json -> bin/fm-turnend-guard-agy.sh running the supervision host); inspect the hook registration and supervision host startup path before ending the turn.'
+        else
+          printf '%s%s\n' "$prefix" 'watcher supervision is owned by the Stop hook (.agents/hooks.json -> bin/fm-turnend-guard-agy.sh); inspect the hook registration and watcher startup path before ending the turn.'
+        fi
+      elif [ -n "$HOST_SNIPPET" ]; then
         printf '%s%s\n' "$prefix" 'supervision is owned by the Stop-hook park (.agents/hooks.json -> bin/fm-turnend-guard-agy.sh running the supervision host); inspect the hook registration and supervision host startup path before ending the turn.'
       else
         printf '%s%s\n' "$prefix" 'watcher supervision is owned by the Stop-hook park (.agents/hooks.json -> bin/fm-turnend-guard-agy.sh); inspect the hook registration and watcher startup path before ending the turn.'
@@ -297,7 +326,11 @@ ordinary_wake_line() {
       printf '%s\n' '- Ordinary wake: the stop-hook park (bin/fm-turnend-guard-cursor.sh) already owns watcher continuity; drain and handle the wake, and do not arm another cycle yourself.'
       ;;
     agy)
-      printf '%s\n' '- Ordinary wake: the Stop-hook park (bin/fm-turnend-guard-agy.sh) already owns watcher continuity; drain and handle the wake, and do not arm another cycle yourself.'
+      if [ -e "$CONFIG/agy-async" ]; then
+        printf '%s\n' '- Ordinary wake: the Stop hook (bin/fm-turnend-guard-agy.sh) already owns watcher continuity; drain and handle the wake, and do not arm another cycle yourself.'
+      else
+        printf '%s\n' '- Ordinary wake: the Stop-hook park (bin/fm-turnend-guard-agy.sh) already owns watcher continuity; drain and handle the wake, and do not arm another cycle yourself.'
+      fi
       ;;
     *)
       printf '%s\n' '- Ordinary wake: follow the continuation in the harness protocol below; do not use shell &.'
@@ -307,6 +340,46 @@ ordinary_wake_line() {
 
 if [ "$REPAIR_LINE" -eq 1 ]; then
   repair_line
+  exit 0
+fi
+
+# 0 when this session gets the T3 thread protocol: a locked session in a T3
+# thread, outside a secondmate home.
+wants_t3_thread() {
+  [ "$READ_ONLY" -eq 0 ] && [ -n "${T3CODE_THREAD_ID:-}" ] && ! fm_root_is_secondmate_home "$FM_ROOT"
+}
+
+if [ "$CORE_FILES" -eq 1 ]; then
+  [ ! -f "$DOC_DIR/core/$HARNESS.md" ] || printf 'docs/supervision-protocols/core/%s.md\n' "$HARNESS"
+  [ -z "$HOST_SNIPPET" ] || printf '%s\n' 'docs/supervision-protocols/core/supervision-host.md'
+  ! wants_t3_thread || printf '%s\n' 'docs/supervision-protocols/core/t3-thread.md'
+  exit 0
+fi
+
+if [ "$STATE_LINE" -eq 1 ]; then
+  if [ "$READ_ONLY" -eq 1 ]; then
+    line='read-only session: do not drain, arm, spawn, steer, merge, or repair fleet state here'
+  else
+    line='this session holds the lock and owns supervision'
+  fi
+  if [ "$AFK" -eq 1 ] && [ "$AFK_MODE" = quiet ]; then
+    line="$line; quiet mode on: load /quiet and keep normal supervision paused while the daemon owns the watcher (only an explicit /quiet off exits it)"
+  elif [ "$AFK" -eq 1 ]; then
+    line="$line; away mode on: load /afk and keep normal supervision paused while the daemon owns the watcher"
+  else
+    line="$line; away and quiet mode off"
+  fi
+  if [ "$X_MODE" -eq 1 ]; then
+    line="$line; X mode on: source $x_mode_env before launching any watcher process"
+  else
+    line="$line; X mode off"
+  fi
+  if [ -n "$HOST_SNIPPET" ]; then
+    line="$line; supervision host on"
+  else
+    line="$line; supervision host off"
+  fi
+  printf 'SUPERVISION: %s.\n' "$line"
   exit 0
 fi
 
@@ -345,7 +418,7 @@ if [ -n "$HOST_SNIPPET" ]; then
   render_snippet "$HOST_SNIPPET"
   printf '\n'
 fi
-if [ "$READ_ONLY" -eq 0 ] && [ -n "${T3CODE_THREAD_ID:-}" ] && ! fm_root_is_secondmate_home "$FM_ROOT"; then
+if wants_t3_thread; then
   render_snippet "$DOC_DIR/t3-thread.md"
   printf '\n'
 fi

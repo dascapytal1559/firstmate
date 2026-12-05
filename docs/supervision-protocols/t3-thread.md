@@ -7,9 +7,10 @@ Run `bin/fm-t3-worker-reply.sh` on the message to get its task, then treat his w
 
 T3 thread actions: when he snoozes or un-snoozes a worker's thread, T3 sends the same kind of message with a `thread-action:` line, and the reader prints that action on a second line after the task.
 Bring the records in line with it:
-- `snoozed`: park the item as when he says "snooze" in chat, with `bin/fm-tasks-axi.sh hold <id> --kind parked --reason "Snoozed in T3"`, adding `--until` the local date of its time when it has one.
-  An item held for an open captain call keeps that hold and takes the date through `bin/fm-captain-hold.sh hold <id> --reason <its reason> --until <date>` instead.
-- `unsnoozed`: lift that park with `bin/fm-tasks-axi.sh unhold <id>`, or re-hold a captain call without a date.
+- `snoozed` with no time: park the item with `bin/fm-parked-pile.sh park <id> --words "Snoozed in T3"`, which keeps an open call's question and never dates it.
+- `snoozed until <time>`: he named a date, so the item is scheduled, not parked, from the local date of that time.
+  An item held for an open captain call keeps that hold and takes the date through `bin/fm-captain-hold.sh hold <id> --reason <its reason> --until <date>`; other work takes `bin/fm-tasks-axi.sh hold <id> --kind future --reason "Snoozed in T3" --until <date>`.
+- `unsnoozed`: `bin/fm-parked-pile.sh unpark <id>` for a park; for a scheduled item, re-hold a captain call without a date, or lift the future hold with `bin/fm-tasks-axi.sh unhold <id>`.
 - A thread action whose thread no task records, where the reader exits 1, is acknowledged without action.
 
 Your own snooze and archive calls on a thread send no such message back.

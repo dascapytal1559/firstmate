@@ -165,6 +165,47 @@ test_wrapper_writes_through_to_home() {
   pass "fm-tasks-axi.sh writes, holds, archives, and reads relative body files through to the home from the code root"
 }
 
+# The split layout with the code root carrying the REAL committed .tasks.toml
+# (read from HEAD, so an operator's local edit cannot leak in) and no code-root
+# backlog link, so anything written under the code root's data/ is a leak.
+# Lifecycle transitions (what spawn and teardown call) and a direct write that
+# names the home's backlog with --file from the code root as its working
+# directory must leave that data/ empty: the tracked config used to pin the
+# archive to a cwd-relative data/done-archive.md, which sent the archive of a
+# foreign --file backlog into the code root.
+test_transitions_never_write_code_root_data() {
+  local dir home status
+  dir="$TMP_ROOT/transition-leak"
+  home="$dir/home"
+  mkdir -p "$dir/code/data" "$home/data" "$home/state" "$home/config"
+  git -C "$ROOT" show HEAD:.tasks.toml > "$dir/code/.tasks.toml" \
+    || fail "could not read the committed .tasks.toml"
+  printf 'backend = "markdown"\n\n[markdown]\npath = "data/backlog.md"\ndone_keep = 1\n' > "$home/.tasks.toml"
+  empty_backlog "$home/data/backlog.md"
+  wrapper_from_code "$dir" add tl-1 "first" >/dev/null || fail "add tl-1 failed"
+  wrapper_from_code "$dir" add tl-2 "second" >/dev/null || fail "add tl-2 failed"
+  status=$(cd "$dir/code" && FM_HOME="$home" FM_ROOT_OVERRIDE="$dir/code" bash -c '
+    . "$1/bin/fm-tasks-axi-lib.sh"
+    . "$1/bin/fm-backlog-transition-lib.sh"
+    for id in tl-1 tl-2; do
+      fm_backlog_start "$2/data" "$id" || { echo "start $id: $FM_BACKLOG_TRANSITION_ERROR"; exit 1; }
+      fm_backlog_done "$2/data" "$id" --note "closed" || { echo "done $id: $FM_BACKLOG_TRANSITION_ERROR"; exit 1; }
+    done
+  ' _ "$ROOT" "$home" 2>&1) || fail "lifecycle transitions failed: $status"
+  assert_grep "tl-1" "$home/data/done-archive.md" "the transition archive did not land beside the home's backlog"
+  assert_equals "" "$(ls -A "$dir/code/data")" "a lifecycle transition wrote under the code root's data/"
+
+  # A direct --file write whose working directory is the code root.
+  wrapper_from_code "$dir" add tl-3 "third" >/dev/null || fail "add tl-3 failed"
+  wrapper_from_code "$dir" add tl-4 "fourth" >/dev/null || fail "add tl-4 failed"
+  (cd "$dir/code" && tasks-axi "done" tl-3 --file "$home/data/backlog.md" --keep 0 >/dev/null 2>&1 \
+    && tasks-axi "done" tl-4 --file "$home/data/backlog.md" --keep 0 >/dev/null 2>&1) \
+    || fail "direct done with --file failed"
+  assert_grep "tl-3" "$home/data/done-archive.md" "the direct --file archive did not land beside the home's backlog"
+  assert_equals "" "$(ls -A "$dir/code/data")" "a direct --file write wrote under the code root's data/"
+  pass "lifecycle transitions and --file writes from the code root leave the code root's data/ empty"
+}
+
 test_wrapper_overrides_ambient_file() {
   local dir
   dir=$(make_split wrapper-ambient)
@@ -261,6 +302,40 @@ test_wrapper_keeps_ideas_out_of_ready() {
   pass "changing an idea's kind promotes it to work"
 }
 
+# The parked pile has one owner, bin/fm-parked-pile.sh, which never dates a
+# park and keeps a call's question; the wrapper refuses the writes that would
+# park around it, and refuses to start or lift a parked row.
+test_wrapper_refuses_parked_writes() {
+  local dir out rc before
+  dir=$(make_split parked)
+  wrapper_from_code "$dir" add pk-1 "some work" --kind ship >/dev/null || fail "add failed"
+  before=$(cat "$dir/home/data/backlog.md")
+  out=$(wrapper_from_code "$dir" hold pk-1 --reason "not now" --kind parked --until 2099-01-01 2>&1)
+  rc=$?
+  expect_code 2 "$rc" "hold --kind parked"
+  assert_contains "$out" "bin/fm-parked-pile.sh park" "the parked-hold refusal did not name the pile command"
+  out=$(wrapper_from_code "$dir" hold pk-1 --reason "not now" --kind=parked 2>&1)
+  rc=$?
+  expect_code 2 "$rc" "hold --kind=parked"
+  assert_equals "$before" "$(cat "$dir/home/data/backlog.md")" "a refused park still wrote the row"
+  wrapper_from_code "$dir" hold pk-1 --reason "after launch" --kind future --until 2099-01-01 >/dev/null \
+    || fail "a dated future hold was refused"
+
+  wrapper_from_code "$dir" add pk-2 "parked work" --kind ship >/dev/null || fail "add failed"
+  (cd "$dir/code" && TASKS_AXI_FILE="$dir/home/data/backlog.md" tasks-axi hold pk-2 --reason "set aside" --kind parked >/dev/null) \
+    || fail "could not write a parked fixture"
+  before=$(cat "$dir/home/data/backlog.md")
+  out=$(wrapper_from_code "$dir" start pk-2 2>&1)
+  rc=$?
+  expect_code 2 "$rc" "start of a parked row"
+  assert_contains "$out" "bin/fm-parked-pile.sh unpark pk-2" "the start refusal did not name unpark"
+  out=$(wrapper_from_code "$dir" unhold pk-2 2>&1)
+  rc=$?
+  expect_code 2 "$rc" "unhold of a parked row"
+  assert_equals "$before" "$(cat "$dir/home/data/backlog.md")" "a refused start or unhold changed the parked row"
+  pass "fm-tasks-axi.sh refuses to park around the pile, and to start or lift a parked row"
+}
+
 test_wrapper_single_home() {
   local dir
   dir="$TMP_ROOT/single-wrapper"
@@ -303,10 +378,12 @@ if [ "$HAVE_TASKS_AXI" = 1 ]; then
   test_wrapper_records_the_queueing_origin
   test_bare_tasks_axi_fork_is_detected
   test_wrapper_writes_through_to_home
+  test_transitions_never_write_code_root_data
   test_wrapper_overrides_ambient_file
   test_wrapper_refusals
   test_wrapper_refuses_add_start
   test_wrapper_keeps_ideas_out_of_ready
+  test_wrapper_refuses_parked_writes
   test_wrapper_single_home
 else
   echo "skip: tasks-axi not found; home-addressing cases not run"

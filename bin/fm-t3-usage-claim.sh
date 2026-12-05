@@ -24,7 +24,7 @@
 #     production alert no drain in it presented (--process incident). It
 #     replaces any claim on that turn, and a later drain in the same turn
 #     leaves it.
-#   fm-t3-usage-claim.sh wake [--task <id> | --from-thread <reference> | --caused-by <cause-json> | --device phone|computer | --process incident]...
+#   fm-t3-usage-claim.sh wake [--task <id> | --from-thread <reference> | --caused-by <cause-json> | --device phone|computer | --process incident | --typed-in <typed-in-json>]...
 #     The wake drain's claim on the current turn. It tries the candidates
 #     that name something, in order and each distinct value once, until T3
 #     binds one: a task's own thread
@@ -32,8 +32,10 @@
 #     thread yet, the computer, as journal, the phone, and as incident,
 #     incident work), a reference given, a cause given (one a note or
 #     follow-up recorded before references existed, passed on unchanged), a
-#     device given, such as the phone for a voice journal's note, or a
-#     process given, incident for a production alert's note. T3 refuses a reference or cause it cannot bind, such as a task
+#     device given, such as the phone for a voice journal's note, a
+#     process given, incident for a production alert's note, or a typed-in
+#     value given, the browser the captain typed a note on one of
+#     Firstmate's own review boards in (bin/fm-t3-origin-lib.sh). T3 refuses a reference or cause it cannot bind, such as a task
 #     whose work counts to no device, and the next candidate gets its turn;
 #     a T3 that cannot take a process skips that candidate the same way; a
 #     wake none of whose candidates binds is logged as failing to name its
@@ -70,21 +72,6 @@ usage() {
   exit 2
 }
 
-# keep_tail <file> <max-lines>: trim <file> to its newest half once it grows
-# past <max-lines>.
-keep_tail() {
-  local file=$1 max=$2 lines tmp
-  [ -f "$file" ] || return 0
-  lines=$(awk 'END { print NR }' "$file" 2>/dev/null) || return 0
-  [ "${lines:-0}" -gt "$max" ] || return 0
-  tmp="$file.$$"
-  if tail -n "$((max / 2))" "$file" > "$tmp" 2>/dev/null; then
-    mv -f "$tmp" "$file" 2>/dev/null || rm -f "$tmp"
-  else
-    rm -f "$tmp"
-  fi
-}
-
 log_failure() {  # <what> <helper-output>
   local message
   # shellcheck disable=SC2016 # A literal Node program; ${...} is JavaScript.
@@ -92,8 +79,7 @@ log_failure() {  # <what> <helper-output>
 let d; try { d = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch { process.exit(0); }
 if (d && d.error) process.stdout.write(`${d.error.code}: ${d.error.message}`);' 2>/dev/null)
   [ -n "$message" ] || message="no answer from bin/fm-t3-mcp.mjs"
-  printf '%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$(printf '%s' "$message" | tr '\t\n' '  ')" >> "$LOG" 2>/dev/null || true
-  keep_tail "$LOG" 400
+  fm_t3_log_append "$LOG" "$(printf '%s\t%s\t%s' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$(printf '%s' "$message" | tr '\t\n' '  ')")"
 }
 
 # t3_ready: this home can call T3 at all.
@@ -121,7 +107,8 @@ claim() {
 
 # value_args <value>: the usage-claim value flags for a device, upkeep (the
 # computer), journal (the phone, which T3 files as journal), incident (the
-# process T3 files as incident work), a reference, or a cause.
+# process T3 files as incident work), a reference, a typed-in value, or a
+# cause.
 value_args() {
   case "$1" in
     phone|computer) printf '%s\n' --device "$1" ;;
@@ -133,11 +120,12 @@ value_args() {
 }
 
 # candidate_value <candidate>: what task:<id>, from:<reference>,
-# cause:<json>, device:<device>, or process:<process> names, or nothing.
+# cause:<json>, device:<device>, process:<process>, or typed:<typed-in-json>
+# names, or nothing.
 candidate_value() {
   case "$1" in
     task:*) fm_t3_origin_of_task "$STATE" "${1#task:}" ;;
-    from:*|cause:*|device:*|process:*) printf '%s' "${1#*:}" ;;
+    from:*|cause:*|device:*|process:*|typed:*) printf '%s' "${1#*:}" ;;
   esac
 }
 
@@ -183,6 +171,7 @@ verb_wake() {
       --caused-by) [ "$#" -ge 2 ] || usage; candidates+=("cause:$2"); shift 2 ;;
       --device) [ "$#" -ge 2 ] || usage; case "$2" in phone|computer) ;; *) usage ;; esac; candidates+=("device:$2"); shift 2 ;;
       --process) [ "$#" -ge 2 ] || usage; [ "$2" = incident ] || usage; candidates+=("process:$2"); shift 2 ;;
+      --typed-in) [ "$#" -ge 2 ] || usage; candidates+=("typed:$2"); shift 2 ;;
       *) usage ;;
     esac
   done

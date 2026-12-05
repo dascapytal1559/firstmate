@@ -2658,3 +2658,98 @@ The choices made:
 - Clearing a hold this way is recorded as evidence of the answered question, never as the captain's own words, and it is not held back while the captain is away, because it settles no new captain decision.
 
 The evidence is seven new regression tests that fail on the old code: the sign-in sequence answered through FirstMate, the same answered by the worker's own line with the disagreement check naming it until it clears, a hold moving to the worker's next question, a hold with a new question no longer following the old one, the same question held and answered alike twice recording each answer, an answer through FirstMate settling only its own hold while an unrelated one cannot settle, and the edge cases - an unanswered question refused, a re-hold of the same question keeping its link, a decision-only call closing once, and a finished worker settling nothing.
+
+## 98. A rule change is checked on the way in (4 December 2026)
+
+![One edit of a rule file: before, an approved rule went straight into a file with no check of where it was read, what it repeated or what it cost; after, the edit is refused until the rules runbook is loaded, the runbook's intake runs, and the result is checked again before the turn ends](media/rule-change-intake.svg)
+
+The question that started it:
+
+> do we have a specific run book on how to add rules? Like maybe that should be a skill so that the rules are added in accordance to our Startup context optimisation initiative. So that there's no chance of a worker adding rules to a place that isn't well defined or that doesn't get read. And also we can gate this process, such that when a rule gets added, it checks for conflict, it checks for duplicates ...
+>
+> — 4 December 2026
+
+The home already had a rules runbook, but every approved rule went straight to its last step, "write it and record it", and four rules added that day skipped the checks.
+Nothing stopped an edit of a rule file either: the existing skill gate watched shell commands, skill loads and file reads, never an edit or a write.
+FirstMate recommended tightening the one runbook rather than adding a second, and the captain agreed:
+
+> Yep ur call but do it properly
+
+What was built in the fork:
+
+- The rule check that already refused a gated step until its skill was loaded now also refuses any edit, write or shell write to a rule file until the home's rules runbook is loaded in that session, every time, for FirstMate and for its Claude workers.
+  On Codex it checks only the primary's shell commands: Codex workers run with hooks off, and a Codex file edit is not a shell command.
+  It acts only in a home that has the runbook, so a copy without one is never stuck.
+- The rule files are one list: the fork's shared preferences plus the home's own list, which `bin/fm-rule-pretool-check.sh --rule-files` prints, so the gate and the home's post-change check never disagree about which files count.
+- The startup size report gained a per-brief channel: the shared preferences and the home's brief text that every worker's instructions carry, with an 18,000 character ceiling beside the contract and always-loaded ceilings.
+
+What the home keeps privately, beside it: the runbook's intake, which every rule change runs however confident (placement by reader, a duplicate and conflict search across every rule file, the size ceilings, the registry row and the log entry), and a check run at every turn end that refuses to let a changed rule file go unrecorded.
+
+The choices made:
+
+- The gate refuses every time until the runbook is loaded, not once: unlike a step reminder, a rule edit made without the intake is exactly the miss being fixed.
+- Workers get only this gate from the rule check; the main session's step reminders and command habits stay off for them, as before.
+- The shell side over-reports on purpose: a command whose redirection, `tee`, in-place `sed`, copy or move names a rule file is treated as a write, while a script that writes one is caught by the turn-end check instead.
+- Near-duplicates are measured by word overlap weighted by rarity; on the home's own rule files about a third of the pairs it flags are unrelated, so a checked pair of different rules can be recorded once and is not flagged again.
+
+The evidence is new tests for the gate (an edit refused every time until the runbook loads, shell writes, the list and its exclusions, a home without the runbook, a worker's scope), the hook registration test that now expects workers to reach only this check, and per-brief cases for the size report.
+
+## 99. A parked pile that stays parked (4 December 2026)
+
+![What happens to a call the captain parks: before, it was dated two weeks out with its options lost and came back by itself; after, it is parked with no date and its question kept, Bearings shows only a count, and it comes back as it was when he asks](media/parked-pile.svg)
+
+On 4 December the captain parked the voice pen design call and set what the word means:
+
+> parked = indefinitely snoozed ... snoozed with a time should be treated as 'scheduled'
+
+He asked whether a parked item should be closed in FirstMate, or kept in a pile FirstMate never brings up, "but I can get first mate to look into that pile if I ever want to".
+An investigation found that parking had been tried in some form eight times since October, and each time an item came back without his word: a date he never named, a second copy kept in T3 that drifted, or a list that showed held items whatever their kind.
+He agreed to the pile, and asked for it to be built properly this time:
+
+> Ok agreed. Just architect #1 properly as we've already tried this before and didnt get it quite right.
+
+What was built:
+
+- One command keeps the pile (`fm-parked-pile.sh`): `park` with his words, `unpark`, and `list`.
+  A park has no date; a parked call keeps its question, options, origin and key exactly as they were, with one line recording when and in his words.
+  `unpark` gives back what was parked: a call waits on the captain again from today, and work is free to start.
+- Nothing else can write a park: the backlog command refuses a hand-written one, and refuses to start or lift a parked item, each time naming the pile's command.
+- A parked item is never listed: Bearings leaves it out of Charted Next and shows one count line, and the waiting list, the session-start summary and the return brief leave it out.
+- He can still answer or archive a parked call directly, cleaning up a parked call's worker keeps the call on the pile, and an archived parked call never reads as shipped work.
+- A date he names is a schedule, not a park: a call put off to a date comes back on that date, and a timed snooze in T3 is recorded the same way.
+- Worker cards say Parked, with no date, and Scheduled for a call put off to a date; Snoozed is gone.
+
+The choices made:
+
+- Each earlier attempt drifted for one of three reasons, and each now has a rule enforced in code with a test: a park never has a date, the backlog item is the only record, and every list filters on the parked kind and only counts it.
+- A park without a date never comes back by a date, even one written around the command, so an old dated park stays in the pile rather than reappearing.
+- A call brought back from the pile starts its waiting time again, because he raised it that day; keeping the old time would make it read as old and skip the Captain's Call.
+- The command is not called `fm-park.sh`, because that name is upstream's command for a ship waiting on review.
+- Parks made by hand before this have no record of whether they were a call or work, so a one-time `--was call|work` records it rather than guessing. Once the ten such rows were converted on 4 December the option was removed, and a park written outside the command is now warned of in `list` and refused rather than repaired.
+
+The evidence is a new test suite for the pile and new cases in six existing suites: the wrapper refusals, Bearings counting and never listing, the waiting list and session-start summary marking and counting, answering and archiving a parked call, cleanup and an interrupted cleanup keeping it parked, the return brief counting it, and the cards reading Parked and Scheduled.
+
+## 100. A worker waiting on its own job says Waiting (5 December 2026)
+
+![A worker's card while its own background job runs: Working, then before this change only T3's dashed circle and a timer, now the word Waiting](media/t3-waiting-thread-card.svg)
+
+On 5 December the captain looked at two worker cards on the T3 phone app, the shared screen check and the bottom-bar scout, which showed only T3's grey dashed circle and a timer, with no word.
+T3 read both threads as `waiting`: each worker's turn had ended while a background job it started (its turn on the shared simulator lock) was still running, and T3 wakes the worker when that job ends.
+FirstMate counted T3's `waiting` as working and took its label off, so the card said nothing.
+Offered the existing `Waiting` label, which already means a wait that ends by itself, he agreed:
+
+> Yeah, okay, so waiting is it, sounds like it's waiting. That's the status we should add.
+
+What was built:
+
+- A worker whose thread T3 reads `waiting` now carries `Waiting`, with no status line needed.
+- Only a turn that is actually preparing, queued, starting, or running clears the label so T3 shows its own Working.
+- The usual order still holds: a call for the captain, an active test run, and a failure each outrank it, and a worker that wrote `blocked:` or an open question still reads `Queued`.
+
+The choices made:
+
+- The card picks the label from T3's own read of the thread at the moment it changes the card, so FirstMate hands T3 a third label per card, for a waiting thread, beside the ones for between turns and for working.
+- Supervision still counts a waiting thread as busy, since nobody needs to act and T3 wakes the worker itself; only the card tells the two apart.
+- The map from a status line's verb to a worker's state now lives in one shared place, used both by the worker-state reader and by the card for a waiting thread, rather than in two copies.
+
+The evidence is new cases in the card suite (a waiting thread reads Waiting, a running turn clears it, a blocker, an open question, a failure, a pending message, a captain call, and an active test run each win as before) and in the T3 bridge suite (the waiting label is picked only for a waiting thread, and a card without one is refused).

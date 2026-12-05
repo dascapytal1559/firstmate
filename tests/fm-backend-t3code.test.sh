@@ -1619,6 +1619,37 @@ test_turn_start_carries_its_origin_and_never_drops_the_message() {
   pass "t3code turn_start: a handed origin rides the send, and a refused one is reported while the message goes out without it"
 }
 
+# A review-board round's note keeps the browser it was typed in as its inbox
+# record's typed-in origin; every doorbell for the record sends it as T3's
+# typedIn, and one T3 refuses never stops the doorbell.
+test_board_note_record_rings_with_its_browser() {
+  local thread=mcp:4b5c6d7e-8f90-4a1b-9c2d-3e4f5a6b7c8e rec err iphone
+  iphone='{"userAgent":"Mozilla/5.0 (iPhone; CPU iPhone OS 19_1 like Mac OS X) Mobile/15E148 Safari/604.1"}'
+  t3_case board-note-origin
+  t3_world "$(t3_thread_json "$thread" completed false)"
+  t3_origin_world
+  t3_world_set 'w.typedIn = true;'
+  rec=$(t3_run '. "$0/bin/fm-task-inbox-lib.sh"; fm_task_inbox_write "$FM_STATE_OVERRIDE" board-task "Lavish review feedback round 1" "" "$1"' "$iphone") \
+    || fail "writing a board round's record failed"
+  assert_grep "typed-in=$iphone" "$rec" "the record keeps the browser as its typed-in origin"
+  assert_no_grep "from-thread=" "$rec" "and names no thread"
+  [ "$(t3_run '. "$0/bin/fm-task-inbox-lib.sh"; fm_task_inbox_origin "$1"' "$rec")" = "$iphone" ] \
+    || fail "the record's origin reads back as the browser"
+  t3_run '. "$0/bin/fm-task-inbox-lib.sh"; fm_task_inbox_ring t3code "$1" "$2"' "$thread" "$rec" \
+    || fail "ringing the board round's record failed"
+  [ "$(t3_fake_calls t3_thread_send | tail -1 | node -e 'process.stdout.write(JSON.stringify(JSON.parse(require("fs").readFileSync(0, "utf8")).typedIn))')" = "$iphone" ] \
+    || fail "the doorbell carries the browser as typedIn, got: $(t3_fake_calls t3_thread_send | tail -1)"
+  assert_not_contains "$(t3_fake_calls t3_thread_send | tail -1)" fromThread "and no reference"
+  rec=$(t3_run '. "$0/bin/fm-task-inbox-lib.sh"; fm_task_inbox_write "$FM_STATE_OVERRIDE" board-task "Lavish review feedback round 2" "" "$1"' '{"userAgent":"curl/8.7.1"}') \
+    || fail "writing a second round's record failed"
+  err="$CASE_DIR/board-refused.err"
+  t3_run '. "$0/bin/fm-task-inbox-lib.sh"; fm_task_inbox_ring t3code "$1" "$2"' "$thread" "$rec" 2>"$err" \
+    || fail "a browser T3 refuses must not stop the doorbell: $(cat "$err")"
+  assert_contains "$(cat "$err")" "error: T3 refused the origin" "the refused browser is reported"
+  assert_not_contains "$(t3_fake_calls t3_thread_send | tail -1)" typedIn "the doorbell goes again without it"
+  pass "t3code doorbell: a board round's record keeps the browser it was typed in and rings with it as typedIn, and a refused one never stops the doorbell"
+}
+
 # A spawn from inside a T3 turn sends that thread, as of when it began, as
 # the worker's birth, and records nothing; a queued item sends what it was
 # queued with; a malformed explicit reference refuses first.
@@ -3636,6 +3667,50 @@ test_t3_restart_with_continuation_off() {
   pass "t3code restart: with continuation off only the worker whose run was cut and not resumed is rung"
 }
 
+# A step only a newly installed T3 build can take is held for later with a
+# reason starting "After the T3 restart". The restart notice reaches the session
+# that starts after it, so recovery names every such item, and only those;
+# another future hold, or the same words on a done item, are not named.
+test_t3_restart_names_work_held_for_it() {
+  local out now
+  command -v tasks-axi >/dev/null 2>&1 || { pass "skipped after-restart backlog case (tasks-axi is not installed)"; return 0; }
+  t3_restart_home restart-held-work
+  t3_restart_world
+  fm_test_tasks_toml "$RS_HOME/.tasks.toml"
+  printf '## In flight\n\n## Queued\n\n## Done\n' > "$RS_DATA/backlog.md"
+  ( cd "$RS_HOME" \
+    && tasks-axi add key-after-install "Set the voice key once the new build runs" --repo t3code-fork >/dev/null \
+    && tasks-axi hold key-after-install --kind future --reason "After the T3 restart: once T3 runs staged-voice" >/dev/null \
+    && tasks-axi add tonight-sweep "Run the nightly sweep" --repo t3code-fork >/dev/null \
+    && tasks-axi hold tonight-sweep --kind future --reason "At bedtime: after the reviews" >/dev/null \
+    && tasks-axi add old-setting "An after-restart step already done" --repo t3code-fork >/dev/null \
+    && tasks-axi hold old-setting --kind future --reason "After the T3 restart: once T3 runs staged-old" >/dev/null \
+    && tasks-axi "done" old-setting >/dev/null ) || fail "seeding the backlog failed"
+  now=$(date +%s)
+  out=$(t3_restart_env "$ROOT/bin/fm-t3-restart.sh" recover 2>&1)
+  assert_equals "" "$out" "the first recovery only records the server"
+
+  t3_restart_at $((now - 60))
+  out=$(t3_restart_env "$ROOT/bin/fm-t3-restart.sh" recover 2>&1)
+  assert_contains "$out" "t3-restart: key-after-install waited on a T3 restart: Set the voice key once the new build runs; if the running build has what it needs, release its hold and do it now" \
+    "the item held for after a T3 restart was not named: $out"
+  assert_not_contains "$out" "tonight-sweep" "a bedtime hold was named as waiting on the restart"
+  assert_not_contains "$out" "old-setting" "a done item was named as waiting on the restart"
+  assert_equals "t3-restart: same" "$(t3_restart_env "$ROOT/bin/fm-t3-restart.sh" check)" "naming held work does not hold the restart back"
+  out=$(t3_restart_env "$ROOT/bin/fm-t3-restart.sh" recover 2>&1)
+  assert_equals "" "$out" "a handled restart names nothing again"
+  if [ "$(id -u)" -ne 0 ]; then
+    t3_restart_at $((now - 30))
+    chmod 000 "$RS_DATA/backlog.md"
+    out=$(t3_restart_env "$ROOT/bin/fm-t3-restart.sh" recover 2>&1)
+    chmod 600 "$RS_DATA/backlog.md"
+    assert_contains "$out" "t3-restart: the backlog could not be read, so work held for after a T3 restart is not listed" \
+      "a backlog the snapshot cannot read was not reported: $out"
+    assert_not_contains "$out" "key-after-install" "an unreadable backlog still named held work"
+  fi
+  pass "t3code restart: the session after a restart is told each item held for after a T3 restart, or that the backlog could not be read"
+}
+
 # A ring that does not send leaves the restart unrecorded, so the next recovery
 # retries exactly that worker; a server that cannot be read, or that reports
 # no restart identity, is never taken for a restart.
@@ -4006,6 +4081,7 @@ test_t3_main_guard_lets_a_reopened_main_work
 test_t3_restart_recovery
 test_t3_restart_rings_only_cut_turns
 test_t3_restart_with_continuation_off
+test_t3_restart_names_work_held_for_it
 test_t3_restart_failed_ring_retries
 test_t3_restart_failed_ring_then_left_asleep
 test_t3_restart_recover_pins_coordinator
@@ -4027,6 +4103,7 @@ test_spawn_effective_downgrade_returns_lease
 test_spawn_external_forge_codex_ship_carries_push_guard
 test_kill_stops_delegated_threads
 test_turn_start_carries_its_origin_and_never_drops_the_message
+test_board_note_record_rings_with_its_browser
 test_spawn_sends_this_thread_as_its_origin
 test_spawn_launches_upkeep
 test_spawn_launches_journal

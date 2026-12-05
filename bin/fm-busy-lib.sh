@@ -1133,13 +1133,14 @@ fm_busy_launch_prompt_parked() {  # <harness>
 # caller has already established as present. Prints "<verdict> <source>":
 # busy|idle|unknown plus the producing source (see header). Never probes
 # process state. <tail40> is optional pre-captured plain output: the grok,
-# rovo, and agy arms capture it themselves through fm_backend_capture when it
-# is absent (or report unknown capture-failed if that is unavailable too),
-# while the launch-prompt and launch-auth checks below have no capture fallback -
+# rovo, and agy arms capture it themselves when it is absent (or report
+# unknown capture-failed if capture is unavailable). On Orca, agy reads the
+# screen even if a tail is supplied, unless the caller marks it as rendered.
+# The launch-prompt and launch-auth checks below have no capture fallback -
 # without a supplied tail40 both are skipped entirely and a record still pinned
 # at the fm-spawn seed keeps reading busy fm-spawn, unchanged.
-fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40]
-  local backend=$1 target=$2 harness=$3 id=$4 state=$5 tail40=${6-}
+fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40] [rendered]
+  local backend=$1 target=$2 harness=$3 id=$4 state=$5 tail40=${6-} tail_source=${7-}
   local out rc r_state r_source native log
   # t3code first: the T3 server reports the session status for claude and
   # codex alike. Native uncertainty must not fall through to a stale idle
@@ -1286,9 +1287,9 @@ fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40]
       return 0
       ;;
     agy)
-      if [ -z "$tail40" ]; then
-        if command -v fm_backend_capture >/dev/null 2>&1; then
-          tail40=$(fm_backend_capture "$backend" "$target" 40 2>/dev/null) || {
+      if [ -z "$tail40" ] || { [ "$backend" = orca ] && [ "$tail_source" != rendered ]; }; then
+        if command -v fm_backend_rendered_capture >/dev/null 2>&1; then
+          tail40=$(fm_backend_rendered_capture "$backend" "$target" 40 2>/dev/null) || {
             printf 'unknown capture-failed'
             return 0
           }
@@ -1342,6 +1343,19 @@ fm_busy_classify_meta() {  # <meta-file> <id> <state-dir> [tail40]
     printf 'unknown no-target'
     return 0
   fi
+  fm_busy_classify "$backend" "$target" "$harness" "$id" "$state" "$tail40"
+}
+
+# fm_busy_classify_captured: the verdict for a task whose endpoint answered,
+# classified over a freshly captured 40-line tail. The tail is captured
+# unconditionally, not only for the harnesses whose busy read is rendered, so
+# the launch-prompt and launch-auth backstops see the same screen the
+# classifier does. This is the one read behind bin/fm-crew-state.sh's busy
+# state and the session-start summary's working count. Requires fm-backend.sh
+# to be sourced.
+fm_busy_classify_captured() {  # <backend> <target> <harness> <id> <state-dir> [expected-label]
+  local backend=$1 target=$2 harness=$3 id=$4 state=$5 label=${6-} tail40
+  tail40=$(fm_backend_capture "$backend" "$target" 40 "$label" 2>/dev/null) || tail40=''
   fm_busy_classify "$backend" "$target" "$harness" "$id" "$state" "$tail40"
 }
 

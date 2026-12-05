@@ -584,6 +584,85 @@ EOF
   pass "snapshot includes durable scout reports after teardown"
 }
 
+# Reference for the report list: the per-report listing the snapshot used before it
+# collected every report in one pass. The snapshot must give the same list on a
+# home that exercises each rule the listing encodes.
+reference_report_listing() {  # <data-dir>
+  local report id
+  LC_ALL=C find "$1" -mindepth 2 -maxdepth 2 -type f -name report.md -print \
+    | sort \
+    | while IFS= read -r report; do
+      id=$(basename "$(dirname "$report")")
+      jq -n --arg id "$id" --arg path "$report" '{id:$id,path:$path}'
+    done \
+    | jq -s 'sort_by(.id)'
+}
+
+test_scout_reports_match_reference_listing() {
+  local home data outside i out err got want
+  home=$(make_home report-listing)
+  data=$home/data
+  outside=$TMP_ROOT/report-listing-outside
+  mkdir -p "$outside/linked-folder"
+  printf '# Outside\n' > "$outside/target.md"
+  printf '# Linked folder\n' > "$outside/linked-folder/report.md"
+  # Many folders, in an order where path order and id order differ.
+  for i in $(seq 1 120); do
+    mkdir -p "$data/task-$i"
+    printf '# %s\n' "$i" > "$data/task-$i/report.md"
+  done
+  mkdir -p "$data/Upper" "$data/a b" "$data/a-b" "$data/a.b" "$data/ünicode" \
+    "$data/no-report" "$data/deep/nested" "$data/dir-named" "$data/mixed-upper" \
+    "$data/mixed-title" "$data/file-link" "$data/locked" "$data/unreadable-folder"
+  for i in Upper "a b" a-b a.b ünicode; do printf '# %s\n' "$i" > "$data/$i/report.md"; done
+  printf '# Too shallow\n' > "$data/report.md"
+  printf '# Too deep\n' > "$data/deep/nested/report.md"
+  mkdir -p "$data/dir-named/report.md"
+  printf '# Upper case\n' > "$data/mixed-upper/REPORT.md"
+  printf '# Title case\n' > "$data/mixed-title/Report.md"
+  ln -s "$outside/target.md" "$data/file-link/report.md"
+  ln -s "$outside/linked-folder" "$data/folder-link"
+  printf '# Locked\n' > "$data/locked/report.md"
+  printf '# Hidden\n' > "$data/unreadable-folder/report.md"
+  chmod 000 "$data/locked/report.md" "$data/unreadable-folder"
+
+  want=$(reference_report_listing "$data" 2>/dev/null | jq -c .)
+  out=$(FM_HOME="$home" "$SNAPSHOT" --json 2>"$TMP_ROOT/report-listing.err")
+  i=$?
+  err=$(cat "$TMP_ROOT/report-listing.err")
+  chmod 700 "$data/unreadable-folder"
+  chmod 600 "$data/locked/report.md"
+  [ "$i" -eq 0 ] || fail "snapshot must still build when one report folder is unreadable (exit $i): $err"
+  got=$(printf '%s' "$out" | jq -c '.scout_reports | map({id,path})')
+  [ "$got" = "$want" ] || fail "report list differs from the reference listing: got $got want $want"
+  # Guard the fixture itself so the comparison cannot pass vacuously.
+  # Root reads the locked folder anyway, so it counts there.
+  printf '%s' "$got" | jq -e --argjson root "$([ "$(id -u)" -eq 0 ] && echo true || echo false)" '
+    length == (if $root then 127 else 126 end)
+      and any(.[]; .id == "locked")
+      and ($root or all(.[]; .id != "unreadable-folder"))
+      and all(.[]; .id != "mixed-upper" and .id != "mixed-title" and .id != "file-link"
+        and .id != "folder-link" and .id != "dir-named"
+        and .id != "deep" and .id != "no-report")
+      and (map(.id) == (map(.id) | sort))
+      and .[0].id == "Upper"
+  ' >/dev/null || fail "report listing fixture lost a case: $got"
+  if [ "$(id -u)" -ne 0 ]; then
+    assert_contains "$err" "unreadable-folder" "an unreadable report folder must still be reported on stderr"
+  fi
+  pass "the one-pass report list matches the per-report reference listing"
+}
+
+test_scout_reports_empty_listing() {
+  local home out
+  home=$(make_home report-listing-empty)
+  mkdir -p "$home/data/no-report"
+  out=$(FM_HOME="$home" "$SNAPSHOT" --json)
+  printf '%s' "$out" | jq -e '.scout_reports == []' >/dev/null \
+    || fail "a home with no reports must list none: $out"
+  pass "a home with no reports lists none"
+}
+
 test_backlog_tasks_axi_forms_and_overrides() {
   local home data projects fakebin out view
   home=$(make_home overrides)
@@ -1198,6 +1277,8 @@ fm_test_run \
   test_completed_scout_report_is_pointer_not_pending \
   test_parked_scout_decision_stays_pending \
   test_scout_reports_include_teardown_reports \
+  test_scout_reports_match_reference_listing \
+  test_scout_reports_empty_listing \
   test_backlog_tasks_axi_forms_and_overrides \
   test_view_renders_snapshot \
   test_view_renders_dead_secondmate_agent_status

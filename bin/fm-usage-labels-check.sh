@@ -12,8 +12,8 @@
 # or its reason is not one of the evidence reasons (typed, inherited, journal,
 # upkeep, incident, terminal).
 #
-#   - Everything labelled and no failed claim: nothing is written, one
-#     summary line on stdout.
+#   - Everything labelled, no failed claim, and no board note without a
+#     browser: nothing is written, one summary line on stdout.
 #   - Unlabelled tokens: backlog item usage-labels-gap names each reason and
 #     provider with its tokens.
 #   - Failed naming calls: the day's lines (by local time) in
@@ -22,6 +22,12 @@
 #     as upkeep on the computer, which the T3 figure alone cannot tell from
 #     real upkeep, so any such line raises the same item, counted and grouped
 #     by error.
+#   - Typed board notes with no browser: the day's lines in
+#     state/board-note-devices.log (bin/fm-procevent-lavish.sh typed-in), each
+#     a review-board round whose typed note carries no browser although
+#     earlier ones did, so the Lavish server lost its local patch that
+#     records it (an upgrade overwrites it) and the work after the note kept
+#     its earlier device. Any such line raises the same item.
 #   - The figure cannot be read (no T3 credential, a T3 without the watchdog,
 #     T3 unreachable, an answer that does not read as a figure): the same item
 #     says so and why. An unreadable figure is never taken as zero.
@@ -48,6 +54,7 @@ export FM_HOME
 HELPER="$SCRIPT_DIR/fm-t3-mcp.mjs"
 TASKS="$SCRIPT_DIR/fm-tasks-axi.sh"
 CLAIMS_LOG="${FM_STATE_OVERRIDE:-$FM_HOME/state}/t3-usage-claims.log"
+BOARD_LOG="${FM_STATE_OVERRIDE:-$FM_HOME/state}/board-note-devices.log"
 ITEM=usage-labels-gap
 
 usage() {
@@ -109,6 +116,20 @@ if [ -f "$CLAIMS_LOG" ]; then
     || failed='{"count":0,"groups":[]}'
 fi
 failed_count=$(printf '%s' "$failed" | jq -r '.count')
+
+# The day's typed board rounds that carried no browser, by local time.
+# shellcheck disable=SC2016  # $day and $f are jq variables.
+board_count=0
+if [ -f "$BOARD_LOG" ]; then
+  board_count=$(jq -R -s --arg day "$day" '
+    [split("\n")[] | select(length > 0) | split("\t") as $f
+      | select(($f[0] | try (fromdateiso8601 | localtime | strftime("%Y-%m-%d")) catch "") == $day)]
+    | length' "$BOARD_LOG" 2>/dev/null) || board_count=0
+fi
+board_body=
+if [ "$board_count" -gt 0 ]; then
+  board_body="$board_count review-board rounds on $day carried typed notes with no browser recorded, so the work after them kept its earlier device instead of the one they were typed on: the Lavish server no longer has the local patch that records each note's browser, most likely overwritten by a Lavish upgrade; re-apply it (state/board-note-devices.log)."
+fi
 failed_body=
 if [ "$failed_count" -gt 0 ]; then
   failed_body="FirstMate's usage claims failed $failed_count times on $day, so the turns they meant to name count as upkeep on the computer, which T3's figure cannot tell from real upkeep (state/t3-usage-claims.log):
@@ -122,12 +143,16 @@ else
   gaps=$(printf '%s' "$figure" | jq -c "$GAPS")
   total=$(printf '%s' "$figure" | jq -r '.tokens')
   zone=$(printf '%s' "$figure" | jq -r '.timeZone')
-  if [ "$gaps" = "[]" ] && [ "$failed_count" -eq 0 ]; then
+  if [ "$gaps" = "[]" ] && [ "$failed_count" -eq 0 ] && [ "$board_count" -eq 0 ]; then
     echo "fm-usage-labels-check: $day ($zone): all $total tokens labelled"
     exit 0
   fi
   if [ "$gaps" = "[]" ]; then
-    title="Usage labels: $failed_count failed naming calls on $day"
+    if [ "$failed_count" -gt 0 ]; then
+      title="Usage labels: $failed_count failed naming calls on $day"
+    else
+      title="Usage labels: $board_count board rounds with no browser on $day"
+    fi
     body="The nightly usage-label check found all $total tokens on $day ($zone) labelled."
   else
     unlabelled=$(printf '%s' "$gaps" | jq -r 'map(.tokens) | add')
@@ -140,6 +165,8 @@ Read it again with \`t3 usage reasons --days 1 --until-day $day\`."
 fi
 [ -z "$failed_body" ] || body="$body
 $failed_body"
+[ -z "$board_body" ] || body="$body
+$board_body"
 
 if [ "$write" = 0 ]; then
   printf '%s\n%s\n' "$title" "$body"

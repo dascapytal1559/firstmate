@@ -11,7 +11,28 @@ metadata:
 
 Use this reference before creating, seeding, validating, launching, handing backlog to, recovering, pushing inherited local material into, or retiring a persistent secondmate, and before editing `data/secondmates.md`.
 
-Keep the always-inline routing rules in `AGENTS.md` authoritative: route by natural-language `scope:`, local-only projects stay with the main firstmate, and secondmates are idle by default.
+Keep the always-inline routing rules in `AGENTS.md` authoritative: route by natural-language `scope:`, and local-only projects stay with the main firstmate.
+The idle-by-default rule and the other second-mate lines below moved here from `AGENTS.md`.
+
+## Standing rules
+
+These lines moved word for word from `AGENTS.md` sections 2, 4, 5, 6, 7, 8, 10 and 11.
+
+Each secondmate has a persistent isolated `FM_HOME`, including its own state, backlog, projects, and session lock.
+A secondmate is idle by default and acts only on work routed by the main firstmate.
+It reconciles its own work under way after restart, then waits silently; an empty queue never authorizes a survey, audit, or self-directed improvement sweep.
+Do not reconstruct or supervise a secondmate's child tree from the main home.
+Its scope field drives routing and its project list is non-exclusive provisioning data, not ownership.
+`secondmate-provisioning` owns secondmate harness pins and inherited local material, while `harness-adapters` owns the harness consequences.
+For a dead secondmate direct report, load `secondmate-provisioning` and reconcile only that secondmate, never its whole child tree from the main home.
+Each secondmate reconciles work already in its own home and then idles; recovery never authorizes it to invent work.
+A remote secondmate steer rides the same durable-inbox model through the remote transport; after an unconfirmed delivery, only the exact `FM_PENDING_REPLY_EXISTING_CORR=<id>` resend command printed by `fm-send` is safe because it preserves the request body for remote enqueue deduplication (`bin/fm-send.sh` header).
+A secondmate's routed reply returns through status or a document pointer, not by firstmate peeking into its chat.
+For the parent-owned correlation, recovery, and escalation contract on marked secondmate requests, see `bin/fm-pending-reply-lib.sh`.
+A `check: secondmate <id> auto-relaunched` wake records a recovery that already completed - reconcile the mate's current state rather than relaunching again, and treat a repeat or a paused-bound wake as the signal to investigate why the mate keeps exiting.
+A secondmate's idle endpoint is healthy, and parent supervision relies on its routed status rather than treating a quiet pane as stale.
+`secondmate-provisioning` and `bin/fm-backlog-handoff.sh` own cross-home handoff safety.
+Load `secondmate-provisioning` before creating or using a charter brief and preserve its idle-by-default and marked-return-channel contracts.
 
 ## Routing table
 

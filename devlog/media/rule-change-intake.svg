@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="300" viewBox="0 0 960 300" font-family="-apple-system, Helvetica, Arial, sans-serif">
+  <rect width="960" height="300" fill="#ffffff"/>
+  <text x="24" y="34" font-size="20" font-weight="600" fill="#1f2328">A rule change checked on the way in</text>
+  <text x="24" y="58" font-size="14" fill="#57606a">Illustration. What happens to one edit of a rule file, before and after this change.</text>
+
+  <g font-size="13" fill="#1f2328">
+    <text x="24" y="106" font-weight="600" fill="#57606a">Before</text>
+    <rect x="130" y="88" width="250" height="28" rx="6" fill="#f6f8fa" stroke="#d0d7de"/>
+    <text x="142" y="107">the rule is approved</text>
+    <rect x="400" y="88" width="250" height="28" rx="6" fill="#f6f8fa" stroke="#d0d7de"/>
+    <text x="412" y="107">written straight into a file</text>
+    <rect x="670" y="88" width="266" height="28" rx="6" fill="#ffebe9" stroke="#cf222e"/>
+    <text x="682" y="107">no check of place, copies or size</text>
+
+    <text x="24" y="176" font-weight="600" fill="#57606a">After</text>
+    <rect x="130" y="158" width="250" height="28" rx="6" fill="#fff8c5" stroke="#d4a72c"/>
+    <text x="142" y="177">edit refused until the runbook loads</text>
+    <rect x="400" y="158" width="250" height="28" rx="6" fill="#f6f8fa" stroke="#d0d7de"/>
+    <text x="412" y="177">intake: reader, copies, size, records</text>
+    <rect x="670" y="158" width="266" height="28" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="682" y="177">checked again before the turn ends</text>
+
+    <text x="130" y="236" fill="#57606a">The gate knows the rule files from one list, which the home's own check reads too.</text>
+    <text x="130" y="258" fill="#57606a">Every brief now has a size ceiling of its own, beside the contract and the always-loaded files.</text>
+  </g>
+</svg>

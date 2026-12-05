@@ -19,6 +19,9 @@
 # For a terminal passed no-mistakes run, a matching merge-poll retirement
 # receipt is local merged evidence; otherwise a 5s-bounded forge read is tried.
 # FM_CREW_STATE_NO_FORGE=1 keeps the receipt read but skips the forge fallback.
+# FM_CREW_STATE_NO_BUSY=1 skips only step 4's live busy read, so a crew with no
+# attributed run reads at its status declaration (bin/fm-t3-crew-status.sh's
+# label for a thread T3 reads waiting, which the busy read counts as busy).
 # An absent or unreadable PR identity yields an honest unknown, never an
 # optimistic merged claim.
 # Output is one stable, parseable, token-tight line firstmate can read every
@@ -211,7 +214,10 @@
 #      proven historical head, or kind=scout): fall back to the recorded
 #      backend's pane busy state, then the resolved status declaration
 #      when its verb maps to a recognized run-state. Decision-only events such as
-#      `resolved` never become current state or detail.
+#      `resolved` never become current state or detail. An open decision read
+#      this way ends its detail with `newest: <verb>: <note>` when the task has
+#      written a later event of its own (status_open_decision_newest), so a
+#      review board opened at round 0 reads at its current round.
 #   5. Missing meta or torn-down worktree: report unknown · none. If no run is
 #      attributed to this crew, a dead endpoint also reports unknown · none rather
 #      than trusting a stale status log. On tmux, herdr, and rex, which own a
@@ -356,21 +362,6 @@ emit_ship_status_done() {  # [extra-detail]
   emit blocked status-log "$reason"
 }
 
-map_log_state() {  # <line>
-  if status_is_paused "$1"; then
-    echo paused
-    return
-  fi
-  case "$(status_line_verb "$1")" in
-    working)        echo working ;;
-    needs-decision) echo parked ;;
-    blocked)        echo blocked ;;
-    done)           echo "done" ;;
-    failed)         echo failed ;;
-    *)              echo unknown ;;
-  esac
-}
-
 LOG_LINE=$(status_current_line "$LOG" "$KIND")
 LOG_VERB=$(status_line_verb "$LOG_LINE")
 
@@ -394,7 +385,7 @@ if [ -n "$REMOTE_HOST" ]; then
   case "$REMOTE_STATE" in
     alive)
       if [ -n "$LOG_VERB" ]; then
-        LOG_STATE=$(map_log_state "$LOG_LINE")
+        LOG_STATE=$(status_line_state "$LOG_LINE")
         if [ "$LOG_STATE" != unknown ]; then
           emit "$LOG_STATE" status-log "$(status_line_note "$LOG_LINE")${SEP}remote endpoint alive on $REMOTE_HOST"
         fi
@@ -445,9 +436,7 @@ pane_readable() {  # <target>
 # reports its own session status and there is no shell in front of the agent
 # to misread.
 crew_busy_verdict() {  # <target>
-  local tail40
-  tail40=$(fm_backend_capture "$TASK_BACKEND" "$1" 40 "$EXPECTED_LABEL" 2>/dev/null) || tail40=''
-  fm_busy_classify "$TASK_BACKEND" "$1" "$HARNESS" "$ID" "$STATE" "$tail40"
+  fm_busy_classify_captured "$TASK_BACKEND" "$1" "$HARNESS" "$ID" "$STATE" "$EXPECTED_LABEL"
 }
 
 # --- no-mistakes run lookup (authoritative when a run matches this branch) --
@@ -742,8 +731,14 @@ nm_gate_findings_count() {
 # Residual bound, which no unquoted positional parse of this table escapes: a
 # comma inside a whitelisted field's own value (a path with a comma in it, say)
 # still shifts the walk.
+# On success it also sets GATE_FINDINGS_CHECKSUM to a digest of the raw table
+# (header plus its N rows), so a consumer can tell a repeat of this gate from a
+# changed table at the same step without the verdict exposing finding content;
+# it stays empty when no digest tool is available.
+GATE_FINDINGS_CHECKSUM=''
 nm_gate_awaits_human_decision() {
   local header count cols idx i name field rows row rest
+  GATE_FINDINGS_CHECKSUM=''
   header=$(printf '%s\n' "$RUN_OUT" | grep -E '^[[:space:]]*findings\[[0-9]+\]\{[^}]*\}:' | head -1)
   [ -n "$header" ] || return 1
   count=$(printf '%s' "$header" | sed -n 's/^[[:space:]]*findings\[\([0-9][0-9]*\)\].*/\1/p')
@@ -776,11 +771,24 @@ nm_gate_awaits_human_decision() {
     done
     [ -n "$rest" ] || continue
     field=$(strip_quotes "$(trim "${rest%%,*}")")
-    [ "$field" = ask-user ] && return 0
+    if [ "$field" = ask-user ]; then
+      GATE_FINDINGS_CHECKSUM=$(printf '%s\n%s\n' "$header" "$rows" | nm_findings_checksum) \
+        || GATE_FINDINGS_CHECKSUM=''
+      return 0
+    fi
   done <<EOF
 $rows
 EOF
   return 1
+}
+nm_findings_checksum() {
+  if command -v shasum >/dev/null 2>&1; then
+    LC_ALL=C shasum -a 256 | awk '{print $1}'
+  elif command -v sha256sum >/dev/null 2>&1; then
+    LC_ALL=C sha256sum | awk '{print $1}'
+  else
+    return 1
+  fi
 }
 log_reports_ci_ready() {
   [ "$LOG_VERB" = "done" ] || return 1
@@ -1364,6 +1372,8 @@ if [ "$HAVE_RUN" = 1 ]; then
       # later note happens to contain can mint it.
       if nm_gate_awaits_human_decision; then
         RUN_DETAIL="$RUN_DETAIL${SEP}$FM_GATE_HUMAN_DECISION"
+        [ -z "$GATE_FINDINGS_CHECKSUM" ] \
+          || RUN_DETAIL="$RUN_DETAIL${SEP}$FM_GATE_FINDINGS_CHECKSUM_PREFIX$GATE_FINDINGS_CHECKSUM"
       fi
     else
       case "$status" in
@@ -1481,7 +1491,7 @@ if [ "$HAVE_RUN" = 1 ]; then
       # its gate or its blocker first hand; a record the dead instrument left
       # behind is the weaker witness, so the log answers and the unverified
       # record is reported as the reason rather than replacing it.
-      LOG_TIP_STATE=$(map_log_state "$LOG_LINE")
+      LOG_TIP_STATE=$(status_line_state "$LOG_LINE")
       if [ -n "$RUN_DEAD_DAEMON" ]; then
         emit "$LOG_TIP_STATE" status-log "$(status_line_note "$LOG_LINE")${SEP}${RUN_DEAD_DAEMON}${SELECTED_RUN_ID:+${SEP}run: $SELECTED_RUN_ID}"
       fi
@@ -1605,7 +1615,7 @@ fi
 # Only an exact busy verdict reports working here, and only an exact idle
 # verdict permits the status-log fallback below. Missing, malformed, stale, or
 # unverified semantic state remains unknown.
-if [ "$KIND" != secondmate ]; then
+if [ "$KIND" != secondmate ] && [ "${FM_CREW_STATE_NO_BUSY:-0}" != 1 ]; then
   BUSY_VERDICT=$(crew_busy_verdict "$BACKEND_TARGET")
   case "${BUSY_VERDICT%% *}" in
     busy) emit working pane "harness busy (${BUSY_VERDICT#* })" ;;
@@ -1621,14 +1631,15 @@ fi
 # resolved: must never become the current state or leak its resolution prose as the
 # detail. Skipping it lets a just-resolved idle crew (typically a secondmate, which
 # has no busy check above) fall through to the idle default instead of rendering
-# `unknown` with the resolution note as `doing`. map_log_state is the single owner of
-# the verb->state mapping (including the configurable paused verb), so reusing its
+# `unknown` with the resolution note as `doing`. status_line_state
+# (bin/fm-classify-lib.sh) is the single owner of the verb->state mapping
+# (including the configurable paused verb), so reusing its
 # `unknown` verdict as the "not a state" test needs no second verb list here.
 if [ -n "$LOG_VERB" ]; then
   if [ "$LOG_VERB" = "done" ]; then
     emit_ship_status_done
   fi
-  LOG_STATE=$(map_log_state "$LOG_LINE")
+  LOG_STATE=$(status_line_state "$LOG_LINE")
   # A working or paused claim made inside a T3 session that a server restart
   # ended describes nothing current until the crew answers its restart
   # doorbell (status_restart_unanswered, bin/fm-t3-restart.sh).
@@ -1640,7 +1651,13 @@ if [ -n "$LOG_VERB" ]; then
       ;;
   esac
   if [ "$LOG_STATE" != unknown ]; then
-    emit "$LOG_STATE" status-log "$(status_line_note "$LOG_LINE")"
+    # An open decision reads at its newest state: what the task wrote after
+    # opening it (status_open_decision_newest owns which line that is).
+    LOG_NEWEST=
+    case "$LOG_VERB" in
+      needs-decision|blocked) LOG_NEWEST=$(status_open_decision_newest "$LOG") ;;
+    esac
+    emit "$LOG_STATE" status-log "$(status_line_note "$LOG_LINE")${LOG_NEWEST:+${SEP}newest: $LOG_NEWEST}"
   fi
 fi
 

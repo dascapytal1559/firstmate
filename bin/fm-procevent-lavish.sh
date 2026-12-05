@@ -12,6 +12,7 @@
 #   fm-procevent-lavish.sh answers <result-file>
 #   fm-procevent-lavish.sh reconciles <result-file>
 #   fm-procevent-lavish.sh read <result-file>
+#   fm-procevent-lavish.sh typed-in <result-file>
 #   fm-procevent-lavish.sh source-id <artifact.html>
 #   fm-procevent-lavish.sh retire <artifact.html>
 #   fm-procevent-lavish.sh poll <artifact.html> [--agent-reply-file <path>]
@@ -86,6 +87,25 @@
 #            files that round without telling the worker what it just did.
 #            A captain-ended session or one still carrying content exits
 #            nonzero and keeps the stop-and-conclude instruction.
+# typed-in   Print the browser the captain typed this round's last note in,
+#            as {"userAgent":"..."}, the value T3 Code's typedIn takes, so the
+#            work after the note counts to the device it was typed on
+#            (docs/t3code-backend.md "Where work comes from"). Typed words are
+#            a message, a comment on an annotation, or the note written beside
+#            a pick (a choice's Context data `note`); a pick alone, an
+#            annotation with no comment, a layout-fix queue, and a whiteboard
+#            edit summary are clicks, so a round of clicks only prints nothing.
+#            The browser is the note's `user_agent`, cut to the 512 UTF-16
+#            code units T3 takes, which upstream Lavish does
+#            not record and a local patch to its server adds
+#            (docs/t3code-backend.md "Where work comes from"); a round whose
+#            typed words carry none prints nothing. Once this home has seen a
+#            typed note carry one (state/board-note-devices.seen), such a round
+#            also adds one line per result file to
+#            state/board-note-devices.log (kept to its newest lines), which
+#            the nightly bin/fm-usage-labels-check.sh raises, since the patch
+#            was lost.
+#            Exit 1 when the result cannot be read completely.
 #
 # AN EMPTY BOARD CLOSE IS NOT NEWS, and that is what `silent` exists to say.
 # Closing a review surface that carried nothing is the single most common Lavish
@@ -152,13 +172,17 @@
 #   error: Lavish Editor poll response was interrupted
 #   code: SERVER_ERROR
 #
+# Newer lavish-axi releases append exactly one `help[N]: ...` line of
+# recovery suggestions to it, which is the same interruption.
+#
 # That is an internal retry, not news, so registering the raw poll made the
 # generic runner capture it and wake the whole fleet. `poll` therefore re-runs
 # the published poll up to POLL_RETRY_LIMIT times for that exact response, with
 # attempt starts at least POLL_RETRY_DELAY_DEFAULT seconds apart. The match is exact and
 # deliberately narrow: real feedback, ended and missing sessions, any other
-# SERVER_ERROR, and the same interruption still standing after the bound is
-# spent are all printed straight through and captured normally. The retry is a
+# SERVER_ERROR, anything after the one optional help line, and the same
+# interruption still standing after the bound is spent are all printed straight
+# through and captured normally. The retry is a
 # Lavish fact, so the generic runner in bin/fm-procevent.sh stays
 # adapter-agnostic and learns nothing about it.
 #
@@ -180,6 +204,8 @@ FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 . "$SCRIPT_DIR/fm-wake-lib.sh"
 # shellcheck source=bin/fm-procevent-lib.sh
 . "$SCRIPT_DIR/fm-procevent-lib.sh"
+# shellcheck source=bin/fm-t3-origin-lib.sh
+. "$SCRIPT_DIR/fm-t3-origin-lib.sh"
 
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
 usage() { sed -n '2,/^set -u$/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//'; exit 2; }
@@ -397,16 +423,18 @@ POLL_RETRY_DELAY_DEFAULT=5
 POLL_RETRY_DELAY_MIN=1
 POLL_RETRY_DELAY_MAX=60
 
-# Exit 0 only for the exact two-line interruption, and nothing else. The whole
-# response must be those two lines with those exact bytes: whitespace variants,
-# a longer response that merely opens with them, and any other SERVER_ERROR are
-# genuine errors this adapter must never swallow.
+# Exit 10 only for the exact two-line interruption, optionally followed by one
+# `help[N]: ...` line, and nothing else. Those two lines must carry those exact
+# bytes: whitespace variants, any second help line or other trailing output, and
+# any other SERVER_ERROR are genuine errors this adapter must never swallow.
 poll_response_filter() {  # <response-file>
   perl -e '
     use strict;
     use warnings;
     my ($stage) = @ARGV;
     my $expected = "error: Lavish Editor poll response was interrupted\ncode: SERVER_ERROR\n";
+    # The optional help line is bounded so a long response always streams.
+    my $limit = length($expected) + 4096;
     open my $staged, ">", $stage or exit 2;
     binmode STDIN;
     binmode STDOUT;
@@ -421,6 +449,19 @@ poll_response_filter() {  # <response-file>
         $offset += $written;
       }
     }
+    sub could_match {
+      my ($bytes) = @_;
+      return substr($expected, 0, length $bytes) eq $bytes
+        if length $bytes <= length $expected;
+      return 0 unless substr($bytes, 0, length $expected) eq $expected;
+      return substr($bytes, length $expected) =~ /\A[^\n]*\n?\z/;
+    }
+    sub matches {
+      my ($bytes) = @_;
+      return 1 if $bytes eq $expected;
+      return 0 unless substr($bytes, 0, length $expected) eq $expected;
+      return substr($bytes, length $expected) =~ /\Ahelp\[[0-9]+\]: [^\n]*\n\z/;
+    }
     while (1) {
       my $count = sysread STDIN, my $chunk, 65536;
       exit 2 unless defined $count;
@@ -429,20 +470,28 @@ poll_response_filter() {  # <response-file>
         write_all(*STDOUT, $chunk);
         next;
       }
-      my $room = length($expected) + 1 - length($candidate);
-      my $take = length($chunk) < $room ? length($chunk) : $room;
-      my $prefix = substr($chunk, 0, $take);
-      $candidate .= $prefix;
-      write_all($staged, $prefix);
-      my $matches_prefix = length($candidate) <= length($expected)
-        && substr($expected, 0, length($candidate)) eq $candidate;
-      if (!$matches_prefix) {
-        write_all(*STDOUT, $candidate);
-        write_all(*STDOUT, substr($chunk, $take));
-        $streaming = 1;
+      # Stage the fixed lines first and only then the help line, so a
+      # response that never opens with the interruption stages at most one
+      # byte past those lines before it streams.
+      my $offset = 0;
+      while (!$streaming && $offset < length $chunk) {
+        my $room = length($candidate) < length($expected)
+          ? length($expected) + 1 - length($candidate)
+          : $limit + 1 - length($candidate);
+        my $rest = length($chunk) - $offset;
+        my $take = $rest < $room ? $rest : $room;
+        my $prefix = substr($chunk, $offset, $take);
+        $offset += $take;
+        $candidate .= $prefix;
+        write_all($staged, $prefix);
+        if (length($candidate) > $limit || !could_match($candidate)) {
+          write_all(*STDOUT, $candidate);
+          write_all(*STDOUT, substr($chunk, $offset));
+          $streaming = 1;
+        }
       }
     }
-    exit 10 if !$streaming && $candidate eq $expected;
+    exit 10 if !$streaming && matches($candidate);
     write_all(*STDOUT, $candidate) unless $streaming;
   ' "$1"
 }
@@ -1050,6 +1099,65 @@ cmd_read() {
   ' "$file" "$lifecycle" "$session_ended"
 }
 
+# The browser of the round's last typed note; the header's typed-in owns the
+# contract.
+cmd_typed_in() {
+  local file=${1-} value rc=0 state log line
+  [ -n "$file" ] || usage
+  [ -f "$file" ] && [ ! -L "$file" ] || die "result file does not exist: $file"
+  value=$(perl -MJSON::PP -MEncode=decode -e "$(lavish_result_parser)"'
+    use strict; use warnings;
+    my ($path) = @ARGV;
+    my ($form, $want, $items, $malformed) = lavish_result($path, "prompts|feedback");
+    # Only a complete read names the last typed note.
+    defined $form && $form ne "unrecognized" && !$malformed && @$items == $want or exit 1;
+    my $last;
+    for my $f (@$items) {
+      my $tag = defined $f->{tag} ? $f->{tag} : "";
+      my $prompt = defined $f->{prompt} ? $f->{prompt} : "";
+      my $typed;
+      if ($tag eq "message") {
+        $typed = length($prompt) || length(defined $f->{text} ? $f->{text} : "");
+      } elsif ($tag eq "choice") {
+        my $data = $prompt =~ /Context data:\s*(\{.*\})/s ? eval { decode_json($1) } : undef;
+        $typed = ref($data) eq "HASH" && defined($data->{note}) && !ref($data->{note}) && length($data->{note});
+      } elsif ($tag eq "layout-warnings" || $tag eq "whiteboard") {
+        $typed = 0;
+      } else {
+        $typed = length($prompt);
+      }
+      $last = $f if $typed;
+    }
+    exit 0 unless $last;
+    my $ua = defined $last->{user_agent} ? $last->{user_agent} : "";
+    exit 3 unless length $ua;
+    $ua = decode("UTF-8", $ua, Encode::FB_DEFAULT);
+    my ($kept, $units) = ("", 0);
+    for my $c (split //, $ua) {
+      $units += ord($c) > 0xFFFF ? 2 : 1;
+      last if $units > 512;
+      $kept .= $c;
+    }
+    print JSON::PP->new->ascii->encode({ userAgent => $kept });
+  ' "$file") || rc=$?
+  state="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
+  case "$rc" in
+    0)
+      [ -z "$value" ] || [ -e "$state/board-note-devices.seen" ] \
+        || { : > "$state/board-note-devices.seen"; } 2>/dev/null || true
+      printf '%s' "$value"
+      ;;
+    3)
+      [ -e "$state/board-note-devices.seen" ] || return 0
+      log="$state/board-note-devices.log"
+      line=$(printf '%s\t%s\t%s' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${file##*/}" \
+        "a typed board note carries no browser, so its work keeps its earlier device; the Lavish server no longer has the local patch that records it")
+      fm_t3_log_append "$log" "$line" "$(printf '\t%s\t' "${file##*/}")"
+      ;;
+    *) die "cannot read the captured result: $file" ;;
+  esac
+}
+
 case "${1-}" in
   arm)       shift; cmd_arm "$@" ;;
   retire)    shift; cmd_retire "$@" ;;
@@ -1065,6 +1173,7 @@ case "${1-}" in
   answers)   shift; cmd_answers "$@" ;;
   reconciles) shift; cmd_reconciles "$@" ;;
   read)      shift; cmd_read "$@" ;;
+  typed-in)  shift; cmd_typed_in "$@" ;;
   ''|-h|--help|help) usage ;;
   *) die "unknown command: $1" ;;
 esac

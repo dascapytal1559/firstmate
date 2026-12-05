@@ -43,6 +43,13 @@
 #     worker whose claim is an open decision, a captain-held wait, or a
 #     terminal line is not looked at: its claim stays true, and firstmate's
 #     own answer reopens it.
+#     On restarted it also names, one line each, every open backlog item held
+#     for later with a reason starting "After the T3 restart" (counted as
+#     t3-restart by bin/fm-hold-count-lib.sh), such as a setting only a newly
+#     installed build knows, because this session is the one that must now
+#     check the running build and do it. Read from the backlog on every such
+#     recover until the identity is recorded; a backlog that cannot be read is
+#     said so and never holds the identity back.
 #     Every recover first pins this home's own live T3 thread as its
 #     project's coordinator where the server offers it (bin/fm-t3-mcp.mjs
 #     pin-coordinator), so T3's note reaches it after every restart; that
@@ -73,7 +80,7 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 RECORD="$STATE/.t3code-server-started"
 
 usage() {
-  sed -n '12,49p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '12,56p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -90,6 +97,8 @@ fi
 . "$SCRIPT_DIR/fm-backend.sh"
 # shellcheck source=bin/fm-classify-lib.sh
 . "$SCRIPT_DIR/fm-classify-lib.sh"
+# shellcheck source=bin/fm-hold-count-lib.sh
+. "$SCRIPT_DIR/fm-hold-count-lib.sh"
 fm_backend_source t3code >/dev/null 2>&1 || {
   [ "$VERB" = recover ] || echo "t3-restart: unknown (the t3code adapter did not load)"
   exit 0
@@ -218,6 +227,16 @@ for meta in "$STATE"/*.meta; do
     echo "t3-restart: $id: the restart steer was not recorded ($(printf '%s' "$send_out" | tail -n 1)); rerun bin/fm-t3-restart.sh recover"
   fi
 done
+
+# Work planned for after a T3 restart (bin/fm-hold-count-lib.sh's t3-restart).
+if snapshot=$(env FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-fleet-snapshot.sh" --contribution-input 2>/dev/null) \
+  && waiting=$(printf '%s\n' "$snapshot" | fm_hold_counts 2>/dev/null); then
+  printf '%s\n' "$waiting" | awk -F '\t' '$1 == "t3-restart" && $2 == $3 {
+    print "t3-restart: " $3 " waited on a T3 restart: " $7 "; if the running build has what it needs, release its hold and do it now"
+  }'
+else
+  echo "t3-restart: the backlog could not be read, so work held for after a T3 restart is not listed; look for holds whose reason starts \"After the T3 restart\""
+fi
 
 if [ "$FAILED" -eq 0 ]; then
   record_current || echo "t3-restart: could not record the T3 server identity in $RECORD; the next session start repeats this recovery"

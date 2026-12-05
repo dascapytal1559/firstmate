@@ -215,6 +215,39 @@ test_over_long_decision_note_is_capped_with_a_marker() {
   pass "an over-long open decision is cut to its per-item budget with the shared truncation marker"
 }
 
+# A decision reads at its newest state: a board decision opened at round 0
+# whose worker has since reported round 3 shows round 3, in the full drain and
+# in session start's compact preview.
+test_open_decision_reads_at_its_newest_state() {
+  local dir state out line
+  dir=$(make_case newest-state)
+  state="$dir/state"
+  out="$dir/drain.out"
+  printf 'needs-decision [key=board-review]: round 0 board live for the summary page\n' > "$state/board-task.status"
+  printf 'note: round 3 boards live\n' >> "$state/board-task.status"
+  printf 'resolved [key=other]: an unrelated answer\n' >> "$state/board-task.status"
+  printf 'needs-decision [key=api-shape]: pick REST or RPC\n' > "$state/plain-task.status"
+
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" || fail "drain failed over a decision with a newer state"
+  line=$(grep -F 'board-task [key=board-review]' "$out")
+  [ "$line" = 'board-task [key=board-review] needs-decision: round 0 board live for the summary page - newest: note: round 3 boards live' ] \
+    || fail "the decision did not read at its newest state: $line"
+  grep -Fx 'plain-task [key=api-shape] needs-decision: pick REST or RPC' "$out" >/dev/null \
+    || fail "a decision with nothing newer gained a newest clause: $(cat "$out")"
+
+  FM_STATE_OVERRIDE="$state" "$DRAIN" --preview "$dir/preview.summary" --compact > "$out" \
+    || fail "the compact preview failed"
+  grep -F "OPEN DECISIONS: 2 (each at its newest state; answer one with bin/fm-send.sh <task> --resolve-key <key> '<answer>')" "$out" >/dev/null \
+    || fail "the compact preview did not count the open decisions: $(cat "$out")"
+  grep -Fx '  board-task [board-review]: note: round 3 boards live' "$out" >/dev/null \
+    || fail "the compact preview did not show the decision at its newest state: $(cat "$out")"
+  grep -Fx '  plain-task [api-shape]: pick REST or RPC' "$out" >/dev/null \
+    || fail "the compact preview did not show the opening note when nothing is newer: $(cat "$out")"
+  grep -F 'unrelated answer' "$out" >/dev/null && fail "the compact preview printed status lines the drain owns: $(cat "$out")"
+  grep -q '^rows=' "$dir/preview.summary" || fail "the compact preview wrote no summary file"
+  pass "an open decision reads at its newest state in the drain and in the compact preview"
+}
+
 # backlog_home <case> -> echoes a case directory that is also a firstmate home
 # with an empty tasks-axi markdown backlog, so the drain reads its holds.
 backlog_home() {
@@ -232,44 +265,135 @@ in_home() {  # <dir> <command...>
   (cd "$dir" && FM_HOME="$dir" "$@")
 }
 
-# The captain snoozed two tasks that each have an open review-board decision:
-# one in T3 with no date (a parked hold), one as a captain call put off to a
-# later date. Neither may read as waiting on the captain, but both stay listed,
-# marked, after the decision that is still waiting.
-test_snoozed_task_decision_is_not_shown_as_waiting() {
+# The captain set aside two tasks that each have an open review-board decision:
+# one parked (never dated), one as a captain call put off to a date he named.
+# Neither may read as waiting on the captain, but both stay listed, marked,
+# after the decision that is still waiting.
+test_set_aside_task_decision_is_not_shown_as_waiting() {
   local dir out later
   command -v tasks-axi >/dev/null 2>&1 || { pass "skip: tasks-axi not found"; return; }
-  dir=$(backlog_home snoozed-decisions)
+  dir=$(backlog_home set-aside-decisions)
   out="$dir/drain.out"
   later=$(date -v+14d +%Y-%m-%d 2>/dev/null || date -d '+14 days' +%Y-%m-%d)
   in_home "$dir" tasks-axi add board-w "Summary board" --repo s >/dev/null || fail "seeding board-w failed"
   in_home "$dir" tasks-axi add groove-w "Chords groove" --repo s >/dev/null || fail "seeding groove-w failed"
   in_home "$dir" tasks-axi add plain-w "Plain worker" --repo s >/dev/null || fail "seeding plain-w failed"
-  in_home "$dir" tasks-axi hold board-w --kind parked --reason "Snoozed in T3" >/dev/null || fail "parking board-w failed"
+  in_home "$dir" "$ROOT/bin/fm-parked-pile.sh" park board-w --words "Parked in T3" >/dev/null || fail "parking board-w failed"
   in_home "$dir" "$ROOT/bin/fm-captain-hold.sh" hold groove-w --reason "pick a groove" --until "$later" >/dev/null \
     || fail "putting groove-w off failed"
   printf 'needs-decision [key=board-review]: review the summary board\n' > "$dir/state/board-w.status"
   printf 'needs-decision [key=board-review]: review the groove board\n' > "$dir/state/groove-w.status"
   printf 'needs-decision [key=api-shape]: pick REST or RPC\n' > "$dir/state/plain-w.status"
 
-  FM_HOME="$dir" "$DRAIN" > "$out" || fail "drain failed over snoozed decisions"
+  FM_HOME="$dir" "$DRAIN" > "$out" || fail "drain failed over set-aside decisions"
 
-  grep -Fx 'board-w [key=board-review] needs-decision (snoozed, no date, not waiting on the captain): review the summary board' "$out" >/dev/null \
-    || fail "an undated snooze's decision was not marked snoozed with no date: $(cat "$out")"
-  grep -Fx "groove-w [key=board-review] needs-decision (snoozed until $later, not waiting on the captain): review the groove board" "$out" >/dev/null \
-    || fail "a dated snooze's decision was not marked with its return date: $(cat "$out")"
+  grep -Fx 'board-w [key=board-review] needs-decision (parked, not waiting on the captain): review the summary board' "$out" >/dev/null \
+    || fail "a parked task's decision was not marked parked: $(cat "$out")"
+  grep -Fx "groove-w [key=board-review] needs-decision (put off until $later, not waiting on the captain): review the groove board" "$out" >/dev/null \
+    || fail "a put-off call's decision was not marked with its date: $(cat "$out")"
   grep -Fx 'plain-w [key=api-shape] needs-decision: pick REST or RPC' "$out" >/dev/null \
-    || fail "a decision on a task nobody snoozed gained a mark: $(cat "$out")"
+    || fail "a decision on a task nobody set aside gained a mark: $(cat "$out")"
   [ "$(grep -n 'plain-w \[key=' "$out" | cut -d: -f1)" -lt "$(grep -n 'board-w \[key=' "$out" | cut -d: -f1)" ] \
-    || fail "a snoozed decision was listed ahead of one still waiting: $(cat "$out")"
+    || fail "a set-aside decision was listed ahead of one still waiting: $(cat "$out")"
   grep -F "close one by answering it: bin/fm-send.sh <task> --resolve-key <key>" "$out" >/dev/null \
     || fail "the answerer-closes hint went missing: $(cat "$out")"
   if sed -n '/^WAITING FOR CAPTAIN (/,/^OPEN DECISIONS (/p' "$out" | grep -E '^(board-w|groove-w)( |:)' >/dev/null; then
-    fail "a snoozed task was listed as waiting for the captain: $(cat "$out")"
+    fail "a set-aside task was listed as waiting for the captain: $(cat "$out")"
   fi
   grep -Fx "WAITING FOR CAPTAIN: put off by the captain, not waiting: groove-w until $later" "$out" >/dev/null \
     || fail "the call put off to a date was not named with its date: $(cat "$out")"
-  pass "a snoozed task's decision is marked with its return date and never shown as waiting on the captain"
+
+  # Session start's compact list is what a new session reads as waiting, so a
+  # set-aside decision is left out of it and only counted.
+  FM_HOME="$dir" "$DRAIN" --preview "$dir/preview.summary" --compact > "$out" \
+    || fail "the compact preview failed over set-aside decisions"
+  grep -Fx "OPEN DECISIONS: 1 (each at its newest state; answer one with bin/fm-send.sh <task> --resolve-key <key> '<answer>')" "$out" >/dev/null \
+    || fail "the compact preview counted set-aside decisions as open: $(cat "$out")"
+  grep -Fx '  plain-w [api-shape]: pick REST or RPC' "$out" >/dev/null \
+    || fail "the compact preview lost the decision still waiting: $(cat "$out")"
+  grep -Fx '  and 2 the captain parked or put off, not listed and not waiting on the captain' "$out" >/dev/null \
+    || fail "the compact preview did not count the set-aside decisions it left out: $(cat "$out")"
+  if grep -E '^  (board-w|groove-w) ' "$out" >/dev/null; then
+    fail "the compact preview listed a set-aside decision: $(cat "$out")"
+  fi
+  pass "a parked or put-off task's decision is marked, never shown as waiting on the captain, and left out of the compact list"
+}
+
+# A park follows the call, not the whole worker: when the captain parks the
+# call one decision of a worker raised, that worker's other open decision is
+# still waiting and is listed as such, in the drain and in the compact list.
+test_parked_call_marks_only_its_own_decision() {
+  local dir out
+  command -v tasks-axi >/dev/null 2>&1 || { pass "skip: tasks-axi not found"; return; }
+  dir=$(backlog_home parked-call-key)
+  out="$dir/drain.out"
+  printf 'needs-decision [key=pen]: pick a pen
+needs-decision [key=ink]: pick an ink
+' > "$dir/state/multi-w.status"
+  in_home "$dir" "$ROOT/bin/fm-captain-hold.sh" hold pen-call --title "Pen design" --reason "pick a pen"     --origin multi-w --key pen --repo s >/dev/null || fail "holding the pen call failed"
+  in_home "$dir" "$ROOT/bin/fm-parked-pile.sh" park pen-call --words "not now" >/dev/null || fail "parking the pen call failed"
+
+  FM_HOME="$dir" "$DRAIN" > "$out" || fail "drain failed over a parked keyed call"
+  grep -Fx 'multi-w [key=pen] needs-decision (parked, not waiting on the captain): pick a pen' "$out" >/dev/null \
+    || fail "the parked call's own decision was not marked parked: $(cat "$out")"
+  grep -Fx 'multi-w [key=ink] needs-decision: pick an ink' "$out" >/dev/null \
+    || fail "a decision the captain did not park was marked by its sibling's park: $(cat "$out")"
+
+  FM_HOME="$dir" "$DRAIN" --preview "$dir/preview.summary" --compact > "$out" \
+    || fail "the compact preview failed over a parked keyed call"
+  grep -Fx '  multi-w [ink]: pick an ink' "$out" >/dev/null \
+    || fail "the compact preview hid a decision the captain did not park: $(cat "$out")"
+  grep -E '^  multi-w \[pen\]' "$out" >/dev/null && fail "the compact preview listed the parked call's decision: $(cat "$out")"
+  pass "a parked call marks only the decision it follows, not its worker's other decisions"
+}
+
+# A new session must not read a days-old decision as fresh news: every entry
+# carries when its task last reported, from that status line's own [at=]
+# stamp, in local time and as an age. A line with no stamp gains no time.
+test_open_decision_carries_its_time() {
+  local dir state out now at when line
+  dir=$(make_case decision-time)
+  state="$dir/state"
+  out="$dir/drain.out"
+  now=$(date +%s)
+  at=$((now - 14 * 3600 - 120))
+  when=$(date -r "$at" '+%e %b %H:%M' 2>/dev/null || date -d "@$at" '+%e %b %H:%M')
+  when=${when# }
+  printf 'needs-decision [key=board-review] [at=%s]: round 0 board live\n' "$((at - 600))" > "$state/old-board.status"
+  printf 'note [at=%s]: round 3 boards live\n' "$at" >> "$state/old-board.status"
+  printf 'needs-decision [key=pick] [at=%s]: choose the layout\n' "$((now - 13 * 86400))" > "$state/ancient.status"
+  printf 'needs-decision [key=api-shape]: pick REST or RPC\n' > "$state/unstamped.status"
+
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" || fail "drain failed over stamped decisions"
+  line=$(grep -F 'old-board [key=board-review]' "$out")
+  [ "$line" = "old-board [key=board-review] needs-decision, last update $when, 14 h ago: round 0 board live - newest: note: round 3 boards live" ] \
+    || fail "a decision did not carry the time of its newest state: $line"
+  grep -F 'ancient [key=pick] needs-decision, last update ' "$out" | grep -F ', 13 d ago: choose the layout' >/dev/null \
+    || fail "a decision 13 days old did not say so: $(cat "$out")"
+  grep -Fx 'unstamped [key=api-shape] needs-decision: pick REST or RPC' "$out" >/dev/null \
+    || fail "a decision with no stamp gained a time: $(cat "$out")"
+
+  FM_STATE_OVERRIDE="$state" "$DRAIN" --preview "$dir/preview.summary" --compact > "$out" \
+    || fail "the compact preview failed over stamped decisions"
+  grep -Fx "  old-board [board-review] last update $when, 14 h ago: note: round 3 boards live" "$out" >/dev/null \
+    || fail "the compact preview did not carry the decision's time: $(cat "$out")"
+  grep -Fx '  unstamped [api-shape]: pick REST or RPC' "$out" >/dev/null \
+    || fail "the compact preview gave an unstamped decision a time: $(cat "$out")"
+
+  # Two open decisions with no later event: each shows its own opening note,
+  # so the newer one's time must not dress the 13-day-old one as fresh.
+  printf 'needs-decision [key=old-pick] [at=%s]: choose the old layout\n' "$((now - 13 * 86400))" > "$state/two.status"
+  printf 'needs-decision [key=new-pick] [at=%s]: choose the new layout\n' "$at" >> "$state/two.status"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" || fail "drain failed over two open decisions"
+  grep -Fx "two [key=new-pick] needs-decision, last update $when, 14 h ago: choose the new layout" "$out" >/dev/null \
+    || fail "the newest decision lost its own time: $(cat "$out")"
+  grep -Fx 'two [key=old-pick] needs-decision: choose the old layout' "$out" >/dev/null \
+    || fail "an older decision took a newer decision's time: $(cat "$out")"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" --preview "$dir/preview.summary" --compact > "$out" \
+    || fail "the compact preview failed over two open decisions"
+  grep -Fx '  two [old-pick]: choose the old layout' "$out" >/dev/null \
+    || fail "the compact preview gave an older decision a newer decision's time: $(cat "$out")"
+  pass "each open decision says when its task last reported, in the drain and in the compact preview"
 }
 
 # A worker's call moved to a captain-held backlog row closes its status key, so
@@ -303,10 +427,11 @@ test_captain_held_call_with_an_open_hold_appears() {
   pass "a captain-held call with an open hold is presented as waiting on the captain"
 }
 
-# A park the captain dated is a snooze until that date and back with the
-# captain from it; a park with no date is never listed, and a call that waits
-# behind unfinished work is named apart from the calls that are due.
-test_dated_park_and_blocked_call_are_told_apart() {
+# A park never comes back by itself: one written around the pile with a date
+# that has arrived is still parked and never listed. A captain call put off to
+# a date he named is named with it, and a call that waits behind unfinished
+# work is named apart from the calls that are due.
+test_put_off_park_and_blocked_call_are_told_apart() {
   local dir out later today
   command -v tasks-axi >/dev/null 2>&1 || { pass "skip: tasks-axi not found"; return; }
   dir=$(backlog_home parks-and-blockers)
@@ -314,15 +439,14 @@ test_dated_park_and_blocked_call_are_told_apart() {
   today=$(date +%Y-%m-%d)
   later=$(date -v+14d +%Y-%m-%d 2>/dev/null || date -d '+14 days' +%Y-%m-%d)
   in_home "$dir" tasks-axi add back-w "Usage tab board" --repo s >/dev/null || fail "seeding back-w failed"
-  in_home "$dir" tasks-axi add later-w "Reply finder" --repo s >/dev/null || fail "seeding later-w failed"
   in_home "$dir" tasks-axi add shelved-w "Key request" --repo s >/dev/null || fail "seeding shelved-w failed"
   in_home "$dir" tasks-axi add fix-w "The fix" --repo s >/dev/null || fail "seeding fix-w failed"
   in_home "$dir" tasks-axi hold back-w --kind parked --reason "parked by the captain" --until "$today" >/dev/null \
-    || fail "parking back-w failed"
-  in_home "$dir" tasks-axi hold later-w --kind parked --reason "parked by the captain" --until "$later" >/dev/null \
-    || fail "parking later-w failed"
-  in_home "$dir" tasks-axi hold shelved-w --kind parked --reason "parked by the captain" >/dev/null \
+    || fail "parking back-w around the pile failed"
+  in_home "$dir" "$ROOT/bin/fm-parked-pile.sh" park shelved-w --words "park it" >/dev/null \
     || fail "parking shelved-w failed"
+  in_home "$dir" "$ROOT/bin/fm-captain-hold.sh" hold later-w --title "Reply finder" --reason "build it now?" \
+    --until "$later" --repo s >/dev/null || fail "putting later-w off failed"
   in_home "$dir" "$ROOT/bin/fm-captain-hold.sh" hold publish-call --title "Publish it?" --reason "after the fix" \
     --repo s >/dev/null || fail "holding publish-call failed"
   in_home "$dir" tasks-axi block publish-call --by fix-w >/dev/null || fail "blocking publish-call failed"
@@ -331,13 +455,14 @@ test_dated_park_and_blocked_call_are_told_apart() {
 
   FM_HOME="$dir" "$DRAIN" > "$out" || fail "drain failed over parks and a blocked call"
 
-  grep -Fx "back-w (parked until $today, now back): Usage tab board" "$out" >/dev/null \
-    || fail "a park whose date arrived was not listed as back with the captain: $(cat "$out")"
   grep -Fx "WAITING FOR CAPTAIN: put off by the captain, not waiting: later-w until $later" "$out" >/dev/null \
-    || fail "a park dated ahead was not named with its date: $(cat "$out")"
+    || fail "a call put off to a date was not named with its date: $(cat "$out")"
+  if grep -E '(back-w|shelved-w)' "$out" >/dev/null; then
+    fail "a parked item was brought up, by its date or otherwise: $(cat "$out")"
+  fi
   grep -Fx 'WAITING FOR CAPTAIN: behind unfinished work, not waiting: publish-call behind fix-w' "$out" >/dev/null \
     || fail "a call behind unfinished work was not named with that work: $(cat "$out")"
-  if grep -E '^(shelved-w|later-w|publish-call)( |:)' "$out" >/dev/null; then
+  if grep -E '^(later-w|publish-call)( |:)' "$out" >/dev/null; then
     fail "something not due was listed as waiting on the captain: $(cat "$out")"
   fi
 
@@ -345,7 +470,7 @@ test_dated_park_and_blocked_call_are_told_apart() {
   FM_HOME="$dir" "$DRAIN" > "$out" || fail "drain failed once the blocker was done"
   grep -Fx 'publish-call: Publish it?' "$out" >/dev/null \
     || fail "the call was not due once the work it waited behind was done: $(cat "$out")"
-  pass "a dated park returns on its date, and a call behind unfinished work is named apart until that work is done"
+  pass "a park never returns by date, a put-off call is named with its date, and a call behind unfinished work is named apart until that work is done"
 }
 
 # A drain whose backlog cannot be read says so rather than presenting no
@@ -373,11 +498,14 @@ test_unreadable_backlog_is_disclosed() {
   pass "a backlog that cannot be read is disclosed and OPEN DECISIONS still prints"
 }
 
-test_snoozed_task_decision_is_not_shown_as_waiting
+test_set_aside_task_decision_is_not_shown_as_waiting
+test_parked_call_marks_only_its_own_decision
 test_captain_held_call_with_an_open_hold_appears
-test_dated_park_and_blocked_call_are_told_apart
+test_put_off_park_and_blocked_call_are_told_apart
 test_unreadable_backlog_is_disclosed
 test_buried_decision_still_surfaces
+test_open_decision_reads_at_its_newest_state
+test_open_decision_carries_its_time
 test_over_long_decision_note_is_capped_with_a_marker
 test_explicit_resolution_closes_it
 test_later_unrelated_terminal_line_does_not_close_it

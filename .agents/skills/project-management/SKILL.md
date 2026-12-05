@@ -12,7 +12,7 @@ metadata:
 
 Use this procedure before adding, creating, removing, or initializing a project.
 Cloning or registering a project is add intake and uses the same trigger.
-This skill is the single owner of Firstmate's project-management procedure.
+This skill is the single owner of Firstmate's project-management procedure: registry syntax, delivery-mode selection, outward-facing consent, clone and initialization procedure, safe rollback, and removal preflight.
 It does not replace `secondmate-provisioning`, which owns project clones inside persistent secondmate homes.
 
 ## Preconditions and registry
@@ -34,7 +34,7 @@ Do not overwrite or repurpose an existing path.
 ## Delivery posture
 
 The registry records the project's standing delivery posture and optional ship-branch prefix, which are the captain's defaults rather than any task's answer.
-`AGENTS.md` section 7 owns how each task's concrete mode, yolo, and branch prefix are resolved at intake and passed explicitly to the brief, the spawn, and any promotion.
+`task-dispatch` owns how each task's concrete mode, yolo, and branch prefix are resolved at intake and passed explicitly to the brief, the spawn, and any promotion.
 Choose that posture when adding or creating the project:
 
 - `no-mistakes` runs the full validation pipeline before a PR.

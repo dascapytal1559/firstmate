@@ -151,6 +151,10 @@ Writing a reference needs no T3 call: the thread is the one T3 names in each age
 - A backlog item added with `fm-tasks-axi.sh add` keeps the reference of the turn that queued it, and its first launch sends that one, whatever turn launches it, such as a recovery wake after a restart.
 - A steer through `fm-send.sh` keeps the reference in the steer's inbox record, and every doorbell for that record sends it, so a re-ring binds to the turn that wrote the steer; T3 moves the worker only when that turn was typed.
 - A note written with `fm-inbox.sh note` keeps the writer's own thread and time, and the wake about the note claims it.
+- A note the captain types on a review board passes no T3 thread, so it carries the browser the captain typed it in instead, `{"userAgent": "<user agent>"}`, which T3's `typedIn` takes and reads the way it reads the browser of a message typed in T3, so the work after the note counts to that device.
+  [`bin/fm-procevent-lavish.sh`](../bin/fm-procevent-lavish.sh) `typed-in` finds it, from the round's last typed note (a pick alone is a click and carries none); a worker's board round keeps it in the round's inbox record as `typed-in=`, which every doorbell for that record sends, and the wake about a round on one of Firstmate's own boards claims it.
+  Upstream Lavish does not record a note's browser: a local change to its server keeps the request's user agent on each queued note as `user_agent`, which an upgrade overwrites.
+  Once a home has seen a typed note carry one, a typed round without one is logged to `state/board-note-devices.log`, and the nightly check below raises it.
 - A condition-then-action follow-up armed with `fm-procevent-when.sh arm` keeps the arming turn's reference in its spec as `from_thread=`, and the wake that reports its fired result claims it.
 - A wake about a task claims with that task's own thread and no time, so the wake turn counts where the task counts now, re-roots included.
 - A landing keeps the landed task's thread as the latest landed origin, and a [clean restart](#clean-restart) sends it where T3's restart request declares `fromThread`, since a restart installs landed work.
@@ -168,6 +172,7 @@ Some work has no typed message behind it: FirstMate's own wake turns start from 
 Firstmate tells T3 where they come from with the fork's `t3_usage_claim` (the fork's `fork/README.md` "Phone vs computer split" owns how Usage counts a claim), through [`bin/fm-t3-usage-claim.sh`](../bin/fm-t3-usage-claim.sh), which owns each claim's exact rule:
 
 - **Wake turns.** The wake drain claims its turn, naming the thread alone so T3 picks the turn running now, for the presented wakes in order until T3 binds one: a task's own thread (a status line, a stale worker, an inactive outcome, a merge, an open decision, an arrived captain hold, a usage limit, a relayed supervision outcome, or a BRANCH OUTCOMES task), or the reference an inbox note or a captured condition-then-action follow-up recorded.
+  A round on one of Firstmate's own review boards offers the browser its last typed note was typed in.
   T3 refuses a thread whose work counts to no device, and the next wake gets its turn.
 - **Turns that file a voice journal.** The drain claims the wake turn of a voice journal's inbox note for the phone, and an agent filing a journal in any other turn runs `bin/fm-t3-usage-claim.sh turn --device phone`, so the journal and every worker launched from that turn count as journal work.
   T3 counts the claimed turn as journal work even when the captain typed it, keeping the device it was typed on.
@@ -191,7 +196,7 @@ Two kinds of session cannot inherit them, and Firstmate supplies them:
 - **Engine sessions.** The supervision host's engine runs with every hook off, so the host runs the hook that `config/session-register` names ([configuration](configuration.md#session-register-configsession-register)) before each engine turn, under the woken task, or under nothing for a wake about no task, which Usage counts to the computer.
   Each turn registers again, so a resumed conversation splits across its turns' tasks.
 
-A nightly check raises a backlog item for any of the previous day's usage still without device evidence, and for any of that day's failed claims, since a wake that fails to name its turn reads as upkeep: [`bin/fm-usage-labels-check.sh`](../bin/fm-usage-labels-check.sh).
+A nightly check raises a backlog item for any of the previous day's usage still without device evidence, for any of that day's failed claims, since a wake that fails to name its turn reads as upkeep, and for any typed board round that carried no browser: [`bin/fm-usage-labels-check.sh`](../bin/fm-usage-labels-check.sh).
 
 [`configuration.md`](configuration.md#task-metadata) owns the task metadata fields, and its [task-selector contract](configuration.md#task-selectors) owns routing to the recorded thread.
 
@@ -288,25 +293,26 @@ The label says whose move it is on a live T3 ship or scout between turns, first 
 
 | Label | Whose move | When |
 | --- | --- | --- |
-| `Waiting for captain` | the captain | A captain call that is due counts for the worker, or a park the captain dated has reached its date. Or, when the captain has not put the worker off: it holds an open Lavish board, no `future` hold counts, and it reads done, parked, paused, or working; or it is a finished ship that has not landed and whose recorded yolo is not `on`, so landing it needs the captain's word. |
+| `Waiting for captain` | the captain | A captain call that is due counts for the worker. Or, when the captain has not parked the worker or put it off: it holds an open Lavish board, no `future` hold counts, and it reads done, parked, paused, or working; or it is a finished ship that has not landed and whose recorded yolo is not `on`, so landing it needs the captain's word. |
 | `Testing` | the worker | A ship's no-mistakes run is active: [`bin/fm-crew-state.sh`](../bin/fm-crew-state.sh) reads it working or parked at a gate. It also shows while the worker works. |
-| `Failed` | firstmate | The worker or its run failed, whatever snooze or schedule counts for it, so a broken worker never looks calm. |
-| `Waiting`, `Waiting · 2 Dec` | the worker | The worker is not blocked, holds no open `needs-decision`, and waits on something that ends by itself: a detached job of its own ([`bin/fm-job.sh`](../bin/fm-job.sh)) is running, it is parked on review, or its current status line is a `paused [wait=job]` or a `paused:` whose `until` time is still ahead. The date is the local day that time falls on, shown when it is a later day than today. |
-| `☾︎ Scheduled`, `Scheduled · 2 Dec`, `Scheduled` | nobody until then | A `future` hold counts for a worker that is not blocked. The moon is a hold whose reason starts `At bedtime`; otherwise the label carries the earliest date a `future` hold has that is not yet past, or no date. |
-| `Snoozed · 2 Dec`, `Snoozed` | the captain, who put it off | A snooze counts for a worker that is not blocked: a `parked` hold with no date or a date still ahead, or a captain hold whose `--until` date has not yet arrived. The date is the one the snooze runs to. |
+| `Failed` | firstmate | The worker or its run failed, whatever park or schedule counts for it, so a broken worker never looks calm. |
+| `Waiting`, `Waiting · 2 Dec` | the worker | The worker is not blocked, holds no open `needs-decision`, and waits on something that ends by itself: T3 reads its thread `waiting` (its turn ended while a background job it started still runs, and T3 wakes it when that job ends), a detached job of its own ([`bin/fm-job.sh`](../bin/fm-job.sh)) is running, it is parked on review, or its current status line is a `paused [wait=job]` or a `paused:` whose `until` time is still ahead. The date is the local day that time falls on, shown when it is a later day than today. |
+| `Parked` | nobody: the captain set it aside | A `parked` hold counts for a worker that is not blocked, whatever date is written on it; it comes back only on his word ([`bin/fm-parked-pile.sh`](../bin/fm-parked-pile.sh)). |
+| `☾︎ Scheduled`, `Scheduled · 2 Dec`, `Scheduled` | nobody until then | A `future` hold counts for a worker that is not blocked, or else the captain put a call for it off to a date still ahead (a captain hold whose `--until` date has not yet arrived). The moon is a `future` hold whose reason starts `At bedtime`; otherwise the label carries the earliest date a `future` hold has that is not yet past, or no date, or for a call put off the date it runs to. |
 | `Queued` | firstmate | Any other state `bin/fm-crew-state.sh` can read: the work is finished, the worker is blocked, it has an open question, its last word was `working` while its thread sits idle, or it declared a pause that names no end and has no job running. |
-| none | the worker | While the worker works, so T3 shows its own Working, and when the worker's state reads unknown with no schedule or snooze counting. |
+| none | the worker | While the worker works, so T3 shows its own Working, and when the worker's state reads unknown with no park or schedule counting. |
 
 A date reads as the day and month, with the year when it is not this year.
-The worker works while T3 reads its thread busy or while its steering inbox holds an unhandled message, as when the captain's reply has just arrived.
+The worker works while T3 reads its thread preparing, queued, starting, or running, or while its steering inbox holds an unhandled message, as when the captain's reply has just arrived.
+A thread T3 reads `waiting` is between turns for the card, though supervision still counts it busy because nobody needs to act; its label follows `bin/fm-crew-state.sh`'s reading of the worker's status log without the live busy read (`FM_CREW_STATE_NO_BUSY=1`), so a `blocked:` or `needs-decision` line still reads `Queued`, a `done:` the completion check refuses reads blocked and so `Queued`, a `failed:` line reads `Failed`, and a claim made before a T3 restart the worker has not answered reads unknown and so `Waiting`, while an open board or a finished ship awaiting the captain's word still reads `Waiting for captain`.
 `Waiting` is only ever a wait that ends by itself, so a worker that hands a step to firstmate writes `blocked:`, which reads `Queued` even while a job of its own still runs, and a `paused:` line with no `until` time, no `[wait=job]` mark, and no running job reads `Queued` too.
 A worker's `needs-decision` line alone reads `Queued`, whatever its key and whether or not a job of its own runs, because firstmate settles most of those itself and puts the rest to the captain with a hold.
 A worker holds an open board while its task-owned registration in [`bin/fm-procevent.sh`](../bin/fm-procevent.sh) exists and no captured round of that board is unacknowledged, so the card needs no status line for it.
 A round the captain sent or a session the captain ended is the worker's to handle, a concluded or retired board has no registration, and a registry that cannot be read counts no board.
-A snooze ends on its date: the same captain hold reads `Waiting for captain` again, and a dated park is back with the captain, with no other action, within a minute of the date arriving.
+A call put off to a date reads `Waiting for captain` again on that date, with no other action, within a minute of the date arriving; a park never ends by a date.
 A captain call with an unresolved blocker is not due until that work is done, and until then it does not make the card the captain's.
 A hold on a task with no live T3 ship or scout has no card and changes nothing, and the hold itself stays open until firstmate records the captain's answer.
-What counts for a worker, and as what, is [`bin/fm-hold-count-lib.sh`](../bin/fm-hold-count-lib.sh)'s one rule, which `bin/fm-wake-drain.sh` also uses, through [`bin/fm-hold-count.sh`](../bin/fm-hold-count.sh), to list what waits on the captain and to mark a snoozed task's open decisions, so firstmate and the cards agree on what is waiting.
+What counts for a worker, and as what, is [`bin/fm-hold-count-lib.sh`](../bin/fm-hold-count-lib.sh)'s one rule, which `bin/fm-wake-drain.sh` also uses, through [`bin/fm-hold-count.sh`](../bin/fm-hold-count.sh), to list what waits on the captain and to mark a parked or put-off task's open decisions, so firstmate and the cards agree on what is waiting.
 A run left only watching a PR with green checks reads as done, so the card then reads `Queued`, or `Waiting for captain` when landing needs the captain's word.
 
 The label is a projection with no record of its own: [`bin/fm-t3-crew-status.sh`](../bin/fm-t3-crew-status.sh) computes every live card's label afresh from the backlog's holds, each worker's current state, running jobs, open boards, recorded merge posture, and steering inbox, and its live thread, then changes only the cards whose live label differs, in one T3 session.
@@ -321,8 +327,8 @@ A T3 without the status label shows none of these, and holds and cleanup carry o
 What T3 can rely on, for any live ship or scout card in a home with the T3 credential:
 
 - Working is T3's own fact: Firstmate clears its label while the worker works, except `Testing`, which stays.
-- A card between turns with no Firstmate label is a worker that has declared nothing Firstmate can read, so an unlabelled finished turn may read as finished; every state Firstmate can read carries a label, and finished work carries `Queued`, `Waiting for captain`, a `Scheduled` label, or a `Snoozed` label.
-- `Waiting` and `Testing` are the only labels that mean the work will move again with nobody acting, and a `Scheduled` or `Snoozed` label that carries a date names the day it comes back.
+- A card between turns with no Firstmate label is a worker that has declared nothing Firstmate can read, so an unlabelled finished turn may read as finished; every state Firstmate can read carries a label, and finished work carries `Queued`, `Waiting for captain`, a `Scheduled` label, or `Parked`.
+- `Waiting` and `Testing` are the only labels that mean the work will move again with nobody acting, and a `Scheduled` label that carries a date names the day it comes back; `Parked` never carries one.
 - A label changes only when its meaning does, so T3's `statusLabelSince` is the time that state began; a pass re-sends nothing.
 - A label is current within seconds of a hold, answer, steer, or turn end, and within about a minute of a no-mistakes run starting or ending.
 - A label T3 lost, as a restart could, is set again within about a minute, and cleanup clears the label before the thread is archived.
@@ -342,7 +348,7 @@ FirstMate treats his words as captain input on that task: an answer to one of it
 Snoozing or un-snoozing a worker's thread is the captain's own action in the fork, while archiving is FirstMate's, done when it cleans a worker up; the fork has no Settle.
 Each of his two actions sends the same kind of message, headed `**Snoozed · <thread title>**` (or `Un-snoozed`), with `kept-thread: <thread-id>` and then a `thread-action:` line naming the action and, for a dated snooze, its time.
 The reader prints that action after the task, and its header owns the line's exact form.
-FirstMate then brings the backlog in line: a snooze or un-snooze parks or lifts the item's park; the supervision instruction below owns the full rules.
+FirstMate then brings the backlog in line: a snooze with no time parks the item, one with a time schedules it to that date, and an un-snooze brings it back; the supervision instruction below owns the full rules.
 A `thread-action:` line naming any other action, a settle included, is an unknown action: the reader refuses the message, exit 2, as it does a malformed one.
 FirstMate's own snooze and archive calls on a thread send no message back.
 The session-start supervision block of a session running as a T3 thread carries this instruction ([`supervision-protocols/t3-thread.md`](supervision-protocols/t3-thread.md)).
@@ -428,6 +434,8 @@ What T3 cannot see is Firstmate's durable record: a worker's last `working:` or 
   Either worker is found by the watcher's recheck at its declared `until`, else within its four-hour wait cadence.
 - **Untrusted claims.** Until a steered worker appends a new status line, its earlier pause is no longer a declared wait for the watcher or the away daemon, and `fm-crew-state.sh` reports its earlier `working:` or `paused:` claim as unknown, so the ordinary stale handling applies instead of the four-hour pause cadence.
   A worker whose steer was not recorded, and that a later `recover` leaves asleep because its thread no longer reads cut, has its claim trusted again.
+- **Work held for the restart.** A step only a newly installed build can take, such as a setting the running build does not know, is a backlog item held for later with a reason starting `After the T3 restart` (a `future` hold, [`bin/fm-hold-count-lib.sh`](../bin/fm-hold-count-lib.sh)'s `t3-restart` count).
+  The same `recover` names each such open item under `T3 RESTART`, so the session that starts after the install is the one told to check the running build and do it, with no session having to remember it.
 - **Continuation off.** Nothing wakes the main until the captain next writes to it, when the harness's own [session-start path](sessionstart-nudge.md) applies; the session start it then runs still finds the restart from `serverStartedAt` and steers each worker whose run was cut, since T3 resumed none of them, and leaves the idle ones asleep, including a worker whose marked background wait the restart killed, which waits for its paused `until` or the four-hour wait cadence.
 
 <a id="clean-restart"></a>

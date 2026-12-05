@@ -14,8 +14,8 @@
 # written back to owed=0 when it failed or removed when it converged; an owed
 # reread survives unchanged retries until a successful send.
 
-FM_SECOND_MATE_NUDGE_MESSAGE='firstmate was updated to the latest - please re-read your AGENTS.md and preferences/ to pick up the new instructions.'
-FM_REMOTE_SECOND_MATE_NUDGE_MESSAGE='Firstmate instructions or inherited config changed on this host. Re-read AGENTS.md, preferences/ and the inherited config files before further work.'
+FM_SECOND_MATE_NUDGE_MESSAGE='firstmate was updated to the latest - please re-read your AGENTS.md, preferences/ and docs/supervision-protocols/core/ to pick up the new instructions.'
+FM_REMOTE_SECOND_MATE_NUDGE_MESSAGE='Firstmate instructions or inherited config changed on this host. Re-read AGENTS.md, preferences/, docs/supervision-protocols/core/ and the inherited config files before further work.'
 
 fm_secondmate_nudge_marker_path() { # <state-dir> <id>
   local state=$1 id=$2

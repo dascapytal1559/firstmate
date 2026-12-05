@@ -252,6 +252,8 @@ Claude caps one hook output string at 10,000 characters.
 Above the cap the model receives a preview of the first 2,000 characters plus the path of a saved file, and is not asked to read that file.
 A context re-emit therefore prints each bulky section as a pointer to its file and cuts the wake queue preview to a byte budget, so it stays under the cap, and its short `RE-EMIT CUE` says to read a pointed file only when the turn needs it.
 For the same reason the digest's read of the wake queue takes no receipt and leads with its verdict ([watcher-continuity.md](watcher-continuity.md#session-start)).
+In a home whose `CLAUDE.local.md` imports its rule files and the supervision core, both a session start and a re-emit print a short summary instead, with the lines a session relies on inside its first 2,000 characters ([Configuration](configuration.md#startup-channels)); `bin/fm-session-start.sh` owns what it prints.
+Nothing caps the summary's length at runtime: a home with many second mates can push it past the 10,000-character cap, and then it spills to the saved file safely, because those lines stay inside the 2,000-character preview.
 
 ### Codex exec
 

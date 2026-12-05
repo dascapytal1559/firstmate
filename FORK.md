@@ -122,14 +122,14 @@ T3 Code fork half: [Bridge](https://github.com/dascapytal1559/t3code/blob/main/f
 
 ![FirstMate's crew in the T3 Code sidebar: one worker's card reads Waiting for captain, another reads Testing, and a third shows only its age, each with a plain title](docs/media/fork/worker-card-status.png)
 
-Each worker's card in T3 Code's sidebar says whose move it is: Waiting for captain, Testing, Failed, Waiting, Scheduled, Snoozed, or Queued.
+Each worker's card in T3 Code's sidebar says whose move it is: Waiting for captain, Testing, Failed, Waiting, Parked, Scheduled, or Queued.
 T3 Code knows when a worker's turn ended, but only FirstMate knows whether the next move is the captain's, the worker's, FirstMate's, or nobody's until a set day.
 FirstMate says so in the status spot on the worker's card, and the title stays as it is.
 Each word means one thing.
 When the next move on a live worker is the captain's, because of a captain call that is due, an open review board, or a finished build whose landing needs approval, the card reads Waiting for captain.
 While a worker's no-mistakes run is active, the card reads Testing, and Waiting for captain wins when both apply.
 Waiting is only a wait that ends by itself: a job of the worker's own that is still running, or a pause whose stated end time is still ahead.
-Work FirstMate planned for later reads Scheduled, with a moon for the captain's bedtime or the day it starts, and work the captain put off reads Snoozed, with the day it comes back when it has one.
+Work the captain parked reads Parked, with no date, since only his word brings it back; work FirstMate planned for later, or a call the captain put off to a date, reads Scheduled, with a moon for the captain's bedtime or the day it starts or comes back.
 A failure reads Failed, and everything else FirstMate can read is its own move and reads Queued: finished work, a blocker, an open question, or a pause that names no end.
 While the worker works, the card shows T3 Code's own Working, except that Testing stays.
 The words change when the worker's state does and go when the worker is cleaned up.
@@ -150,7 +150,7 @@ The T3 Code fork has no message box that types into a worker; a box on a worker'
 FirstMate reads which worker's task the message belongs to and treats the captain's words as input on that task.
 Upstream T3 Code sends anything typed in a thread to that thread's agent, which is right for threads the captain talks to directly.
 The fork departs for FirstMate's workers because a message typed into one cuts across FirstMate's steering, and FirstMate is the one who records the captain's answers.
-Snoozing or un-snoozing a worker's thread sends FirstMate the same kind of message, so FirstMate parks or un-parks the matching backlog item and the records stay in sync with what the captain sees.
+Snoozing or un-snoozing a worker's thread sends FirstMate the same kind of message, so FirstMate parks the matching backlog item (a snooze with no time), schedules it (a snooze with a time), or brings it back, and the records stay in sync with what the captain sees.
 Details: [replies from a worker's thread](docs/t3code-backend.md#replies-from-a-workers-thread) and [`fm-t3-worker-reply.sh`](bin/fm-t3-worker-reply.sh).
 
 Upstream: none.
@@ -316,7 +316,8 @@ T3 Code fork half: [Auto clearing (cold clear)](https://github.com/dascapytal155
 ### Antigravity main in T3 Code
 
 FirstMate's own session can run on Antigravity (Gemini) in a T3 Code thread: it takes the session lock, each turn ends cleanly, and supervision keeps running between turns.
-Upstream supports Antigravity as a primary in its own terminal, where the Stop hook parks supervision in place, because Antigravity runs every hook synchronously and offers no asynchronous wake.
+Upstream supports Antigravity as a primary in its own terminal, where the Stop hook parks supervision in place by default, because Antigravity runs every hook synchronously.
+Upstream also offers an opt-in background rewaker there (`config/agy-async`, `bin/fm-agy-rewake.sh`), which sends wakes through the CLI's own local agent API; inside a T3 Code thread the fork's waiter below runs first, and the rewaker has not been tried there.
 In a T3 Code thread that park kept the thread's turn open, so T3 showed FirstMate thinking without end, delivered each wake inside that same turn, and, by its 15-minute quiet bound for Antigravity, would fail the turn and replace the agent.
 So inside a T3 Code thread the fork's Stop hook ends the turn at once and hands supervision to one detached waiter, the shape of upstream's asynchronous Codex park.
 When a real wake arrives, the waiter rings FirstMate's own thread with a Firstmate operational doorbell, which starts a fresh turn; a quiet fleet spends no turns.
@@ -325,13 +326,13 @@ The waiter never sends into a turn that is ending: a wake that closes while a St
 If T3 cannot take the message, the waiter keeps the wake and retries with growing waits for about 20 minutes, so a brief outage costs only a late wake.
 If it still gives up, FirstMate is unsupervised until the captain's next message in that session, whose turn end hands back the wake with a notice that the ring gave up and then falls back to upstream's park; a new session instead finds the wake in the durable queue at its start, without the notice.
 A live session has not yet shown that T3 reads the thread as running for as long as the Stop hook is open.
-T3 Code runs the Antigravity CLI under the name `antigravity`, which FirstMate now recognizes as Antigravity alongside `agy`.
+T3 Code runs the Antigravity CLI under the name `antigravity`, which upstream now also recognizes alongside `agy`; the fork keeps a reported path's letter case when matching that name, so the Antigravity editor app is never taken for the CLI.
 The Stop hook also records the captain's prompts and FirstMate's replies from the conversation's own transcript, so the [previous-dialog pointer](#pointer-to-the-previous-dialog) works after an Antigravity session.
 It needs a T3 Code build that passes the thread id to Antigravity's tools ([pingdotgg/t3code#36495](https://github.com/pingdotgg/t3code/pull/36495)), and the dialog record needs a home that runs the supervision host (`config/supervision-host`).
 Asked for by the captain on 2026-11-20; the ending-turn and failed-ring gaps were closed at the captain's request on 2026-11-22.
 Details: [`fm-agy-t3-ring.sh`](bin/fm-agy-t3-ring.sh) and [the Antigravity protocol](docs/supervision-protocols/agy.md).
 
-Upstream: none; upstream runs an Antigravity primary only in its own terminal.
+Upstream: none; upstream runs an Antigravity primary only in its own terminal, parked or with its opt-in rewaker.
 
 ### Alerts only when needed
 
@@ -428,6 +429,19 @@ Details: [ideas](docs/configuration.md#ideas).
 
 Upstream: none.
 
+### Parked pile
+
+What the captain parks stays out of the way until he asks for it, and comes back exactly as it was.
+A park has no date: FirstMate never starts a parked item, never gives it a date, and never brings it up in a check-in, a waiting list or a briefing; Bearings shows only how many there are.
+A date he names is not a park but a schedule, and the item comes back on that date.
+One command keeps the pile: it parks an item with his words and the time, keeps a parked question with its options as they were, lists the pile on request, and brings an item back as the call or work it was.
+He can still answer or archive a parked call without bringing it back first, and cleaning up its worker keeps it on the pile; parked work whose worker finished leaves the pile and shows as landed.
+Upstream's backlog tool has a parked hold kind that upstream FirstMate never reads or writes; the pile, and every reader that keeps a parked item out of view, are this fork's.
+Upstream's own parking ([`fm-park.sh`](bin/fm-park.sh)) is a different thing: a ship lane waiting for review.
+Details: [parked](docs/configuration.md#parked) and [`fm-parked-pile.sh`](bin/fm-parked-pile.sh).
+
+Upstream: none.
+
 ### "When no worker is running"
 
 ![Before, the idle hook waited for two quiet 30 second polls; after, the watcher rings it on the turn-end itself and it fires about a second and a half later](devlog/media/fleet-idle-doorbell.svg)
@@ -485,6 +499,16 @@ Upstream compares the date with the UTC date, so east of UTC the decision came b
 The backlog tool itself treats a hold as over from the date's local midnight, so the fork makes the fleet snapshot agree with it.
 Upstream's opt-in wake for a hold whose date has arrived (`config/open-decision-reminders`) fires at that same local midnight here, and so does the return of reminders for a secondmate's relayed hold.
 Details: [`fm-fleet-snapshot.sh`](bin/fm-fleet-snapshot.sh) and [open-decision reminders](docs/configuration.md#open-decision-reminders-configopen-decision-reminders).
+
+Upstream: none.
+
+### Quick report list
+
+Bearings lists a home's past reports in a fraction of a second instead of seconds.
+Upstream's fleet snapshot starts several programs for each `data/<id>/report.md` it finds, which took about 5.4 seconds on a home with 1,156 reports before Bearings chose any to show.
+The fork collects the same list in one pass, with the same name match, depth, symlink handling, order and error reporting, and gives byte-for-byte the same output.
+Approved by the captain on 2026-12-04.
+Details: [`fm-fleet-snapshot.sh`](bin/fm-fleet-snapshot.sh).
 
 Upstream: none.
 
@@ -582,8 +606,9 @@ Upstream: none.
 How the captain likes work done travels with the fork: anyone who clones it gets the same preferences, read by FirstMate and every worker, and later refinements arrive with an update.
 Three short files in `preferences/` hold them: [`crew.md`](preferences/crew.md) for FirstMate and every worker, [`firstmate.md`](preferences/firstmate.md) for FirstMate alone, and [`workers-howto.md`](preferences/workers-howto.md), the workers' step-by-step sheet.
 Session start prints the first two just before `data/captain.md`, with the home's own `config/brief-include.md`, and every ship and scout brief carries `crew.md` and the how-to sheet just before the home's own additions.
+On Claude, a home whose `CLAUDE.local.md` imports them loads them with every request instead, and session start then prints a short summary ([Configuration](docs/configuration.md#startup-channels)).
 The test for what lives there is whether a line is tied to the captain's projects, people, machines, or accounts: if it is, it stays private in the home, and the private files win where the two conflict.
-`AGENTS.md` section 6 routes a new preference by that same test.
+The `knowledge-routing` skill routes a new preference by that same test.
 A change under `preferences/` counts as an instruction change, so the re-read notice a second mate gets after an update names the folder beside `AGENTS.md` (`bin/fm-secondmate-nudge-lib.sh`).
 A copy without the folder reads as it did before.
 Upstream keeps every captain preference private to one home ([VISION.md](VISION.md#scope): "everything personal - preferences, projects, records, credentials - stays private to the home that owns it"), and its route for a shareable default is a starter file under `docs/examples/`, which is copied once and never refined.
@@ -599,7 +624,7 @@ Seven of upstream's standing rules read differently here, each changed where ups
 Everything else in those rules stands, the limits on force, discarding work, destructive steps, and red merges included.
 
 - **Routine steps** ([AGENTS.md](AGENTS.md) section 9): FirstMate does the routine steps of work already asked for without asking, and tells the captain; upstream also needs no approval but keeps such steps out of sight, because it reports outcomes, not mechanics.
-- **Account limits** ([AGENTS.md](AGENTS.md) section 4 and the `quota-array-dispatch` skill): work a limit has stopped moves at once to another subscription with room, other running workers stay where they started, and new work starts on the account whose allowance expires soonest; upstream ranks a subscription's accounts by `spendPriority`, keeps the one chosen at the start, and reports a tight choice rather than moving on.
+- **Account limits** (the `stuck-crewmate-recovery` and `quota-array-dispatch` skills): work a limit has stopped moves at once to another subscription with room, other running workers stay where they started, and new work starts on the account whose allowance expires soonest; upstream ranks a subscription's accounts by `spendPriority`, keeps the one chosen at the start, and reports a tight choice rather than moving on.
 - **New projects** (the `project-management` skill): a new project is registered to land its own finished, green work unless the captain says otherwise; upstream leaves that off until the captain turns it on, because autonomy "exists only as an explicit grant, never as a default".
 - **Going live** ([AGENTS.md](AGENTS.md) sections 1 and 7): after landing, FirstMate runs each project's declared go-live (a command where one exists, otherwise its runbook), only where that project's rules grant it and only those steps, and reports say whether work is landed or also live; upstream lets FirstMate run a project operation only when the captain approves that one in the moment, with no standing authority, because the first mate stays free to command by never doing the work itself.
 - **The captain's own copy** ([AGENTS.md](AGENTS.md) sections 1 and 8): after every landing FirstMate also fast-forwards the captain's own copy of the project, and stops and says so if that copy is off its default branch, dirty in the way, or diverged; upstream refreshes only FirstMate's clone, because FirstMate reads projects and never changes them.
@@ -658,5 +683,45 @@ This fork changes four things:
 
 Approved by the captain on 2026-12-02 ("Yeah, I mostly agree"), answering the prevention proposals of that day's breakdown investigation.
 Details: [Postures](docs/pi-supervision-branch.md#while-the-record-exists) and [turn-end home check](docs/configuration.md#turn-end-home-check-configturnend-check).
+
+Upstream: none.
+
+### A lean contract
+
+Every FirstMate session starts with less to read, and a rule that binds only at one moment loads at that moment.
+Two weeks of recorded sessions showed most of the always-loaded text going unused in most sessions while every request paid for it, so the fork changes four things:
+
+- **The contract.** Lines of `AGENTS.md` that bind only in one situation moved into the skill that loads in that situation (`task-dispatch` and `knowledge-routing` are new), and the contract keeps each trigger.
+  A line that moved whole conflicts with its deletion when upstream changes it, so the nightly merge sees every such change and updates the skill's copy.
+  The contract stays under 32,000 bytes, below the 32,768 bytes at which Codex cuts project instructions; a test fails above that, and the tracked `.codex/config.toml` raises the cut as a second guard.
+- **A check at the command.** A primary home's PreToolUse check, `bin/fm-rule-pretool-check.sh`, refuses a brief, spawn, promotion, landing, merge or cleanup once when its skill has not been loaded in the session, and refuses three command habits: reading the wake drain through a filter, a pipe before `&&` after a guarded step, and the page reader on an X post.
+  It tests itself at every session start and says what is not enforced when that test fails.
+- **Rules loaded with every request.** A Claude home's own `CLAUDE.local.md` imports its rule files and the supervision core under `docs/supervision-protocols/core/`, the part of each protocol a session needs on every turn; each core file records the hash of the upstream protocol file it came from, and a test fails when that file changes.
+  Session start checks the imports, and Claude's recorded yes to imports from outside the project when the home keeps rule files there, and then prints a summary that aims at 6,000 characters instead of the full digest, with the lines a session relies on in its first 2,000; on any gap it names the gap and prints the full digest.
+  Other harnesses, and a home without the file, keep the full digest.
+- **What waits, in full.** The waiting list states its totals and names every landing, board and call, and an open decision reads at its task's newest status line, in the wake drain, in `bin/fm-crew-state.sh` and in the summary.
+- **What is running.** The summary's work-under-way groups read a live worker whose endpoint is busy as working even before its first status line, or when its newest line is only a note or a closed decision, using the same busy reading as `bin/fm-crew-state.sh`; a worker whose call was handed to another record is grouped with finished work, and the groups add up to the live-worker count.
+
+Upstream keeps every rule in its contract and prints every rule file at every session start.
+Details: [Startup channels](docs/configuration.md#startup-channels) and [session-start recovery](.agents/skills/session-start-recovery/SKILL.md).
+
+Upstream: none.
+
+### Rule changes checked on the way in
+
+A change to one of the captain's rule files goes through his rules runbook every time, whether FirstMate or a Claude worker makes it, and the change is checked before the turn that made it can end.
+On 4 December four rules went into his files with no check of placement, conflicts, duplicates or size, because nothing noticed an edit to a rule file: the rule check watched commands, skills and page reads, and only in the main session.
+This fork changes three things:
+
+- **A gate at the edit.** In a home that keeps its rules runbook as a `captain-rules` skill, `bin/fm-rule-pretool-check.sh` refuses an Edit, Write, MultiEdit or NotebookEdit of a rule file, and a shell command that writes one, every time until that skill is loaded in the session.
+  It acts for Claude task workers in a FirstMate checkout too, so the Claude registration no longer stops at `FM_TASK_ID`; a worker meets only this gate, never the main session's other checks.
+  Codex workers run with hooks off, so they are not gated, and on a Codex primary the gate sees shell commands only: a Codex file edit is `apply_patch`, which it does not read.
+- **One list of rule files.** The tracked `preferences/*.md` plus the home's `config/rule-files`; `--rule-files` prints it, so the home's own post-change check reads the same list.
+- **A per-brief ceiling.** `bin/fm-startup-memory-budget.sh channels` also measures the standing text every brief carries against 18,000 characters.
+
+The runbook and the check that runs after a change (registry rows, log entries, near-duplicates, ceilings) are the home's private files, run by its turn-end check.
+Upstream keeps no rules runbook or rule registry, so it has nothing of this to gate.
+Asked for by the captain on 2026-12-04 ("Yep ur call but do it properly").
+Details: [Rule files](docs/configuration.md#rule-files-configrule-files).
 
 Upstream: none.

@@ -17,6 +17,13 @@
 #     every doorbell for that record sends it (bin/fm-task-inbox-lib.sh);
 #   - bin/fm-inbox.sh note records the writer's own thread and time
 #     (from-thread=), which the wake about that note claims;
+#   - a review-board round records no thread: its typed-in value, the
+#     browser the captain typed the round's last note in,
+#     {"userAgent":"<user agent>"} (bin/fm-procevent-lavish.sh typed-in),
+#     rides as T3's typedIn, so the work after the note counts to that
+#     browser's device: bin/fm-procevent.sh keeps it in the worker's inbox
+#     record (typed-in=), and the wake about one of Firstmate's own boards
+#     claims it;
 #   - bin/fm-procevent-when.sh arm records it in the follow-up's spec
 #     (from_thread=), which the wake about its fired result claims;
 #   - bin/fm-tasks-axi.sh add records it as state/<id>.queued-origin, which
@@ -85,11 +92,12 @@ fm_t3_origin_resolve() {
   fi
 }
 
-# fm_t3_origin_flag <value>: the helper flag that sends <value>: --caused-by
-# for a cause written before references existed (it names a messageId),
-# --from-thread for a reference.
+# fm_t3_origin_flag <value>: the helper flag that sends <value>: --typed-in
+# for a typed-in value, --caused-by for a cause written before references
+# existed (it names a messageId), --from-thread for a reference.
 fm_t3_origin_flag() {
   case "$1" in
+    '{"userAgent":'*) printf '%s' --typed-in ;;
     *'"messageId"'*) printf '%s' --caused-by ;;
     *) printf '%s' --from-thread ;;
   esac
@@ -203,4 +211,38 @@ fm_t3_origin_landed() {
   tab=$(printf '\t')
   line=$(_fm_t3_origin_first_line "$1/t3-landed-origin")
   case "$line" in *"$tab"*"$tab"*) printf '%s' "${line##*"$tab"}" ;; esac
+}
+
+# fm_t3_log_append <file> <line> [<needle>]: append <line> to one of the
+# Usage-labelling logs (state/t3-usage-claims.log,
+# state/board-note-devices.log), unless a <needle> is given and some line
+# already holds it, and trim the log to its newest 200 lines once it grows past
+# 400. The check, the append and the trim run under one lock on <file>.lock, so
+# concurrent writers never lose a line or log one twice.
+fm_t3_log_append() {
+  perl -e '
+    use Fcntl qw(:flock);
+    my ($file, $line, $needle) = @ARGV;
+    open(my $lock, ">>", "$file.lock") or exit 0;
+    flock($lock, LOCK_EX) or exit 0;
+    my @lines;
+    if (open(my $in, "<", $file)) { @lines = <$in>; close $in; }
+    if (defined $needle && length $needle) {
+      for (@lines) { exit 0 if index($_, $needle) >= 0; }
+    }
+    my $cut = @lines && $lines[-1] !~ /\n\z/ ? "\n" : "";
+    $lines[-1] .= $cut if length $cut;
+    if (@lines + 1 > 400) {
+      push @lines, "$line\n";
+      my $tmp = "$file.$$";
+      open(my $out, ">", $tmp) or exit 0;
+      print $out @lines[-200 .. -1];
+      close $out or do { unlink $tmp; exit 0 };
+      rename $tmp, $file or unlink $tmp;
+    } else {
+      open(my $out, ">>", $file) or exit 0;
+      print $out $cut, "$line\n";
+      close $out;
+    }
+  ' "$@" 2>/dev/null || true
 }

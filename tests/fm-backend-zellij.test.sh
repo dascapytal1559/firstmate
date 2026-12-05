@@ -848,8 +848,13 @@ test_teardown_passes_recorded_tab_id_to_zellij_kill() {
     "kind=scout" \
     "decisions_reviewed=1" \
     "decision_keys="
+  # Cleanup's still-working refusal lists the panes twice (before the
+  # landed-work proof and again before the first stop) and finds the agent's
+  # pane gone; then kill lists the panes and the tabs.
   printf '[]\n' > "$dir/responses/1.out"
-  printf '[{"tab_id":3,"name":"fm-zghost"}]\n' > "$dir/responses/2.out"
+  printf '[]\n' > "$dir/responses/2.out"
+  printf '[]\n' > "$dir/responses/3.out"
+  printf '[{"tab_id":3,"name":"fm-zghost"}]\n' > "$dir/responses/4.out"
   fb=$(make_zellij_fakebin "$dir")
   out=$( PATH="$fb:$PATH" FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" FM_CONFIG_OVERRIDE="$config" \
     FM_ZELLIJ_LOG="$dir/log" FM_ZELLIJ_RESPONSES="$dir/responses" FM_ZELLIJ_SESSION_LIST="firstmate" \

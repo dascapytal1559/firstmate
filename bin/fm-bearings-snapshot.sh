@@ -89,6 +89,13 @@
 # list command, and the newest FM_BEARINGS_IDEAS rows, newest filed first. The list
 # command reads this home's backlog; a row's owner names any other home.
 #
+# The parked field counts the captain's parked pile (rows held with kind parked,
+# docs/configuration.md "Parked") in this home, a park with no record included,
+# and the parked rows in each readable secondmate home's bounded queued
+# projection, which are never gates and never listed: total and the command that
+# lists this home's recorded pile, so the two can differ. A parked item is brought up only when the captain asks for the
+# pile, so the digest shows its count and nothing else.
+#
 # Flags:
 #   (default)        compact projection with bounded remote-ledger collection, TOON
 #   --json           the same projected model as JSON (machine/debug; parity form)
@@ -625,13 +632,13 @@ MODEL=$(printf '%s' "$SNAP" | jq \
          | select(.structured and
              (.hold_bucket != null or .state == "queued" or
               (.state == "in_flight" and .current_role == "held" and ($working_ids | index($record.id) | not))))
-         | select(.captain_actionable != true and .current_role != "idea")
+         | select(.captain_actionable != true and .current_role != "idea" and .hold_kind != "parked")
          | select((.hold_bucket == null) or ($all_decisions == 0))
          | as_gate("(main)") ]
      + [ (.secondmate_current.records // [])[] as $m
          | select($m.provenance.selected == "structured-home")
          | $m.queued[]?
-         | select(.captain_actionable != true and .kind != "idea")
+         | select(.captain_actionable != true and .kind != "idea" and .hold_kind != "parked")
          | select((.hold_bucket == null) or ($all_decisions == 0))
          | as_gate($m.id) ]) as $gates_all
   | ([ .backlog.records[] | select(.structured and .current_role == "idea")
@@ -641,6 +648,12 @@ MODEL=$(printf '%s' "$SNAP" | jq \
          | $m.queued[]?
          | select(.kind == "idea")
          | as_idea($m.id) ]) as $ideas_all
+  | ([ .backlog.records[] | select(.structured and .state != "done" and .hold_kind == "parked") ]
+     + [ (.secondmate_current.records // [])[] as $m
+         | select($m.provenance.selected == "structured-home")
+         | $m.queued[]?
+         | select(.hold_kind == "parked") ]
+     | length) as $parked_total
   | ([ .scout_reports[]
        | . as $r
        | select(($all_reports == 1) or (($rel_ids | index($r.id)) != null))
@@ -707,6 +720,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
       ideas: {total:($ideas_all | length),
               list:"bin/fm-tasks-axi.sh list --state queued --kind idea",
               newest:($ideas_all | reverse | newest_filed_first | .[:$ideas_n])},
+      parked: {total:$parked_total, list:"bin/fm-parked-pile.sh list"},
       reports: (if $all_reports == 1 then $reports_all else $reports_all[:$reports_n] end),
       recorded_prs: (if $all_recorded_prs == 1 then $recorded_prs_all else $recorded_prs_all[:$recorded_prs_n] end)
     }

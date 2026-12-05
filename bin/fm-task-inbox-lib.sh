@@ -31,7 +31,7 @@
 #   <task>.inbox/.seq.lock     serializes sequence allocation across writers
 #                              (the session and the away daemon)
 #   <task>.inbox/.ring-state   watcher re-ring ladder: "<msg>\t<count>\t<epoch>"
-#   <task>.inbox/.busy-state   consecutive busy deferrals: "<msg>\t<count>"
+#   <task>.inbox/.busy-state   consecutive busy deferrals: "<msg>\t<count>\t<since-epoch>"
 #   <task>.inbox/.escalated    oldest-message name already surfaced as stale,
 #                              so later polls suppress another escalation
 #   <task>.inbox/.retry-ring   name of a fire-and-forget record still owed its
@@ -49,6 +49,10 @@
 #                              T3 worker (a steer written before references
 #                              existed may carry caused-by=<cause-json>
 #                              instead, carried the same way)
+#   typed-in=<typed-in-json>   in place of from-thread=, on a review-board
+#                              round's note: the browser the captain typed
+#                              it in, carried to a T3 worker the same way
+#                              (bin/fm-t3-origin-lib.sh)
 #   --
 #   <exact message text; newlines are legal; a marked secondmate request keeps
 #    its from-firstmate marker and corr token verbatim in this body>
@@ -66,8 +70,12 @@
 # caller owns the busy and recovery-grade endpoint checks: due actions deferred
 # by the caller's delivery guard consume a separate durable consecutive-poll budget,
 # FM_TASK_INBOX_BUSY_MAX. At that bound the same escalation path surfaces a
-# stuck-busy reason without submission. An allowed due check or acknowledgement
-# resets this budget. fm-busy-lib.sh owns the backend-specific delivery guard.
+# stuck-busy reason without submission. With config/task-inbox-busy-bound present,
+# the watcher instead waits for BUSY_TURN_MAX_SECS since the first consecutive
+# busy-deferred due check; the reason includes elapsed seconds and deferral count.
+# An allowed due check or acknowledgement resets both the count and start time.
+# Legacy two-field busy records start their time bound on the next busy check.
+# fm-busy-lib.sh owns the backend-specific delivery guard.
 # Fire-and-forget retries remain outside escalation. A positively
 # dead or missing endpoint skips delivery and the ladder and escalates directly.
 # This library owns the schedule, durable budgets, and escalation marker.
@@ -142,22 +150,28 @@ fm_task_inbox_busy_max() {
   printf '%s' "$m"
 }
 
-# Persist before returning the new count, so a fresh watcher continues the same
-# bounded wait. A removed or acknowledged record is a quiet no-op.
+# Persist before returning "<count> <since-epoch>", so a fresh watcher continues
+# the same bounded wait. A removed or acknowledged record is a quiet no-op.
 fm_task_inbox_record_busy() {  # <state-dir> <task-id> <record-path>
-  local dir base previous count
+  local dir base previous count since now
   dir=$(fm_task_inbox_dir "$1" "$2")
   base=${3##*/}
-  { IFS=$(printf '\t') read -r previous count < "$dir/.busy-state"; } 2>/dev/null || true
-  [ "${previous:-}" = "$base" ] || count=0
-  case "${count:-}" in ''|*[!0-9]*) count=0 ;; esac
-  [ -f "$3" ] || { printf '0'; return 0; }
+  { IFS=$(printf '\t') read -r previous count since < "$dir/.busy-state"; } 2>/dev/null || true
+  [ "${previous:-}" = "$base" ] || { count=0; since=; }
+  case "${count:-}" in ''|*[!0-9]*) count=0; since= ;; esac
+  [ -f "$3" ] || { printf '0 0'; return 0; }
+  now=$(date +%s)
+  case "${since:-}" in ''|*[!0-9]*) since=$now ;; esac
+  if [ "${#since}" -gt 10 ] || [ "$since" -eq 0 ] || [ "$since" -gt "$now" ]; then
+    since=$now
+  fi
+  since=$((10#$since))
   count=$((count + 1))
-  if ! { printf '%s\t%s\n' "$base" "$count" > "$dir/.busy-state"; } 2>/dev/null; then
-    [ -f "$3" ] || { printf '0'; return 0; }
+  if ! { printf '%s\t%s\t%s\n' "$base" "$count" "$since" > "$dir/.busy-state"; } 2>/dev/null; then
+    [ -f "$3" ] || { printf '0 0'; return 0; }
     return 1
   fi
-  printf '%s' "$count"
+  printf '%s %s' "$count" "$since"
 }
 
 fm_task_inbox_clear_busy() {  # <state-dir> <task-id>
@@ -219,7 +233,7 @@ fm_task_inbox_lock_acquire() {  # <lock-path>
 
 # Write one record into the next sequence slot: temp-write, then atomic
 # rename. Prints the record path. Caller must hold .seq.lock.
-_fm_task_inbox_write_record_locked() {  # <inbox-dir> <text> [delivery-mode] [origin-reference]
+_fm_task_inbox_write_record_locked() {  # <inbox-dir> <text> [delivery-mode] [origin]
   local dir=$1 text=$2 delivery_mode=${3:-} origin=${4:-} seq tmp rec status=0
   case "$origin" in *$'\n'*) return 1 ;; esac
   seq=$(fm_task_inbox_next_seq "$dir")
@@ -233,7 +247,11 @@ _fm_task_inbox_write_record_locked() {  # <inbox-dir> <text> [delivery-mode] [or
       *) printf 'body-terminator=1\n' ;;
     esac
     [ "$delivery_mode" != fire-and-forget ] || printf 'delivery=fire-and-forget\n'
-    [ -z "$origin" ] || printf 'from-thread=%s\n' "$origin"
+    case "$origin" in
+      '') ;;
+      '{"userAgent":'*) printf 'typed-in=%s\n' "$origin" ;;
+      *) printf 'from-thread=%s\n' "$origin" ;;
+    esac
     printf -- '--\n'
     case "$text" in
       *$'\n') printf '%s' "$text" ;;
@@ -246,7 +264,7 @@ _fm_task_inbox_write_record_locked() {  # <inbox-dir> <text> [delivery-mode] [or
 
 # Durably enqueue one steer: temp-write, then atomic rename into the next
 # sequence slot. Prints the record path. Fails without a partial record.
-fm_task_inbox_write() {  # <state-dir> <task-id> <text> [delivery-mode] [origin-reference]
+fm_task_inbox_write() {  # <state-dir> <task-id> <text> [delivery-mode] [origin]
   local state=$1 task=$2 text=$3 delivery_mode=${4:-} origin=${5:-} dir lock rec status=0
   dir=$(fm_task_inbox_dir "$state" "$task")
   mkdir -p "$dir/handled" || return 1
@@ -269,7 +287,7 @@ fm_task_inbox_write() {  # <state-dir> <task-id> <text> [delivery-mode] [origin-
 # secondmate request embeds a per-request correlation token in its body. The
 # local plane keeps plain fm_task_inbox_write: its outcome is synchronous, so
 # a repeated identical local steer is a deliberate new instruction.
-fm_task_inbox_write_idempotent() {  # <state-dir> <task-id> <text> [delivery-mode] [origin-reference]
+fm_task_inbox_write_idempotent() {  # <state-dir> <task-id> <text> [delivery-mode] [origin]
   local state=$1 task=$2 text=$3 delivery_mode=${4:-} origin=${5:-} dir lock want have f rec='' status=0
   local first_line=${3%%$'\n'*} scan_dir
   dir=$(fm_task_inbox_dir "$state" "$task")
@@ -471,9 +489,9 @@ fm_task_inbox_composer_holds() {  # <backend> <target> <line> [expected-label]
   [ -n "$held" ] && [ "$(printf '%s' "$held" | tr -d '[:space:]')" = "$(printf '%s' "$3" | tr -d '[:space:]')" ]
 }
 
-# The record's from-thread header, else the caused-by header of a steer
-# written before references existed, or nothing; a record already moved into
-# handled/ is read there.
+# The record's from-thread or typed-in header, else the caused-by header of a
+# steer written before references existed, or nothing; a record already moved
+# into handled/ is read there.
 fm_task_inbox_origin() {  # <record-path>
   local rec=$1
   [ -f "$rec" ] || rec="${rec%/*}/handled/${rec##*/}"
@@ -481,6 +499,7 @@ fm_task_inbox_origin() {  # <record-path>
   awk '
     $0 == "--" { exit }
     index($0, "from-thread=") == 1 { origin = substr($0, 13) }
+    index($0, "typed-in=") == 1 { origin = substr($0, 10) }
     index($0, "caused-by=") == 1 { cause = substr($0, 11) }
     END { if (origin != "") print origin; else if (cause != "") print cause }
   ' "$rec"

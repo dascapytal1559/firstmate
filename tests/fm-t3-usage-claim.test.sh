@@ -368,6 +368,38 @@ test_drain_claims_a_followups_arming_origin() {
   pass "fm-wake-drain: a fired follow-up's wake counts with the turn that armed it, and upkeep otherwise"
 }
 
+# board_round <source-id> <sequence> <prompt-row...>: a captured round of one
+# of Firstmate's own Lavish boards, each row a table row of
+# {uid,prompt,selector,tag,text,user_agent}.
+board_round() {
+  local id=$1 seq=$2 row
+  shift 2
+  mkdir -p "$STATE_DIR/procevent-inbox"
+  {
+    printf 'session:\n  file: /board.html\n  status: feedback\nprompts[%s]{uid,prompt,selector,tag,text,user_agent}:\n' "$#"
+    for row in "$@"; do printf '  %s\n' "$row"; done
+  } > "$STATE_DIR/procevent-inbox/$id.$seq.result"
+  printf 'lavish\n' > "$STATE_DIR/procevent-inbox/$id.$seq.adapter"
+}
+
+test_drain_claims_a_board_notes_browser() {
+  local typed='{"causedBy":true,"usageClaims":true,"fromThread":true,"typedIn":true}' iphone
+  iphone='Mozilla/5.0 (iPhone; CPU iPhone OS 19_1 like Mac OS X) Mobile/15E148 Safari/604.1'
+  fresh_case drain-board "$typed"
+  board_round lavish-y 1 "\"\",\"go with B\",\"\",message,\"\",\"$iphone\""
+  append_wake "$STATE_DIR" check "procevent:lavish-y:1" "check: procevent lavish lavish-y 1"
+  as_agent "$DRAIN"
+  assert_contains "$ERR" "WAKE_ACK_REQUIRED" "the drain presents as before: $ERR"
+  assert_equals "{\"userAgent\":\"$iphone\"}" "$(claim_of run:coord:run-c typedIn)" "a typed board note's wake claims the browser it was typed in"
+  assert_equals phone "$(claim_of run:coord:run-c device)" "which T3 counts to the phone"
+  fresh_case drain-board-pick "$typed"
+  board_round lavish-y 1 "\"\",\"Context data: {\\\"question\\\": \\\"q\\\", \\\"selection\\\": \\\"b\\\", \\\"note\\\": \\\"\\\"}\",\"\",choice,\"\",\"$iphone\""
+  append_wake "$STATE_DIR" check "procevent:lavish-y:1" "check: procevent lavish lavish-y 1"
+  as_agent "$DRAIN"
+  assert_equals "" "$(t3_fake_calls t3_usage_claim)" "a pick with no written note is a click and stays upkeep"
+  pass "fm-wake-drain: a round on Firstmate's own board counts to the browser its last typed note was typed in, and a pick alone stays upkeep"
+}
+
 inbox_note() {  # <id> <header-line...>: a saved inbox note with those header lines
   local id=$1
   shift
@@ -434,6 +466,7 @@ fm_test_run \
   test_incident_claims \
   test_wake_about_nothing_claims_nothing \
   test_drain_claims_inbox_notes \
+  test_drain_claims_a_board_notes_browser \
   test_drain_incident_precedence \
   test_claims_are_best_effort_and_logged_once \
   test_drain_claims_the_wake_turn \

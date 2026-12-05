@@ -130,6 +130,16 @@
 //     active run, refused when it has none. World restartFromThread declares
 //     t3_restart_request's fromThread, checked the same way and stored on
 //     world restartRequest. Without them the argument is dropped.
+//   - a T3 with typed-in origins (world typedIn, the fork's review-board
+//     notes) declares typedIn {userAgent} on t3_thread_send and
+//     t3_usage_claim. It reads the device from the browser as the fork's
+//     inferDeviceType does (a bot, crawler, curl or wget is no device, which
+//     it refuses with a "typedIn: ..." invalid_request; iPad, tablet, iPhone,
+//     Android mobile or mobile is the phone; anything else the computer),
+//     refuses typedIn beside fromThread or causedBy the same way, stores the
+//     value sent on the prompt's item (typedIn), and stores a claim as
+//     {device, bound: {reason: "inherited"}, typedIn}, answered with that
+//     device and reason. Without it the argument is dropped.
 //   - a T3 with upkeep launches (world upkeep, the T3 Code fork's
 //     upkeep launch) declares upkeep on t3_thread_launch, refuses it beside
 //     fromThread or causedBy with an "upkeep: ..." invalid_request before
@@ -219,7 +229,7 @@ const TOOL_SCHEMAS = {
   t3_thread_send: (w) => ({
     type: "object",
     properties: Object.fromEntries(["environmentId", "threadId", "message", "mode", "freshContext", "clientRequestId",
-      ...(w.causedBy ? ["causedBy"] : []), ...(w.fromThread ? ["fromThread"] : [])].map((k) => [k, {}])),
+      ...(w.causedBy ? ["causedBy"] : []), ...(w.fromThread ? ["fromThread"] : []), ...(w.typedIn ? ["typedIn"] : [])].map((k) => [k, {}])),
   }),
   t3_restart_request: (w) => ({
     type: "object",
@@ -247,7 +257,7 @@ const TOOL_SCHEMAS = {
   t3_usage_claim: (w) => ({
     type: "object",
     properties: Object.fromEntries(["environmentId", "sessionId", ...(w.usageClaimFrom ? ["from"] : []), "directory", "threadId", "runId",
-      "causedBy", ...(w.fromThread ? ["fromThread"] : []), "device", ...(w.incidentClaims ? ["process"] : []),
+      "causedBy", ...(w.fromThread ? ["fromThread"] : []), "device", ...(w.incidentClaims ? ["process"] : []), ...(w.typedIn ? ["typedIn"] : []),
       ...(w.noIfUnclaimed ? [] : ["ifUnclaimed"])].map((k) => [k, {}])),
   }),
   t3_thread_list: () => ({
@@ -367,10 +377,10 @@ function refreshThread(t) {
 
 // A prompt's timeline item: its message and run ids, and its cause or origin
 // reference when it has one.
-const promptItem = (text, runId, messageId, causedBy, fromThread) =>
-  ({ type: "user_message", status: "completed", text, runId, messageId, updatedAt: now(), ...(causedBy ? { causedBy } : {}), ...(fromThread ? { fromThread } : {}) });
+const promptItem = (text, runId, messageId, causedBy, fromThread, typedIn) =>
+  ({ type: "user_message", status: "completed", text, runId, messageId, updatedAt: now(), ...(causedBy ? { causedBy } : {}), ...(fromThread ? { fromThread } : {}), ...(typedIn ? { typedIn } : {}) });
 
-function startRun(t, text, messageId = `msg:${randomUUID()}`, causedBy = undefined, fromThread = undefined) {
+function startRun(t, text, messageId = `msg:${randomUUID()}`, causedBy = undefined, fromThread = undefined, typedIn = undefined) {
   const runId = `run:${randomUUID()}`;
   t.runs = t.runs ?? [];
   const ordinal = Math.max(0, ...byOrdinal(t).map((r, i, all) => r.ordinal ?? all.length - i)) + 1;
@@ -379,8 +389,16 @@ function startRun(t, text, messageId = `msg:${randomUUID()}`, causedBy = undefin
   t.status = "running";
   t.latestRunId = runId;
   t.items = t.items ?? [];
-  t.items.push(promptItem(text, runId, messageId, causedBy, fromThread));
+  t.items.push(promptItem(text, runId, messageId, causedBy, fromThread, typedIn));
   return runId;
+}
+
+// The fork's typedIn: the device <v>'s browser is on, as its inferDeviceType
+// reads a user agent, or its refusal ({problem}) when that is no device.
+function typedInDevice(v) {
+  const ua = String(v?.userAgent ?? "").toLowerCase();
+  if (!ua || /bot|crawler|spider|slurp|curl|wget/.test(ua)) return { problem: err("invalid_request", "typedIn: that browser is on no device T3 counts; nothing was taken.") };
+  return { device: /ipad|tablet|iphone|android.+mobile|mobile/.test(ua) ? "phone" : "computer" };
 }
 
 // The fork's bindUsageOrigin for a caller outside threads: null when <f>
@@ -526,7 +544,8 @@ async function callTool(w, name, a) {
       if (a.directory !== undefined && !a.directory.startsWith("/")) return [err("invalid_request", "directory must be an absolute path."), false];
       // With world incidentClaims, process declares incident response.
       const declared = w.incidentClaims ? a.process : undefined;
-      if ([a.causedBy, fromThread, a.device, declared].filter((v) => v !== undefined).length !== 1 || (a.causedBy === null && a.device)) {
+      const typedIn = w.typedIn ? a.typedIn : undefined;
+      if ([a.causedBy, fromThread, a.device, declared, typedIn].filter((v) => v !== undefined).length !== 1 || (a.causedBy === null && a.device)) {
         return [err("invalid_request", w.incidentClaims ? "Give exactly one of causedBy, fromThread, device or process." : w.fromThread ? "Give exactly one of causedBy, fromThread or device." : "Give exactly one of causedBy or device."), false];
       }
       if (a.device !== undefined && !["phone", "computer"].includes(a.device)) return [err("invalid_params", "device"), false];
@@ -543,6 +562,11 @@ async function callTool(w, name, a) {
         const device = Object.hasOwn(w.origins ?? {}, fromThread.threadId) ? w.origins[fromThread.threadId] : "computer";
         if (device === null) return [err("invalid_request", `fromThread: thread ${fromThread.threadId}'s work counts to no device then; nothing was claimed.`), false];
         bound = { device, bound: { reason: (w.originReasons ?? {})[fromThread.threadId] ?? "inherited" }, fromThread };
+      }
+      if (typedIn !== undefined) {
+        const read = typedInDevice(typedIn);
+        if (read.problem) return [read.problem, false];
+        bound = { device: read.device, bound: { reason: "inherited" }, typedIn };
       }
       const ifUnclaimed = !w.noIfUnclaimed && a.ifUnclaimed === true;
       if (ifUnclaimed && a.causedBy === null) return [err("invalid_request", "ifUnclaimed goes only with a claim, not a removal."), false];
@@ -664,11 +688,17 @@ async function callTool(w, name, a) {
         const problem = fromThreadProblem(threads, fromThread);
         if (problem) return [problem, false];
       }
+      const typedIn = w.typedIn ? a.typedIn : undefined;
+      if (typedIn !== undefined) {
+        if (fromThread !== undefined || cause !== undefined) return [err("invalid_request", "typedIn: a note typed outside T3 names no other origin; omit fromThread and causedBy."), false];
+        const read = typedInDevice(typedIn);
+        if (read.problem) return [read.problem, false];
+      }
       const messageId = `msg:${randomUUID()}`;
       let delivery = "steered";
-      if (t.activeRunId) t.items.push(promptItem(a.message, t.activeRunId, messageId, cause, fromThread));
+      if (t.activeRunId) t.items.push(promptItem(a.message, t.activeRunId, messageId, cause, fromThread, typedIn));
       else {
-        startRun(t, a.message, messageId, cause, fromThread);
+        startRun(t, a.message, messageId, cause, fromThread, typedIn);
         delivery = "started";
       }
       const out = { threadId: t.threadId, messageId, runId: t.activeRunId, status: "running", delivery };

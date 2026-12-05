@@ -1191,6 +1191,53 @@ EOF
   pass "ideas leave every work and decision bucket for their own bounded group"
 }
 
+# The captain's parked pile is never listed, only counted: parked rows leave
+# Charted Next, never read as a captain call even when a stray date passed, never
+# make a secondmate home read as held, and never land when closed by an answer.
+test_parked_items_are_only_counted() {
+  local home mate fakebin json toon
+  home=$(make_home parked)
+  mate="$TMP_ROOT/parked-mate-home"
+  write_domain_alpha_fixture "$home" "$mate"
+  cat > "$mate/data/backlog.md" <<'EOF'
+## In flight
+
+## Queued
+- [ ] mate-parked - Parked in a second home (repo: sample) (kind: ship) (since 2026-07-05) (hold: Parked: 2026-07-05T09:00:00Z: not now) (hold-kind: parked)
+
+## Done
+EOF
+  refresh_local_secondmate_ledgers "$home"
+  cat > "$home/data/backlog.md" <<'EOF'
+## In flight
+
+## Queued
+- [ ] parked-work - Parked work (repo: alpha) (kind: ship) (since 2026-07-01) (hold: Parked: 2026-07-02T09:00:00Z: later) (hold-kind: parked)
+- [ ] parked-dated - Parked by hand with a date (repo: alpha) (kind: ship) (since 2026-07-01) (hold: Snoozed in T3) (hold-kind: parked) (hold-until: 2026-07-03)
+- [ ] real-work - Real queued work (repo: alpha) (kind: ship) (since 2026-07-03)
+
+## Done
+- [x] archived-call - Answered while parked (repo: alpha) (kind: ship) (done 2026-07-10) (hold: Pick one) (hold-kind: parked)
+- [x] shipped-work - Shipped the same day (repo: alpha) (kind: ship) (done 2026-07-10)
+EOF
+  fakebin=$(make_fakebin "$home")
+  json=$(run "$home" "$fakebin" --json)
+  toon=$(run "$home" "$fakebin")
+  printf '%s' "$json" | jq -e '
+    ([.gates[].id] | index("real-work") != null
+      and index("parked-work") == null and index("parked-dated") == null and index("mate-parked") == null)
+      and (.decisions_open == [])
+      and .parked == {total:3, list:"bin/fm-parked-pile.sh list"}
+      and ([.landed[].id] | index("archived-call") == null and index("shipped-work") != null)
+      and ([.secondmates[]? | select(.id == "domain-alpha") | .state] == ["no_active_work"])
+  ' >/dev/null || fail "parked items must leave every list and be counted once: $json"
+  assert_contains "$toon" 'list: bin/fm-parked-pile.sh list' "TOON must carry the parked count and its list command"
+  json=$(run "$home" "$fakebin" --json --all-decisions)
+  printf '%s' "$json" | jq -e '.decisions_open == [] and ([.gates[].id] | index("parked-dated") == null)' >/dev/null \
+    || fail "--all-decisions must not turn a parked item into a captain call or a gate: $json"
+  pass "parked items leave every list and are only counted"
+}
+
 test_toon_json_parity() {
   local home fakebin toon json keys k
   home=$(make_home parity); write_fixture "$home"
@@ -3653,6 +3700,7 @@ fm_test_run \
   test_objectives_files_without_bullets_mean_none \
   test_objectives_files_missing_mean_none \
   test_ideas_are_their_own_group \
+  test_parked_items_are_only_counted \
   test_landed_includes_secondmate_home_merges \
   test_landed_accepts_only_kind_owned_delivery_artifacts \
   test_kind_fallback_matches_tasks_axi_word_boundaries \
