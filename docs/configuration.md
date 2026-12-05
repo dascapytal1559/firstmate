@@ -2144,7 +2144,9 @@ Without any `pipeline_launcher`, pipeline runs are not counted; a run executing 
 For each account, read once with quota-axi's cache, the new job is sized at its class's 90th percentile, its 5-hour share scaled by the minutes left to that window's reset over the class's busy minutes.
 Every live Claude worker on the account, every no-mistakes run executing for one of them, and every start picked moments ago is held at its class's 75th percentile less what its transcripts show it has spent.
 It fits when, on every limit the account reports, the percent left less what is held and the reserve is at least its size.
-The start goes to the fitting account whose week resets soonest; when none fits, to an account quota-axi could not measure, with a warning; otherwise it is queued.
+The start goes to the fitting account with the highest `spendPriority` on its limiting scope, the lowest of the scopes that bound the job (`all_models` or `all_products`, and the job's own model family's scope), so the account most under-paced to use its allowance before reset gets the work.
+An account whose `spendPriority` is unknown ranks after every measured one, and a tie goes to the account whose week resets soonest.
+When none fits, the start goes to an account quota-axi could not measure, with a warning; otherwise it is queued.
 
 A queued start exits 76 with nothing leased or launched, so its backlog item stays queued, and names the soonest time a 5-hour or weekly reset would let it fit.
 `state/worker-sizing-retry.check.sh`, registered as a watcher check while any start is queued and retired once none is, then wakes firstmate at that time to dispatch it again, and a wait over `queue_notice_minutes` says to tell the captain.
@@ -2153,7 +2155,7 @@ The pick becomes that one start's `--t3-instance` on T3 Code or its `--account` 
 An explicit `--t3-instance <id>` or `--account <entry>` from firstmate is still sized and recorded, and starts there even when it does not fit.
 `--t3-instance` also works without the file, for one start on another T3 instance, and is recorded as `t3_instance=` in the task record.
 
-Every start or queue decision appends a record to `data/worker-sizing/records.jsonl`, and cleanup appends the actual: duration, transcript tokens, weight and busy minutes, the account's reading then, and whether a usage limit cut the task off.
+Every start or queue decision appends a record to `data/worker-sizing/records.jsonl`, naming each account's `spendPriority` and the one the pick used, and cleanup appends the actual: duration, transcript tokens, weight and busy minutes, the account's reading then, and whether a usage limit cut the task off.
 `bin/fm-size.sh report [--since <date>]` sets estimates against actuals per class and counts cut-offs, queued starts and their waits, and the sizing step's own time and printed lines.
 `bin/fm-size.sh refit [--min <n>] [--write]` recomputes each class's percentiles from finished records, keeping classes with fewer than `--min` (default 5), and with `--write` saves them beside a backup.
 The [Fable quota floor](#fable-quota-floor-configfable-quota-floor) stays a backstop on the account sizing picked.

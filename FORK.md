@@ -569,13 +569,13 @@ Upstream: partly ([#8121](https://github.com/kunchenguid/firstmate/pull/8121), m
 
 ### Sized worker starts
 
-Each Claude worker is sized against every account's quota before it starts, and starts on the account where it fits whose week resets soonest, or waits for the soonest reset where it fits.
+Each Claude worker is sized against every account's quota before it starts, and starts on the account where it fits that is most under-paced, or waits for the soonest reset where it fits.
 With `config/worker-sizing.json` set, every Claude ship or scout is sized against each account's 5-hour window, its week, and for Fable work its Fable allowance, counting what the workers and pipeline runs already on that account are still expected to spend.
-Starting on the account whose week resets soonest uses the allowance that expires first, while enough is kept back that a worker is rarely cut off midway.
+Among the accounts where it fits, the pick is upstream's ranking: the highest `spendPriority`, quota-axi's measure of allowance on pace to reach its reset unused, while enough is kept back that a worker is rarely cut off midway.
 When no account has room, the start waits for the soonest reset where it fits and FirstMate is woken then; a wait over about an hour is reported to the captain.
 The sizing is a script inside the start, printing one short line per account, so it costs FirstMate almost nothing however many workers start in a day.
 Every start and every cleanup is recorded, and `bin/fm-size.sh report` and `refit` show how estimates compared with what workers actually spent and update the cost table from that data.
-The multi-account list and measuring each account are upstream's, with an optional mid-task quota watch, but upstream leaves account eligibility to FirstMate's judgement, with quota-axi as data only; deterministic sizing and choosing the account whose week resets soonest are this fork's.
+The multi-account list and measuring each account are upstream's, with an optional mid-task quota watch, but upstream leaves account eligibility to FirstMate's judgement, with quota-axi as data only; deterministic sizing, and applying upstream's `spendPriority` ranking inside it on T3 Code too, are this fork's.
 The fork makes that judgement a deterministic step because doing it by hand cost thousands of tokens per start that stayed in FirstMate's context all session.
 Approved by the captain on 2026-11-16.
 Details: [Worker sizing](docs/configuration.md#worker-sizing-configworker-sizingjson).
@@ -624,7 +624,7 @@ Seven of upstream's standing rules read differently here, each changed where ups
 Everything else in those rules stands, the limits on force, discarding work, destructive steps, and red merges included.
 
 - **Routine steps** ([AGENTS.md](AGENTS.md) section 9): FirstMate does the routine steps of work already asked for without asking, and tells the captain; upstream also needs no approval but keeps such steps out of sight, because it reports outcomes, not mechanics.
-- **Account limits** (the `stuck-crewmate-recovery` and `quota-array-dispatch` skills): work a limit has stopped moves at once to another subscription with room, other running workers stay where they started, and new work starts on the account whose allowance expires soonest; upstream ranks a subscription's accounts by `spendPriority`, keeps the one chosen at the start, and reports a tight choice rather than moving on.
+- **Account limits** (the `stuck-crewmate-recovery` and `quota-array-dispatch` skills): work a limit has stopped moves at once to another subscription with room, and other running workers stay where they started; upstream keeps the account chosen at the start and reports a tight choice rather than moving on.
 - **New projects** (the `project-management` skill): a new project is registered to land its own finished, green work unless the captain says otherwise; upstream leaves that off until the captain turns it on, because autonomy "exists only as an explicit grant, never as a default".
 - **Going live** ([AGENTS.md](AGENTS.md) sections 1 and 7): after landing, FirstMate runs each project's declared go-live (a command where one exists, otherwise its runbook), only where that project's rules grant it and only those steps, and reports say whether work is landed or also live; upstream lets FirstMate run a project operation only when the captain approves that one in the moment, with no standing authority, because the first mate stays free to command by never doing the work itself.
 - **The captain's own copy** ([AGENTS.md](AGENTS.md) sections 1 and 8): after every landing FirstMate also fast-forwards the captain's own copy of the project, and stops and says so if that copy is off its default branch, dirty in the way, or diverged; upstream refreshes only FirstMate's clone, because FirstMate reads projects and never changes them.

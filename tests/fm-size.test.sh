@@ -67,17 +67,19 @@ sizing_config() {
   }' > "$HOME_DIR/config/worker-sizing.json"
 }
 
-# account <dir> <five|-> <five-reset-min> <week> <week-reset-hours> [fable|-]
+# account <dir> <five|-> <five-reset-min> <week> <week-reset-hours> [fable|-] [spendPriority|unknown]
+# The all_models scope's spendPriority defaults to 1.
 account() {
-  local dir=$1 five=$2 five_min=$3 week=$4 week_h=$5 fable=${6:--}
+  local dir=$1 five=$2 five_min=$3 week=$4 week_h=$5 fable=${6:--} spend=${7:-1}
   mkdir -p "$dir"
   jq -n --arg five "$five" --argjson five_at "$((NOW + five_min * 60))" --arg week "$week" \
-    --argjson week_at "$((NOW + week_h * 3600))" --arg fable "$fable" '
+    --argjson week_at "$((NOW + week_h * 3600))" --arg fable "$fable" --arg spend "$spend" '
     def win($id; $pct; $at): if $pct == "-" then [] else [{id: $id, percentRemaining: ($pct | tonumber), resetsAt: ($at | todate | sub("Z$"; ".123456+00:00"))}] end;
     {schemaVersion: 5, providers: [{provider: "claude", state: {status: "fresh"},
       windows: (win("five_hour"; $five; $five_at) + win("seven_day"; $week; $week_at) + win("model:fable"; $fable; $week_at)),
       quotaSemantics: {status: "known", effectiveAvailability: [{scope: "all_models", status: "known",
-        effectivePercentRemaining: ($week | tonumber), runway: {status: "through_reset"}, selection: {spendPriority: 1}}]}}]}' > "$dir/quota.json"
+        effectivePercentRemaining: ($week | tonumber), runway: {status: "through_reset"},
+        selection: (if $spend == "unknown" then {status: "unknown"} else {status: "known", spendPriority: ($spend | tonumber)} end)}]}}]}' > "$dir/quota.json"
 }
 
 run_tool() {
@@ -103,23 +105,50 @@ test_absent_config_reads_nothing() {
   pass "without config/worker-sizing.json nothing is read, printed, or recorded"
 }
 
-test_fit_picks_the_soonest_weekly_reset() {
+test_fit_picks_the_highest_spend_priority() {
   local out rc
   new_case fit
   sizing_config
-  account "$CASE/a1" 50 300 50 48
-  account "$CASE/a2" - 0 50 24
+  account "$CASE/a1" 50 300 50 48 - 0.4
+  account "$CASE/a2" - 0 50 24 - -0.3
   out=$(run_tool pick --task fit-1 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
   expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
-  assert_equals "$CASE/a2" "$out" "stdout is the account that fits with the soonest weekly reset"
-  assert_contains "$(cat "$CASE/err")" "sizing: $CASE/a1 (small) | 5h 50-0 held-10 reserve, needs 8: ok | week 50-0 held-2 reserve, needs 0.8: ok | 0 running" "one line per account"
-  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/a2 - fits; soonest weekly reset" "the decision line names the pick"
+  assert_equals "$CASE/a1" "$out" "stdout is the under-paced account, though the over-paced one resets sooner"
+  assert_contains "$(cat "$CASE/err")" "sizing: $CASE/a1 (small) | 5h 50-0 held-10 reserve, needs 8: ok | week 50-0 held-2 reserve, needs 0.8: ok | 0 running | spendPriority 0.4 (all_models)" "one line per account, with its spendPriority"
+  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/a1 - fits; highest spendPriority of the accounts that fit, 0.4 on all_models" "the decision line names the pick and its spendPriority"
   [ "$(wc -l < "$CASE/err" | tr -d ' ')" = 3 ] || fail "two accounts print three lines: $(cat "$CASE/err")"
-  [ "$(last_record | jq -r '[.event, .decision, .account, .class.match, .lines] | join(" ")')" = "start start $CASE/a2 exact 3" ] ||
-    fail "the start record names the decision, the account and the class: $(last_record)"
+  [ "$(last_record | jq -r '[.event, .decision, .account, .class.match, .lines, .spend.value, .spend.scope] | join(" ")')" = "start start $CASE/a1 exact 3 0.4 all_models" ] ||
+    fail "the start record names the decision, the account, the class and the spendPriority used: $(last_record)"
+  [ "$(last_record | jq -c '[.accounts[].spend.value]')" = "[0.4,-0.3]" ] || fail "the record keeps every account's spendPriority: $(last_record)"
   [ "$(last_record | jq '.accounts | length')" = 2 ] || fail "the record keeps every account's reading"
   assert_grep "$CASE/a1|--provider claude --json --no-credential-refresh --max-age 120s" "$CASE/reads" "each account is read once, read-only, through quota-axi's cache"
-  pass "a job that fits starts on the fitting account with the soonest weekly reset, and the pick is recorded"
+  pass "a job that fits starts on the fitting account with the highest spendPriority, not the soonest reset, and the pick is recorded"
+}
+
+test_fit_ranks_unknown_spend_priority_last() {
+  local out rc
+  new_case fit-unknown
+  sizing_config
+  account "$CASE/a1" 50 300 50 48 - -0.5
+  account "$CASE/a2" - 0 50 24 - unknown
+  out=$(run_tool pick --task fit-2 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
+  assert_equals "$CASE/a1" "$out" "a measured spendPriority, even overdrawn, ranks before an unknown one"
+  assert_contains "$(cat "$CASE/err")" "| spendPriority unknown (all_models)" "the unknown spendPriority is shown, not hidden"
+  pass "an account whose spendPriority is unknown ranks after every measured one"
+}
+
+test_fit_tie_picks_the_soonest_weekly_reset() {
+  local out rc
+  new_case fit-tie
+  sizing_config
+  account "$CASE/a1" 50 300 50 48
+  account "$CASE/a2" - 0 50 24
+  out=$(run_tool pick --task fit-3 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
+  assert_equals "$CASE/a2" "$out" "a spendPriority tie goes to the soonest weekly reset"
+  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/a2 - fits; highest spendPriority of the accounts that fit, 1 on all_models; tied, soonest weekly reset" "the decision line names the tie"
+  pass "a spendPriority tie among fitting accounts goes to the soonest weekly reset"
 }
 
 # watcher_runs_retry_check: run the retry check through the watcher's own trust
@@ -470,7 +499,9 @@ test_t3_spawn_instance_rides_the_backend_lookup() {
 }
 
 test_absent_config_reads_nothing
-test_fit_picks_the_soonest_weekly_reset
+test_fit_picks_the_highest_spend_priority
+test_fit_ranks_unknown_spend_priority_last
+test_fit_tie_picks_the_soonest_weekly_reset
 test_no_fit_queues_until_the_soonest_reset
 test_running_work_is_counted
 test_pipeline_runs_count_on_the_launchers_account

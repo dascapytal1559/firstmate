@@ -2753,3 +2753,30 @@ The choices made:
 - The map from a status line's verb to a worker's state now lives in one shared place, used both by the worker-state reader and by the card for a waiting thread, rather than in two copies.
 
 The evidence is new cases in the card suite (a waiting thread reads Waiting, a running turn clears it, a blocker, an open question, a failure, a pending message, a captain call, and an active test run each win as before) and in the T3 bridge suite (the waiting label is picked only for a waiting thread, and a card without one is refused).
+
+## 101. Work goes to the account most behind its pace (5 December 2026)
+
+The captain's ask:
+
+> btw lets revise account juggling rules to be use whichever account is under paced. upstream might already be this so check that first, if so we just revert to upstream
+>
+> (5 December 2026)
+
+Upstream already ranks a home's declared accounts by quota-axi's `spendPriority`, the allowance on pace to reach its reset unused: positive is under-paced, 0 is on pace, negative is overdrawn.
+This fork had replaced that with "the account whose allowance expires soonest", and the sizing step that picks the account for every Claude start used the same soonest-weekly-reset rule.
+On 5 December that sent every new worker to the account with 14% of its week left, while the other two had 81% and 75%.
+
+What was built:
+
+- **The skill reads as upstream again.** The account section of the `quota-array-dispatch` skill is upstream's `spendPriority` ranking word for word, keeping only the fork's line that the sizing step makes the pick when sizing is on.
+- **Sizing ranks by pace.** Among the accounts where the job fits, the sizing step now starts it on the one with the highest `spendPriority` on its limiting scope: the lowest of the scopes that bound the job, the account-wide one and, for Fable work, the Fable one.
+  Upstream has no sizing step and no account choice for T3 Code workers, so this is upstream's ranking applied inside the fork's step rather than a straight revert.
+- **What it shows.** Each account's line names its `spendPriority` and scope, the decision line names the one used, and the record keeps both.
+
+The choices made:
+
+- An account whose `spendPriority` quota-axi could not give ranks after every measured one, as upstream says never to treat unknown as healthy.
+- A genuine tie falls back to the soonest weekly reset, so the pick never depends on the order of the accounts in the file.
+- The fit check, the reserves, queueing when nothing fits, and the records' other fields are unchanged.
+
+The evidence is the sizing suite: an under-paced account with a later reset now beats an over-paced one that resets sooner, an unknown `spendPriority` ranks after an overdrawn measured one, and a tie goes to the soonest reset, beside the existing cases, all passing.

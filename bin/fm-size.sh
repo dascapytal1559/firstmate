@@ -51,8 +51,14 @@
 #      (reserve.weekly), and for a Fable job the Fable allowance
 #      (reserve.weekly, at the plan's fable_weekly rate, else its weekly rate).
 #      A plan without a 5-hour rate leaves that window unsized.
-#   5. The pick is the account that fits with the soonest weekly reset; else an
-#      account that could not be measured (with a warning); else the start is
+#   5. The pick is the account that fits with the highest spendPriority on its
+#      limiting scope: quota-axi's per-scope scalar for allowance on pace to
+#      reach reset unused (positive under-paced, 0 on pace, negative
+#      overdrawn), taking the lowest of the scopes that bound the job
+#      (all_models or all_products, and model: or product:<family>). An
+#      account with no known spendPriority ranks after every known one, and a
+#      tie goes to the soonest weekly reset. Else an account that could not be
+#      measured (with a warning); else the start is
 #      queued: exit 76, naming the soonest time an account's 5-hour (or weekly)
 #      reset would let it fit, a state/worker-sizing/queue/<task> entry, and
 #      state/worker-sizing-retry.check.sh, registered with the watcher while
@@ -60,14 +66,16 @@
 #      A wait over queue_notice_minutes says to tell the captain.
 #   --account <id> is firstmate's explicit choice: that account is sized and
 #   started on whether or not it fits, and the record says so.
-#   stderr: one line per account and one decision line, each `sizing: ...`.
+#   stderr: one line per account (with its spendPriority and limiting scope)
+#   and one decision line, each `sizing: ...`.
 #   stdout: the picked account id, nothing else.
 #   Exit 0 start, 76 queued, 2 a usage error or malformed file (reported,
 #   never sized around). A missing jq prints one warning and exits 0 empty.
 #
 # Records: every pick appends one JSON line to data/worker-sizing/records.jsonl
 # (event start or queue: task, kind, model, effort, the class used, account,
-# why, the estimate, every account's reading and held amount, the running work
+# why, the spendPriority and scope the pick used, the estimate, every account's
+# reading, spendPriority and held amount, the running work
 # counted, and the sizing step's own time and printed lines). finish, which
 # bin/fm-teardown.sh runs at cleanup for a task this script sized, appends the
 # actual: duration, the transcripts' tokens, weight and busy minutes, the
@@ -207,7 +215,9 @@ JQ_READING="$JQ_DEFS$FM_QUOTA_ROW_JQ"'
     [$row.quotaSemantics.effectiveAvailability[]? | select(.runway.status == "exhausted_now") | .scope] as $gone |
     {measured: true, five: win($row; "five_hour"; false),
      week: win($row; "seven_day"; ($gone | index("all_models")) != null),
-     fable: win($row; "model:fable"; ($gone | index("model:fable")) != null)} |
+     fable: win($row; "model:fable"; ($gone | index("model:fable")) != null),
+     spend: ([$row.quotaSemantics.effectiveAvailability[]? | select(type == "object" and (.scope | type) == "string")
+       | {key: .scope, value: (.selection.spendPriority | if type == "number" then . else null end)}] | from_entries)} |
     if .week == null then {measured: false, why: "no weekly window reported"} else . end
   end'
 
@@ -266,10 +276,21 @@ JQ_DECIDE="$JQ_DEFS"'
          rate: (if rate($a.plan; "fable_weekly"; "fable") == null then "weekly" else "fable_weekly" end),
          ok: ($r.fable.left - $held - $cfg.reserve.weekly >= $need)})
      else empty end);
+  # spend($r): the limiting scope of those that bound this job (all_models or
+  # all_products, and model: or product: of its family) - the one with the
+  # lowest known spendPriority - as {scope, value}; value null when none is known.
+  def spend($r):
+    [($r.spend // {}) | to_entries[] | select(.key == "all_models" or .key == "all_products"
+       or .key == "model:\($req.family)" or .key == "product:\($req.family)")] as $s |
+    ([$s[] | select(.value != null)] | min_by(.value)) as $m |
+    if $m != null then {scope: $m.key, value: $m.value}
+    else {scope: (if ($s | length) > 0 then ([$s[].key] | join(",")) else null end), value: null} end;
   def evaluate($a):
     if ($a.reading.measured | not) then $a + {measured: false, fits: null, running: (held($a) | length)}
     else [check($a; $a.reading; $now)] as $ch |
-      $a + {measured: true, checks: $ch, fits: ($ch | all(.ok)), running: (held($a) | length), held_work: held($a)} end;
+      $a + {measured: true, checks: $ch, fits: ($ch | all(.ok)), running: (held($a) | length), held_work: held($a),
+            spend: spend($a.reading)} end;
+  def sp: if .value == null then "unknown" else "\(.value)" end;
   # The reading a reset at $t would leave.
   def after($r; $t):
     $r | (if .five != null and .five.reset != null and .five.reset <= $t then .five = {left: 100, reset: ($t + 18000)} else . end)
@@ -282,9 +303,12 @@ JQ_DECIDE="$JQ_DEFS"'
      else ([$e.checks[] |
         if .unsized then " | \(.limit) \(.left | r1)% left, unsized"
         else " | \(.limit) \(.left | r1)-\(.held | r1) held-\(.reserve) reserve, needs \(.need | r1)\(if .rate == "weekly" then " (weekly rate)" else "" end): \(if .ok then "ok" else "short" end)" end] | join("")) +
-       " | \($e.running) running" end);
+       " | \($e.running) running | spendPriority \($e.spend | sp)\(if $e.spend.scope then " (\($e.spend.scope))" else "" end)" end);
   [$acc[] | evaluate(.)] as $ev |
-  ($ev | map(select(.measured)) | sort_by(.reading.week.reset // 9999999999)) as $measured |
+  # Highest known spendPriority first, unknown after every known one, a tie by
+  # soonest weekly reset.
+  ($ev | map(select(.measured))
+       | sort_by([(if .spend.value == null then 1 else 0 end), -(.spend.value // 0), (.reading.week.reset // 9999999999)])) as $measured |
   ($ev | map(select(.measured | not))) as $unmeasured |
   ($measured + $unmeasured) as $ordered |
   (if $explicit != "" then
@@ -295,7 +319,12 @@ JQ_DECIDE="$JQ_DEFS"'
             elif $e.fits == false then "chosen by firstmate; does not fit, starting anyway as chosen"
             else "chosen by firstmate; not measured" end)}
    elif ([$measured[] | select(.fits)] | length) > 0 then
-     {decision: "start", account: ([$measured[] | select(.fits)] | first | .id), why: "fits; soonest weekly reset of the accounts that fit"}
+     ([$measured[] | select(.fits)]) as $fit |
+     {decision: "start", account: $fit[0].id, spend: $fit[0].spend,
+      why: ("fits; " +
+        (if $fit[0].spend.value == null then "spendPriority unknown, no account that fits has a known one"
+         else "highest spendPriority of the accounts that fit, \($fit[0].spend.value) on \($fit[0].spend.scope)" end) +
+        (if $fit[0].spend.value != null and ($fit | length) > 1 and $fit[1].spend.value == $fit[0].spend.value then "; tied, soonest weekly reset" else "" end))}
    elif ($unmeasured | length) > 0 then
      {decision: "start", account: $unmeasured[0].id, why: "no measured account fits; \($unmeasured[0].id) could not be measured, starting there with a warning", warning: true}
    else
@@ -318,7 +347,7 @@ JQ_DECIDE="$JQ_DEFS"'
       else "sizing: \(if $d.decision == "explicit" then "explicit" else "start" end) \($d.account) - \($d.why) (\($req.kind) \($req.family) \($req.effort) sized as \($c.kind) \($c.model) \($c.effort), \($c.match))" end] +
      [if $d.decision == "queue" and (($d.at - $now) / 60) > $cfg.queue_notice_minutes then
         "sizing: the wait passes \($cfg.queue_notice_minutes) minutes - tell the captain" else empty end]),
-   accounts: [$ev[] | {id, plan, measured, fits, running, reading, checks: (.checks // null)}],
+   accounts: [$ev[] | {id, plan, measured, fits, running, spend: (.spend // null), reading, checks: (.checks // null)}],
    running: $run}'
 
 # --- shared helpers -------------------------------------------------------------
@@ -674,9 +703,10 @@ cmd_pick() {
     --argjson ms "$(( $(now_ms) - t0 ))" --argjson nlines "$(printf '%s\n' "$lines" | wc -l | tr -d ' ')" '
     {event: $event, ts: $ts, task: $task, kind: $kind, model: $model, family: $family, effort: $effort, backend: $backend,
      class: (.class | {kind, model, effort, match, p75, p90, busy_p90}),
-     decision: .decision.decision, account: .decision.account, why: .decision.why, warning: (.decision.warning // false),
+     decision: .decision.decision, account: .decision.account, why: .decision.why, spend: (.decision.spend // null),
+     warning: (.decision.warning // false),
      at: (.decision.at // null), estimate: .estimate,
-     accounts: [.accounts[] | {id, plan, measured, fits, running, reading, checks}],
+     accounts: [.accounts[] | {id, plan, measured, fits, running, spend, reading, checks}],
      running: [.running[] | {task, account, kind, family, effort, spent, source, assumed}],
      sizing_ms: $ms, lines: $nlines}')" ||
     echo "warning: could not append the worker sizing record to $RECORDS" >&2
