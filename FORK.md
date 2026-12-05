@@ -525,6 +525,21 @@ An outside contributor's open upstream PR proves a rebase identical by comparing
 Approved by the captain on 2026-11-19.
 Details: [`fm-merge-local.sh`](bin/fm-merge-local.sh) and the ready-report contract in [`fm-dod-lib.sh`](bin/fm-dod-lib.sh).
 
+### Phone screen check
+
+A change to a project's phone screens lands only once its screen check has pictured the screens before and after, found no new layout fault, and every changed picture is marked as meant, and each night the day's landings are pictured together.
+Phone workers did picture their screens, but each on its own small test setup and only the part they changed, so most of the mistakes the captain found on his phone hid in states nobody pictured or in plain view with nobody comparing before and after.
+The project's own screen check (in the T3 Code fork, `mobile:screens`) pictures a fixed list of screens on one shared made-up setup and writes its findings to a folder; FirstMate makes that folder a condition of landing:
+
+- **Landing waits.** For a project named in `config/screen-check`, a change that touches its phone-screen paths is refused by the local landing, and its worker's ready report is not accepted, until `data/<task>/screens/` holds the review page, no layout finding new against the default branch, and a `meant` or `fixed` mark on every changed picture; the refusal names each missing piece, and the worker's brief says what to run.
+- **Nightly net.** A worker runs the screen check over the range `fm-screen-check.sh nightly plan` gives, last night's covered commit to the default branch now, and the nightly checks put one line in the morning briefing for any changed picture no landed task marked, any new layout finding, and any picture not taken, or say that no check ran although phone screens changed.
+
+Each landing it gated is recorded, so the night can tell which task's marks explain a change.
+Asked for by the captain on 2026-12-04.
+Details: [Configuration](docs/configuration.md#phone-screen-check-configscreen-check) and [`fm-screen-check-lib.sh`](bin/fm-screen-check-lib.sh).
+
+Upstream: none.
+
 Upstream: none for landing the commit a report names; open PRs, each by an outside contributor and not merged, for parts of the same problem ([#8281](https://github.com/kunchenguid/firstmate/pull/8281) an identical rebase, [#8282](https://github.com/kunchenguid/firstmate/pull/8282) recording when the worker cannot be read, [#8301](https://github.com/kunchenguid/firstmate/pull/8301) a first report with no commits).
 
 ### Trusted review wakes

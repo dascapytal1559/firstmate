@@ -2849,3 +2849,33 @@ The choices made:
 - **Nothing in no-mistakes or upstream FirstMate changes.**
 
 The evidence is the new reviewed-line suite (a clean review lands and publishes, daytime work joins by a merge, a conflict moves nothing, an unread file holds the line, credit only after the last change, the tool's own commits, only a straight fast-forward, unfinished runs, the guard, a failed push and its retry, the overnight landing and its refusals, the repair at the gate), new cases in the local landing, pull-request merge and spawn suites, and read-only checks of real finished runs of three projects against the tool's own record.
+
+## 104. A phone change lands only with its pictures checked (5 December 2026)
+
+![The T3 Code fork's screen check on its made-up phone: main on the left, a change on the right where the model chip slides under the send button, the overlap outlined in amber](media/phone-screen-check-reply-box.png)
+
+The captain's ask:
+
+> I see a lot of these types of regressions on iOS development. I don't see this as much when I make web. ... In either case, we want to try to find a way. To patch this hole.
+>
+> (4 December 2026)
+
+An investigation found phone workers did picture their screens, but each on its own small made-up setup and only the part they changed, so most mistakes hid in states nobody pictured or sat in plain view with nobody comparing before and after.
+The T3 Code fork now has a screen check that pictures a fixed list of screens on one shared made-up phone, before and after a change, outlines what moved, and lists layout faults such as the overlap above.
+This entry is FirstMate's half: making that check a condition of landing, and running it each night as a net.
+
+What was built:
+
+- **Landing waits for the pictures.** For a project named in `config/screen-check`, a change that touches its phone-screen paths is refused by the local landing, and its worker's ready report is not accepted, until the task's `screens/` folder holds the review page, no layout fault new against main, and a `meant` or `fixed` mark on every changed picture.
+  The refusal names every missing piece, the worker's brief says what to run, and `fm-screen-check.sh check <task>` lets the worker see what is still missing.
+- **The night compares the whole day.** `fm-screen-check.sh nightly plan` gives a worker the range from last night's covered commit to main; the morning briefing then gets one line for any changed picture no landed task marked, any new layout fault, any picture not taken, or a night where phone screens changed and no check ran.
+  Each gated landing is recorded, so the night knows which task's marks explain which change.
+
+The choices made:
+
+- Which projects and which paths count lives in the home's own config, so the shared FirstMate code names no project.
+- A picture that could not be taken needs a mark like any change, and a malformed config refuses every gated landing rather than skip the check.
+- The run itself happens in a worker on the simulator, not in the nightly script, because driving the simulator belongs to a worker with the device tools and the nightly script never writes to a project.
+- The gate checks the output is complete, not that it was taken of the exact commit landing: the screen check's output names no commit yet.
+
+The evidence is a new suite covering the refusals, the marks, the landing record, the nightly lines and the brief, all passing, and a dry run of the nightly report over the screen check's real proof run, which named all 22 unmarked pictures and the 14 new overlaps.

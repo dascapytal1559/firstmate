@@ -2419,6 +2419,21 @@ A malformed or unreadable file refuses every fresh ship or scout spawn until it 
 Firstmate cannot see which part of a worker's life uses the resource, so the number bounds whole workers from launch to handoff, and the tightest resource every worker needs should decide it.
 [`bin/fm-project-capacity-lib.sh`](../bin/fm-project-capacity-lib.sh) owns the file format, what holds a place, and why concurrent spawns cannot both take the last one.
 
+## Phone screen check (config/screen-check)
+
+The optional local, gitignored `config/screen-check` names the projects whose phone-screen changes land only with a complete screen check, and which paths count as phone screens.
+It holds one line per project, the registered name (the clone directory name) and then git pathspecs:
+
+```text
+t3code-fork apps/mobile/src apps/mobile/modules apps/mobile/assets :(exclude,glob)**/*.test.ts :(exclude,glob)**/*.test.tsx
+```
+
+For a change that touches those paths, `bin/fm-merge-local.sh` refuses to land and a ship's `done:` is not accepted until `data/<task-id>/screens/` holds the project's screen-check output with no new layout finding and every changed picture marked `meant` or `fixed`; the refusal names each missing piece.
+A ship brief for the project carries the steps, and `bin/fm-screen-check.sh check <task-id>` prints what is still missing.
+Each night, `bin/fm-screen-check.sh nightly plan <project>` gives the range from last night's covered commit to the default branch for a worker to run the screen check over, and the nightly checks put anything no landed task marked into the morning briefing.
+A malformed file refuses every gated landing rather than skip the check.
+[`bin/fm-screen-check-lib.sh`](../bin/fm-screen-check-lib.sh) owns the file format, the output contract, and the landing record; [`bin/fm-screen-check.sh`](../bin/fm-screen-check.sh) owns the nightly steps.
+
 ## Crew dispatch profiles (config/crew-dispatch.json)
 
 `config/crew-dispatch.json` is an optional local, gitignored file containing natural-language rules that firstmate reads before dispatching a crewmate or scout.

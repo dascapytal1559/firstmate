@@ -42,6 +42,7 @@ config/crew-dispatch.json  optional crewmate dispatch profiles; LOCAL, gitignore
 config/away-worker-limit  optional count of workers this home keeps working at once while the captain is away (default 4), recorded as the away record's spend cap on entry; LOCAL, gitignored, not inherited; a malformed file refuses the away entry; bin/fm-afk-contract.sh "SPEND CAP" owns the count and docs/configuration.md "Away worker limit" the file
 config/reviewed-line  optional per-project reviewed-line settings (landing copy, captain's copy, main, marker branch, cloud branch, guard) for projects reviewed after landing; LOCAL, gitignored, not inherited; bin/fm-reviewed-line.sh owns the format and docs/configuration.md "Reviewed line" the operator view
 config/turnend-check  optional executable that may refuse a Claude primary's turn end for a home-specific reason (this fork); LOCAL, gitignored, not inherited; absent means off; bin/fm-turnend-home-check.sh owns the contract and docs/configuration.md "Turn-end home check" the gate
+config/screen-check  optional list of projects whose phone-screen changes land only with a complete screen check, with the paths that count; LOCAL, gitignored; see docs/configuration.md "Phone screen check"
 config/project-capacity  optional per-machine count of workers each named project admits at once, read from the root home by every local home; LOCAL, gitignored; see docs/configuration.md "Project capacity"
 config/secondmate-harness  primary-local secondmate runtime pins; see docs/configuration.md "Choose the secondmate harness" for schema, precedence, and inheritance
 config/lane-capacity  optional lane cap and limits for this home, read by bin/fm-capacity.sh and the opt-in that makes its watcher publish state/lane-capacity.json; LOCAL, gitignored, not inherited by secondmate homes; see docs/configuration.md "Lane capacity"
@@ -114,6 +115,9 @@ data/                personal fleet records; LOCAL, gitignored as a whole
   security/log.md    one row per security event (advisories, malware, first-look red flags, MCP changes, reviews, tripwires); appended by the supply-chain checks, read weekly; bin/fm-security-log-lib.sh owns the format
   reviewed-line.log  one line per move or push of a project's reviewed line; appended only by bin/fm-reviewed-line.sh, which owns the format
   security/mcp/<name>.json  a remote MCP server's tool list as last reviewed, compared nightly with the live one; bin/fm-mcp-tools.sh owns it
+  <id>/screens/      a phone-screen task's screen-check output, which landing reads; bin/fm-screen-check-lib.sh owns the contract
+  screen-check/<project>/landed.tsv  which task landed which phone-screen commit, appended at landing; bin/fm-screen-check-lib.sh owns it
+  screen-check/<project>/nightly/<stamp>/  one night's planned range and screen-check output, marked reported once in the morning briefing; bin/fm-screen-check.sh owns it
 projects/            cloned repos; gitignored; read-only except under hard rule 1's concrete captain-approved project operation exception
 state/               runtime records and signals; gitignored
   <id>.status        append-only wake events, not current-state truth; bin/fm-classify-lib.sh owns their syntax
