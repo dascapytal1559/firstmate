@@ -57,7 +57,7 @@ This touches only the firstmate repo and its own worktrees, never anything under
 
 2. **Re-read AGENTS.md if your own instructions changed.**
    When the updater printed `reread-firstmate: yes`, the tracked instruction surface (`AGENTS.md`, `bin/`, `.agents/skills/`, `preferences/`, or `docs/supervision-protocols/core/`) just advanced under you.
-   **Read `AGENTS.md`, `preferences/crew.md`, and `preferences/firstmate.md` now** (CLAUDE.md is a real `@AGENTS.md` pointer to the first) to refresh your operating instructions before doing anything else, so you are acting on the new instructions rather than the stale ones you were started with.
+   **Read `AGENTS.md`, `preferences/crew.md`, `preferences/firstmate.md`, and the `docs/supervision-protocols/core/` files `bin/fm-supervision-instructions.sh --core-files` lists now** (CLAUDE.md is a real `@AGENTS.md` pointer to the first) to refresh your operating instructions before doing anything else, so you are acting on the new instructions rather than the stale ones you were started with.
    When it printed `reread-firstmate: no`, nothing changed for you - skip the re-read.
 
 3. **Restart every second mate the updater named.**
@@ -83,7 +83,7 @@ This touches only the firstmate repo and its own worktrees, never anything under
 4. **Send the re-read message to the rest.**
    For every target on the `nudge-secondmates:` line (do nothing when it says `none`), send the one-line re-read steer:
    ```sh
-   FM_HOME=<this-firstmate-home> bin/fm-send.sh <id> 'firstmate was updated to the latest - please re-read your AGENTS.md and preferences/ to pick up the new instructions.'
+   FM_HOME=<this-firstmate-home> bin/fm-send.sh <id> 'firstmate was updated to the latest - please re-read your AGENTS.md, preferences/ and docs/supervision-protocols/core/ to pick up the new instructions.'
    ```
    These are the mates that are on the latest bytes but could not be restarted provably, so the steer is the most this pass can honestly do for them.
    It is a gentle steer, not an interruption: the mate already got a safe tracked-files fast-forward, and the steer never forces, tears down, or discards its work.
