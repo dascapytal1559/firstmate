@@ -95,7 +95,7 @@ nm_run() {  # <status> <base> <final> <approved|-> <round>...
   for r in "$@"; do
     n=$((n + 1))
     head=${r%%|*} paths=${r#*|}
-    scope=$(git -C "$WT" diff --name-only --no-renames "$base" "$head" | jq -R . | jq -sc .)
+    scope=$(git -C "$WT" diff --name-only --no-renames "$base" "$head" 2>/dev/null | jq -R . | jq -sc .)
     json=$(jq -nc --arg base "$base" --arg paths "$paths" --argjson scope "$scope" \
       '{reviewed_paths: ($paths | split(",") | map(select(. != ""))), review_coverage_scope: {base_sha: $base, paths: $scope}}')
     sqlite3 "$NM/state.sqlite" "insert into step_rounds values('$sid-$n','$sid',$n,'auto_fix','${json//\'/\'\'}','$head',1,1);"
@@ -109,6 +109,7 @@ say() {  # <status line after the stamp>
 }
 
 marker() { git -C "$COPY" rev-parse nightly-reviewed; }
+short_sha() { printf '%s\n' "${1:0:12}"; }
 cloud() { git -C "$CLOUD" rev-parse main; }
 landing_main() { git -C "$LAND" rev-parse main; }
 
@@ -222,21 +223,46 @@ test_credit_counts_only_reads_after_the_last_change() {
 }
 
 test_tool_post_review_edits_are_listed_and_other_commits_refused() {
-  local h f out
+  local h f out step
   make_case tool
   h=$(work a.txt 'one, reviewed')
-  f=$(work README.md 'docs' 'no-mistakes(document): sync docs')
+  work README.md 'docs' 'no-mistakes(document): sync docs' >/dev/null
+  f=$(work .lintrc 'lint' 'no-mistakes(lint): fix lint')
   nm_run completed "$BASE" "$f" "$h" "$h|a.txt"
-  out=$(rl land "$TASK" 2>&1) || fail "the tool's own documentation commit held the line: $out"
+  out=$(rl land "$TASK" 2>&1) || fail "the tool's own document and lint commits held the line: $out"
   [ "$(marker)" = "$f" ] || fail 'the line did not move to the run'"'"'s final commit'
-  assert_grep 'tool_files=1' "$HOME_DIR/data/reviewed-line.log"
+  assert_grep 'tool_files=2' "$HOME_DIR/data/reviewed-line.log"
   make_case tool2
   h=$(work a.txt 'one, reviewed')
   f=$(work c.txt 'slipped in after the review')
   nm_run completed "$BASE" "$f" "$h" "$h|a.txt"
   expect_refused 'a non-tool commit after the last review'
-  assert_contains "$OUT" "not the tool's own post-review step" 'the refusal did not say why'
-  pass "the tool's own post-review commits are listed, not held; any other commit after the last review refuses"
+  assert_contains "$OUT" 'no review round read it' 'the refusal did not say why'
+  for step in test ci review; do
+    make_case "tool-$step"
+    h=$(work a.txt 'one, reviewed')
+    f=$(work a.txt "one, changed by the $step step" "no-mistakes($step): fix after the review")
+    nm_run completed "$BASE" "$f" "$h" "$h|a.txt"
+    expect_refused "a $step-step commit after the last review"
+    assert_contains "$OUT" "$(short_sha "$f")" "the $step-step refusal did not name the commit"
+    assert_contains "$OUT" 'no review round read it' "the $step-step refusal did not say why"
+  done
+  pass "only the tool's document and lint commits after the last review are listed, not held; a test, CI or review fix or any other commit there refuses"
+}
+
+test_an_unresolvable_round_head_credits_nothing() {
+  local f rc=0 out bogus=deadbeefdeadbeefdeadbeefdeadbeefdeadbeef
+  make_case lost-round
+  work a.txt 'one, changed' >/dev/null
+  f=$(work b.txt 'two, changed')
+  # Round 1's head is in neither the copy nor the gate; round 2 re-read only b.
+  nm_run completed "$BASE" "$f" "$f" "$bogus|a.txt,b.txt" "$f|b.txt"
+  expect_refused 'a round whose head cannot be resolved'
+  assert_contains "$OUT" "round 1's head $(short_sha "$bogus") is in neither the copy nor the gate" 'the refusal did not name the lost round'
+  out=$(rl check proj "$RUN" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "check credited a round whose head cannot be resolved: $out"
+  assert_contains "$out" 'is in neither the copy nor the gate' 'check did not name the lost round'
+  pass 'a review round whose head cannot be resolved refuses the check and the landing instead of crediting what it read'
 }
 
 test_only_a_straight_fast_forward_moves_the_line() {
@@ -449,6 +475,7 @@ fm_test_run test_a_clean_review_lands_and_publishes \
   test_an_unread_file_holds_the_line_until_the_captain_passes_it \
   test_credit_counts_only_reads_after_the_last_change \
   test_tool_post_review_edits_are_listed_and_other_commits_refused \
+  test_an_unresolvable_round_head_credits_nothing \
   test_only_a_straight_fast_forward_moves_the_line \
   test_unfinished_or_mismatched_runs_refuse \
   test_the_guard_is_required_and_runs \

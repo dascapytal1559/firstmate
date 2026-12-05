@@ -753,7 +753,7 @@ Before, "reviewed" was a marker moved by hand and the push was a sentence in the
 `bin/fm-reviewed-line.sh` changes that:
 
 - **Only the reviewed commit.** The line moves only to the exact commit a finished no-mistakes run ended on, only as a straight fast-forward, and only from a review that began on the line.
-- **Every file read.** It reads the review tool's own record and moves nothing while a file changed since the line was never read after its last change, crediting a read from an earlier pass when the file has not changed since, as the tool's own repair does; the tool's documentation and lint commits after its last pass are listed, not held.
+- **Every file read.** It reads the review tool's own record and moves nothing while a file changed since the line was never read after its last change, crediting a read from an earlier pass when the file has not changed since, as the tool's own repair does; the tool's documentation and lint commits after its last pass are listed, not held, and any other commit after it, a test or CI fix included, holds the line.
   At the review gate the worker runs the same check with `--repair`, which first asks the tool for its own coverage pass.
 - **A merge, never a rewrite.** The reviewed commit joins main by a merge, so daytime work landed during the review needs no second worker and the reviewed commit keeps its identity.
 - **Published or visibly not.** The line is pushed behind the copy's privacy guard as part of the move, one record line is kept per move, and `status` shows a line ahead of the cloud as not published until `push` retries it.

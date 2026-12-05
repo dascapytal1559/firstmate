@@ -65,10 +65,12 @@
 #     reviewed head is in that round's scope and was reported read by some
 #     round whose head already had the file's final content (a file read in an
 #     earlier round and unchanged since counts, as the tool's own repair does);
-#   - commits after the last reviewed head are the tool's own post-review
-#     steps (subject `no-mistakes(<step>): ...`, never review, never a merge);
-#     their files are listed in the record, not held, because the tool makes
-#     them by design after its last pass;
+#   - commits after the last reviewed head are only the tool's document and
+#     lint steps (subject `no-mistakes(document): ...` or `no-mistakes(lint):
+#     ...`, never a merge); their files are listed in the record, not held,
+#     because the tool makes them by design after its last pass. Any other
+#     commit there, a review, test or CI fix included, holds the line: no
+#     review round read it;
 #   - the run's approved head, when recorded, is that last reviewed head.
 # The record is the tool's own database (<NM_HOME or ~/.no-mistakes>/
 # state.sqlite, opened read-only) because its command-line interface does not
@@ -248,8 +250,8 @@ load_rounds() {
   mkdir -p "$READ_DIR"
   while IFS=$'\t' read -r round head; do
     case "$head" in *[!0-9a-f]*|'') die "run $R_ID round $round names no reviewed head" ;; esac
-    nm_query "select ifnull(json_extract(ro.findings_json,'\$.reviewed_paths'),'[]') from step_rounds ro join step_results sr on sr.id=ro.step_result_id where sr.run_id=$(sql_quote "$R_ID") and sr.step_name='review' and ro.round=$round" \
-      | jq -r '.[]' > "$READ_DIR/$round" || die "run $R_ID round $round's reviewed files could not be read"
+    { nm_query "select ifnull(json_extract(ro.findings_json,'\$.reviewed_paths'),'[]') from step_rounds ro join step_results sr on sr.id=ro.step_result_id where sr.run_id=$(sql_quote "$R_ID") and sr.step_name='review' and ro.round=$round" > "$WORK/paths.json" \
+      && jq -r '.[]' < "$WORK/paths.json" > "$READ_DIR/$round"; } || die "run $R_ID round $round's reviewed files could not be read"
     ROUNDS="$ROUNDS $round"
     ROUND_HEADS="$ROUND_HEADS $head"
     LAST_ROUND=$round LAST_HEAD=$head
@@ -297,8 +299,9 @@ coverage_verdict() {  # <reviewed-commit>
     echo "the reviewed head $(short "$LAST_HEAD") does not descend from the reviewed line at $(short "$reviewed"), so the line cannot move to it by a straight fast-forward" >&2
     return 1
   fi
-  vgit "$P_COPY" diff --name-only --no-renames "$reviewed" "$LAST_HEAD" | sort -u > "$WORK/required" \
+  vgit "$P_COPY" diff --name-only --no-renames "$reviewed" "$LAST_HEAD" > "$WORK/required" \
     || { echo "the files changed since the reviewed line could not be listed" >&2; return 1; }
+  sort -u "$WORK/required" -o "$WORK/required"
   sort -u "$SCOPE_FILE" > "$WORK/scope.sorted"
   : > "$WORK/credited"
   # shellcheck disable=SC2086 # the heads are hex ids, split on purpose
@@ -307,8 +310,9 @@ coverage_verdict() {  # <reviewed-commit>
     head=$1
     shift
     changed="$WORK/changed.$round"
-    vgit "$P_COPY" diff --name-only --no-renames "$head" "$LAST_HEAD" | sort -u > "$changed" \
-      || { echo "round $round's head $(short "$head") is in neither the copy nor the gate" >&2; return 1; }
+    vgit "$P_COPY" diff --name-only --no-renames "$head^{commit}" "$LAST_HEAD" > "$changed" 2>/dev/null \
+      || { echo "round $round's head $(short "$head") is in neither the copy nor the gate, so what it read cannot be credited" >&2; return 1; }
+    sort -u "$changed" -o "$changed"
     sort -u "$READ_DIR/$round" | comm -23 - "$changed" >> "$WORK/credited"
   done
   sort -u "$WORK/credited" -o "$WORK/credited"
@@ -320,7 +324,7 @@ coverage_verdict() {  # <reviewed-commit>
   return 0
 }
 
-# Commits after the last reviewed head must be the tool's own post-review
+# Commits after the last reviewed head must be the tool's own document or lint
 # steps. Sets TOOL_FILES (count of files they change). Returns 1 otherwise.
 post_review_commits() {  # <final>
   local final=$1 line commit parents subject
@@ -334,12 +338,13 @@ post_review_commits() {  # <final>
     parents=${line%%|*} subject=${line#*|}
     case "$parents" in *' '*) echo "commit $(short "$commit") after the last review is a merge, which no review read" >&2; return 1 ;; esac
     case "$subject" in
-      'no-mistakes(review)'*) echo "commit $(short "$commit") is a review fix that no later review round read" >&2; return 1 ;;
-      'no-mistakes('*'): '*) ;;
-      *) echo "commit $(short "$commit") (\"$subject\") came after the last review and is not the tool's own post-review step" >&2; return 1 ;;
+      'no-mistakes(document): '*|'no-mistakes(lint): '*) ;;
+      *) echo "commit $(short "$commit") (\"$subject\") came after the last review and is not the tool's document or lint step; no review round read it" >&2; return 1 ;;
     esac
   done < <(vgit "$P_COPY" log --format='%H %P|%s' "$LAST_HEAD..$final")
-  TOOL_FILES=$(vgit "$P_COPY" diff --name-only --no-renames "$LAST_HEAD" "$final" | wc -l | tr -d ' ')
+  vgit "$P_COPY" diff --name-only --no-renames "$LAST_HEAD" "$final" > "$WORK/tool-files" \
+    || { echo "the files the tool changed after its last review could not be listed" >&2; return 1; }
+  TOOL_FILES=$(wc -l < "$WORK/tool-files" | tr -d ' ')
   return 0
 }
 
