@@ -121,6 +121,12 @@ else
 fi
 
 [ -f "$META" ] || { echo "error: no meta for task $ID at $META" >&2; exit 1; }
+# A nightly review (fm-spawn --nightly-review) lands only through its project's
+# reviewed line, which joins main by a merge and publishes (bin/fm-reviewed-line.sh).
+if [ "$(grep '^nightly_review=' "$META" | tail -1 | cut -d= -f2-)" = 1 ]; then
+  echo "error: task $ID is a nightly review; land it with bin/fm-reviewed-line.sh land $ID" >&2
+  exit 1
+fi
 if ! fm_backlog_meta_spawn_gen_optional "$META" "$STATE"; then
   echo "error: local merge refused: $FM_BACKLOG_TRANSITION_ERROR" >&2
   exit 1

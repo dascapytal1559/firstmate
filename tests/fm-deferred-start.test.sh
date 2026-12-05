@@ -493,6 +493,21 @@ test_start_by_and_spawn_flags_are_validated() {
     assert_not_contains "$out" "is neither this FirstMate repository" "--upstream-sync refused on $other"
     assert_contains "$out" "project capacity declaration is unreadable" "the start on $other did not reach the next gate"
   done
+  # --nightly-review needs --upkeep and a project whose reviewed line is configured.
+  out=$(spawn task-x --mode no-mistakes --yolo on --nightly-review 2>&1) && fail "--nightly-review without --upkeep was accepted"
+  assert_contains "$out" "--nightly-review marks a fresh ship started by the nightly routine" "--nightly-review without --upkeep"
+  rc=0
+  out=$(FM_SPAWN_NO_GUARD=1 spawn task-x "$TMP_ROOT/flags/other-project" claude --mode no-mistakes --yolo on --upkeep --nightly-review 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "--nightly-review on an unconfigured project exited $rc, not 1: $out"
+  assert_contains "$out" "--nightly-review needs a project whose reviewed line is configured" "--nightly-review on an unconfigured project"
+  assert_absent "$HOME_DIR/state/task-x.meta" "a refused --nightly-review start wrote a task record"
+  printf 'other landing=%s copy=%s main=main marker=nightly-reviewed cloud=none guard=none\n' \
+    "$TMP_ROOT/flags/other-project" "$TMP_ROOT/flags/other-project" > "$HOME_DIR/config/reviewed-line"
+  out=$(FM_SPAWN_NO_GUARD=1 spawn task-x "$TMP_ROOT/flags/other-project" claude --mode no-mistakes --yolo on --upkeep --nightly-review 2>&1) \
+    && fail "the fixture's unreadable capacity declaration did not stop the nightly review start"
+  assert_not_contains "$out" "--nightly-review needs" "--nightly-review refused on a configured project"
+  assert_contains "$out" "project capacity declaration is unreadable" "the nightly review start did not reach the next gate"
+  rm -f "$HOME_DIR/config/reviewed-line"
   # At the away limit the refusal still comes first: nothing is recorded to
   # run later, while an allowed project is deferred as usual.
   working busy

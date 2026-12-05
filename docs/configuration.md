@@ -11,7 +11,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | Task windows and worker tools | [Runtime backend](#runtime-backend-configbackend--fm_backend) and [harness support](#harness-support) |
 | Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [several Codex accounts](#several-codex-accounts-configcodex-accounts), [Fable quota floor](#fable-quota-floor-configfable-quota-floor), [worker sizing](#worker-sizing-configworker-sizingjson), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
 | Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), [stow guard](#stow-guard-configstow-guard), [rule files](#rule-files-configrule-files), and [turn-end home check](#turn-end-home-check-configturnend-check) |
-| Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [away worker limit](#away-worker-limit-configaway-worker-limit), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), and [Calm preference](#calm-preference-configcalm) |
+| Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [away worker limit](#away-worker-limit-configaway-worker-limit), [reviewed line](#reviewed-line-configreviewed-line), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), and [Calm preference](#calm-preference-configcalm) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
 | Review bots on owned GitHub pull requests | [Contribution review bots](#contribution-review-bots-configcontribution-review-bots) |
 | Stopping idle workers while a PR awaits review, and cleanup on merge | [Park on review](#park-on-review) |
@@ -1085,6 +1085,26 @@ A start that waits is recorded with its exact arguments and runs by itself once 
 A drop is never silent: the check names it and why the start never ran (the item it waited on, a hold, a start deferred again, or no free slot) in every posture, warns once half an hour before the start-by while the start is still waiting, and the return brief leads with it.
 The limit only holds back new starts, so a limit below the number already working stops nothing.
 The file is a per-machine choice and is not inherited by secondmate homes; `bin/fm-afk-contract.sh` "SPEND CAP" owns the counting rule.
+
+## Reviewed line (config/reviewed-line)
+
+The optional local, gitignored `config/reviewed-line` file names the projects whose work lands on main unreviewed by day and reaches the cloud only after a review.
+Each such project keeps a reviewed line: a branch that trails main, holds only work a finished no-mistakes run read in full, and is what gets pushed.
+`bin/fm-reviewed-line.sh` is the only thing that moves or publishes it; its header owns the rules and the file format.
+
+Each line of the file names one project and where its pieces live, for example:
+
+```text
+t3code-fork landing=/path/to/home/projects/t3code-fork copy=/path/to/captains/t3code-fork main=main marker=nightly-reviewed cloud=origin/main guard=required
+```
+
+`landing` is the copy firstmate lands work in, `copy` is the captain's copy that holds the line and pushes it (it may be the same directory), `cloud` is the remote branch the line is published to or `none`, and `guard=required` makes every move refuse unless the captain's copy has its pre-push privacy guard installed.
+A project's review worker is started with `bin/fm-spawn.sh --nightly-review`, which is refused for a project this file does not name.
+Such a task lands only through `bin/fm-reviewed-line.sh land <task>`: `bin/fm-merge-local.sh` and `bin/fm-pr-merge.sh` refuse it.
+The landing joins the reviewed commit to main by a merge, moves the line to it, pushes it, and appends one line to `data/reviewed-line.log`.
+While the captain is away, the supervision branch may run that landing for a review whose worker reported done with nothing after it.
+`bin/fm-reviewed-line.sh status` shows, per project, whether the line is published and how much of main is still waiting for review, so a missed push shows as the line being ahead of the cloud.
+The file is a per-machine choice and is not inherited by secondmate homes.
 
 ## Lane capacity (config/lane-capacity)
 

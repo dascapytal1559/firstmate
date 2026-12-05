@@ -40,6 +40,7 @@ config/secondmate-accounts/<id>/claude-account config/secondmate-accounts/<id>/p
 config/secondmate-accounts/<id>/omp-profile  optional PRIMARY-home omp profile name for one local omp secondmate's own agent (`omp --profile <name>`); LOCAL, gitignored, not inherited; absent adds no flag; see docs/configuration.md "Per-secondmate omp profile"
 config/crew-dispatch.json  optional crewmate dispatch profiles; LOCAL, gitignored; firstmate-maintained but human-editable natural-language rules that choose a per-task harness/model/effort profile (section 4). Inherited by secondmate homes
 config/away-worker-limit  optional count of workers this home keeps working at once while the captain is away (default 4), recorded as the away record's spend cap on entry; LOCAL, gitignored, not inherited; a malformed file refuses the away entry; bin/fm-afk-contract.sh "SPEND CAP" owns the count and docs/configuration.md "Away worker limit" the file
+config/reviewed-line  optional per-project reviewed-line settings (landing copy, captain's copy, main, marker branch, cloud branch, guard) for projects reviewed after landing; LOCAL, gitignored, not inherited; bin/fm-reviewed-line.sh owns the format and docs/configuration.md "Reviewed line" the operator view
 config/turnend-check  optional executable that may refuse a Claude primary's turn end for a home-specific reason (this fork); LOCAL, gitignored, not inherited; absent means off; bin/fm-turnend-home-check.sh owns the contract and docs/configuration.md "Turn-end home check" the gate
 config/project-capacity  optional per-machine count of workers each named project admits at once, read from the root home by every local home; LOCAL, gitignored; see docs/configuration.md "Project capacity"
 config/secondmate-harness  primary-local secondmate runtime pins; see docs/configuration.md "Choose the secondmate harness" for schema, precedence, and inheritance
@@ -111,6 +112,7 @@ data/                personal fleet records; LOCAL, gitignored as a whole
   pipeline-spend.jsonl  optional per-task no-mistakes pipeline spend, written only when config/pipeline-spend is present; bin/fm-pipeline-spend.sh owns the schema
   pr-follows.json    the captain's explicit PR follow requests and each one's last forge observation, kept across restarts and present only after a follow is added; bin/fm-pr-follow.sh owns the format
   security/log.md    one row per security event (advisories, malware, first-look red flags, MCP changes, reviews, tripwires); appended by the supply-chain checks, read weekly; bin/fm-security-log-lib.sh owns the format
+  reviewed-line.log  one line per move or push of a project's reviewed line; appended only by bin/fm-reviewed-line.sh, which owns the format
   security/mcp/<name>.json  a remote MCP server's tool list as last reviewed, compared nightly with the live one; bin/fm-mcp-tools.sh owns it
 projects/            cloned repos; gitignored; read-only except under hard rule 1's concrete captain-approved project operation exception
 state/               runtime records and signals; gitignored

@@ -1,0 +1,712 @@
+#!/usr/bin/env bash
+# The one owner of a project's reviewed line: the only script that moves it and
+# the only one that publishes it. A project lands its own work on main at once,
+# unreviewed; the reviewed line is a branch that trails main and is what the
+# cloud gets. It moves only to the exact commit a finished no-mistakes run ended
+# on, only when the tool's own record shows every changed file read after its
+# last change, and only as a straight fast-forward; the reviewed commit then
+# joins main by a merge (never a rewrite), the line moves, the line is pushed
+# behind the copy's privacy guard, and one record line is written.
+#
+# Usage:
+#   fm-reviewed-line.sh status [<project>...]
+#   fm-reviewed-line.sh init <project> [--at <commit>]
+#   fm-reviewed-line.sh check <project> <run-id> [--repair]
+#   fm-reviewed-line.sh land <task-id> [--expected-head <commit>] [--captain-accepts <words>]
+#   fm-reviewed-line.sh push <project>
+#   fm-reviewed-line.sh project <landing-dir>
+#   fm-reviewed-line.sh -h | --help
+#
+# status   For each project (all configured ones by default): the reviewed
+#          line's commit, how far it is ahead of the cloud (a missed push) or
+#          behind it (the cloud holds commits the line does not), and how far
+#          main is ahead of it (work still waiting for review). Read-only; the
+#          cloud position is the copy's remote-tracking branch, which this
+#          script's own pushes keep current.
+# init     Create a project's reviewed line where it is absent: at the cloud
+#          branch's commit by default, or at --at. Refuses an existing line.
+# check    The review gate's check, for the worker driving a run before it
+#          approves the review: the coverage verdict below for the run's latest
+#          review round. With --repair and files left out, it first asks the
+#          tool for its own repair (`no-mistakes axi respond --run <id> --step
+#          review --action complete-coverage`), which the tool accepts only
+#          while the run is parked at its review gate with no open finding, and
+#          then checks again. Exits 0 only when nothing is left out. It moves
+#          and writes nothing in any repository.
+# land     Land a finished nightly review: the task's record must carry the
+#          nightly-review mark (bin/fm-spawn.sh --nightly-review). The newest
+#          no-mistakes run on the task's branch must be finished (completed or
+#          handed off); its final commit is what lands. Then, in order:
+#          verify (below), join main by a merge in the landing copy, move the
+#          line in the captain's copy, push the line, append the record. A
+#          refusal before the join changes nothing anywhere. A push that fails
+#          after the line moved is recorded and exits 4: the line is then ahead
+#          of the cloud, as status shows, and `push` retries it.
+#          Authority mirrors bin/fm-merge-local.sh: a task whose record does
+#          not say yolo=on needs --expected-head naming the run's final commit,
+#          a task still held for the captain refuses, and the supervision
+#          branch is refused unless the captain's away record is live, the
+#          task carries the mark, and the worker's newest status event is its
+#          done report (no question or blocker after it). --captain-accepts
+#          passes files the record shows were never read, only for main, only
+#          with the captain's own words, which the record keeps.
+# push     Publish the reviewed line where it is ahead of the cloud (the retry
+#          after a failed push). Appends a record line.
+# project  Print the configured project whose landing copy is <landing-dir>,
+#          or exit 1; bin/fm-spawn.sh --nightly-review asks it.
+#
+# Verification, for a run whose review step recorded rounds 1..n:
+#   - the run belongs to this project: its gate repository is the landing
+#     copy's `no-mistakes` remote;
+#   - the last round's base (the commit the review diffed from) is on the
+#     reviewed line, so nothing between them escaped the review;
+#   - the final commit is a straight fast-forward of the reviewed line;
+#   - coverage: every file changed between the reviewed line and the last
+#     reviewed head is in that round's scope and was reported read by some
+#     round whose head already had the file's final content (a file read in an
+#     earlier round and unchanged since counts, as the tool's own repair does);
+#   - commits after the last reviewed head are the tool's own post-review
+#     steps (subject `no-mistakes(<step>): ...`, never review, never a merge);
+#     their files are listed in the record, not held, because the tool makes
+#     them by design after its last pass;
+#   - the run's approved head, when recorded, is that last reviewed head.
+# The record is the tool's own database (<NM_HOME or ~/.no-mistakes>/
+# state.sqlite, opened read-only) because its command-line interface does not
+# show coverage; a tool update can change that record, so the nightly tool
+# update review runs tests/fm-reviewed-line.test.sh. Verification reads the
+# run's commits through the gate's object store as an alternate, so it writes
+# nothing; only a landing fetches the final commit into the copies it moves.
+#
+# Configuration: <config>/reviewed-line (config/ of FM_HOME, or
+# FM_CONFIG_OVERRIDE), one project per line, `#` comments:
+#   <project> landing=<dir> copy=<dir> main=<branch> marker=<branch> cloud=<remote>/<branch>|none guard=required|none
+# landing  the copy firstmate lands work in (a task record's project=), where
+#          main is joined, under bin/fm-merge-local.sh's landing lock;
+# copy     the captain's copy, which holds the reviewed line and pushes it;
+#          it may be the landing copy itself;
+# cloud    the remote branch the line is published to, or none;
+# guard    required: the copy's own pre-push hook (the privacy guard) must be
+#          installed and executable, or nothing moves; none: published with no
+#          such check, and the record says so.
+# Record: <data>/reviewed-line.log (data/ of FM_HOME, or FM_DATA_OVERRIDE), one
+# line per move or push: tab-separated key=value fields, never rewritten.
+#
+# Exit codes: 0 done (or nothing to do); 1 refused or failed before anything
+# moved; 2 usage; 4 the line moved but its push failed; 6 the supervision
+# branch holds no authority for this action (bin/fm-lease-lib.sh).
+# docs/configuration.md "Reviewed line" owns the operator view;
+# tests/fm-reviewed-line.test.sh covers every rule above.
+set -u
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
+STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
+CONFIG_DIR="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
+DATA_DIR="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
+CONFIG_FILE="$CONFIG_DIR/reviewed-line"
+RECORD_FILE="$DATA_DIR/reviewed-line.log"
+ZERO_SHA=0000000000000000000000000000000000000000
+
+usage() {
+  sed -n '2,${/^#/!q;p;}' "$0" | sed 's/^# \{0,1\}//'
+}
+
+die() {  # <message> [<exit>]
+  printf 'fm-reviewed-line: %s\n' "$1" >&2
+  exit "${2:-1}"
+}
+
+# --- configuration --------------------------------------------------------
+
+# Load project $1's entry into P_NAME, P_LANDING, P_COPY, P_MAIN, P_MARKER,
+# P_REMOTE, P_CLOUD_BRANCH (both empty for cloud=none) and P_GUARD.
+load_project() {  # <project>
+  local want=$1 line name rest field key value found=0
+  [ -f "$CONFIG_FILE" ] || die "no reviewed-line configuration at $CONFIG_FILE"
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%%#*}
+    read -r name rest <<<"$line" || true
+    [ -n "${name:-}" ] || continue
+    [ "$name" = "$want" ] || continue
+    found=1
+    P_NAME=$name P_LANDING='' P_COPY='' P_MAIN='' P_MARKER='' P_REMOTE='' P_CLOUD_BRANCH='' P_GUARD=''
+    local cloud=''
+    for field in $rest; do
+      key=${field%%=*} value=${field#*=}
+      [ "$key" != "$field" ] || die "project $want: '$field' is not key=value"
+      case "$key" in
+        landing) P_LANDING=$value ;;
+        copy) P_COPY=$value ;;
+        main) P_MAIN=$value ;;
+        marker) P_MARKER=$value ;;
+        cloud) cloud=$value ;;
+        guard) P_GUARD=$value ;;
+        *) die "project $want: unknown setting '$key'" ;;
+      esac
+    done
+    break
+  done < "$CONFIG_FILE"
+  [ "$found" -eq 1 ] || die "project '$want' is not configured in $CONFIG_FILE"
+  case "$P_LANDING" in /*) ;; *) die "project $want: landing must be an absolute path" ;; esac
+  case "$P_COPY" in /*) ;; *) die "project $want: copy must be an absolute path" ;; esac
+  { [ -n "$P_MAIN" ] && git check-ref-format --branch "$P_MAIN" >/dev/null 2>&1; } || die "project $want: main must name a branch"
+  { [ -n "$P_MARKER" ] && git check-ref-format --branch "$P_MARKER" >/dev/null 2>&1; } || die "project $want: marker must name a branch"
+  [ "$P_MARKER" != "$P_MAIN" ] || die "project $want: the marker cannot be main itself"
+  case "$cloud" in
+    none) ;;
+    */*)
+      P_REMOTE=${cloud%%/*} P_CLOUD_BRANCH=${cloud#*/}
+      { [ -n "$P_REMOTE" ] && git check-ref-format --branch "$P_CLOUD_BRANCH" >/dev/null 2>&1; } \
+        || die "project $want: cloud must be <remote>/<branch> or none"
+      ;;
+    *) die "project $want: cloud must be <remote>/<branch> or none" ;;
+  esac
+  case "$P_GUARD" in
+    required|none) ;;
+    *) die "project $want: guard must be required or none" ;;
+  esac
+  { [ -d "$P_LANDING" ] && git -C "$P_LANDING" rev-parse --git-dir >/dev/null 2>&1; } || die "project $want: landing copy $P_LANDING is not a git repository"
+  { [ -d "$P_COPY" ] && git -C "$P_COPY" rev-parse --git-dir >/dev/null 2>&1; } || die "project $want: copy $P_COPY is not a git repository"
+}
+
+configured_projects() {
+  [ -f "$CONFIG_FILE" ] || die "no reviewed-line configuration at $CONFIG_FILE"
+  sed -e 's/#.*//' "$CONFIG_FILE" | awk 'NF { print $1 }'
+}
+
+# The configured project whose landing copy is $1, or nothing.
+project_for_landing() {  # <dir>
+  local want name
+  want=$(cd "$1" 2>/dev/null && pwd -P) || return 1
+  for name in $(configured_projects); do
+    (
+      load_project "$name"
+      [ "$(cd "$P_LANDING" && pwd -P)" = "$want" ] && printf '%s\n' "$name"
+    ) 2>/dev/null && return 0
+  done
+  return 1
+}
+
+marker_ref() { printf 'refs/heads/%s\n' "$P_MARKER"; }
+cloud_ref() { printf 'refs/remotes/%s/%s\n' "$P_REMOTE" "$P_CLOUD_BRANCH"; }
+
+# --- the review tool's record ---------------------------------------------
+
+nm_root() {
+  local root=${NM_HOME:-$HOME/.no-mistakes}
+  printf '%s\n' "${root%/}"
+}
+
+nm_query() {  # <sql> [<param>...] - single-quoted literals only; params are escaped
+  local sql=$1 db
+  db="$(nm_root)/state.sqlite"
+  [ -f "$db" ] || die "the review tool's record $db does not exist"
+  sqlite3 -cmd '.timeout 5000' -separator $'\t' "file:$db?mode=ro" "$sql"
+}
+
+sql_quote() { printf "'%s'" "${1//\'/\'\'}"; }
+
+# Load run $1 into R_STATUS, R_REPO, R_BRANCH, R_HEAD, R_APPROVED, R_GATE.
+load_run() {  # <run-id>
+  local row
+  case "$1" in ''|*[!A-Za-z0-9]*) die "'$1' is not a run id" ;; esac
+  row=$(nm_query "select status, repo_id, branch, head_sha, ifnull(review_approved_head_sha,'') from runs where id=$(sql_quote "$1")") \
+    || die "the review tool's record could not be read"
+  [ -n "$row" ] || die "no review run $1 in the tool's record"
+  IFS=$'\t' read -r R_STATUS R_REPO R_BRANCH R_HEAD R_APPROVED <<<"$row"
+  R_ID=$1
+  R_GATE="$(nm_root)/repos/$R_REPO.git"
+  [ -d "$R_GATE" ] || die "run $1's gate repository $R_GATE is missing"
+}
+
+run_finished() { case "$R_STATUS" in completed|handed_off) return 0 ;; esac; return 1; }
+
+# The run belongs to this project: the landing copy's `no-mistakes` remote is
+# the run's gate repository.
+check_run_identity() {
+  local url gate
+  url=$(git -C "$P_LANDING" remote get-url no-mistakes 2>/dev/null) \
+    || die "the landing copy $P_LANDING has no no-mistakes remote, so no run can be matched to it"
+  url=${url#file://}
+  url=$(cd "$url" 2>/dev/null && pwd -P) || die "the landing copy's no-mistakes remote $url is not a directory"
+  gate=$(cd "$R_GATE" && pwd -P)
+  [ "$url" = "$gate" ] || die "run $R_ID belongs to another repository (its gate is $gate; $P_NAME's is $url)"
+}
+
+# Load the review step's rounds of run $R_ID into ROUND_HEADS (one per line),
+# the last round's head LAST_HEAD, base LAST_BASE and scope file SCOPE_FILE,
+# and every round's reviewed paths into READ_DIR/<round>. Refuses a run whose
+# review recorded no round.
+load_rounds() {
+  local rows round head base
+  rows=$(nm_query "select ro.round, ro.reviewed_head_sha from step_rounds ro join step_results sr on sr.id=ro.step_result_id where sr.run_id=$(sql_quote "$R_ID") and sr.step_name='review' order by ro.round") \
+    || die "the review rounds of run $R_ID could not be read"
+  [ -n "$rows" ] || die "run $R_ID recorded no review round, so nothing shows its work was read"
+  ROUND_HEADS='' ROUNDS=''
+  READ_DIR="$WORK/read"
+  mkdir -p "$READ_DIR"
+  while IFS=$'\t' read -r round head; do
+    case "$head" in *[!0-9a-f]*|'') die "run $R_ID round $round names no reviewed head" ;; esac
+    nm_query "select ifnull(json_extract(ro.findings_json,'\$.reviewed_paths'),'[]') from step_rounds ro join step_results sr on sr.id=ro.step_result_id where sr.run_id=$(sql_quote "$R_ID") and sr.step_name='review' and ro.round=$round" \
+      | jq -r '.[]' > "$READ_DIR/$round" || die "run $R_ID round $round's reviewed files could not be read"
+    ROUNDS="$ROUNDS $round"
+    ROUND_HEADS="$ROUND_HEADS $head"
+    LAST_ROUND=$round LAST_HEAD=$head
+  done <<<"$rows"
+  SCOPE_FILE="$WORK/scope"
+  base=$(nm_query "select ifnull(json_extract(ro.findings_json,'\$.review_coverage_scope.base_sha'),'') from step_rounds ro join step_results sr on sr.id=ro.step_result_id where sr.run_id=$(sql_quote "$R_ID") and sr.step_name='review' and ro.round=$LAST_ROUND") \
+    || die "run $R_ID's review scope could not be read"
+  nm_query "select ifnull(json_extract(ro.findings_json,'\$.review_coverage_scope.paths'),'null') from step_rounds ro join step_results sr on sr.id=ro.step_result_id where sr.run_id=$(sql_quote "$R_ID") and sr.step_name='review' and ro.round=$LAST_ROUND" \
+    | jq -er '.[]' > "$SCOPE_FILE" 2>/dev/null || [ -s "$SCOPE_FILE" ] \
+    || die "run $R_ID's last review round recorded no coverage scope, so nothing shows which files it had to read"
+  case "$base" in ''|"$ZERO_SHA"|*[!0-9a-f]*) die "run $R_ID's last review round recorded no base commit" ;; esac
+  LAST_BASE=$base
+}
+
+# --- git in the copies ----------------------------------------------------
+
+# Git in copy $1 that also reads the run's gate objects, writing nothing.
+vgit() {  # <dir> <git args...>
+  local dir=$1
+  shift
+  GIT_ALTERNATE_OBJECT_DIRECTORIES="$R_GATE/objects${GIT_ALTERNATE_OBJECT_DIRECTORIES:+:$GIT_ALTERNATE_OBJECT_DIRECTORIES}" \
+    git -C "$dir" -c core.quotePath=false "$@"
+}
+
+is_ancestor() {  # <dir> <a> <b>
+  vgit "$1" merge-base --is-ancestor "$2" "$3" 2>/dev/null
+}
+
+short() { printf '%s\n' "${1:0:12}"; }
+
+# The verdict for the run loaded above against the reviewed line $1 in the
+# copy. Sets GAP_FILE (files never read after their last change, one per line)
+# and leaves explanations on stderr. Returns 1 on a structural refusal.
+coverage_verdict() {  # <reviewed-commit>
+  local reviewed=$1 round head changed
+  vgit "$P_COPY" cat-file -e "$LAST_HEAD^{commit}" 2>/dev/null \
+    || { echo "the run's last reviewed head $(short "$LAST_HEAD") is in neither the copy nor the gate" >&2; return 1; }
+  vgit "$P_COPY" cat-file -e "$LAST_BASE^{commit}" 2>/dev/null \
+    || { echo "the review's base $(short "$LAST_BASE") is in neither the copy nor the gate" >&2; return 1; }
+  if ! is_ancestor "$P_COPY" "$LAST_BASE" "$reviewed"; then
+    echo "the review began at $(short "$LAST_BASE"), which is not on the reviewed line at $(short "$reviewed"): the commits between them were never in front of this review; start the review from the reviewed line" >&2
+    return 1
+  fi
+  if ! is_ancestor "$P_COPY" "$reviewed" "$LAST_HEAD"; then
+    echo "the reviewed head $(short "$LAST_HEAD") does not descend from the reviewed line at $(short "$reviewed"), so the line cannot move to it by a straight fast-forward" >&2
+    return 1
+  fi
+  vgit "$P_COPY" diff --name-only --no-renames "$reviewed" "$LAST_HEAD" | sort -u > "$WORK/required" \
+    || { echo "the files changed since the reviewed line could not be listed" >&2; return 1; }
+  sort -u "$SCOPE_FILE" > "$WORK/scope.sorted"
+  : > "$WORK/credited"
+  # shellcheck disable=SC2086 # the heads are hex ids, split on purpose
+  set -- $ROUND_HEADS
+  for round in $ROUNDS; do
+    head=$1
+    shift
+    changed="$WORK/changed.$round"
+    vgit "$P_COPY" diff --name-only --no-renames "$head" "$LAST_HEAD" | sort -u > "$changed" \
+      || { echo "round $round's head $(short "$head") is in neither the copy nor the gate" >&2; return 1; }
+    sort -u "$READ_DIR/$round" | comm -23 - "$changed" >> "$WORK/credited"
+  done
+  sort -u "$WORK/credited" -o "$WORK/credited"
+  GAP_FILE="$WORK/gap"
+  {
+    comm -23 "$WORK/required" "$WORK/scope.sorted"
+    comm -12 "$WORK/required" "$WORK/scope.sorted" | comm -23 - "$WORK/credited"
+  } | sort -u > "$GAP_FILE"
+  return 0
+}
+
+# Commits after the last reviewed head must be the tool's own post-review
+# steps. Sets TOOL_FILES (count of files they change). Returns 1 otherwise.
+post_review_commits() {  # <final>
+  local final=$1 line commit parents subject
+  if ! is_ancestor "$P_COPY" "$LAST_HEAD" "$final"; then
+    echo "the run ended on $(short "$final"), which does not descend from its last reviewed head $(short "$LAST_HEAD")" >&2
+    return 1
+  fi
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    commit=${line%% *} line=${line#* }
+    parents=${line%%|*} subject=${line#*|}
+    case "$parents" in *' '*) echo "commit $(short "$commit") after the last review is a merge, which no review read" >&2; return 1 ;; esac
+    case "$subject" in
+      'no-mistakes(review)'*) echo "commit $(short "$commit") is a review fix that no later review round read" >&2; return 1 ;;
+      'no-mistakes('*'): '*) ;;
+      *) echo "commit $(short "$commit") (\"$subject\") came after the last review and is not the tool's own post-review step" >&2; return 1 ;;
+    esac
+  done < <(vgit "$P_COPY" log --format='%H %P|%s' "$LAST_HEAD..$final")
+  TOOL_FILES=$(vgit "$P_COPY" diff --name-only --no-renames "$LAST_HEAD" "$final" | wc -l | tr -d ' ')
+  return 0
+}
+
+print_gap() {  # <gap-file>
+  local n
+  n=$(wc -l < "$1" | tr -d ' ')
+  printf '%s file(s) changed since the reviewed line were never read after their last change:\n' "$n" >&2
+  sed -n '1,30s/^/  /p' "$1" >&2
+  [ "$n" -le 30 ] || printf '  ... and %s more\n' "$((n - 30))" >&2
+}
+
+guard_ok() {
+  local hooks
+  [ "$P_GUARD" = required ] || return 0
+  hooks=$(env -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS git -C "$P_COPY" rev-parse --path-format=absolute --git-path hooks 2>/dev/null) || return 1
+  [ -x "$hooks/pre-push" ]
+}
+
+record() {  # <key=value>...
+  local line field
+  mkdir -p "$DATA_DIR" || return 1
+  line="at=$(date +%s)"
+  for field in "$@"; do
+    field=${field//$'\t'/ }
+    field=${field//$'\n'/ }
+    line="$line"$'\t'"$field"
+  done
+  printf '%s\n' "$line" >> "$RECORD_FILE"
+}
+
+# Push the reviewed line to the cloud from the copy. Prints the outcome word.
+publish_line() {
+  if [ -z "$P_REMOTE" ]; then
+    printf 'none\n'
+    return 0
+  fi
+  if git -C "$P_COPY" push --quiet "$P_REMOTE" "$(marker_ref):refs/heads/$P_CLOUD_BRANCH" >&2; then
+    printf 'pushed\n'
+    return 0
+  fi
+  printf 'failed\n'
+  return 1
+}
+
+# --- locks ------------------------------------------------------------------
+
+LOCKS=()
+lock_take() {  # <path>
+  fm_lock_acquire_wait "$1" || die "could not take the lock $1"
+  LOCKS+=("$1")
+}
+cleanup() {
+  local l
+  for l in "${LOCKS[@]+"${LOCKS[@]}"}"; do fm_lock_release "$l" >/dev/null 2>&1 || true; done
+  [ -z "${WORK:-}" ] || rm -rf "$WORK"
+}
+
+# --- subcommands ------------------------------------------------------------
+
+cmd_status() {
+  local name reviewed cloud main ahead behind waiting files out rc=0
+  # shellcheck disable=SC2046 # project names hold no whitespace
+  [ "$#" -gt 0 ] || set -- $(configured_projects)
+  for name in "$@"; do
+    if ! out=$(
+      load_project "$name"
+      reviewed=$(git -C "$P_COPY" rev-parse --verify --quiet "$(marker_ref)^{commit}") || {
+        printf '%s: no reviewed line (%s is absent from %s; create it with init)\n' "$name" "$P_MARKER" "$P_COPY"
+        exit 0
+      }
+      line="$name: reviewed at $(short "$reviewed") ($(git -C "$P_COPY" log -1 --format=%cd --date=format:'%Y-%m-%d %H:%M' "$reviewed"))"
+      if [ -z "$P_REMOTE" ]; then
+        line="$line; no cloud"
+      elif ! cloud=$(git -C "$P_COPY" rev-parse --verify --quiet "$(cloud_ref)^{commit}"); then
+        line="$line; cloud $P_REMOTE/$P_CLOUD_BRANCH unknown (no remote-tracking branch)"
+      else
+        ahead=$(git -C "$P_COPY" rev-list --count "$cloud..$reviewed")
+        behind=$(git -C "$P_COPY" rev-list --count "$reviewed..$cloud")
+        if [ "$ahead" = 0 ] && [ "$behind" = 0 ]; then
+          line="$line; published ($P_REMOTE/$P_CLOUD_BRANCH matches)"
+        else
+          [ "$ahead" = 0 ] || line="$line; NOT PUBLISHED: reviewed is $ahead commit(s) ahead of $P_REMOTE/$P_CLOUD_BRANCH"
+          [ "$behind" = 0 ] || line="$line; $P_REMOTE/$P_CLOUD_BRANCH holds $behind commit(s) not on the reviewed line"
+        fi
+      fi
+      main=$(git -C "$P_LANDING" rev-parse --verify --quiet "refs/heads/$P_MAIN^{commit}") || {
+        printf '%s; main unknown (no %s in %s)\n' "$line" "$P_MAIN" "$P_LANDING"
+        exit 0
+      }
+      if git -C "$P_LANDING" cat-file -e "$reviewed^{commit}" 2>/dev/null; then
+        waiting=$(git -C "$P_LANDING" rev-list --count "$reviewed..$main")
+        files=$(git -C "$P_LANDING" diff --name-only --no-renames "$reviewed" "$main" | wc -l | tr -d ' ')
+        if git -C "$P_LANDING" merge-base --is-ancestor "$reviewed" "$main"; then
+          line="$line; main is $waiting commit(s), $files file(s) ahead of it"
+        else
+          line="$line; main does not contain the reviewed line ($waiting commit(s), $files file(s) differ): join it"
+        fi
+      else
+        line="$line; main's distance unknown (the reviewed commit is not in $P_LANDING)"
+      fi
+      printf '%s\n' "$line"
+    ); then
+      rc=1
+    fi
+    [ -z "$out" ] || printf '%s\n' "$out"
+  done
+  return "$rc"
+}
+
+cmd_init() {
+  local name=${1:-} at='' target
+  [ -n "$name" ] || { usage >&2; exit 2; }
+  shift
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --at) [ "$#" -ge 2 ] || die '--at needs a commit' 2; at=$2; shift 2 ;;
+      *) die "unknown init argument '$1'" 2 ;;
+    esac
+  done
+  load_project "$name"
+  ! git -C "$P_COPY" rev-parse --verify --quiet "$(marker_ref)" >/dev/null || die "$P_NAME already has a reviewed line ($P_MARKER in $P_COPY); only land and push move it"
+  if [ -n "$at" ]; then
+    target=$(git -C "$P_COPY" rev-parse --verify --quiet "$at^{commit}") || die "$at is not a commit in $P_COPY"
+  else
+    [ -n "$P_REMOTE" ] || die "$P_NAME has no cloud; name the reviewed point with --at"
+    target=$(git -C "$P_COPY" rev-parse --verify --quiet "$(cloud_ref)^{commit}") || die "$P_COPY has no $(cloud_ref); fetch it first or name the point with --at"
+  fi
+  git -C "$P_COPY" update-ref -m "fm-reviewed-line: init" "$(marker_ref)" "$target" "$ZERO_SHA" || die "could not create $P_MARKER"
+  record "event=init" "project=$P_NAME" "to=$target"
+  printf '%s: reviewed line %s created at %s\n' "$P_NAME" "$P_MARKER" "$(short "$target")"
+}
+
+cmd_check() {
+  local name=${1:-} run=${2:-} repair=0 reviewed out rc
+  [ -n "$name" ] && [ -n "$run" ] || { usage >&2; exit 2; }
+  shift 2
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --repair) repair=1; shift ;;
+      *) die "unknown check argument '$1'" 2 ;;
+    esac
+  done
+  load_project "$name"
+  load_run "$run"
+  check_run_identity
+  reviewed=$(git -C "$P_COPY" rev-parse --verify --quiet "$(marker_ref)^{commit}") || die "$P_NAME has no reviewed line; create it with init"
+  load_rounds
+  coverage_verdict "$reviewed" || exit 1
+  if [ -s "$GAP_FILE" ] && [ "$repair" -eq 1 ]; then
+    print_gap "$GAP_FILE"
+    echo "asking the review tool for its own coverage repair" >&2
+    rc=0
+    out=$(no-mistakes axi respond --run "$run" --step review --action complete-coverage 2>&1) || rc=$?
+    printf '%s\n' "$out" >&2
+    [ "$rc" -eq 0 ] || die "the review tool refused its coverage repair (it runs only while the run is parked at the review gate with no open finding; settle the findings first)"
+    load_rounds
+    coverage_verdict "$reviewed" || exit 1
+  fi
+  if [ -s "$GAP_FILE" ]; then
+    print_gap "$GAP_FILE"
+    exit 1
+  fi
+  printf '%s: run %s round %s read every file changed since the reviewed line at %s after its last change\n' \
+    "$P_NAME" "$run" "$LAST_ROUND" "$(short "$reviewed")"
+}
+
+cmd_land() {
+  local id=${1:-} expected='' words='' actor meta landing name newest hold_rc run_row reviewed final
+  local status_file line verb named accepted=0 join merge_commit before tree msg outcome
+  [ -n "$id" ] || { usage >&2; exit 2; }
+  shift
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --expected-head) [ "$#" -ge 2 ] || die '--expected-head needs a commit' 2; expected=$2; shift 2 ;;
+      --captain-accepts) [ "$#" -ge 2 ] && [ -n "$2" ] || die '--captain-accepts needs his words' 2; words=$2; shift 2 ;;
+      *) die "unknown land argument '$1'" 2 ;;
+    esac
+  done
+  fm_lease_valid_id "$id" || die "'$id' is not a task id" 2
+  meta="$STATE/$id.meta"
+  status_file="$STATE/$id.status"
+  [ -f "$meta" ] || die "no record for task $id at $meta"
+  meta_value() { grep "^$1=" "$meta" 2>/dev/null | tail -1 | cut -d= -f2-; }
+
+  # Who may land: main, or the supervision branch for a marked nightly review
+  # while the captain's away record is live (bin/fm-lease-lib.sh).
+  actor=$(fm_lease_actor) || exit "$FM_LEASE_REFUSE_EXIT"
+  if [ "$actor" = branch ] && fm_lease_away_relocated && [ "$(meta_value nightly_review)" = 1 ]; then
+    [ -z "$words" ] || die "only main passes unread files, and only with the captain's own words" "$FM_LEASE_REFUSE_EXIT"
+    echo "note: the landing of nightly review $id proceeds for the supervision branch under the away-posture record; this script's own gates still apply" >&2
+  else
+    fm_lease_forbid_branch "nightly review landing (fm-reviewed-line)"
+  fi
+  [ "$(meta_value nightly_review)" = 1 ] \
+    || die "task $id is not a nightly review (its record carries no nightly-review mark from fm-spawn --nightly-review); land it the ordinary way"
+
+  lock_take "$STATE/.control-$id.lock"
+  landing=$(meta_value project)
+  [ -n "$landing" ] || die "task $id records no project"
+  name=$(project_for_landing "$landing") || die "task $id's project $landing has no reviewed line configured in $CONFIG_FILE"
+  load_project "$name"
+
+  hold_rc=0
+  FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-captain-hold.sh" open "$id" --distinguish-absent >/dev/null 2>&1 || hold_rc=$?
+  case "$hold_rc" in
+    0) die "task $id is still held for the captain; release it before landing" ;;
+    1|3) ;;
+    *) die "could not tell whether task $id is held for the captain; refusing" ;;
+  esac
+  if [ "$actor" = branch ]; then
+    newest=$(last_status_line "$status_file")
+    status_line_verb "$newest" verb
+    [ "$verb" = "done" ] || die "nightly review $id is not landed while away: its newest status is not its done report, so a question or more work follows; it waits for the captain"
+  fi
+
+  # The run: the newest one on the task's branch, finished.
+  local branch gate_url repo_id
+  branch=$(meta_value branch)
+  [ -n "$branch" ] || branch="fm/$id"
+  gate_url=$(git -C "$P_LANDING" remote get-url no-mistakes 2>/dev/null) || die "the landing copy $P_LANDING has no no-mistakes remote"
+  repo_id=$(basename "${gate_url%/}" .git)
+  run_row=$(nm_query "select id from runs where repo_id=$(sql_quote "$repo_id") and branch=$(sql_quote "$branch") order by created_at desc limit 1") \
+    || die "the review tool's record could not be read"
+  [ -n "$run_row" ] || die "no review run on branch $branch of $P_NAME"
+  load_run "$run_row"
+  run_finished || die "the newest review run on $branch ($R_ID) is $R_STATUS, not finished"
+  check_run_identity
+  final=$R_HEAD
+
+  if [ -n "$expected" ]; then
+    [ "$expected" = "$final" ] || die "the run ended on $final, not the approved $expected"
+  elif [ "$(meta_value yolo)" != on ]; then
+    die "task $id lands on the captain's approval of one commit; pass --expected-head $final, the commit the run ended on"
+  fi
+  # A local-only ready report, when there is one, must name the run's commit.
+  line=$(fm_dod_local_newest_ready "$status_file" || true)
+  case "$line" in
+    *'ready in branch '*' at '*)
+      named=${line##* at }
+      named=${named%%[!0-9a-f]*}
+      case "$final" in "$named"*) ;; *) die "the newest ready report names $named, but the review run ended on $final; land what the review read" ;; esac
+      ;;
+  esac
+
+  # Preflight that needs no lock: the guard is installed before anything moves.
+  guard_ok || die "the copy $P_COPY has no executable pre-push hook (its privacy guard); nothing moved"
+
+  lock_take "$(git -C "$P_LANDING" rev-parse --absolute-git-dir)/fm-local-landing.lock"
+  [ "$(cd "$P_COPY" && pwd -P)" = "$(cd "$P_LANDING" && pwd -P)" ] \
+    || lock_take "$(git -C "$P_COPY" rev-parse --absolute-git-dir)/fm-reviewed-line.lock"
+
+  reviewed=$(git -C "$P_COPY" rev-parse --verify --quiet "$(marker_ref)^{commit}") || die "$P_NAME has no reviewed line; create it with init"
+  [ "$final" != "$reviewed" ] || die "the reviewed line is already at $(short "$final"); nothing to land"
+  load_rounds
+  if [ -n "$R_APPROVED" ] && [ "$R_APPROVED" != "$LAST_HEAD" ]; then
+    die "the run's review was approved at $(short "$R_APPROVED"), but its last round read $(short "$LAST_HEAD")"
+  fi
+  coverage_verdict "$reviewed" || die "refused; nothing moved"
+  post_review_commits "$final" || die "refused; nothing moved"
+  if [ -s "$GAP_FILE" ]; then
+    print_gap "$GAP_FILE"
+    [ -n "$words" ] || die "refused; nothing moved. Run the review tool's repair at the gate, review these files, or pass them only on the captain's word (--captain-accepts)"
+    accepted=$(wc -l < "$GAP_FILE" | tr -d ' ')
+    echo "passing $accepted unread file(s) on the captain's word" >&2
+  fi
+
+  # Join main in the landing copy by a merge, never a rewrite.
+  git -C "$P_LANDING" fetch --quiet --no-tags --no-write-fetch-head "$R_GATE" "$final" \
+    || die "could not bring the reviewed commit into $P_LANDING; nothing moved"
+  [ "$(git -C "$P_LANDING" symbolic-ref --quiet --short HEAD)" = "$P_MAIN" ] \
+    || die "$P_LANDING is not on $P_MAIN; nothing moved"
+  [ -z "$(git -C "$P_LANDING" status --porcelain | head -1)" ] \
+    || die "$P_LANDING has uncommitted changes; nothing moved"
+  before=$(git -C "$P_LANDING" rev-parse "refs/heads/$P_MAIN")
+  if git -C "$P_LANDING" merge-base --is-ancestor "$final" "$before"; then
+    join=contained merge_commit=$before
+  elif git -C "$P_LANDING" merge-base --is-ancestor "$before" "$final"; then
+    join=fast-forward merge_commit=$final
+  else
+    tree=$(git -C "$P_LANDING" merge-tree --write-tree --name-only "$before" "$final" 2>/dev/null) || {
+      printf 'main and the reviewed work conflict in:\n%s\n' "$(printf '%s\n' "$tree" | sed '1d;/^$/,$d;s/^/  /')" >&2
+      die "refused; nothing moved. Resolve the merge of $(short "$final") into $P_MAIN as ordinary work, land it, then land this review again"
+    }
+    tree=${tree%%$'\n'*}
+    msg="Merge reviewed work at $(short "$final") into $P_MAIN
+
+No-mistakes run $R_ID ($R_BRANCH) ended on $final.
+It joins main by a merge so the reviewed commit keeps its identity."
+    merge_commit=$(git -C "$P_LANDING" commit-tree "$tree" -p "$before" -p "$final" -m "$msg") || die "could not write the merge commit; nothing moved"
+    join=merge
+  fi
+  if [ "$join" != contained ]; then
+    git -C "$P_LANDING" read-tree -m -u "$before" "$merge_commit" || die "could not update $P_LANDING's files to the joined main; nothing moved"
+    if ! git -C "$P_LANDING" update-ref -m "fm-reviewed-line: join reviewed $(short "$final")" "refs/heads/$P_MAIN" "$merge_commit" "$before"; then
+      git -C "$P_LANDING" read-tree -m -u "$merge_commit" "$before" >/dev/null 2>&1 || true
+      die "main moved during the landing; nothing moved"
+    fi
+  fi
+
+  # Move the line in the captain's copy, then publish it.
+  git -C "$P_COPY" fetch --quiet --no-tags --no-write-fetch-head "$R_GATE" "$final" \
+    || die "main is joined, but the reviewed commit could not be brought into $P_COPY; the line did not move; land again"
+  git -C "$P_COPY" update-ref -m "fm-reviewed-line: run $R_ID" "$(marker_ref)" "$final" "$reviewed" \
+    || die "main is joined, but the reviewed line moved meanwhile; it did not move; land again"
+  outcome=$(publish_line) || true
+  record "event=land" "project=$P_NAME" "task=$id" "run=$R_ID" "from=$reviewed" "to=$final" \
+    "main=$join:$merge_commit" "tool_files=$TOOL_FILES" "unread_accepted=$accepted" "words=$words" \
+    "cloud=${P_REMOTE:+$P_REMOTE/$P_CLOUD_BRANCH}" "push=$outcome" "guard=$P_GUARD" \
+    || echo "fm-reviewed-line: warning: the record line could not be written to $RECORD_FILE" >&2
+  printf '%s: reviewed line moved %s -> %s (run %s); main %s' "$P_NAME" "$(short "$reviewed")" "$(short "$final")" "$R_ID" "$join"
+  [ "$join" != merge ] || printf ' at %s' "$(short "$merge_commit")"
+  [ "$TOOL_FILES" = 0 ] || printf '; %s file(s) changed by the tool after its last review pass' "$TOOL_FILES"
+  case "$outcome" in
+    pushed) printf '; published to %s/%s\n' "$P_REMOTE" "$P_CLOUD_BRANCH" ;;
+    none) printf '; no cloud\n' ;;
+    *)
+      printf '; NOT PUBLISHED: the push to %s/%s failed (retry: %s push %s)\n' "$P_REMOTE" "$P_CLOUD_BRANCH" "$0" "$P_NAME"
+      exit 4
+      ;;
+  esac
+}
+
+cmd_push() {
+  local name=${1:-} reviewed cloud outcome
+  [ -n "$name" ] && [ "$#" -eq 1 ] || { usage >&2; exit 2; }
+  fm_lease_forbid_branch "reviewed line push (fm-reviewed-line)"
+  load_project "$name"
+  [ -n "$P_REMOTE" ] || die "$P_NAME has no cloud to publish to"
+  guard_ok || die "the copy $P_COPY has no executable pre-push hook (its privacy guard); nothing pushed"
+  lock_take "$(git -C "$P_COPY" rev-parse --absolute-git-dir)/fm-reviewed-line.lock"
+  reviewed=$(git -C "$P_COPY" rev-parse --verify --quiet "$(marker_ref)^{commit}") || die "$P_NAME has no reviewed line"
+  cloud=$(git -C "$P_COPY" rev-parse --verify --quiet "$(cloud_ref)^{commit}" || true)
+  if [ "$cloud" = "$reviewed" ]; then
+    printf '%s: nothing to publish; %s/%s is at the reviewed line\n' "$P_NAME" "$P_REMOTE" "$P_CLOUD_BRANCH"
+    return 0
+  fi
+  outcome=$(publish_line) || true
+  record "event=push" "project=$P_NAME" "to=$reviewed" "cloud=$P_REMOTE/$P_CLOUD_BRANCH" "push=$outcome" "guard=$P_GUARD" \
+    || echo "fm-reviewed-line: warning: the record line could not be written to $RECORD_FILE" >&2
+  [ "$outcome" = pushed ] || die "the push of $(short "$reviewed") to $P_REMOTE/$P_CLOUD_BRANCH failed" 4
+  printf '%s: published %s to %s/%s\n' "$P_NAME" "$(short "$reviewed")" "$P_REMOTE" "$P_CLOUD_BRANCH"
+}
+
+cmd_project() {
+  [ "$#" -eq 1 ] || { usage >&2; exit 2; }
+  project_for_landing "$1" || die "$1 is the landing copy of no project in $CONFIG_FILE"
+}
+
+# --- main -------------------------------------------------------------------
+
+case "${1:-}" in
+  -h|--help) usage; exit 0 ;;
+  status|init|check|land|push|project) ;;
+  *) usage >&2; exit 2 ;;
+esac
+{ command -v jq >/dev/null 2>&1 && command -v sqlite3 >/dev/null 2>&1; } || die "jq and sqlite3 are required"
+# shellcheck source=bin/fm-wake-lib.sh
+. "$SCRIPT_DIR/fm-wake-lib.sh"
+# shellcheck source=bin/fm-lease-lib.sh
+. "$SCRIPT_DIR/fm-lease-lib.sh"
+# shellcheck source=bin/fm-dod-lib.sh
+. "$SCRIPT_DIR/fm-dod-lib.sh"
+# shellcheck source=bin/fm-classify-lib.sh
+. "$SCRIPT_DIR/fm-classify-lib.sh"
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/fm-reviewed-line.XXXXXX") || die "no scratch directory"
+trap cleanup EXIT
+TOOL_FILES=0
+sub=$1
+shift
+"cmd_$sub" "$@"

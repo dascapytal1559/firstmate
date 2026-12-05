@@ -727,3 +727,23 @@ Asked for by the captain on 2026-12-04 ("Yep ur call but do it properly").
 Details: [Rule files](docs/configuration.md#rule-files-configrule-files).
 
 Upstream: none.
+
+### The reviewed line
+
+Work lands on main at once and reaches the cloud only after a review, and one script is the only thing that marks work reviewed and publishes it.
+Each project reviewed after landing keeps a reviewed line, a branch that trails main and holds only what a finished review read in full; the cloud gets that line, never main.
+Before, "reviewed" was a marker moved by hand and the push was a sentence in the nightly routine: on four nights the marker was put past work no review had seen, three of those commits reached GitHub, and on two nights a finished review was never pushed, with nothing noticing.
+`bin/fm-reviewed-line.sh` changes that:
+
+- **Only the reviewed commit.** The line moves only to the exact commit a finished no-mistakes run ended on, only as a straight fast-forward, and only from a review that began on the line.
+- **Every file read.** It reads the review tool's own record and moves nothing while a file changed since the line was never read after its last change, crediting a read from an earlier pass when the file has not changed since, as the tool's own repair does; the tool's documentation and lint commits after its last pass are listed, not held.
+  At the review gate the worker runs the same check with `--repair`, which first asks the tool for its own coverage pass.
+- **A merge, never a rewrite.** The reviewed commit joins main by a merge, so daytime work landed during the review needs no second worker and the reviewed commit keeps its identity.
+- **Published or visibly not.** The line is pushed behind the copy's privacy guard as part of the move, one record line is kept per move, and `status` shows a line ahead of the cloud as not published until `push` retries it.
+- **By itself overnight.** A review started with `fm-spawn --nightly-review` lands only through this script, and while the captain is away the overnight supervisor lands and publishes one whose worker reported done with no question after it, as it already lands the nightly upstream merges.
+
+Upstream reviews each task on its own worker before it lands, so it has no line to keep; the fork reviews after landing because the captain wants his changes live at once and never blocked by a review.
+Approved by the captain on 2026-12-05 ("ok lets try this."), with the overnight landing granted the same day ("sure").
+Details: [Reviewed line](docs/configuration.md#reviewed-line-configreviewed-line) and [`fm-reviewed-line.sh`](bin/fm-reviewed-line.sh).
+
+Upstream: none.

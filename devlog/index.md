@@ -2807,3 +2807,45 @@ The choices made:
 - The pipeline's own background service does not have quota-axi on its path, so the sizing file can name it.
 
 The evidence is three new cases in the sizing suite, run with stand-in launchers and fixture quota readings: a run's first start picks the under-paced account and keeps it when the pace changes, two simultaneous first starts land on one account, no room picks the most under-paced, unreadable quota stays on the last pick, and a running review is counted on its own pick.
+
+## 103. One script marks work reviewed and publishes it (5 December 2026)
+
+![Two lines: main takes every landing at once; the reviewed line takes only a finished review's final commit, joins main by a merge, and is what the cloud gets](media/reviewed-line.svg)
+
+The captain's words, on the deep investigation's first stage:
+
+> ok lets try this.
+>
+> (5 December 2026)
+
+And on whether a finished review with no open question may land and publish by itself:
+
+> sure
+>
+> (5 December 2026)
+
+The investigation found the rule "land locally by day, review before anything reaches the cloud" sound, and the machinery not.
+"Reviewed" was a marker a model moved by hand, and on four nights it was put past work no review had seen, three of those commits reaching GitHub.
+Publishing was a sentence in the nightly routine, and on two nights a finished review was never pushed.
+The review tool also sometimes ended a large review with files its last pass had not re-read, and nothing checked the tool's own record before the work was called reviewed.
+
+What was built:
+
+- **`bin/fm-reviewed-line.sh`**, the only thing that moves a project's reviewed line or publishes it.
+  `land` takes a finished review task, checks the review tool's own record, joins the run's final commit to main by a merge, moves the line to that commit, pushes it, and writes one record line.
+  `check` is the same coverage test for the worker at the review gate, and with `--repair` it first asks the tool for its own coverage pass.
+  `status` shows per project whether the line is published and how much of main still waits for review; `push` retries a failed push.
+- **A mark at spawn.** `fm-spawn --nightly-review` marks the review task; the local landing and pull-request merge scripts refuse such a task and point at the script.
+- **Overnight landing.** While the captain is away, the overnight supervisor lands and publishes a marked review whose worker reported done with nothing after it, the same way it already lands the nightly upstream merges; a review with a question for him still waits.
+
+The choices made:
+
+- **Coverage credit.** A file counts as read when some review pass read it and it has not changed since, which is how the tool's own repair counts; on the 5 December FirstMate review that the investigation looked at, this finds every one of 212 files read, as the facts report concluded by hand.
+- **The tool's own last commits.** Documentation and lint commits the tool makes after its last pass are listed in the record rather than holding the line, because the tool makes them after review by design; any other commit there refuses.
+- **A gap waits for the captain.** A file never read holds the line, named, and only main can pass it, with the captain's words kept in the record.
+- **The line is a local branch in every project**, FirstMate included.
+  A short trial on throwaway repositories laid out like FirstMate's own home compared a local branch with using GitHub's main as the line: with a local branch a push that fails leaves the line moved and visibly ahead of the cloud, and the move needs no network, while with GitHub's main a failed push leaves no trace that the work was reviewed.
+- **The pull request stays for now.** FirstMate, the baby project and ParkSim still have their review open a pull request; the push of the reviewed commit to main makes GitHub show it merged, so no merge commit is made on GitHub and the local main needs no second join.
+- **Nothing in no-mistakes or upstream FirstMate changes.**
+
+The evidence is the new reviewed-line suite (a clean review lands and publishes, daytime work joins by a merge, a conflict moves nothing, an unread file holds the line, credit only after the last change, the tool's own commits, only a straight fast-forward, unfinished runs, the guard, a failed push and its retry, the overnight landing and its refusals, the repair at the gate), new cases in the local landing, pull-request merge and spawn suites, and read-only checks of real finished runs of three projects against the tool's own record.

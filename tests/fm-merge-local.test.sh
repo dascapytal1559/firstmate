@@ -764,6 +764,16 @@ test_an_ordinary_landing_still_waits_while_away() {
   pass 'every other local-only landing still refuses the supervision branch while the captain is away'
 }
 
+# A nightly review lands only through its project's reviewed line.
+test_a_nightly_review_lands_only_through_its_reviewed_line() {
+  make_case nightly-review
+  printf 'nightly_review=1\n' >> "$META"
+  report
+  assert_refused
+  assert_contains "$REFUSAL" 'bin/fm-reviewed-line.sh land local-task' 'the refusal did not name the reviewed-line landing'
+  pass 'a nightly review is refused here and pointed at the reviewed-line landing'
+}
+
 fm_test_run test_two_tasks_cannot_undo_a_same_tree_landing \
   test_unreported_commits_after_a_landing_do_not_land \
   test_a_caller_built_done_line_cannot_attach_unreported_commits \
@@ -779,4 +789,5 @@ fm_test_run test_two_tasks_cannot_undo_a_same_tree_landing \
   test_change_after_hold_check_refuses test_diverged_default_refuses \
   test_change_during_approval_check_refuses \
   test_a_nightly_upstream_merge_lands_while_away test_away_landing_needs_passed_checks \
-  test_an_ordinary_landing_still_waits_while_away
+  test_an_ordinary_landing_still_waits_while_away \
+  test_a_nightly_review_lands_only_through_its_reviewed_line

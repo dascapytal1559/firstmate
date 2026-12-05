@@ -656,6 +656,12 @@ if [ ! -f "$META" ] || [ -L "$META" ]; then
   echo "error: task metadata is unavailable" >&2
   exit 1
 fi
+# A nightly review (fm-spawn --nightly-review) publishes through its project's
+# reviewed line, never by merging its pull request (bin/fm-reviewed-line.sh).
+if [ "$(grep '^nightly_review=' "$META" | tail -1 | cut -d= -f2-)" = 1 ]; then
+  echo "error: task $ID is a nightly review; land it with bin/fm-reviewed-line.sh land $ID, which moves and publishes the reviewed line (GitHub then shows the pull request merged)" >&2
+  exit 1
+fi
 if ! fm_backlog_meta_spawn_gen_optional "$META" "$STATE"; then
   echo "error: PR merge refused: $FM_BACKLOG_TRANSITION_ERROR" >&2
   exit 1

@@ -56,6 +56,7 @@ Outside T3 Code:
 - [The night's journal reaches main](FORK.md#the-nights-journal-reaches-main): the overnight supervisor hands the main session's own work back to it at once, the night's journal joins the away words, and a home can keep a turn from ending until its own check passes.
 - [A lean contract](FORK.md#a-lean-contract): each session starts with less to read, a rule that binds at one moment loads at that moment, and a Claude home's session start is a short summary.
 - [Rule changes checked on the way in](FORK.md#rule-changes-checked-on-the-way-in): a change to one of the captain's rule files is refused until the rules runbook is loaded, for FirstMate and its Claude workers alike.
+- [The reviewed line](FORK.md#the-reviewed-line): work lands at once and reaches the cloud only through a reviewed line that one script moves to the exact commit a review read in full, joins to main by a merge, and publishes.
 
 Details and pictures: [FORK.md](FORK.md). The rest of this README is upstream's.
 
