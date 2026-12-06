@@ -53,12 +53,16 @@
 #   rule's declared `min_confidence` on that rule's probability, falling to the
 #   most probable other option that clears its own floor), the rule's declared
 #   `approval` and `floor`, each profile's declared `provider`, `quota_scope`, and `floor`, the
-#   quota rows from ONE bin/fm-quota.sh --json snapshot of T3's readings (schema 5 or 6; each
+#   quota rows from ONE bin/fm-quota.sh --full --json snapshot of T3's readings (schema 5 or 6; each
 #   candidate binds to one row through quota_row in
 #   bin/fm-quota-axi-lib.sh, so a Pi lane such as openai-codex-work/...
 #   reads its own account's row and an expanded provider with no row for the
 #   candidate is unmeasured, never blocked), then the optional preferred_provider
-#   family restriction before spendPriority ranks the remaining candidates.
+#   family restriction before the weekly score ranks the remaining candidates.
+#   Each candidate's weekly score is its limiting (lowest) applicable scope's
+#   quota_weekly from bin/fm-quota-axi-lib.sh, which owns the score and why this
+#   fork ranks by the week alone where upstream ranks by spendPriority over
+#   every bounding window, 5-hour windows included.
 #   An eligible but wholly unrankable preferred family escalates rather than
 #   authorizing another family.
 #   The model never sees quota, catalogs, approvals, preferred_provider,
@@ -69,7 +73,7 @@
 #   rules file declares this home draws every provider's usage from one single
 #   shared budget, so per-provider quota rows do not describe what is left.
 #   With it set, this tool makes no quota-axi call, applies no quota floor or
-#   runway gate, ranks nothing by spendPriority, and resolves the matched
+#   runway gate, ranks nothing by the weekly score, and resolves the matched
 #   rule's `use` profiles in declared order; preferred_provider still narrows
 #   the pool; declared order then picks within it. Every candidate line still
 #   prints, stating quota ranking is off by home declaration. Without the
@@ -96,7 +100,7 @@
 #     fallback: <runner-up rule taken when the picked rule missed its own floor>
 #     reason: <why the status is not clear>
 #     preferred_provider: <family and preference or fallback decision, when applied>
-#     candidate: <harness>:<model> provider=.. scope=.. remaining=..% spendPriority=.. runway=.. -> eligible | eligible, unranked: <reason> | not eligible: <reason>
+#     candidate: <harness>:<model> provider=.. scope=.. remaining=..% weeklyScore=.. runway=.. -> eligible | eligible, unranked: <reason> | not eligible: <reason>
 #        (with the shared-quota opt-out: <harness>:<model> provider=.. -> eligible (quota ranking off: home declares a single shared quota))
 #     profile: --harness <h> [--model <m>] [--effort <e>]     (status clear only)
 #   Task record: for <data>/<id>/brief.md, where <data> is FM_DATA_OVERRIDE,
@@ -628,7 +632,7 @@ jq -e --slurpfile rules "$RULES" '
        (.usage.output_tokens | type) == "number"))' \
   "$RESP_FILE" >/dev/null 2>&1 || emit_error "response is not a rule Choice answer"
 
-# ---- quota evidence: one fm-quota.sh --json snapshot, skipped entirely under the
+# ---- quota evidence: one fm-quota.sh --full --json snapshot, skipped entirely under the
 # ---- shared-quota opt-out (a stub keeps the slurpfile contract intact) ---------
 SQ=false
 SHARED_QUOTA=$(jq -r '.shared_quota // false' "$RULES" 2>/dev/null) || SHARED_QUOTA=false
@@ -637,13 +641,13 @@ if [ "$SHARED_QUOTA" = true ]; then
   SQ=true
 else
   command -v quota-axi >/dev/null 2>&1 || emit_error "quota-axi not installed"
-  "$SCRIPT_DIR/fm-quota.sh" --json > "$QUOTA" 2>/dev/null || emit_error "fm-quota.sh --json failed"
-  fm_quota_json_valid < "$QUOTA" || emit_error "fm-quota.sh --json returned an invalid snapshot"
+  "$SCRIPT_DIR/fm-quota.sh" --full --json > "$QUOTA" 2>/dev/null || emit_error "fm-quota.sh --full --json failed"
+  fm_quota_json_valid < "$QUOTA" || emit_error "fm-quota.sh --full --json returned an invalid snapshot"
 fi
 
 # ---- resolution: declared gates + quota evidence + argmax, all in jq ------------
 RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg none_criterion "$DEFAULT_WHEN" --argjson pmap "$PMAP" --argjson sq "$SQ" \
-  --slurpfile resp "$RESP_FILE" --slurpfile rules "$RULES" --slurpfile quota "$QUOTA" "$FM_QUOTA_ROW_JQ"'
+  --slurpfile resp "$RESP_FILE" --slurpfile rules "$RULES" --slurpfile quota "$QUOTA" "$FM_QUOTA_ROW_JQ$FM_QUOTA_WEEKLY_JQ"'
   ($resp[0]) as $r | ($rules[0]) as $cfg | ($quota[0]) as $q | ($r.answers.rule) as $a |
   def profiles($v): if ($v | type) == "array" then $v elif ($v | type) == "object" then [$v] else [] end;
   def prov($p; $lane): quota_row($q; $p; $lane);
@@ -670,7 +674,7 @@ RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg non
         end
     end;
   def evidence($rows):
-    $rows | map({scope, status, pct: (.effectivePercentRemaining // null), runway: (.runway.status // null), spendPriority: (.selection.spendPriority // null)});
+    $rows | map({scope, status, pct: (.effectivePercentRemaining // null), runway: (.runway.status // null), weeklyScore: .weekly.value});
   def evaluate($c):
     (provider_of($c)) as $p | (lane_of($c)) as $lane |
     if $sq then
@@ -682,7 +686,8 @@ RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg non
                 then "provider \($p) has no quota row for account \(if $lane == "" then "default" else $lane end)"
                 else "provider \($p) not in the quota snapshot" end)}
     else
-      (applicable($p; $lane; ($c.model // ""); ($c.quota_scope // null))) as $rows |
+      (prov($p; $lane)) as $prow |
+      (applicable($p; $lane; ($c.model // ""); ($c.quota_scope // null)) | map(. + {weekly: quota_weekly($prow; .)})) as $rows |
       (evidence($rows)) as $bounds |
       (floor_state($c.floor; $p; $lane)) as $profile_floor_state |
       if any($rows[]; (.runway.status // "") == "exhausted_now") then
@@ -710,13 +715,13 @@ RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg non
       elif any($rows[]; .status != "known") then
         ($rows | map(select(.status != "known")) | first) as $bad |
         {profile: $c, provider: $p, bounds: $bounds, scope: $bad.scope, eligible: true, unranked: true, unknown: true, reason: "quota row \($bad.scope) unknown: not rankable"}
-      elif any($rows[]; (.selection.spendPriority | type) != "number") then
-        ($rows | map(select((.selection.spendPriority | type) != "number")) | first) as $bad |
-        {profile: $c, provider: $p, bounds: $bounds, scope: $bad.scope, pct: $bad.effectivePercentRemaining, runway: $bad.runway.status, eligible: true, unranked: true, reason: "spendPriority missing or non-numeric at \($bad.scope): not rankable"}
+      elif any($rows[]; .weekly.value == null) then
+        ($rows | map(select(.weekly.value == null)) | first) as $bad |
+        {profile: $c, provider: $p, bounds: $bounds, scope: $bad.scope, pct: $bad.effectivePercentRemaining, runway: $bad.runway.status, eligible: true, unranked: true, reason: "weekly score unknown at \($bad.scope) (\($bad.weekly.why)): not rankable"}
       else
-        ($rows | min_by(.selection.spendPriority)) as $limiting |
+        ($rows | min_by(.weekly.value)) as $limiting |
         {profile: $c, provider: $p, bounds: $bounds, scope: $limiting.scope, pct: $limiting.effectivePercentRemaining,
-         spendPriority: $limiting.selection.spendPriority, runway: $limiting.runway.status, eligible: true, reason: "ok"}
+         weeklyScore: $limiting.weekly.value, runway: $limiting.runway.status, eligible: true, reason: "ok"}
       end
     end;
   def rule_at($c):
@@ -791,9 +796,9 @@ RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg non
         (if ($preferred | length) > 0 then " in preferred provider \($cfg.preferred_provider); uncertainty does not authorize fallback" else "" end)),
       note: $sel.note, candidates: $cands}
     else
-      (if $sq then ($elig | first) else ($elig | max_by(.spendPriority)) end) as $best |
-      (if $sq then 1 else ([$elig[] | select(.spendPriority == $best.spendPriority)] | length) end) as $ties |
-      if $ties > 1 then $ev + {status: "escalate", reason: "genuine spendPriority tie", note: $sel.note, candidates: $cands}
+      (if $sq then ($elig | first) else ($elig | max_by(.weeklyScore)) end) as $best |
+      (if $sq then 1 else ([$elig[] | select(.weeklyScore == $best.weeklyScore)] | length) end) as $ties |
+      if $ties > 1 then $ev + {status: "escalate", reason: "genuine weekly score tie", note: $sel.note, candidates: $cands}
       else $ev + {status: "clear", note: $sel.note, candidates: $cands, chosen: $best}
         + (if ($unranked | length) > 0 then
              {unranked_note: "\($unranked | length) eligible candidate(s) unranked (\([$unranked[].provider] | unique | join(", ")))"}
@@ -818,7 +823,7 @@ TEXT=$(jq -r '
   (if .unranked_note then "  note: \(.unranked_note | flat)" else empty end),
   (.candidates[]? | "  candidate: \(.profile.harness | flat):\(show(.profile.model))"
       + (if .provider then "  provider=\(.provider | flat)" else "" end)
-      + (if .scope then "  scope=\(.scope | flat)  remaining=\(show(.pct))%  spendPriority=\(show(.spendPriority))  runway=\(show(.runway))" else "" end)
+      + (if .scope then "  scope=\(.scope | flat)  remaining=\(show(.pct))%  weeklyScore=\(show(.weeklyScore))  runway=\(show(.runway))" else "" end)
       + (if (.bounds // [] | length) > 1 then "  bounds=" + ([.bounds[] | "\(.scope | flat):\(show(.pct))%/\((.runway // .status) | flat)"] | join(",")) else "" end)
       + "  -> " + (if .unranked then "eligible, unranked: \(.reason | flat): disclosed uncertainty" elif .sq then "eligible (quota ranking off: home declares a single shared quota)" elif .eligible then "eligible" else "not eligible: \(.reason | flat)" end)),
   (if .chosen then "  profile: --harness \(.chosen.profile.harness | shell_arg)"

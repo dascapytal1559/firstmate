@@ -34,12 +34,27 @@ t3_login() {
   fi
 }
 
-# account <dir> <all_models-percent> <all_models-spendPriority> [runway] [usableRunwaySeconds]
+# WITH_WEEKS: each scope's selection spendPriority is the weekly score the
+# test states; publish it as a weekly window whose pace gives that score under
+# quota-axi's per-window formula, beside an untouched 5-hour window bounding
+# every scope, and set quota-axi's own spendPriority to the perfect 1 that
+# untouched window would earn, so a row shows the week's score alone.
+# shellcheck disable=SC2016  # jq program text: its $names are jq variables.
+WITH_WEEKS='
+  def with_weeks:
+    .providers[] |= (
+      .windows = ([{id: "five_hour", kind: "session", percentRemaining: 100}] +
+        [.quotaSemantics.effectiveAvailability[] | {id: "week:\(.scope)", kind: "weekly", percentRemaining: 50,
+          pace: {status: "behind", timeRemainingPercent: 50, cycleSeconds: 604800, burnMultiple: (1 - .selection.spendPriority)}}])
+      | .quotaSemantics.effectiveAvailability |= map(. + {boundedBy: ["five_hour", "week:\(.scope)"], selection: {status: "known", spendPriority: 1}}));
+'
+
+# account <dir> <all_models-percent> <all_models-weekly-score> [runway] [usableRunwaySeconds]
 # A Codex home whose T3 reading reports these numbers.
 account() {
   local dir=$1 pct=$2 sp=$3 runway=${4:-through_reset} seconds=${5:-}
   mkdir -p "$dir"
-  jq -n --argjson pct "$pct" --argjson sp "$sp" --arg runway "$runway" --arg seconds "$seconds" '{
+  jq -n --argjson pct "$pct" --argjson sp "$sp" --arg runway "$runway" --arg seconds "$seconds" "$WITH_WEEKS"'{
     schemaVersion: 5,
     providers: [{
       provider: "codex",
@@ -54,7 +69,7 @@ account() {
         ]
       }
     }]
-  }' > "$dir/quota.json"
+  } | with_weeks' > "$dir/quota.json"
   t3_login "$dir"
 }
 
@@ -77,18 +92,18 @@ test_each_codex_home_prints_its_own_rows() {
   out=$(run_tool); rc=$?
   expect_code 0 "$rc" "measuring two declared Codex accounts should succeed: $out"
   assert_contains "$out" "codex-account-quota:" "the block should name Codex"
-  assert_contains "$out" "row: $CASE/work  root=$CASE/work  scope=all_models  status=known  remaining=70%  spendPriority=0.2  runway=through_reset" \
+  assert_contains "$out" "row: $CASE/work  root=$CASE/work  scope=all_models  status=known  remaining=70%  weeklyScore=0.2  runway=through_reset" \
     "the first account's own row should be shown"
-  assert_contains "$out" "row: $CASE/personal  root=$CASE/personal  scope=all_models  status=known  remaining=30%  spendPriority=0.9  runway=projected_exhaustion  usableRunwaySeconds=2700  confidence=established" \
+  assert_contains "$out" "row: $CASE/personal  root=$CASE/personal  scope=all_models  status=known  remaining=30%  weeklyScore=0.9  runway=projected_exhaustion  usableRunwaySeconds=2700  confidence=established" \
     "the second account's own row and runway seconds should be shown"
   assert_not_contains "$out" "scope=model:gpt-5.5" "a model scope does not apply without --model"
   assert_no_choice "$out"
-  assert_grep "$CASE/work|--provider codex --json" "$CASE/reads" \
+  assert_grep "$CASE/work|--provider codex --full --json" "$CASE/reads" \
     "the first account should be read in isolation from its own login's T3 reading"
-  assert_grep "$CASE/personal|--provider codex --json" "$CASE/reads" \
+  assert_grep "$CASE/personal|--provider codex --full --json" "$CASE/reads" \
     "the second account should be read in isolation from its own login's T3 reading"
   out=$(run_tool --model gpt-5.5)
-  assert_contains "$out" "row: $CASE/work  root=$CASE/work  scope=model:gpt-5.5  status=known  remaining=40%  spendPriority=0.7" \
+  assert_contains "$out" "row: $CASE/work  root=$CASE/work  scope=model:gpt-5.5  status=known  remaining=40%  weeklyScore=0.7" \
     "the model scope should be printed for that model"
   pass "each declared Codex home prints its own quota rows, read from its own login's T3 reading"
 }
@@ -105,7 +120,7 @@ test_ordinary_unreadable_and_rate_limited_codex_accounts() {
   t3_login "$CASE/limited"
   printf '%s\n' ordinary "$CASE/unread" "$CASE/limited" > "$HOME_DIR/config/codex-accounts"
   out=$(run_tool)
-  assert_contains "$out" "row: ordinary  root=$CASE/user-home/.codex  scope=all_models  status=known  remaining=50%  spendPriority=0.3" \
+  assert_contains "$out" "row: ordinary  root=$CASE/user-home/.codex  scope=all_models  status=known  remaining=50%  weeklyScore=0.3" \
     "ordinary should be measured from ~/.codex"
   assert_contains "$out" "row: $CASE/unread  root=$CASE/unread  uncertainty: no T3 instance answers codex login $CASE/unread; reported unknown" \
     "a login T3 does not read is disclosed uncertainty"

@@ -3078,3 +3078,33 @@ There is no override flag; a landing that must go ahead without a switch-on stil
 
 The evidence: new cases in the local-landing suite (a report with no tag refused as not ready, `none` landing, an unapplied item refused and named with the command to run again, an applied one landing, and the declarations that are not ready), and in the PR-merge, reviewed-line and worker-state suites for the same refusals.
 The landing, PR-merge, PR-registration, ready-report, review, cleanup, delivery, session-start and away suites now write the tagged report and pass, apart from two failures that come from where they ran, not from this change: the fleet-ledger suite's cleanup case fails the same way on the code before it when run inside a T3 Code worker, and the away-launch suite's Herdr case needs a running Herdr session.
+
+## 112. The week alone ranks accounts (7 December 2026)
+
+![7 Dec: before, Gemini's untouched 5-hour window scored a perfect 1.00 and won over Claude account 3's 0.82; after, the week alone ranks, Claude account 3 scores 0.85 against account 1's 0.20 for the same leftover, and an untouched week is unknown](media/ranking-by-the-week.svg)
+
+The captain's ask:
+
+> We should be ignoring the 5 hour windows. When it comes to the scoring. We can use the 5 hour windows to, like, as a binary gate on whether or not to start workers there because the 5 hour window blocks us. But it's the weekly that actually is, you know, the scoring part because that's the scarce part. 5 hours is more just like a sort of limit on the short-term burst. So yeah, score, please ignore 5 hour window.
+>
+> (7 December 2026)
+
+On an extra push for accounts close to their weekly reset he said "You pick a curve for me", and the pick is no extra rule: the score already divides the leftover by the share of the week left, so the same 6 points left over scored 0.85 on an account resetting in 12 hours and 0.20 on one with about two days to go.
+
+On 7 December worker routing still used quota-axi's `spendPriority`, which averages every window that bounds a scope, the 5-hour window included.
+A Gemini model's untouched 5-hour window scored a perfect 1.00 against Claude account 3's 0.82, so a worker went to Gemini, and Gemini's score went negative within minutes of that one worker starting.
+
+What was built:
+
+- **One weekly score.** `quota_weekly` in `bin/fm-quota-axi-lib.sh` applies quota-axi's own per-window formula (the allowance projected to reach reset unused, divided by the share of the cycle left, weighted by cycle length) to a scope's bounding windows with the 5-hour ones left out.
+  It reads the per-window pace figures quota-axi already publishes in its full JSON report, so quota-axi itself is unchanged.
+- **Every ranking at a start uses it.** The Claude account pick in the sizing step, the typed dispatch resolver, the per-account readings, and the `quota-array-dispatch` skill's choice among profiles, which reads it from the new `bin/fm-quota.sh weekly`.
+- **The 5-hour window is a yes/no check only.** The sizing step still refuses a start the 5-hour window cannot hold, and the skill's runway gates still apply.
+
+The choices made:
+
+- A week with nothing used yet is unknown rather than a perfect score, and ranks after every measured one; upstream counts such a window as burn-free.
+- Where a scope has more than one weekly window (a Fable job's week and its Fable allowance), they are weighted as quota-axi weights them, so a scope with no 5-hour and no untouched window scores exactly what quota-axi's `spendPriority` says.
+- No end-of-week switch or urgency modifier was added.
+
+The evidence: the sizing suite gains the 7 December case (an untouched 5-hour window no longer outranks an account whose week scores higher) and an account near its reset outranking one with the same leftover further from it; the resolver suite gains the same 7 December case across providers; the quota-reading suite checks the weekly view against a fixture and against the installed quota-axi; and the per-account, Fable-floor, sizing and resolver suites pass.

@@ -13,6 +13,7 @@ This skill is the single owner of the completion-aware profile-array selection p
 This skill also holds the intake boundary, malformed-config refusal, every-candidate accounting, and strongest-reasoning and tie rules moved here from `AGENTS.md` section 4; `task-dispatch` owns its load trigger.
 `harness-adapters` owns harness verification, model/provider discovery, and effort fallback.
 `quota-axi` remains data-only: it publishes `spendPriority` as a comparable scalar and never recommends, selects, ranks, or infers a route.
+This fork ranks by the weekly score instead of `spendPriority`; [Rank by weekly score](#rank-by-weekly-score) says why.
 Do not add a daemon, opaque composite score, routing wrapper, hard-coded model-specific policy, or producer-side route recommendation.
 The [worker helper](../../../bin/fm-quota-choose.sh) and [typed resolver](../../../docs/configuration.md#typed-dispatch-resolution-env-fm_dispatch_provider-fm_dispatch_model) own their deterministic mapping boundaries.
 
@@ -20,8 +21,8 @@ The [worker helper](../../../bin/fm-quota-choose.sh) and [typed resolver](../../
 
 These lines moved word for word from `AGENTS.md` section 4.
 
-Firstmate alone resolves a matched profile array: begin with `quota-axi`'s default TOON at that intake, using the skill's narrow TOON-then-`--json` fallback only for genuine ambiguity, evaluate every configured candidate against that current output, and choose under the skill's `preferred_provider` procedure with inspectable `spendPriority` as the one quota-perspective ranker after its eligibility, reasoning-class, and runway-feasibility gates.
-Account for every candidate with the catalog evidence, provider relationship, applicable quota and authentication facts, remaining uncertainty, fit and reasoning class, and the spendPriority and runway evidence used in selection; never omit a candidate, guess, fall back silently, or call the result quota-informed without them.
+Firstmate alone resolves a matched profile array: begin with `quota-axi`'s default TOON at that intake, using the skill's narrow TOON-then-`--json` fallback only for genuine ambiguity, evaluate every configured candidate against that current output, and choose under the skill's `preferred_provider` procedure with the inspectable weekly score as the one quota-perspective ranker after its eligibility, reasoning-class, and runway-feasibility gates.
+Account for every candidate with the catalog evidence, provider relationship, applicable quota and authentication facts, remaining uncertainty, fit and reasoning class, and the weekly score and runway evidence used in selection; never omit a candidate, guess, fall back silently, or call the result quota-informed without them.
 Establish model support and provider family from that harness's own authoritative catalog, then apply the [account and scope matching rules in `quota-array-dispatch`](#1-eligibility).
 When the home's `config/crew-dispatch.json` declares `"shared_quota": true`, make no quota-axi call and apply no quota gate or ranking: choose by the matched rule's declared profile order and reasoning class (`preferred_provider` still narrows the pool; declared order then picks within it), accounting for every candidate with quota ranking off by home declaration (schema: `docs/configuration.md` "Crew dispatch profiles").
 Missing model-level quota, a missing authentication source, unmeasurable headroom, or unmodeled authentication is disclosed uncertainty that keeps a candidate eligible, never a credential or login escalation.
@@ -32,8 +33,8 @@ Break genuine evidence ties without array-order or harness bias.
 
 ## Shared-quota opt-out
 
-When the home's `config/crew-dispatch.json` declares a top-level `"shared_quota": true`, this home draws every provider's usage from one single shared budget, so per-provider quota rows do not describe what is left, and this skill's quota snapshot, the quota parts of the eligibility and runway gates, and `spendPriority` ranking are off by home declaration.
-Make no `quota-axi` call, apply no quota row, quota floor, runway gate, or `spendPriority` rank, and choose the matched rule's first declared profile that its authoritative catalog supports and that meets the required reasoning class; catalog eligibility and reasoning-class fit still apply.
+When the home's `config/crew-dispatch.json` declares a top-level `"shared_quota": true`, this home draws every provider's usage from one single shared budget, so per-provider quota rows do not describe what is left, and this skill's quota snapshot, the quota parts of the eligibility and runway gates, and weekly score ranking are off by home declaration.
+Make no `quota-axi` call, apply no quota row, quota floor, runway gate, or weekly score rank, and choose the matched rule's first declared profile that its authoritative catalog supports and that meets the required reasoning class; catalog eligibility and reasoning-class fit still apply.
 `preferred_provider` is not a quota signal, so it still applies: `preferred_provider` still narrows the pool; declared order then picks within it.
 Account for every candidate as always, stating in place of quota evidence that quota ranking is off by home declaration.
 The declared value must be a boolean; anything else is an actionable configuration error.
@@ -60,7 +61,7 @@ It never removes this skill's authority, and its `ambiguous`, `escalate`, and `e
 When the home declares `config/claude-accounts` or `config/codex-accounts`, each candidate on that runner is one candidate per declared account, and the spawn needs the chosen account as `--account <entry>`.
 Measure them with `bin/fm-claude-account-quota.sh [--model <model>]` or `bin/fm-codex-account-quota.sh [--model <model>]` instead of the default TOON's single `claude` or `codex` row, which reads only the ambient account; `bin/fm-account-quota-lib.sh` owns the per-account read and output.
 It prints data only, never a choice: each account's applicable scopes and any uncertainty it could not measure.
-Apply the three gates below to each account's rows, taking a projected runway's time from the row's own `usableRunwaySeconds`, rank the eligible ones by their limiting scope's `spendPriority` exactly as for profiles, and pass the chosen entry as `--account <entry>`.
+Apply the three gates below to each account's rows, taking a projected runway's time from the row's own `usableRunwaySeconds`, rank the eligible ones by their limiting scope's `weeklyScore` exactly as for profiles, and pass the chosen entry as `--account <entry>`.
 A genuine tie or no rankable account is the same terminal case as below: decide in the open from the rows or ask the captain, never by file order.
 Account for every declared account in the rationale, including unmeasured ones.
 A typed-resolver `clear` profile for a runner with a declared list still needs this step's `--account`.
@@ -69,31 +70,30 @@ When the home has `config/worker-sizing.json`, skip this section for Claude: `bi
 
 ## Read the default TOON
 
-When the home declares the [shared-quota opt-out](#shared-quota-opt-out), skip this section's quota reading and every quota-derived check built on it (quota rows, floors, runway, and `spendPriority`); catalog eligibility and reasoning-class fit still apply.
+When the home declares the [shared-quota opt-out](#shared-quota-opt-out), skip this section's quota reading and every quota-derived check built on it (quota rows, floors, runway, and the weekly score); catalog eligibility and reasoning-class fit still apply.
 Start each intake by running `bin/fm-quota.sh` once with no `--json`, and reuse that TOON for every candidate.
 It is quota-axi's own TOON, computed from the usage readings T3 Code already keeps ([`docs/configuration.md`](../../../docs/configuration.md#quota-readings-from-t3) owns that contract), so never run `quota-axi` itself for limits.
 Each `fm-quota: <reason>` line it prints on standard error names an account with no usable reading; that account is missing from the TOON, which is disclosed uncertainty, never a fresh figure.
 Several accounts of one provider, such as several Claude T3 instances, are separate `accountKey` lanes, the standing instance's account being the `default` row.
-Post-consolidation quota-axi (the floor owned by `bin/fm-quota-axi-lib.sh`) puts `spendPriority` in the default `quota[]` block beside `effectivePercentRemaining`, `runway`, `confidence`, `limitedBy`, and `resetsAt`.
+Post-consolidation quota-axi (the floor owned by `bin/fm-quota-axi-lib.sh`) puts `spendPriority` in the default `quota[]` block beside `effectivePercentRemaining`, `runway`, `confidence`, `limitedBy`, and `resetsAt`; this fork does not rank by that column.
 Sparse `exhaustion[]` carries finite-runway seconds only for `projected_exhaustion` and `exhausted_now`.
 Sparse `attention[]` names auth, stale, and unmeasurable facts.
-`spendPriority` is THE quota-perspective ranker.
+The weekly score is THE quota-perspective ranker: run `bin/fm-quota.sh weekly` once at the same intake and read each candidate's scope from its `weeklyScore=` lines (its header owns the output).
 It already computes the economics that older instructions reconstructed by hand from headroom, pace, reserve, and window-id lists; do not recompute those.
 Do not read `--json` on the normal path, and do not reach for `--full` to rebuild that economics.
 
-After reading the TOON, fall back to one `bin/fm-quota.sh --json` call only when that TOON is genuinely ambiguous for the decision, or when the installed quota-axi is somehow below the floor so its TOON lacks `spendPriority`.
-Ambiguous means a candidate's `spendPriority` is the literal `unknown` or unmeasurable, a real tie still needs extra evidence, or a candidate's eligibility is unclear from `quota[]` plus `attention[]`.
-The fallback therefore has an explicit TOON-then-JSON call sequence; reuse its JSON result and do not take any further quota snapshots.
-Below-floor is rare: bootstrap enforces `FM_QUOTA_AXI_MIN` and normally reports `OUTDATED` before dispatch; if an intake somehow reaches an older build whose TOON lacks `spendPriority`, use the defensive `--json` fallback rather than treating the missing scalar as healthy.
+After reading the TOON, fall back to one `bin/fm-quota.sh --json` call only when that TOON is genuinely ambiguous for the decision.
+Ambiguous means a real tie still needs extra evidence, or a candidate's eligibility is unclear from `quota[]` plus `attention[]`; an `unknown` weekly score is not ambiguity, because its `why=` already names the cause.
+The fallback therefore has an explicit TOON-then-JSON call sequence beside the one weekly read; reuse its JSON result and do not take any further quota snapshots.
 `--json` is a defensive belt, not a habit; never reach for it because it feels more complete.
 Read `quota-axi auth --json` only when a candidate's credential surface is in question.
 
 For each candidate, preserve explicit `harness`, `model`, and `provider`; `harness-adapters` owns identity, and model/provider never infer harness.
 
-## Three gates, then provider preference and spendPriority
+## Three gates, then provider preference and the weekly score
 
 Apply the three cheap orthogonal gates first.
-`spendPriority` ranks only among candidates that pass all three.
+The weekly score ranks only among candidates that pass all three.
 It cannot override a hard-gate failure, and it is never hidden inside a new composite score.
 
 ### 1. Eligibility
@@ -133,19 +133,26 @@ Malformed configuration is an actionable error, not a candidate to rank around.
 ### 2. Reasoning-class fit
 
 Keep only candidates that meet the required reasoning class for this task (a simple bug fix versus very-difficult design).
-Never use `spendPriority` or remaining quota to silently replace that class.
+Never use the weekly score or remaining quota to silently replace that class.
 When every remaining candidate is tight, dispatch inside the strongest-reasoning class if one of those candidates can proceed, or stop and report that the strongest-class choice cannot proceed rather than downgrading it to spend or conserve quota.
 
 ### 3. Runway feasibility floor
 
-Known runway that will not last until the inspectable likely-completion horizon fails this gate, even when that candidate has the highest `spendPriority`.
+Known runway that will not last until the inspectable likely-completion horizon fails this gate, even when that candidate has the highest weekly score.
 Read `runway` from the `quota[]` row: `through_reset` passes this generic feasibility floor because the window reaches its refill without exhausting; never compare its `resetsAt` with the completion horizon as though reset were an exhaustion deadline.
 `exhausted_now` is zero, and `projected_exhaustion` uses the matching `exhaustion[]` row's `usableRunwaySeconds`.
-A high `spendPriority` on a nearly empty window that will exhaust soon must not route into a mid-task stall.
+A high weekly score on a nearly empty window that will exhaust soon must not route into a mid-task stall.
 Unknown or unmeasurable runway stays eligible with disclosed uncertainty and is never assumed to pass.
 Do not invent a generic percentage floor, and honor an explicit captain floor for a candidate when one exists.
 
-## Rank by spendPriority
+## Rank by weekly score
+
+A candidate's weekly score is the weekly score of its limiting (lowest) applicable scope.
+It is quota-axi's own per-window formula applied to the scope's weekly windows alone; `quota_weekly` in [`bin/fm-quota-axi-lib.sh`](../../../bin/fm-quota-axi-lib.sh) owns it.
+Upstream ranks by quota-axi's `spendPriority`, which averages every bounding window of a scope, 5-hour windows included.
+This fork leaves the 5-hour window out of the ranking: the week is the scarce allowance, and the 5-hour window only caps a short burst, so it stays a yes/no check through the gates above (and through sizing for Claude).
+On 7 Dec an untouched 5-hour window's perfect score routed a worker to an account whose week went overdrawn within minutes.
+An account near its weekly reset already scores higher for the same projected leftover, so no extra urgency rule applies.
 
 Among candidates that pass all three gates, first apply the optional top-level `preferred_provider` from `config/crew-dispatch.json`.
 Its schema is owned by [Crew dispatch profiles](../../../docs/configuration.md#crew-dispatch-profiles-configcrew-dispatchjson).
@@ -158,11 +165,12 @@ When no matched profile belongs to the preferred family, preserve the rule's can
 With the field absent, keep the existing candidate set unchanged.
 Print the preferred-family decision, including the reason for any fallback.
 
-Within the resulting candidate set, pick the highest known `spendPriority`.
+Within the resulting candidate set, pick the highest known weekly score.
 A higher known scalar is better: positive means paid allowance is on track to reach reset unused, `0` is exact utilization, and negative means overdrawn against the reset clock.
 Rank only from comparable known scalars.
-Never treat absent, `unknown`, or unmeasurable `spendPriority` as zero or as healthy; `0` means exact utilization, a different claim from unknown.
-An unknown `spendPriority` keeps the candidate eligible with disclosed uncertainty.
+Never treat an absent, `unknown`, or unmeasurable weekly score as zero or as healthy; `0` means exact utilization, a different claim from unknown.
+An untouched week is unknown, never a perfect score.
+An unknown weekly score keeps the candidate eligible with disclosed uncertainty.
 Prefer known viable evidence when otherwise comparable.
 After the permitted TOON-to-JSON fallback, escalate to Firstmate instead of routing if no candidate can be ranked or runway uncertainty prevents proving the feasibility floor for any candidate that could be selected.
 Never resolve that terminal uncertainty by treating unknown as healthy or by choosing arbitrarily.
@@ -170,12 +178,12 @@ Show the scalar or the literal `unknown` in the rationale; do not hide it in a s
 
 Do not compare headroom against runway by hand.
 Do not use pace or signed reserve as a later tie-break layer.
-Do not read `aheadWindowIds`, `behindWindowIds`, `onPaceWindowIds`, `limitingWindowIds`, or other window-id lists to reconstruct what `spendPriority` already computed.
+Do not read `aheadWindowIds`, `behindWindowIds`, `onPaceWindowIds`, `limitingWindowIds`, or other window-id lists to reconstruct what the weekly score already computed.
 
 Genuine ties: stop and report every tied candidate for captain choice.
 Do not select by array order, harness name, or another arbitrary identity ordering.
 Report duplicate concrete profiles as a configuration error.
 
-Account for every candidate visibly before selecting or escalating, naming its catalog evidence, provider relation, applicable quota and authentication facts, remaining uncertainty, fit and reasoning class, `spendPriority`, and runway-versus-horizon result.
+Account for every candidate visibly before selecting or escalating, naming its catalog evidence, provider relation, applicable quota and authentication facts, remaining uncertainty, fit and reasoning class, weekly score, and runway-versus-horizon result.
 A blocked credential report must name `harness`, `model`, authentication surface, and concrete failure evidence; never emit a bare `Grok unauthenticated` statement.
 Never conclude with an unexplained "best quota" label.

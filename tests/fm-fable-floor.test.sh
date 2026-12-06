@@ -5,7 +5,7 @@
 #
 # Every login folder is a fake T3 instance with a fresh reading, so
 # bin/fm-quota.sh answers it; the fake quota-axi answers with a quota-axi
-# --json snapshot fixture from <login-folder>/quota.json (the ordinary login,
+# --full --json snapshot fixture from <login-folder>/quota.json (the ordinary login,
 # an instance with no homePath, answers from <case>/ordinary) and logs the
 # login folder and arguments of every read (tests/fixtures.sh owns both
 # fakes). No test reads a real account.
@@ -131,7 +131,7 @@ test_measured_values_at_or_below_a_floor_refuse() {
   out=$(run_tool --model "$FABLE" --backend tmux --root "$CASE/dry"); rc=$?
   expect_code 3 "$rc" "an exhausted_now Fable runway must refuse above the floor"
   assert_contains "$out" "Fable allowance exhausted now" "the exhausted runway is named"
-  assert_grep "$CASE/fable-low|--provider claude --json" "$CASE/reads" \
+  assert_grep "$CASE/fable-low|--provider claude --full --json" "$CASE/reads" \
     "the read is T3's reading of the account's own folder, with no caller fixture or profile list leaking in"
   pass "a measured window at or below its floor, or an exhausted runway, refuses"
 }

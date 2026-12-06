@@ -9,8 +9,8 @@
 # caches/<instance>.json, the shapes T3 saves). The snapshot subcommand shows
 # the mapping without quota-axi; a fake quota-axi shows how the snapshot is
 # handed over. When a real quota-axi is installed, the last case proves it
-# reads the snapshot and computes spendPriority from it - offline, since the
-# snapshot alone answers.
+# reads the snapshot and computes spendPriority and the weekly score from it -
+# offline, since the snapshot alone answers.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -62,7 +62,7 @@ ago() { jq -rn --argjson s "$((NOW_EPOCH - $1))" '$s | todate'; }
 # run_tool [snapshot] [args...]: the tool on this case's T3 folder and clock.
 run_tool() {
   local sub=
-  [ "${1-}" != snapshot ] || { sub=snapshot; shift; }
+  case "${1-}" in snapshot|weekly) sub=$1; shift ;; esac
   env -i HOME="$CASE/user-home" PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" FM_QUOTA_NOW="$NOW_EPOCH" \
     ${FM_QUOTA_MAX_AGE+FM_QUOTA_MAX_AGE="$FM_QUOTA_MAX_AGE"} \
     CLAUDE_CONFIG_DIR="$CASE/ambient-claude" CODEX_HOME="$CASE/ambient-codex" \
@@ -205,6 +205,45 @@ test_quota_axi_answers_from_the_snapshot_alone() {
   pass "quota-axi answers from the snapshot alone, with no live login in reach"
 }
 
+test_weekly_prints_the_weeks_score_of_every_scope() {
+  local out rc
+  new_case weekly
+  reading claudeAgent claudeAgent a@example.test "$(ago 60)" "$CLAUDE_W"
+  # quota-axi's --full --json report: claude's all_models scope is bounded by a
+  # 5-hour window burning fast and a week projecting 10 points unused with 40%
+  # of it left; agy's Gemini week is untouched.
+  cat > "$CASE/report.json" <<'JSON'
+{"schemaVersion": 5, "providers": [
+  {"provider": "claude", "windows": [
+     {"id": "five_hour", "kind": "session", "percentRemaining": 10,
+      "pace": {"status": "ahead", "burnMultiple": 3, "timeRemainingPercent": 80, "cycleSeconds": 18000}},
+     {"id": "seven_day", "kind": "weekly", "percentRemaining": 50,
+      "pace": {"status": "behind", "burnMultiple": 1, "timeRemainingPercent": 40, "cycleSeconds": 604800}}],
+   "quotaSemantics": {"status": "known", "effectiveAvailability": [
+     {"scope": "all_models", "status": "known", "boundedBy": ["five_hour", "seven_day"], "selection": {"status": "known", "spendPriority": -0.5}}]}},
+  {"provider": "agy", "accountKey": "default", "windows": [
+     {"id": "gemini_5h", "kind": "session", "percentRemaining": 100},
+     {"id": "gemini_weekly", "kind": "weekly", "percentRemaining": 100,
+      "pace": {"status": "behind", "timeRemainingPercent": 100, "cycleSeconds": 604800}}],
+   "quotaSemantics": {"status": "known", "effectiveAvailability": [
+     {"scope": "gemini", "status": "known", "boundedBy": ["gemini_5h", "gemini_weekly"], "selection": {"status": "known", "spendPriority": 1}}]}}]}
+JSON
+  cat > "$FAKEBIN/quota-axi" <<SH
+#!/usr/bin/env bash
+printf 'args=%s\n' "\$*" >> '$CASE/calls'
+cat '$CASE/report.json'
+SH
+  out=$(run_tool weekly 2>/dev/null); rc=$?
+  expect_code 0 "$rc" "weekly passes quota-axi's exit status"
+  assert_grep 'args=--full --json --provider claude' "$CASE/calls" "weekly reads quota-axi's full report once, for the providers T3 reads"
+  assert_equals "weekly:
+  provider=claude scope=all_models weeklyScore=0.25 windows=seven_day
+  provider=agy account=default scope=gemini weeklyScore=unknown windows=gemini_weekly why=untouched" "$out" \
+    "each scope's score is its week's alone, and an untouched week is unknown"
+  out=$(run_tool weekly --provider claude 2>&1); expect_code 2 "$?" "weekly takes no quota-axi arguments"
+  pass "weekly prints each scope's weekly score, leaving out the 5-hour window"
+}
+
 test_another_t3_environment_is_never_read() {
   local out err
   new_case env
@@ -246,6 +285,10 @@ test_real_quota_axi_reads_the_snapshot() {
   out=$(env -i HOME="$CASE/user-home" PATH="$(dirname "$real"):$PATH" FM_HOME="$HOME_DIR" \
     "$TOOL" --t3-home "$T3" 2>/dev/null)
   assert_contains "$out" ",reused,\"last refreshed " "the TOON names the reading's real age"
+  out=$(env -i HOME="$CASE/user-home" PATH="$(dirname "$real"):$PATH" FM_HOME="$HOME_DIR" \
+    "$TOOL" weekly --t3-home "$T3" 2>/dev/null)
+  printf '%s\n' "$out" | grep -Eq '^  provider=claude scope=all_models weeklyScore=-?[0-9.]+ windows=seven_day$' ||
+    fail "the weekly score is computed from the real full report's week alone: $out"
   pass "the installed quota-axi ($("$real" --version 2>/dev/null | head -1)) reads the snapshot offline"
 }
 
@@ -254,6 +297,7 @@ test_old_unavailable_and_unmappable_readings_are_unknown
 test_claude_accounts_are_lanes_with_the_standing_one_default
 test_one_account_is_selected_by_instance_or_login
 test_quota_axi_answers_from_the_snapshot_alone
+test_weekly_prints_the_weeks_score_of_every_scope
 test_another_t3_environment_is_never_read
 test_real_quota_axi_reads_the_snapshot
 

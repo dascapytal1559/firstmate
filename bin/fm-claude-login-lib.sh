@@ -36,10 +36,11 @@
 #
 # fm_claude_login_read <t3-home-setting> <root> <seconds> <out-file>
 #   One bounded
-#     bin/fm-quota.sh [--t3-home <setting>] --login claude:<root> --provider claude --json
+#     bin/fm-quota.sh [--t3-home <setting>] --login claude:<root> --provider claude --full --json
 #   (empty <root> is the ordinary login): the reading T3 keeps for the T3
 #   instance whose login folder is <root>, as quota-axi's snapshot of that one
-#   account. Nothing asks the vendor; bin/fm-quota.sh owns the reading, its
+#   account, with the per-window pace figures the weekly score reads
+#   (bin/fm-quota-axi-lib.sh). Nothing asks the vendor; bin/fm-quota.sh owns the reading, its
 #   age limit, and why a login is unknown. fm-quota.sh's stderr (one line per
 #   reason the account is unknown) goes to <out-file>.note. Returns 0 when
 #   <out-file> holds a valid snapshot (a nonzero exit that still prints one
@@ -125,6 +126,6 @@ fm_claude_login_read() {  # <t3-home-setting> <root> <seconds> <out-file>
   command -v quota-axi >/dev/null 2>&1 || return 1
   [ -z "$t3_home" ] || args+=(--t3-home "$t3_home")
   fm_run_timed "$seconds" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-quota.sh" ${args[@]+"${args[@]}"} \
-    --login "claude:$root" --provider claude --json > "$out" 2> "$out.note" </dev/null || :
+    --login "claude:$root" --provider claude --full --json > "$out" 2> "$out.note" </dev/null || :
   fm_quota_json_valid < "$out"
 }

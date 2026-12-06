@@ -34,12 +34,27 @@ t3_login() {
   fi
 }
 
-# account <dir> <all_models-percent> <all_models-spendPriority> [runway] [model-scope-spendPriority] [usableRunwaySeconds]
+# WITH_WEEKS: each scope's selection spendPriority is the weekly score the
+# test states; publish it as a weekly window whose pace gives that score under
+# quota-axi's per-window formula, beside an untouched 5-hour window bounding
+# every scope, and set quota-axi's own spendPriority to the perfect 1 that
+# untouched window would earn, so a row shows the week's score alone.
+# shellcheck disable=SC2016  # jq program text: its $names are jq variables.
+WITH_WEEKS='
+  def with_weeks:
+    .providers[] |= (
+      .windows = ([{id: "five_hour", kind: "session", percentRemaining: 100}] +
+        [.quotaSemantics.effectiveAvailability[] | {id: "week:\(.scope)", kind: "weekly", percentRemaining: 50,
+          pace: {status: "behind", timeRemainingPercent: 50, cycleSeconds: 604800, burnMultiple: (1 - .selection.spendPriority)}}])
+      | .quotaSemantics.effectiveAvailability |= map(. + {boundedBy: ["five_hour", "week:\(.scope)"], selection: {status: "known", spendPriority: 1}}));
+'
+
+# account <dir> <all_models-percent> <all_models-weekly-score> [runway] [model-scope-weekly-score] [usableRunwaySeconds]
 # A Claude root whose T3 reading reports these numbers.
 account() {
   local dir=$1 pct=$2 sp=$3 runway=${4:-through_reset} model_sp=${5:-} seconds=${6:-}
   mkdir -p "$dir"
-  jq -n --argjson pct "$pct" --argjson sp "$sp" --arg runway "$runway" --arg model_sp "$model_sp" --arg seconds "$seconds" '{
+  jq -n --argjson pct "$pct" --argjson sp "$sp" --arg runway "$runway" --arg model_sp "$model_sp" --arg seconds "$seconds" "$WITH_WEEKS"'{
     schemaVersion: 5,
     providers: [{
       provider: "claude",
@@ -55,7 +70,7 @@ account() {
         ] end))
       }
     }]
-  }' > "$dir/quota.json"
+  } | with_weeks' > "$dir/quota.json"
   t3_login "$dir"
 }
 
@@ -96,11 +111,11 @@ test_two_accounts_print_their_own_rows() {
   printf '%s\n%s\n' "$CASE/a" "$CASE/b" > "$HOME_DIR/config/claude-accounts"
   out=$(run_tool); rc=$?
   expect_code 0 "$rc" "measuring two declared accounts should succeed: $out"
-  assert_contains "$out" "row: $CASE/a  root=$CASE/a  scope=all_models  status=known  remaining=70%  spendPriority=0.2  runway=through_reset" "account a's own row should be shown"
-  assert_contains "$out" "row: $CASE/b  root=$CASE/b  scope=all_models  status=known  remaining=60%  spendPriority=0.5  runway=through_reset" "account b's own row should be shown"
+  assert_contains "$out" "row: $CASE/a  root=$CASE/a  scope=all_models  status=known  remaining=70%  weeklyScore=0.2  runway=through_reset" "account a's own row should be shown"
+  assert_contains "$out" "row: $CASE/b  root=$CASE/b  scope=all_models  status=known  remaining=60%  weeklyScore=0.5  runway=through_reset" "account b's own row should be shown"
   assert_no_choice "$out"
-  assert_grep "$CASE/a|--provider claude --json" "$CASE/reads" "account a should be read in isolation from its own login's T3 reading"
-  assert_grep "$CASE/b|--provider claude --json" "$CASE/reads" "account b should be read in isolation from its own login's T3 reading"
+  assert_grep "$CASE/a|--provider claude --full --json" "$CASE/reads" "account a should be read in isolation from its own login's T3 reading"
+  assert_grep "$CASE/b|--provider claude --full --json" "$CASE/reads" "account b should be read in isolation from its own login's T3 reading"
   pass "each declared account prints its own quota row, read from its own login's T3 reading"
 }
 
@@ -110,8 +125,8 @@ test_the_model_scope_is_printed() {
   account "$CASE/a" 70 0.2 through_reset 0.9
   printf '%s\n' "$CASE/a" > "$HOME_DIR/config/claude-accounts"
   out=$(run_tool --model opus)
-  assert_contains "$out" "row: $CASE/a  root=$CASE/a  scope=all_models  status=known  remaining=70%  spendPriority=0.2" "the all_models scope applies to the model"
-  assert_contains "$out" "row: $CASE/a  root=$CASE/a  scope=model:opus  status=known  remaining=50%  spendPriority=0.9" "the model scope should be printed"
+  assert_contains "$out" "row: $CASE/a  root=$CASE/a  scope=all_models  status=known  remaining=70%  weeklyScore=0.2" "the all_models scope applies to the model"
+  assert_contains "$out" "row: $CASE/a  root=$CASE/a  scope=model:opus  status=known  remaining=50%  weeklyScore=0.9" "the model scope should be printed"
   out=$(run_tool)
   assert_not_contains "$out" "scope=model:opus" "a model scope does not apply without --model"
   assert_no_choice "$out"
@@ -126,8 +141,8 @@ test_exhausted_and_unreadable_accounts_print_facts() {
   mkdir -p "$CASE/unread"
   printf '%s\n' "$CASE/spent" "$CASE/dry" "$CASE/unread" > "$HOME_DIR/config/claude-accounts"
   out=$(run_tool)
-  assert_contains "$out" "row: $CASE/spent  root=$CASE/spent  scope=all_models  status=known  remaining=0%  spendPriority=0.9  runway=through_reset" "a 0% account prints its facts"
-  assert_contains "$out" "row: $CASE/dry  root=$CASE/dry  scope=all_models  status=known  remaining=40%  spendPriority=0.8  runway=exhausted_now" "an exhausted account prints its runway"
+  assert_contains "$out" "row: $CASE/spent  root=$CASE/spent  scope=all_models  status=known  remaining=0%  weeklyScore=0.9  runway=through_reset" "a 0% account prints its facts"
+  assert_contains "$out" "row: $CASE/dry  root=$CASE/dry  scope=all_models  status=known  remaining=40%  weeklyScore=0.8  runway=exhausted_now" "an exhausted account prints its runway"
   assert_contains "$out" "row: $CASE/unread  root=$CASE/unread  uncertainty: no T3 instance answers claude login $CASE/unread; reported unknown" "a login T3 does not read is disclosed uncertainty"
   assert_no_choice "$out"
   pass "exhausted, 0%, and unreadable accounts print facts and uncertainty without a verdict"
@@ -156,11 +171,11 @@ test_projected_runway_prints_its_seconds() {
   account "$CASE/unknown" 50 0.5 projected_exhaustion
   printf '%s\n' "$CASE/long" "$CASE/short" "$CASE/unknown" > "$HOME_DIR/config/claude-accounts"
   out=$(run_tool)
-  assert_contains "$out" "row: $CASE/long  root=$CASE/long  scope=all_models  status=known  remaining=80%  spendPriority=0.4  runway=projected_exhaustion  usableRunwaySeconds=241920  confidence=established" \
+  assert_contains "$out" "row: $CASE/long  root=$CASE/long  scope=all_models  status=known  remaining=80%  weeklyScore=0.4  runway=projected_exhaustion  usableRunwaySeconds=241920  confidence=established" \
     "a projected exhaustion should carry its runway seconds"
-  assert_contains "$out" "row: $CASE/short  root=$CASE/short  scope=all_models  status=known  remaining=30%  spendPriority=0.9  runway=projected_exhaustion  usableRunwaySeconds=2700  confidence=established" \
+  assert_contains "$out" "row: $CASE/short  root=$CASE/short  scope=all_models  status=known  remaining=30%  weeklyScore=0.9  runway=projected_exhaustion  usableRunwaySeconds=2700  confidence=established" \
     "each account should carry its own runway seconds"
-  assert_contains "$out" "row: $CASE/unknown  root=$CASE/unknown  scope=all_models  status=known  remaining=50%  spendPriority=0.5  runway=projected_exhaustion  usableRunwaySeconds=-" \
+  assert_contains "$out" "row: $CASE/unknown  root=$CASE/unknown  scope=all_models  status=known  remaining=50%  weeklyScore=0.5  runway=projected_exhaustion  usableRunwaySeconds=-" \
     "a projection without seconds should show that it is missing"
   assert_not_contains "$out" "runway=through_reset  usableRunwaySeconds" "through_reset carries no runway seconds"
   assert_no_choice "$out"
@@ -186,9 +201,9 @@ test_ordinary_is_measured_from_the_default_root() {
   account "$CASE/user-home/.claude" 50 0.3
   printf 'ordinary\n' > "$HOME_DIR/config/claude-accounts"
   out=$(run_tool)
-  assert_contains "$out" "row: ordinary  root=$CASE/user-home/.claude  scope=all_models  status=known  remaining=50%  spendPriority=0.3" "the ordinary account should be measurable"
+  assert_contains "$out" "row: ordinary  root=$CASE/user-home/.claude  scope=all_models  status=known  remaining=50%  weeklyScore=0.3" "the ordinary account should be measurable"
   assert_no_choice "$out"
-  assert_grep "unset|--provider claude --json" "$CASE/reads" "ordinary should be read from the T3 instance with no homePath"
+  assert_grep "unset|--provider claude --full --json" "$CASE/reads" "ordinary should be read from the T3 instance with no homePath"
   pass "ordinary is measured from the default ~/.claude root"
 }
 

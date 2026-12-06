@@ -5,6 +5,7 @@
 # Usage:
 #   fm-quota.sh [--t3-home <dir>] [--instance <id> | --login <provider>:<dir>] [--] [quota-axi arguments]
 #   fm-quota.sh snapshot [--t3-home <dir>] [--instance <id> | --login <provider>:<dir>]
+#   fm-quota.sh weekly [--t3-home <dir>] [--instance <id> | --login <provider>:<dir>]
 #
 # T3 Code reads every account's usage limits on its own (about every five
 # minutes) and saves each provider instance's latest reading in
@@ -87,6 +88,15 @@
 # a missing quota-axi or jq.
 #
 # snapshot prints the snapshot JSON itself, with the same stderr notes.
+#
+# weekly prints the weekly score of every scope of every account, the number
+# the quota-array-dispatch skill ranks candidates by, from one
+# `quota-axi --full --json` run on the same snapshot:
+#   weekly:
+#     provider=<p> [account=<key>] scope=<scope> weeklyScore=<n|unknown> windows=<ids> [why=<reason>]
+# account= is the row's accountKey when the snapshot names one. quota_weekly
+# in bin/fm-quota-axi-lib.sh owns the score; a provider quota-axi could not
+# answer prints no line, and the exit status is quota-axi's.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -96,6 +106,8 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 
 # shellcheck source=bin/fm-claude-login-lib.sh
 . "$SCRIPT_DIR/fm-claude-login-lib.sh"
+# shellcheck source=bin/fm-quota-axi-lib.sh
+. "$SCRIPT_DIR/fm-quota-axi-lib.sh"
 
 die() { printf 'error: %s\n' "$1" >&2; exit 2; }
 usage() {
@@ -291,6 +303,7 @@ command -v jq >/dev/null 2>&1 || { printf 'error: jq is required\n' >&2; exit 12
 MODE=run
 case "${1-}" in
   snapshot) MODE=snapshot; shift ;;
+  weekly) MODE=weekly; shift ;;
   -h|--help|help) usage; exit 0 ;;
 esac
 
@@ -331,6 +344,7 @@ if [ "$MODE" = snapshot ]; then
 fi
 
 command -v quota-axi >/dev/null 2>&1 || { printf 'error: quota-axi is not installed\n' >&2; exit 127; }
+[ "$MODE" = run ] || set -- --full --json
 case "${1-}" in auth) die "auth reads credentials, not limits: run quota-axi auth itself" ;; esac
 has_provider=0
 for arg in "$@"; do
@@ -349,6 +363,20 @@ SNAPSHOT=$(mktemp "${TMPDIR:-/tmp}/fm-quota.XXXXXX") || { printf 'error: cannot 
 trap 'rm -f "$SNAPSHOT"' EXIT
 jq '.snapshot' <<< "$RESULT" > "$SNAPSHOT"
 rc=0
-env -u QUOTA_AXI_CLAUDE_PROFILES -u QUOTA_AXI_CODEX_HOMES -u QUOTA_AXI_CLAUDE_SWAP \
-  -u CLAUDE_CONFIG_DIR -u CODEX_HOME QUOTA_AXI_SNAPSHOT="$SNAPSHOT" quota-axi "$@" || rc=$?
+if [ "$MODE" = run ]; then
+  env -u QUOTA_AXI_CLAUDE_PROFILES -u QUOTA_AXI_CODEX_HOMES -u QUOTA_AXI_CLAUDE_SWAP \
+    -u CLAUDE_CONFIG_DIR -u CODEX_HOME QUOTA_AXI_SNAPSHOT="$SNAPSHOT" quota-axi "$@" || rc=$?
+  exit "$rc"
+fi
+REPORT=$(env -u QUOTA_AXI_CLAUDE_PROFILES -u QUOTA_AXI_CODEX_HOMES -u QUOTA_AXI_CLAUDE_SWAP \
+  -u CLAUDE_CONFIG_DIR -u CODEX_HOME QUOTA_AXI_SNAPSHOT="$SNAPSHOT" quota-axi "$@") || rc=$?
+printf '%s\n' "$REPORT" | jq -r "$FM_QUOTA_WEEKLY_JQ"'
+  def flat: tostring | gsub("[\t\r\n ]"; "_");
+  "weekly:",
+  (.providers[]? as $row | $row.quotaSemantics.effectiveAvailability[]? | quota_weekly($row; .) as $w |
+    "  provider=\($row.provider | flat)\(if $row.accountKey then " account=\($row.accountKey | flat)" else "" end)"
+    + " scope=\(.scope | flat) weeklyScore=\($w.value // "unknown")"
+    + " windows=\(if ($w.windows | length) > 0 then ($w.windows | map(flat) | join(",")) else "-" end)"
+    + (if $w.why then " why=\($w.why | flat)" else "" end))' ||
+  { printf 'error: cannot read quota-axi'"'"'s report\n' >&2; exit 2; }
 exit "$rc"

@@ -45,6 +45,62 @@ FM_QUOTA_ROW_JQ='
     end;
 '
 
+# The weekly score: the one quota number every spawn-time ranking in this fork
+# compares (bin/fm-size.sh's account pick, bin/fm-dispatch-resolve.sh, the
+# per-account readings of bin/fm-account-quota-lib.sh, and bin/fm-quota.sh
+# weekly for the quota-array-dispatch skill). Prepend it to a consumer's
+# program:
+#   quota_weekly($row; $entry)  {value, windows, why} for one
+#                               quotaSemantics.effectiveAvailability entry of
+#                               provider row $row; value is a number or null.
+# It is quota-axi's own per-window formula (README "Per-scope selection
+# signal"), read from a --full --json snapshot's per-window pace figures:
+#   S_w   = percentRemaining - burnMultiple * timeRemainingPercent
+#   gap_w = S_w / timeRemainingPercent
+#   value = SUM(gap_w * cycleSeconds) / SUM(cycleSeconds), clamped to
+#           [-100, 100] and rounded to 4 places as quota-axi rounds it
+# over the scope's bounding windows, with two departures from upstream, which
+# ranks by quota-axi's spendPriority over every bounding window:
+#   - A 5-hour (kind session) window is left out. It caps a short burst and
+#     stays only a yes/no check on whether a job fits now (bin/fm-size.sh
+#     sizes it); the week is the scarce allowance, so it alone ranks. On
+#     7 Dec an untouched 5-hour window's perfect score routed a worker to an
+#     account whose week went overdrawn minutes later.
+#   - A window with nothing used (100% left) is untouched: it is left out
+#     rather than counted as a perfect burn-free score, so a scope whose
+#     only weekly windows are untouched is unknown. Upstream leaves out only
+#     an untriggered one (no reset time).
+# A window with no pace, no time left in its cycle, or no remaining figure,
+# and a disclosed boundConflict, make the scope unknown, as upstream does.
+# shellcheck disable=SC2016,SC2034  # jq program text, not shell expansion; read by the sourcing consumers
+FM_QUOTA_WEEKLY_JQ='
+  def quota_weekly($row; $entry):
+    def left:
+      if (.percentRemaining | type) == "number" then .percentRemaining
+      elif (.percentUsed | type) == "number" then 100 - .percentUsed
+      else null end;
+    def paced:
+      (.pace.status // "unknown") != "unknown" and
+      (.pace.burnMultiple | type) == "number" and
+      (.pace.timeRemainingPercent | type) == "number" and .pace.timeRemainingPercent > 0 and
+      (.pace.cycleSeconds | type) == "number" and .pace.cycleSeconds > 0;
+    [($entry.boundedBy // [])[] as $id |
+      (([$row.windows[]? | select(type == "object" and .id == $id)] | first) // {id: $id})
+      | select(.kind != "session")] as $weekly |
+    [$weekly[] | select(left != 100)] as $used |
+    ([$used[] | select((left == null) or (paced | not))] | first) as $blocked |
+    if $entry.boundConflict != null then {value: null, windows: [$weekly[].id], why: "bound conflict"}
+    elif ($weekly | length) == 0 then {value: null, windows: [], why: "no weekly bound"}
+    elif $blocked != null then {value: null, windows: [$weekly[].id], why: "\($blocked.id) unmeasurable"}
+    elif ($used | length) == 0 then {value: null, windows: [$weekly[].id], why: "untouched"}
+    else
+      (([$used[] | ((left - .pace.burnMultiple * .pace.timeRemainingPercent) / .pace.timeRemainingPercent) * .pace.cycleSeconds] | add)
+        / ([$used[].pace.cycleSeconds] | add)) as $v |
+      {value: ((if $v > 100 then 100 elif $v < -100 then -100 else $v end) * 10000 | round / 10000),
+       windows: [$used[].id], why: null}
+    end;
+'
+
 # fm_quota_axi_version_compatible <version-output>
 # True when the printed `quota-axi --version` text meets FM_QUOTA_AXI_MIN.
 # Callers that already captured a bounded --version pass that text here so they

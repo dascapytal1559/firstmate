@@ -7,7 +7,7 @@
 #
 # fm_account_quota_report <harness> <config-dir> <model>
 # For every declared entry, in file order, runs
-#   bin/fm-quota.sh --login <harness>:<root> --provider <harness> --json
+#   bin/fm-quota.sh --login <harness>:<root> --provider <harness> --full --json
 # where <root> is the entry's own directory, or ~/.claude or ~/.codex for
 # `ordinary`: the reading T3 keeps for the T3 instance of that runner whose
 # login folder is <root>, so each row is that account's own quota and never
@@ -21,13 +21,15 @@
 # Each entry binds to its own snapshot's <harness> row and to the scopes that
 # bound <model>: all_models/all_products plus model:<id> and product:<id> for
 # the bare id. This prints facts only; it never judges eligibility or picks an
-# account. The quota-array-dispatch skill applies its gates and spendPriority
-# ranking to these rows and chooses the --account to pass.
+# account. The quota-array-dispatch skill applies its gates and weekly score
+# ranking to these rows and chooses the --account to pass. weeklyScore is the
+# scope's quota_weekly from bin/fm-quota-axi-lib.sh, which owns the score and
+# why this fork ranks by it rather than upstream's spendPriority.
 #
 # Output (stdout, TOON-style block), one or more lines per declared entry in
 # file order:
 #   <harness>-account-quota:
-#     row: <entry>  root=<dir>  scope=<scope>  status=..  remaining=..%  spendPriority=..  runway=..  usableRunwaySeconds=..  confidence=..
+#     row: <entry>  root=<dir>  scope=<scope>  status=..  remaining=..%  weeklyScore=..  runway=..  usableRunwaySeconds=..  confidence=..
 #     row: <entry>  root=<dir>  uncertainty: <why this account is not fully measured>
 #   usableRunwaySeconds is that scope's own runway time from the same snapshot,
 #   printed whenever quota-axi reports it and always for projected_exhaustion,
@@ -83,7 +85,7 @@ fm_account_quota_report() {
     [ "$entry" != ordinary ] || root="${HOME:?HOME is required to measure the ordinary account}/.$harness"
     error=
       : > "$work/note"
-    if fm_run_timed "$seconds" "$quota" --login "$harness:$root" --provider "$harness" --json \
+    if fm_run_timed "$seconds" "$quota" --login "$harness:$root" --provider "$harness" --full --json \
         > "$work/snapshot.json" 2> "$work/note" </dev/null; then
       fm_quota_json_valid < "$work/snapshot.json" || error="quota-axi returned an invalid snapshot"
     elif ! fm_quota_json_valid < "$work/snapshot.json"; then
@@ -104,7 +106,7 @@ fm_account_quota_report() {
     }
   done <<< "$listed"
 
-  jq -rs --arg model "$model" --arg provider "$harness" '
+  jq -rs --arg model "$model" --arg provider "$harness" "$FM_QUOTA_WEEKLY_JQ"'
     def flat: tostring | gsub("[\t\r\n]"; " ");
     def show($value): ($value // "-") | flat;
     def bare($m): ($m | split("/") | last);
@@ -126,7 +128,7 @@ fm_account_quota_report() {
             "\($head)  uncertainty: quota \(show($row.quotaSemantics.status))\(if $row.state.status then " (\($row.state.status | flat): \(show($row.state.error)))" else "" end)"
            else empty end),
           (if ($rows | length) == 0 then "\($head)  uncertainty: no applicable quota scope" else empty end),
-          ($rows[] | "\($head)  scope=\(.scope | flat)  status=\(show(.status))  remaining=\(show(.effectivePercentRemaining))%  spendPriority=\(show(.selection.spendPriority))  runway=\(show(.runway.status))"
+          ($rows[] | "\($head)  scope=\(.scope | flat)  status=\(show(.status))  remaining=\(show(.effectivePercentRemaining))%  weeklyScore=\(show(quota_weekly($row; .).value))  runway=\(show(.runway.status))"
             + (if .runway.usableRunwaySeconds != null or .runway.status == "projected_exhaustion"
                then "  usableRunwaySeconds=\(show(.runway.usableRunwaySeconds))" else "" end)
             + ((.runway.projectionConfidence // .confidence) as $c | if $c then "  confidence=\($c | flat)" else "" end))

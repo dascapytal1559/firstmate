@@ -588,18 +588,33 @@ Upstream: partly ([#8121](https://github.com/kunchenguid/firstmate/pull/8121), m
 
 Each Claude worker is sized against every account's quota before it starts, and starts on the account where it fits that is most under-paced, or waits for the soonest reset where it fits.
 With `config/worker-sizing.json` set, every Claude ship or scout is sized against each account's 5-hour window, its week, and for Fable work its Fable allowance, counting what the workers and pipeline runs already on that account are still expected to spend.
-Among the accounts where it fits, the pick is upstream's ranking: the highest `spendPriority`, quota-axi's measure of allowance on pace to reach its reset unused, while enough is kept back that a worker is rarely cut off midway.
+Among the accounts where it fits, the pick is the highest weekly score ([ranking by the week](#ranking-by-the-week)), quota-axi's measure of allowance on pace to reach its reset unused, taken over the week alone, while enough is kept back that a worker is rarely cut off midway.
 When no account has room, the start waits for the soonest reset where it fits and FirstMate is woken then; a wait over about an hour is reported to the captain.
 The sizing is a script inside the start, printing one short line per account, so it costs FirstMate almost nothing however many workers start in a day.
 Review runs follow the same rule: the review pipeline starts claude through a launcher that sizes each run at its first start and keeps that account for the whole run, so reviews follow the pace through the week instead of sitting on one configured account.
 Upstream no-mistakes routes a run between agents by quota (claude or codex), not between several accounts of one agent, so the per-run account pick is this fork's.
 Every start and every cleanup is recorded, and `bin/fm-size.sh report` and `refit` show how estimates compared with what workers actually spent and update the cost table from that data.
-The multi-account list and measuring each account are upstream's, with an optional mid-task quota watch, but upstream leaves account eligibility to FirstMate's judgement, with quota-axi as data only; deterministic sizing, and applying upstream's `spendPriority` ranking inside it on T3 Code too, are this fork's.
+The multi-account list and measuring each account are upstream's, with an optional mid-task quota watch, but upstream leaves account eligibility to FirstMate's judgement, with quota-axi as data only; deterministic sizing, and ranking inside it on T3 Code too, are this fork's.
 The fork makes that judgement a deterministic step because doing it by hand cost thousands of tokens per start that stayed in FirstMate's context all session.
 Approved by the captain on 2026-11-16.
 Details: [Worker sizing](docs/configuration.md#worker-sizing-configworker-sizingjson).
 
 Upstream: partly ([#8121](https://github.com/kunchenguid/firstmate/pull/8121), the multi-account list and measuring each account).
+
+### Ranking by the week
+
+When several accounts or models could take a worker, the pick is the one whose weekly allowance is most on track to go unused, never one that only looks fresh because its 5-hour window is untouched.
+Every ranking at a worker's start compares the weekly score: quota-axi's own per-window pace formula (the allowance projected to reach reset unused, divided by the share of the week left) applied to the week alone.
+That covers the Claude account pick in [sized worker starts](#sized-worker-starts), the typed dispatch resolver, and the choice among profiles and declared accounts in the `quota-array-dispatch` skill, which reads the score from `bin/fm-quota.sh weekly`.
+The 5-hour window stays a yes/no check on whether a job fits now: it caps a short burst, while the week is the scarce allowance.
+A week with nothing used yet is unknown rather than a perfect score, and ranks after every measured one.
+An account near its weekly reset already scores higher for the same projected leftover, so there is no separate end-of-week push.
+Upstream ranks by quota-axi's `spendPriority`, which averages every bounding window of a scope, 5-hour windows included; the fork changes only which windows count, and keeps quota-axi's formula and quota-axi itself as they are.
+On 7 Dec a worker went to a Gemini model instead of a Claude account because Gemini's untouched 5-hour window scored a perfect 1.00 against the Claude account's 0.82, and Gemini's score went negative within minutes of that one worker starting.
+Approved by the captain on 2026-12-07.
+Details: [`quota_weekly`](bin/fm-quota-axi-lib.sh) and [Worker sizing](docs/configuration.md#worker-sizing-configworker-sizingjson).
+
+Upstream: none.
 
 ### Supply-chain checks
 

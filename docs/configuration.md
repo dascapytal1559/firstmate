@@ -1993,6 +1993,7 @@ Each relaunch installs a fresh worker extension with the home's current list, so
 Every FirstMate quota read answers from the usage readings T3 Code already keeps, so no vendor's limits are fetched twice.
 T3 Code reads each provider instance's usage limits on its own, about every five minutes, and saves the latest reading in its data folder.
 [`bin/fm-quota.sh`](../bin/fm-quota.sh) turns those saved readings into one quota-axi snapshot and runs quota-axi on it, so quota-axi still computes `spendPriority`, runway, pace, and its compact output without asking a vendor itself.
+`bin/fm-quota.sh weekly` prints the weekly score of every scope from the same readings, the number every spawn-time ranking compares; `quota_weekly` in [`bin/fm-quota-axi-lib.sh`](../bin/fm-quota-axi-lib.sh) owns the score.
 Dispatch intake, typed dispatch resolution, [worker sizing](#worker-sizing-configworker-sizingjson), the [Fable quota floor](#fable-quota-floor-configfable-quota-floor), the account quota tools, [lane capacity](#lane-capacity-configlane-capacity), the quota process-event source, and the [usage warner](#local-claude-usage-warner-configusage-warner) all read through it.
 
 Which readings count:
@@ -2202,7 +2203,7 @@ The file is local, gitignored, and not inherited into secondmate homes.
 A malformed file, an undefined plan, a missing weekly rate, or the retired `pipeline_account` key refuses the start and names the problem.
 
 With [`bin/fm-nm-claude.sh`](../bin/fm-nm-claude.sh) as no-mistakes' `agent_path_override.claude` (in `${NM_HOME:-~/.no-mistakes}/config.yaml`), each review run picks its own account.
-The run's first claude start is sized like a worker, as the `pipeline` class, against the accounts that name a `pipeline_launcher`, and runs claude through the launcher of the fitting account with the highest `spendPriority`.
+The run's first claude start is sized like a worker, as the `pipeline` class, against the accounts that name a `pipeline_launcher`, and runs claude through the launcher of the fitting account with the highest weekly score.
 Every later claude start of that run, found by the run folder the daemon starts it in, gets the same account without a new reading, so a run never moves between accounts mid-way.
 A review cannot wait, so when no account fits it runs on the most under-paced account rather than queueing.
 When no quota can be read it stays on the most recent run's pick, and the record says so; outside a run folder it uses that pick without recording one.
@@ -2216,8 +2217,9 @@ Without any `pipeline_launcher`, pipeline runs are not counted; a run executing 
 For each account, read once from T3's saved reading of its login ([Quota readings from T3](#quota-readings-from-t3)), the new job is sized at its class's 90th percentile, its 5-hour share scaled by the minutes left to that window's reset over the class's busy minutes.
 Every live Claude worker on the account, every no-mistakes run executing for one of them, and every start picked moments ago is held at its class's 75th percentile less what its transcripts show it has spent.
 It fits when, on every limit the account reports, the percent left less what is held and the reserve is at least its size.
-The start goes to the fitting account with the highest `spendPriority` on its limiting scope, the lowest of the scopes that bound the job (`all_models` or `all_products`, and the job's own model family's scope), so the account most under-paced to use its allowance before reset gets the work.
-An account whose `spendPriority` is unknown ranks after every measured one, and a tie goes to the account whose week resets soonest.
+The start goes to the fitting account with the highest weekly score on its limiting scope, the lowest of the scopes that bound the job (`all_models` or `all_products`, and the job's own model family's scope), so the account most under-paced to use its weekly allowance before reset gets the work.
+The weekly score is quota-axi's own per-window pace formula over the week alone; the 5-hour window only decides whether the job fits now, never which account ranks first.
+An account whose weekly score is unknown (an untouched or unmeasurable week) ranks after every measured one, and a tie goes to the account whose week resets soonest.
 When none fits, the start goes to an account quota-axi could not measure, with a warning; otherwise it is queued.
 
 A queued start exits 76 with nothing leased or launched, so its backlog item stays queued, and names the soonest time a 5-hour or weekly reset would let it fit.
@@ -2227,7 +2229,7 @@ The pick becomes that one start's `--t3-instance` on T3 Code or its `--account` 
 An explicit `--t3-instance <id>` or `--account <entry>` from firstmate is still sized and recorded, and starts there even when it does not fit.
 `--t3-instance` also works without the file, for one start on another T3 instance, and is recorded as `t3_instance=` in the task record.
 
-Every start or queue decision appends a record to `data/worker-sizing/records.jsonl`, naming each account's `spendPriority` and the one the pick used, and cleanup appends the actual: duration, transcript tokens, weight and busy minutes, the account's reading then, and whether a usage limit cut the task off.
+Every start or queue decision appends a record to `data/worker-sizing/records.jsonl`, naming each account's weekly score and the one the pick used, and cleanup appends the actual: duration, transcript tokens, weight and busy minutes, the account's reading then, and whether a usage limit cut the task off.
 `bin/fm-size.sh report [--since <date>]` sets estimates against actuals per class and counts cut-offs, queued starts and their waits, review runs per picked account and how many fell back, and the sizing step's own time and printed lines.
 `bin/fm-size.sh refit [--min <n>] [--write]` recomputes each class's percentiles from finished records, keeping classes with fewer than `--min` (default 5), and with `--write` saves them beside a backup.
 The [Fable quota floor](#fable-quota-floor-configfable-quota-floor) stays a backstop on the account sizing picked.
@@ -2535,12 +2537,12 @@ For example, `"preferred_provider": "codex"` prefers the OpenAI subscription fam
 Both bootstrap and the enabled resolver reject malformed values, including null, empty strings, uppercase letters, and whitespace.
 Bootstrap validates this field even without a resolver key because the agent-owned intake also honors it.
 An absent field preserves the existing routing behavior.
-The [profile-array procedure](../.agents/skills/quota-array-dispatch/SKILL.md#rank-by-spendpriority) owns family preference, uncertainty, and fallback after the existing gates.
+The [profile-array procedure](../.agents/skills/quota-array-dispatch/SKILL.md#rank-by-weekly-score) owns family preference, uncertainty, and fallback after the existing gates.
 
 **Shared-quota opt-out**
 
 An optional top-level `"shared_quota": true` declares this home draws every provider's usage from one single shared budget, such as one workplace AI spend line, so per-provider quota rows do not describe what is left.
-With it set, typed dispatch resolution makes no `quota-axi` call, applies no quota floor or runway gate, ranks nothing by `spendPriority`, and resolves the matched rule's `use` profiles in declared order; every candidate line still prints, stating quota ranking is off by home declaration.
+With it set, typed dispatch resolution makes no `quota-axi` call, applies no quota floor or runway gate, ranks nothing by the weekly score, and resolves the matched rule's `use` profiles in declared order; every candidate line still prints, stating quota ranking is off by home declaration.
 `preferred_provider` is a separate home preference, not a quota signal, so it still applies: `preferred_provider` still narrows the pool; declared order then picks within it.
 Firstmate's own `quota-array-dispatch` intake honors the same declaration.
 Without the setting, or with `"shared_quota": false`, behavior is unchanged.
@@ -2695,10 +2697,10 @@ After the answer, code applies all remaining checks and ranking:
 
 - The confidence floor and the matched rule's `approval` and `floor`.
 - Each candidate's `provider`, `quota_scope`, and `floor`.
-- Every applicable account-wide and model/product row from one `bin/fm-quota.sh --json` snapshot of [T3's readings](#quota-readings-from-t3).
-- The optional `preferred_provider` restriction under the [profile-array procedure](../.agents/skills/quota-array-dispatch/SKILL.md#rank-by-spendpriority).
-- The numeric `spendPriority` argmax within that candidate pool, using each candidate's limiting row.
-- With the home's `shared_quota: true` declaration ("Crew dispatch profiles"), the quota snapshot, floors, runway gates, and `spendPriority` argmax are skipped entirely; resolution is the matched rule's declared profile order (`preferred_provider` still narrows the pool; declared order then picks within it).
+- Every applicable account-wide and model/product row from one `bin/fm-quota.sh --full --json` snapshot of [T3's readings](#quota-readings-from-t3).
+- The optional `preferred_provider` restriction under the [profile-array procedure](../.agents/skills/quota-array-dispatch/SKILL.md#rank-by-weekly-score).
+- The weekly score argmax within that candidate pool, using each candidate's limiting row (`weeklyScore=`).
+- With the home's `shared_quota: true` declaration ("Crew dispatch profiles"), the quota snapshot, floors, runway gates, and weekly score argmax are skipped entirely; resolution is the matched rule's declared profile order (`preferred_provider` still narrows the pool; declared order then picks within it).
 
 The resolver prints its preferred-family decision while retaining evidence for every candidate.
 If preferred candidates remain eligible but none is rankable, it escalates instead of selecting another family.
@@ -2724,7 +2726,7 @@ No qualifying option, or two equally probable qualifying options, produces `ambi
 **Candidate eligibility and evidence**
 
 - Any applicable `exhausted_now` row or known zero bound makes that candidate ineligible, and a known profile-floor shortfall does the same before unrelated quota uncertainty is considered.
-- Missing or nonnumeric `spendPriority` evidence is never ranked, and every candidate is printed beside its evidence or the reason it was not rankable, including on ambiguous and approval-gated outcomes that emit no profile.
+- An unknown weekly score is never ranked, and every candidate is printed beside its evidence or the reason it was not rankable, including on ambiguous and approval-gated outcomes that emit no profile.
 - On the opted-in path, duplicate concrete profiles with the same harness, model, and effort inside one rule or the default array are configuration errors rather than ties.
 
 **Outcomes and exit status**
