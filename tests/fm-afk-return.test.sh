@@ -587,6 +587,33 @@ test_return_brief_lists_hand_backs_to_main() {
   pass "the return brief counts and lists the work handed back to the main session"
 }
 
+# A call the captain put off to a date that has come is what the return is
+# for, so it leads "Waiting on you", named with that date; a call put off to a
+# later date and an ordinary call are not on that line.
+test_return_brief_leads_with_calls_put_off_to_a_date_that_has_come() {
+  local dir out waiting first later
+  dir="$TMP_ROOT/put-off-due"
+  install_runner "$dir"
+  later=$(date -v+14d +%Y-%m-%d 2>/dev/null || date -d '+14 days' +%Y-%m-%d)
+  (cd "$dir/home" && tasks-axi add morning-call 'Put off to the morning' --file data/backlog.md >/dev/null \
+    && tasks-axi hold morning-call --reason 'pick in the morning' --kind captain --until 2020-01-02 --file data/backlog.md >/dev/null \
+    && tasks-axi add later-call 'Put off to a later date' --file data/backlog.md >/dev/null \
+    && tasks-axi hold later-call --reason 'pick later' --kind captain --until "$later" --file data/backlog.md >/dev/null \
+    && tasks-axi add plain-call 'An ordinary call' --file data/backlog.md >/dev/null \
+    && tasks-axi hold plain-call --reason 'pick one' --kind captain --file data/backlog.md >/dev/null) \
+    || fail "could not seed the held calls"
+  contract_in "$dir" enter --words 'goodnight' >/dev/null 2>&1 || fail "could not record the away posture"
+  touch "$dir/home/state/.last-watcher-beat"
+  : > "$dir/home/state/.fake-drain"
+  out=$(run_return "$dir" begin) || fail "the return did not clear: $out"
+  waiting=$(printf '%s\n' "$out" | awk '/^Waiting on you:/{show=1} /^Tried and failed, or could not be fixed:/{show=0} show')
+  first=$(printf '%s\n' "$waiting" | sed -n 2p)
+  [ "$first" = '  put off by you to a date that has come, so these lead: morning-call (put off to 2020-01-02)' ] \
+    || fail "the call put off to a date that has come did not lead the waiting list: $waiting"
+  assert_contains "$waiting" 'plain-call' "the ordinary call was left out of the waiting list"
+  pass "the return brief leads its waiting list with the calls put off to a date that has come"
+}
+
 test_return_brief_all_silent_window_does_not_point_at_drain() {
   local dir fakebin out f
   dir="$TMP_ROOT/window-pointer-silent"
@@ -1536,6 +1563,7 @@ test_check_retries_recorded_terminal_teardown
 test_unreadable_superseded_archive_keeps_return_gated
 test_missing_final_archive_keeps_retained_contract_gated
 test_return_brief_composes_from_record_store_and_held_set
+test_return_brief_leads_with_calls_put_off_to_a_date_that_has_come
 test_return_brief_lists_landed_work_awaiting_cleanup
 test_return_brief_leads_with_a_start_dropped_at_its_start_by_time
 test_return_brief_names_a_start_refused_when_it_was_run

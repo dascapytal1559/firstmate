@@ -22,7 +22,9 @@
 # runs the supervision host (fm_supervision_host_enabled: by default on
 # Claude, by config/supervision-host elsewhere), where the host runs the away
 # session; `enter` there adds one line when the host has no
-# engine, because every away wake then reaches main. Every other harness still
+# engine, because every away wake then reaches main. An away `enter` on any
+# harness also adds one line naming what lands while the captain is away and
+# what waits for the return (fm_afk_launch_landing_note). Every other harness still
 # runs the daemon for now, so `start` and `start-native` require the record
 # `enter` wrote before they launch the daemon.
 # QUIET MODE on a home that runs the supervision host needs nothing
@@ -363,6 +365,39 @@ fm_afk_launch_host_engine_note() {
     "$FM_SUPERVISION_ENGINE_PROBLEM"
 }
 
+# One line for an away entry naming, from each live ship's record, what lands
+# while the captain is away and what waits for the return, so the entry's
+# read-back states the night's landings from the same marks the landing
+# scripts check (.agents/skills/afk/SKILL.md "While away" owns the rule): a
+# nightly review (nightly_review=1, bin/fm-reviewed-line.sh) or nightly
+# upstream merge (upstream_sync=1, bin/fm-merge-local.sh) lands; other
+# local-only work waits for the return; a pull request merges only when the
+# away words call for it. Silent for quiet mode and when no ship is live.
+fm_afk_launch_landing_note() {
+  local meta id kind night='' waits='' prs=''
+  [ "${FM_AFK_MODE:-}" != quiet ] || return 0
+  for meta in "$FM_AFK_LAUNCH_STATE"/*.meta; do
+    [ -f "$meta" ] && [ ! -L "$meta" ] || continue
+    id=${meta##*/}
+    id=${id%.meta}
+    kind=$(sed -n 's/^kind=//p' "$meta" | tail -n 1)
+    [ "${kind:-ship}" = ship ] || continue
+    if [ "$(sed -n 's/^nightly_review=//p' "$meta" | tail -n 1)" = 1 ] \
+      || [ "$(sed -n 's/^upstream_sync=//p' "$meta" | tail -n 1)" = 1 ]; then
+      night="$night${night:+, }$id"
+    elif [ "$(sed -n 's/^mode=//p' "$meta" | tail -n 1)" = local-only ]; then
+      waits="$waits${waits:+, }$id"
+    else
+      prs="$prs${prs:+, }$id"
+    fi
+  done
+  [ -n "$night$waits$prs" ] || return 0
+  printf 'Landing while away: %s; %s; %s.\n' \
+    "lands on its own once finished with no question for you (nightly review or upstream merge): ${night:-none}" \
+    "waits for your return to land, whatever its project's standing landing rule: ${waits:-none}" \
+    "pull request merges only if your words call for it: ${prs:-none}"
+}
+
 fm_afk_launch_catchup_pending() {
   if [ -e "$FM_AFK_LAUNCH_STATE/.afk-return-catchup" ]; then
     fm_afk_launch_log "return catch-up is still pending; run bin/fm-afk-return.sh check before re-entering away mode"
@@ -418,6 +453,7 @@ fm_afk_launch_enter() {
   if [ "${#journals[@]}" -eq 0 ]; then
     "$FM_AFK_CONTRACT_CMD" enter ${original[@]+"${original[@]}"} || return
     fm_afk_launch_host_engine_note
+    fm_afk_launch_landing_note
     return
   fi
   [ "$words_given" -le 1 ] || { fm_afk_launch_log "pass the goodnight words once, with --words or --words-file"; return 2; }
@@ -439,6 +475,7 @@ fm_afk_launch_enter() {
   rm -f "$composed"
   [ "$rc" -eq 0 ] || return "$rc"
   fm_afk_launch_host_engine_note
+  fm_afk_launch_landing_note
 }
 
 # 0 when the goodnight words (a file, else text) hold a non-space character.

@@ -23,7 +23,8 @@
 # every visible action it took under them (each non-silent outcome-store row
 # from the window whose summary opens with the "per your away instructions:"
 # marker the branch prompt in bin/fm-branch-prompt.sh requires), then what is
-# waiting on the captain,
+# waiting on the captain (led by the calls the captain put off to a date that
+# has come),
 # then what was tried and failed or could not be fixed (a supervision-host
 # latch or engine errors inside the window lead it), then landed work whose
 # task record is still live (the recorded PR carries the
@@ -544,7 +545,7 @@ scan_landed_awaiting_cleanup() {  # -> <task>\t<url> rows
 
 render_return_brief() {  # <evidence-file> <blockers-file> <since-epoch> <drain-ok>
   local evidence=$1 blockers=$2 since=$3 drain_ok=$4 now record superseded superseded_at archive_dir stamp dropped why
-  local tag task key summary count routine routine_visible captain handed handed_part visible_outcomes live held_err last verb rows status url drained=0 pointer held queued parked holds snapshot holds_ok told
+  local tag task key summary count routine routine_visible captain handed handed_part visible_outcomes live held_err last verb rows status url drained=0 pointer held queued parked holds snapshot holds_ok told back
   now=$(date +%s)
   # Where main processes outcomes through the drain's BRANCH OUTCOMES section
   # (the supervision host off Pi, docs/supervision-host.md "Captain outcomes"),
@@ -607,11 +608,27 @@ EOF
     printf '  (no away-posture record for this window; legacy away flag only)\n'
   fi
 
-  # 3. waiting on the captain.
+  # 3. waiting on the captain. The calls the captain put off to a date that has
+  # come lead it, named with that date: he set them for now, so they are what
+  # the return is for (fm_hold_counts' <hold-until> on a captain line).
   printf 'Waiting on you:\n'
   count=0
   HELD_READ_FAILED=0
   HELD_READ_PATH=$(fm_backlog_file "$DATA" 2>/dev/null || printf '%s/backlog.md' "$DATA")
+  holds_ok=1
+  if ! snapshot=$(FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" FM_STATE_OVERRIDE="$STATE" \
+    "$SCRIPT_DIR/fm-fleet-snapshot.sh" --contribution-input 2>/dev/null) \
+    || ! holds=$(printf '%s\n' "$snapshot" | fm_hold_counts 2>/dev/null); then
+    holds_ok=0
+  fi
+  if [ "$holds_ok" = 1 ]; then
+    back=$(printf '%s\n' "$holds" | awk -F '\t' '$1 == "captain" && $2 == $3 && $5 != "-" {
+      printf "%s%s (put off to %s)", (n++ ? ", " : ""), $3, $5 }')
+    if [ -n "$back" ]; then
+      count=$((count + 1))
+      printf '  put off by you to a date that has come, so these lead: %s\n' "$back"
+    fi
+  fi
   # The captain's parked pile is never brought up, only counted
   # (docs/configuration.md "Parked"): neither its rows nor the open decisions
   # a parked task or call stands for.
@@ -638,13 +655,9 @@ EOF
     count=$((count + 1))
     printf '  held listing unavailable: %s: %s; catch-up stays gated\n' "$HELD_READ_PATH" "$held_err"
   fi
-  holds_ok=1
-  if ! snapshot=$(FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" FM_STATE_OVERRIDE="$STATE" \
-    "$SCRIPT_DIR/fm-fleet-snapshot.sh" --contribution-input 2>/dev/null) \
-    || ! holds=$(printf '%s\n' "$snapshot" | fm_hold_counts 2>/dev/null); then
+  if [ "$holds_ok" = 0 ]; then
     count=$((count + 1))
     HELD_READ_FAILED=1
-    holds_ok=0
     printf '  open decisions unavailable: the holds in %s could not be read, so the parked ones cannot be left out; catch-up stays gated\n' "$HELD_READ_PATH"
   fi
   for meta in "$STATE"/*.meta; do

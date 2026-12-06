@@ -54,12 +54,17 @@
 
 # fm_hold_counts: read the snapshot JSON on stdin and print one TSV line per
 # counted hold and task it counts for:
-#   <kind> <task> <row-id> <hold-origin> <hold-until> <unresolved blockers, comma-joined> <title> <key>
+#   <kind> <task> <row-id> <hold-origin> <hold-until> <unresolved blockers, comma-joined> <title> <key> <came>
 # in backlog order, the row's own line first. <key> is the status-log decision
 # key the call follows (its `Captain hold key:` body line, written by
-# bin/fm-captain-hold.sh hold --key). An absent origin, date, blocker, or key
-# is "-", so no column is ever empty and a tab-splitting read keeps every column in
-# place. Exit nonzero when the JSON cannot be read.
+# bin/fm-captain-hold.sh hold --key). <came> is when the call came to the
+# captain, sortable as text: the later of its hold-set stamp (else the row's
+# since date) and its hold-until date, so a call put off to a date that has
+# come sorts by that date, as the newest. A captain line whose <hold-until> is
+# not "-" is such a call: the captain put it off to a date, and that date has
+# come. An absent origin, date, blocker, key, or time is "-", so no column is
+# ever empty and a tab-splitting read keeps every column in place. Exit
+# nonzero when the JSON cannot be read.
 fm_hold_counts() {
   jq -r '
     .backlog.records[]
@@ -80,7 +85,8 @@ fm_hold_counts() {
     | [$counted, $task, $row.id, ($row.hold_origin // "-"), ($row.hold_until // "-"),
         (($row.unresolved_blocker_ids // []) | if length == 0 then "-" else join(",") end),
         (($row.title // "") | gsub("[[:cntrl:]]+"; " ")),
-        ([($row.body_lines // [])[] | capture("^Captain hold key: (?<k>[A-Za-z0-9._-]+) on [A-Za-z0-9._-]+$")? | .k] | first // "-")]
+        ([($row.body_lines // [])[] | capture("^Captain hold key: (?<k>[A-Za-z0-9._-]+) on [A-Za-z0-9._-]+$")? | .k] | first // "-"),
+        ([($row.hold_set // $row.since), $row.hold_until] | map(select(type == "string" and . != "")) | max // "-")]
     | @tsv'
 }
 

@@ -666,6 +666,7 @@ This fork changes four things:
 - **A recorded start.** A start the limit refuses is recorded with its exact arguments, the overnight supervisor runs it once a worker stops, and one still waiting at its start-by time (07:00 for nightly reviews) is dropped.
   The drop is never silent: half an hour before the start-by a waiting start is named once with what it waits on, its drop is named with the same reason while the captain is away too, and the return brief leads with it, because on 2 December the FirstMate review waited behind an upstream merge that ran past 07:00 and was dropped with no word until the captain asked.
 - **Nightly upstream merges land.** A FirstMate or T3 Code upstream merge started with `--upstream-sync` is landed by the overnight supervisor once its worker reports it ready, as is a nightly review ([The reviewed line](#the-reviewed-line)); every other local-only landing still waits for the captain.
+  An away entry names, from each live worker's record, which work lands overnight and which waits for his return, so the goodnight reply cannot promise a landing the away rules hold; upstream's entry names neither.
 
 Approved by the captain on 2026-12-01; the warning and the named drop follow his 2 December ask to stop that night's breakdown happening again.
 Details: [Away worker limit](docs/configuration.md#away-worker-limit-configaway-worker-limit) and [Postures](docs/pi-supervision-branch.md#postures).
@@ -719,6 +720,7 @@ Two weeks of recorded sessions showed most of the always-loaded text going unuse
   Session start checks the imports, and Claude's recorded yes to imports from outside the project when the home keeps rule files there, and then prints a summary that aims at 6,000 characters instead of the full digest, with the lines a session relies on in its first 2,000; on any gap it names the gap and prints the full digest.
   Other harnesses, and a home without the file, keep the full digest.
 - **What waits, in full.** The waiting list states its totals and names every landing, board and call, and an open decision reads at its task's newest status line, in the wake drain, in `bin/fm-crew-state.sh` and in the summary.
+  A call the captain put off to a date that has come leads it, marked with that date, and the other calls follow newest first, there, in the return brief and in Bearings' Captain's Call, so the calls past a list's bound are the oldest.
 - **What is running.** The summary's work-under-way groups read a live worker whose endpoint is busy as working even before its first status line, or when its newest line is only a note or a closed decision, using the same busy reading as `bin/fm-crew-state.sh`; a worker whose call was handed to another record is grouped with finished work, and the groups add up to the live-worker count.
 
 Upstream keeps every rule in its contract and prints every rule file at every session start.

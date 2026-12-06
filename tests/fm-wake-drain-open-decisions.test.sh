@@ -419,12 +419,59 @@ test_captain_held_call_with_an_open_hold_appears() {
   grep -F 'WAITING FOR CAPTAIN (' "$out" >/dev/null || fail "no WAITING FOR CAPTAIN section printed: $(cat "$out")"
   grep -Fx 'chart-call (for numbers-w): Which aspects become charts?' "$out" >/dev/null \
     || fail "the captain-held call was not presented with its worker: $(cat "$out")"
-  grep -Fx 'due-call: Due again today' "$out" >/dev/null \
-    || fail "a captain call whose date has arrived was not presented as due: $(cat "$out")"
+  grep -Fx "due-call [put off by the captain to $(date +%Y-%m-%d), now due]: Due again today" "$out" >/dev/null \
+    || fail "a captain call whose date has arrived was not presented as due with its date: $(cat "$out")"
   if grep -F 'OPEN DECISIONS (' "$out" >/dev/null; then
     fail "a key closed by its captain-held transfer still read as an open status decision: $(cat "$out")"
   fi
   pass "a captain-held call with an open hold is presented as waiting on the captain"
+}
+
+# A call the captain put off to a date that has come is set for now, so it
+# leads the waiting calls, marked with that date, in the drain and in session
+# start's compact list; the other calls follow newest first, so when the list
+# runs past its byte budget the oldest lose their titles, never the newest.
+test_due_again_calls_lead_and_the_newest_keep_their_titles() {
+  local dir out today n first
+  command -v tasks-axi >/dev/null 2>&1 || { pass "skip: tasks-axi not found"; return; }
+  dir=$(backlog_home due-again-order)
+  out="$dir/drain.out"
+  today=$(date +%Y-%m-%d)
+  in_home "$dir" "$ROOT/bin/fm-captain-hold.sh" hold oldest-call --title "The oldest call" --reason "pick" \
+    --repo s >/dev/null || fail "holding oldest-call failed"
+  in_home "$dir" "$ROOT/bin/fm-captain-hold.sh" hold morning-call --title "Put off to this morning" --reason "pick" \
+    --until "$today" --repo s >/dev/null || fail "holding morning-call failed"
+  for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do
+    in_home "$dir" "$ROOT/bin/fm-captain-hold.sh" hold "mid-call-$n" --title "A call of the middle, number $n, $(printf '%0150d' 0)" \
+      --reason "pick" --repo s >/dev/null || fail "holding mid-call-$n failed"
+  done
+  in_home "$dir" "$ROOT/bin/fm-captain-hold.sh" hold newest-call --title "The newest call" --reason "pick" \
+    --repo s >/dev/null || fail "holding newest-call failed"
+  # The hold-set stamps are whole seconds; spread them so newest-first has an
+  # order to keep.
+  awk -v d="$today" '
+    /^  Captain hold set: / { n++; printf "  Captain hold set: 2000-01-01T00:00:%02dZ\n", n; next }
+    { print }' "$dir/data/backlog.md" > "$dir/data/backlog.md.new" && mv "$dir/data/backlog.md.new" "$dir/data/backlog.md"
+  printf 'working: on it\n' > "$dir/state/some-w.status"
+
+  FM_HOME="$dir" "$DRAIN" > "$out" || fail "drain failed over a long list of calls"
+  grep -F 'WAITING FOR CAPTAIN: 17 calls (1 put off by the captain to a date that has come), 0 boards, 0 landings' "$out" >/dev/null \
+    || fail "the totals did not count the call whose put-off date has come: $(cat "$out")"
+  first=$(sed -n '/^WAITING FOR CAPTAIN: 17 calls/{n;p;}' "$out")
+  [ "$first" = "morning-call [put off by the captain to $today, now due]: Put off to this morning" ] \
+    || fail "the call whose put-off date has come did not lead the calls: $first"
+  [ "$(sed -n '/^WAITING FOR CAPTAIN: 17 calls/{n;n;p;}' "$out")" = 'newest-call: The newest call' ] \
+    || fail "the newest call did not follow it: $(cat "$out")"
+  grep -E '^WAITING FOR CAPTAIN: [0-9]+ calls? more, named without titles .*oldest-call' "$out" >/dev/null \
+    || fail "the oldest call was not the one to lose its title past the budget: $(cat "$out")"
+
+  FM_HOME="$dir" "$DRAIN" --preview "$dir/preview.summary" --compact > "$out" \
+    || fail "the compact preview failed over a long list of calls"
+  grep -Fx "  put off by the captain to a date that has come, so due now: morning-call (put off to $today)" "$out" >/dev/null \
+    || fail "the compact list did not set apart the call whose put-off date has come: $(cat "$out")"
+  grep -E '^  other calls, newest first: newest-call, mid-call-14, .*, mid-call-1, oldest-call$' "$out" >/dev/null \
+    || fail "the compact list did not give the other calls newest first: $(cat "$out")"
+  pass "calls put off to a date that has come lead, marked, and the rest run newest first in the drain and the compact list"
 }
 
 # A park never comes back by itself: one written around the pile with a date
@@ -501,6 +548,7 @@ test_unreadable_backlog_is_disclosed() {
 test_set_aside_task_decision_is_not_shown_as_waiting
 test_parked_call_marks_only_its_own_decision
 test_captain_held_call_with_an_open_hold_appears
+test_due_again_calls_lead_and_the_newest_keep_their_titles
 test_put_off_park_and_blocked_call_are_told_apart
 test_unreadable_backlog_is_disclosed
 test_buried_decision_still_surfaces

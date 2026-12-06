@@ -629,21 +629,26 @@ set_aside_mark() {  # <task> <key>
 # due call is already listed for its task and the captain has neither parked
 # nor put off the task. The section
 # states its totals first, then lists the landings and the boards, then the
-# calls; nothing waiting is ever left out: the calls past a byte budget are
-# named on one line without their titles. Two closing lines keep in sight what
-# is not waiting: the calls the captain put off to a later date, with those
-# dates, and the calls that wait behind unfinished work, with that work. A
-# parked item is never named here (bin/fm-parked-pile.sh list shows the pile).
-# Silent when nothing counts. Counts that could not be read are said so, since
-# the parked and put-off marks on OPEN DECISIONS are then missing too. In a compact preview (session start's
-# summary) the same facts print on fd 3 as names only: one totals line, then
-# indented landings, boards, every call, and the put-off and behind lists.
+# calls: first every call the captain put off to a date that has come, marked
+# with that date, since he set it for now; then the rest, newest first (by when
+# each came to him, fm_hold_counts' <came>). Nothing waiting is ever left out:
+# the calls past a byte budget are named on one line without their titles, so
+# the oldest lose their titles first. Two closing lines keep in sight what is
+# not waiting: the calls the captain put off to a later date, with those dates,
+# and the calls that wait behind unfinished work, with that work. A parked item
+# is never named here (bin/fm-parked-pile.sh list shows the pile). Silent when
+# nothing counts. Counts that could not be read are said so, since the parked
+# and put-off marks on OPEN DECISIONS are then missing too. In a compact preview
+# (session start's summary) the same facts print on fd 3 as names only: one
+# totals line, then indented landings, boards, the calls whose put-off date has
+# come (with that date), the other calls newest first, and the put-off and
+# behind lists.
 print_waiting_for_captain_section() {
   local kind task row origin until blockers title line used=0 bytes
   local later='' behind='' due='' item_bytes=220 call_bytes=2400 tab
-  local untitled='' n_untitled=0
+  local untitled='' n_untitled=0 n_back=0
   local landings='' boards='' calls='' n_landings=0 n_boards=0 n_calls=0
-  local c_landings='' c_boards='' c_calls=''
+  local c_landings='' c_boards='' c_calls='' c_back=''
   if [ "$HOLD_COUNTS_STATE" = unreadable ]; then
     if [ "$PREVIEW_COMPACT" = true ]; then
       printf 'WAITING FOR CAPTAIN: could not be read in time; bin/fm-tasks-axi.sh list shows the captain calls.\n' >&3
@@ -673,22 +678,7 @@ print_waiting_for_captain_section() {
         continue
         ;;
       captain)
-        line=$row
-        [ "$origin" = - ] || line="$line (for $origin)"
-        line="$line: $title"
-        n_calls=$((n_calls + 1))
-        c_calls="$c_calls${c_calls:+, }$row"
-        fm_cap_line_var "$line" $((item_bytes - 1))
-        line=$FM_LINE_CAP_LINE
-        bytes=$(( ${#line} + 1 ))
-        if [ $((used + bytes)) -gt "$call_bytes" ]; then
-          untitled="$untitled${untitled:+, }$row"
-          n_untitled=$((n_untitled + 1))
-          continue
-        fi
-        calls="$calls$line
-"
-        used=$((used + bytes))
+        # Listed after this pass, in waiting_calls_in_order's order.
         continue
         ;;
       board|landing)
@@ -719,14 +709,44 @@ print_waiting_for_captain_section() {
   done <<EOF
 $HOLD_COUNTS
 EOF
+  while IFS=$tab read -r kind task row origin until blockers title _; do
+    [ "$kind" = captain ] || continue
+    line=$row
+    [ "$origin" = - ] || line="$line (for $origin)"
+    n_calls=$((n_calls + 1))
+    if [ "$until" != - ]; then
+      n_back=$((n_back + 1))
+      c_back="$c_back${c_back:+, }$row (put off to $until)"
+      line="$line [put off by the captain to $until, now due]"
+    else
+      c_calls="$c_calls${c_calls:+, }$row"
+    fi
+    line="$line: $title"
+    fm_cap_line_var "$line" $((item_bytes - 1))
+    line=$FM_LINE_CAP_LINE
+    bytes=$(( ${#line} + 1 ))
+    # Once one call is past the budget every later one is too, so the titled
+    # calls are always the leading ones in this order.
+    if [ "$n_untitled" -gt 0 ] || [ $((used + bytes)) -gt "$call_bytes" ]; then
+      untitled="$untitled${untitled:+, }$row"
+      n_untitled=$((n_untitled + 1))
+      continue
+    fi
+    calls="$calls$line
+"
+    used=$((used + bytes))
+  done <<EOF
+$(printf '%s\n' "$HOLD_COUNTS" | waiting_calls_in_order)
+EOF
   [ $((n_calls + n_boards + n_landings)) -gt 0 ] || [ -n "$later" ] || [ -n "$behind" ] || return 0
   if [ "$PREVIEW_COMPACT" = true ]; then
-    print_waiting_compact "$n_calls" "$n_boards" "$n_landings" "$c_landings" "$c_boards" "$c_calls" "$later" "$behind" >&3
+    print_waiting_compact "$n_calls" "$n_boards" "$n_landings" "$c_landings" "$c_boards" "$c_calls" "$later" "$behind" "$c_back" >&3
     return 0
   fi
   printf 'WAITING FOR CAPTAIN (what waits on the captain now, by the rule T3 labels Waiting for captain: calls held in the backlog and due, review boards open to the captain, and landings that need the captain'"'"'s word; a standing list, not new events, and an OPEN DECISIONS entry marked parked or put off is never one of them):\n' || return 1
-  printf 'WAITING FOR CAPTAIN: %s, %s, %s; every one is listed, landings and boards first\n' \
-    "$(waiting_count_words "$n_calls" call calls)" "$(waiting_count_words "$n_boards" board boards)" \
+  printf 'WAITING FOR CAPTAIN: %s%s, %s, %s; every one is listed: landings and boards first, then the calls put off to a date that has come, then the rest newest first\n' \
+    "$(waiting_count_words "$n_calls" call calls)" "${c_back:+ ($n_back put off by the captain to a date that has come)}" \
+    "$(waiting_count_words "$n_boards" board boards)" \
     "$(waiting_count_words "$n_landings" landing landings)" || return 1
   [ $((n_calls + n_boards + n_landings)) -gt 0 ] || printf '(none due)\n' || return 1
   printf '%s%s%s' "$landings" "$boards" "$calls" || return 1
@@ -744,21 +764,34 @@ EOF
   fi
 }
 
+# Read fm_hold_counts lines on stdin and print each due call's own row line
+# (kind captain, the row itself, not a line for the task it was raised for) in
+# WAITING FOR CAPTAIN's order: the calls whose put-off date has come first,
+# then the rest, each group newest first by <came>, and among equal times
+# the one later in the backlog (filed later) first.
+waiting_calls_in_order() {
+  awk -F '\t' -v OFS='\t' '$1 == "captain" && $2 == $3 { print ($5 == "-" ? 0 : 1), $9, NR, $0 }' \
+    | LC_ALL=C sort -t "$(printf '\t')" -k1,1nr -k2,2r -k3,3nr \
+    | cut -f4-
+}
+
 # Words for "<n> <thing>", plural when it is not one.
 waiting_count_words() {  # <n> <singular> <plural>
   if [ "$1" -eq 1 ]; then printf '1 %s' "$2"; else printf '%s %s' "$1" "$3"; fi
 }
 
 # The compact WAITING FOR CAPTAIN of session start's summary: names only, every
-# landing, board and call, and the put-off and behind lists capped, since those
-# are not waiting.
-print_waiting_compact() {  # <calls> <boards> <landings> <landing-names> <board-names> <call-names> <later> <behind>
+# landing, board and call - the calls put off to a date that has come on their
+# own line with that date, the rest newest first - and the put-off and behind
+# lists capped, since those are not waiting.
+print_waiting_compact() {  # <calls> <boards> <landings> <landing-names> <board-names> <call-names> <later> <behind> <back-names>
   printf 'WAITING FOR CAPTAIN: %s, %s, %s (names only; titles in bin/fm-wake-drain.sh and bin/fm-tasks-axi.sh list)\n' \
     "$(waiting_count_words "$1" call calls)" "$(waiting_count_words "$2" board boards)" \
     "$(waiting_count_words "$3" landing landings)"
   printf '  landings: %s\n' "${4:-none}"
   printf '  boards: %s\n' "${5:-none}"
-  printf '  calls: %s\n' "${6:-none}"
+  [ -z "$9" ] || printf '  put off by the captain to a date that has come, so due now: %s\n' "$9"
+  printf '  %s: %s\n' "${9:+other }calls, newest first" "${6:-none}"
   if [ -n "$7" ]; then
     fm_cap_line_var "  put off by the captain: $7" 400
     printf '%s\n' "$FM_LINE_CAP_LINE"

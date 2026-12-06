@@ -2713,7 +2713,9 @@ EOF
 }
 
 # The default bound on captain calls must drop the oldest: the newest filed calls are
-# the ones a captain asking "what's open still" is least likely to remember.
+# the ones a captain asking "what's open still" is least likely to remember. A
+# call he put off to a date that has come leads, marked with that date, however
+# long ago it was first filed.
 test_decisions_cut_keeps_the_newest_filed_calls() {
   local home mate fakebin json
   home=$(make_home newest-calls)
@@ -2729,6 +2731,7 @@ test_decisions_cut_keeps_the_newest_filed_calls() {
 - [ ] call-b - Middle call (repo: sample) (kind: captain) (hold: choose b) (hold-kind: captain) (since 2026-07-05)
 - [ ] call-c - Newest call (repo: sample) (kind: captain) (hold: choose c) (hold-kind: captain) (since 2026-07-09)
 - [ ] call-d - Undated call (repo: sample) (kind: captain) (hold: choose d) (hold-kind: captain)
+- [ ] call-back - Call put off to a date that has come (repo: sample) (kind: captain) (hold: choose back) (hold-kind: captain) (hold-until: 2026-07-03) (since 2026-06-20)
 
 ## Done
 EOF
@@ -2743,14 +2746,15 @@ EOF
   fakebin=$(make_fakebin "$home")
   json=$(FM_BEARINGS_DECISIONS=3 run "$home" "$fakebin" --json)
   printf '%s' "$json" | jq -e '
-    ([.decisions_open[].id] == ["call-mate/mate-call", "call-c", "call-b"])
-      and all(.decisions_open[]; has("filed") | not)
-      and ([.omitted[].surface] | index("decisions_open showing 3 of 5") != null)
-  ' >/dev/null || fail "the call bound did not keep the newest filed calls: $json"
+    ([.decisions_open[].id] == ["call-back", "call-mate/mate-call", "call-c"])
+      and all(.decisions_open[]; has("filed") or has("due_again") | not)
+      and (.decisions_open[0].summary | contains("put off to 2026-07-03, now due"))
+      and ([.omitted[].surface] | index("decisions_open showing 3 of 6") != null)
+  ' >/dev/null || fail "the call bound did not keep the due and the newest filed calls: $json"
   json=$(FM_BEARINGS_DECISIONS=3 run "$home" "$fakebin" --json --all-decisions)
   printf '%s' "$json" | jq -e '
-    [.decisions_open[].id] == ["call-mate/mate-call", "call-c", "call-b", "call-a", "call-d"]
-  ' >/dev/null || fail "all calls must stay newest filed first, undated last: $json"
+    [.decisions_open[].id] == ["call-back", "call-mate/mate-call", "call-c", "call-b", "call-a", "call-d"]
+  ' >/dev/null || fail "all calls must stay due first, then newest filed first, undated last: $json"
   pass "the captain call bound keeps the newest filed calls and drops the oldest"
 }
 

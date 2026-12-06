@@ -1382,7 +1382,7 @@ test_the_read_out_states_totals_and_names_every_call() {
       --reason "pick one" --repo sample >/dev/null || fail "holding call-$i failed"
   done
   out=$(read_out)
-  assert_contains "$out" "WAITING FOR CAPTAIN: 32 calls, 1 board, 1 landing; every one is listed, landings and boards first" \
+  assert_contains "$out" "WAITING FOR CAPTAIN: 32 calls, 1 board, 1 landing; every one is listed: landings and boards first" \
     "the read-out states its totals"
   assert_contains "$out" "w1: finished, and landing it needs the captain's word" "the landing is listed"
   assert_contains "$out" "w2: its review board is open to the captain (lavish-board)" "the board is listed"
@@ -1401,8 +1401,8 @@ test_the_read_out_states_totals_and_names_every_call() {
     "the compact form states the same totals"
   assert_contains "$out" "  landings: w1" "the compact form names the landing"
   assert_contains "$out" "  boards: w2 (lavish-board)" "the compact form names the board"
-  assert_contains "$out" "  calls: call-01, call-02" "the compact form names the calls"
-  assert_contains "$out" "call-31, call-32" "the compact form names every call"
+  assert_contains "$out" "  calls, newest first: call-32, call-31" "the compact form names the calls, newest first"
+  assert_contains "$out" "call-02, call-01" "the compact form names every call"
   assert_not_contains "$out" "Call 01 asks" "the compact form leaves the titles to the drain"
   pass "fm-wake-drain.sh: the waiting list states its totals and names every landing, board and call"
 }

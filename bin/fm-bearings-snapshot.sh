@@ -47,6 +47,12 @@
 # and drops its gate, so a hold is never in both Captain's Call and Charted Next.
 # Aging is a projection safety net only; the durable
 # deferral remains re-holding with --until.
+# Captain's Call lists first the calls the captain put off to a date that has
+# come, each summary marked "put off to <date>, now due", then the rest newest
+# first, before the FM_BEARINGS_DECISIONS bound is applied; a call counts as
+# new from when it came to the captain, the later of its hold-set stamp and
+# its hold-until date, so the bound drops the oldest calls, never the due or
+# the newest.
 #
 # Ordinary Charted Next gates are ordered by durable filed date, newest first,
 # before the FM_BEARINGS_GATES bound is applied. Gates without a comparable filed
@@ -423,6 +429,14 @@ MODEL=$(printf '%s' "$SNAP" | jq \
       elif length > $n then (if $n == 1 then "…" else (.[:($n - 1)] + "…") end)
       else . end;
   def live_captain_call: .hold_bucket == "live";
+  # A live call with a hold-until date is one the captain put off to a date
+  # that has come (bin/fm-hold-count-lib.sh fm_hold_counts).
+  def put_off_now_due: .hold_bucket == "live" and .hold_until != null;
+  # When the call came to the captain: the later of its hold-set stamp (else
+  # its since date) and its hold-until date, so a call put off to a date that
+  # has come counts as new on that date.
+  def came_to_captain:
+    [(.hold_set // .since), .hold_until] | map(select(type == "string" and . != "")) | max;
   def projected_deferred_hold:
     .hold_bucket != null and .hold_bucket != "live";
   def bounded_blocker_note($n):
@@ -441,7 +455,8 @@ MODEL=$(printf '%s' "$SNAP" | jq \
             + (if $remaining > 0 then " +\($remaining) more" else "" end))
       end;
   def hold_note:
-    if .hold_bucket == "blocked" then bounded_blocker_note(70)
+    if put_off_now_due then ("put off to " + .hold_until + ", now due")
+    elif .hold_bucket == "blocked" then bounded_blocker_note(70)
     elif .hold_bucket == "dated" then ("until " + (.hold_until // "-"))
     elif .hold_bucket == "aged" and .hold_age_days != null then
       ("held " + (.hold_age_days | tostring) + "d")
@@ -576,7 +591,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
          | {id,key:.id,verb:"captain-hold",
             summary:hold_summary(.title; .hold_reason),
             question:(.title + ": " + .hold_reason),owner:"(main)",
-            filed:(.since // null)} ]
+            filed:came_to_captain, due_again:put_off_now_due} ]
      + [ (.secondmate_current.records // [])[] as $m
          | ([ $m.decisions_open[]?
               | select(.source == "backlog" and .verb == "captain-hold")
@@ -714,8 +729,9 @@ MODEL=$(printf '%s' "$SNAP" | jq \
         | select(.reconcile_inventory != null)
         | {id, spawn_gen:(.spawn_gen // null), host:(.host // null), kind:(.reconcile_inventory.kind // null), ids:((.reconcile_inventory.ids // []) | map(select(type == "string")) | sort)} ],
       decisions_open: ($decisions_all | newest_filed_first
+                       | sort_by(if .due_again then 0 else 1 end)
                        | if $all_decisions == 1 then . else .[:$decisions_n] end
-                       | map(del(.filed))),
+                       | map(del(.filed, .due_again))),
       landed: ($done | map({id, what:(.title | trunc(70)),
                             artifact:(landed_artifact // "-"),owner:.home_id})),
       gates: ($return_catchup_gate
