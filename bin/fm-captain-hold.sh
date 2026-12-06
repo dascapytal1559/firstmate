@@ -21,7 +21,9 @@
 #
 # Usage:
 #   fm-captain-hold.sh hold <task-id> --reason <reason> \
-#     [--title <title>] [--repo <repo>] [--origin <origin-id>] [--until YYYY-MM-DD] [--key <key>]
+#     [--title <title>] [--repo <repo>] [--origin <origin-id>] [--until YYYY-MM-DD] [--key <key>] \
+#     [--new-question <how it differs from the answered call it matched>]
+#   fm-captain-hold.sh answered <words...> | --id <task-id> | --recent [<hours>] [--max-chars <n>]
 #   fm-captain-hold.sh answer <task-id> --decision-file <path> [--release]
 #   fm-captain-hold.sh pr-policy <task-id> <PR-url> <merged|closed|terminal> <close|release>
 #   fm-captain-hold.sh settle-pr <task-id> <PR-url>
@@ -71,6 +73,29 @@
 # new reason is a new call, so it drops the key rather than let
 # the old key end a call it was not placed for. A hold that never named a key
 # follows nothing and ends only by `answer`, `reconcile close`, or a PR policy.
+#
+# A NEW CALL HE ALREADY ANSWERED IS REFUSED. Before `hold` writes anything, a
+# new call - a new task, or a held task whose reason changed - is compared with
+# every call the captain has answered, in the backlog and in its Done archive
+# (bin/fm-answered-calls-lib.sh owns which rows count and the wording score).
+# A match at or over ANSWERED_CALL_LINE exits 3 with nothing written, printing
+# each matched call's question, his recorded words, when and in which file he
+# gave them, and his words on later answered rows that name it. The task's own
+# id is skipped only while its row is live, so a new row under an archived
+# answered call's id is refused like any repeat. `--new-question <how>` lets a
+# call that truly differs go ahead and records the reason, with the ids it
+# matched, on a `Captain hold new question:` body line. Repeating a hold with
+# its unchanged reason (a deferral, bin/fm-parked-pile.sh unpark) is the same
+# call and is not checked. On a backend with no markdown backlog, or when the
+# rows cannot be read, the hold goes ahead with a notice on stderr: the check
+# never stands between the captain and a question.
+#
+# `answered` is the same search, read-only: `answered <words...>` prints the
+# five answered calls that best match the words, each whole; `--id` prints
+# every answered record of one task; `--recent` (a trial to 13 Dec 2026, for
+# bin/fm-session-start.sh) lists his answers of the last <hours> (24), newest
+# first, cut to fit --max-chars, and prints nothing when there are none. Only a
+# resolution record with a `Recorded at:` time can be recent.
 #
 # `follow-keys` settles every hold whose recorded key the status log now closes
 # with the resolve verb, however that line was written: a work item's hold
@@ -213,7 +238,8 @@
 # both: it is recorded, and nothing waits on him.
 # `complete` and `verify` also read an entry that markdown Done retention moved
 # into the configured Done archive, where it counts only through a recorded
-# resolution; no other subcommand reads the archive.
+# resolution; apart from the answered-call check and `answered` above, no
+# other subcommand reads the archive.
 # Metadata compatibility: the attestation keeps the historical
 # `decisions_reviewed=1` and `decision_keys=` keys, and an inventory entry that
 # names no existing task resolves through the legacy `<origin>-decision-<entry>`
@@ -293,7 +319,7 @@
 # Removing the presence flag disables policy registration and settlement.
 #
 # Resolution records: the block written into the body names this script, the
-# decision digest, and a `Resolution mode:` of answered, released, repaired,
+# UTC time it was recorded at, the decision digest, and a `Resolution mode:` of answered, released, repaired,
 # reconciled, forge-closed, forge-released, key-closed, or key-released.
 # Records written by the retired fm-decision-hold.sh (routed,
 # declined, answered, repaired) are recognized everywhere a record is read, so
@@ -340,6 +366,9 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 # shellcheck source=bin/fm-hold-reason-lib.sh
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/fm-hold-reason-lib.sh"
+# shellcheck source=bin/fm-answered-calls-lib.sh
+# shellcheck disable=SC1091
+. "$SCRIPT_DIR/fm-answered-calls-lib.sh"
 # shellcheck source=bin/fm-parent-channel-lib.sh
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/fm-parent-channel-lib.sh"
@@ -664,8 +693,8 @@ resolution_block() {  # <mode>
   case "$1" in
     reconciled|forge-closed|forge-released|key-closed|key-released) label='Reconciliation evidence:' ;;
   esac
-  printf 'Resolution recorded by fm-captain-hold.\nDecision digest: %s\nResolution mode: %s\n\n%s\n%s\n' \
-    "$DECISION_DIGEST" "$1" "$label" "$DECISION_TEXT"
+  printf 'Resolution recorded by fm-captain-hold.\nRecorded at: %s\nDecision digest: %s\nResolution mode: %s\n\n%s\n%s\n' \
+    "${FM_CAPTAIN_HOLD_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" "$DECISION_DIGEST" "$1" "$label" "$DECISION_TEXT"
   [ -f "$CONFIG/hold-answer-words" ] || return 0
   case "$1" in
     reconciled|forge-closed|forge-released|key-closed|key-released) return 0 ;;
@@ -1031,24 +1060,27 @@ task_identity() {
   printf '%s' "$id"
 }
 
-write_hold_origin() {  # <task-id> <shown-body> <origin>
-  local id=$1 body=$2 origin=$3 stamp rest new_body tmp
+# A `Captain hold <what>: <value>` body line just below the hold-set stamp,
+# replacing any earlier line of that kind; an empty value only removes it.
+write_hold_line() {  # <task-id> <shown-body> <what> <value-or-empty>
+  local id=$1 body=$2 what=$3 value=$4 stamp rest new_body tmp
   body=$(decode_shown_value "$body") \
     || fail "could not decode the existing body for $id"
   stamp=$(printf '%s\n' "$body" | sed -n 1p)
   [ -n "$(body_hold_set_timestamp "$body")" ] \
-    || fail "task $id lost its hold-set stamp before its origin was recorded"
-  rest=$(printf '%s\n' "$body" | sed 1d | awk '!/^Captain hold origin: /')
-  new_body=$(compose_hold_body "$stamp" "$(printf 'Captain hold origin: %s\n%s' "$origin" "$rest")")
-  tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-captain-hold-origin.XXXXXX") \
-    || fail "cannot stage the hold origin"
+    || fail "task $id lost its hold-set stamp before its $what was recorded"
+  rest=$(printf '%s\n' "$body" | sed 1d | awk -v line="Captain hold $what: " 'index($0, line) != 1')
+  [ -z "$value" ] || rest=$(printf 'Captain hold %s: %s\n%s' "$what" "$value" "$rest")
+  new_body=$(compose_hold_body "$stamp" "$rest")
+  tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-captain-hold-line.XXXXXX") \
+    || fail "cannot stage the hold $what"
   if ! printf '%s\n' "$new_body" > "$tmp"; then
     rm -f -- "$tmp"
-    fail "cannot stage the hold origin for $id"
+    fail "cannot stage the hold $what for $id"
   fi
   if ! tasks_axi update "$id" --body-file "$tmp" >/dev/null; then
     rm -f -- "$tmp"
-    printf 'fm-captain-hold: could not record the hold origin on %s\n' "$id" >&2
+    printf 'fm-captain-hold: could not record the hold %s on %s\n' "$what" "$id" >&2
     return 1
   fi
   rm -f -- "$tmp"
@@ -1165,6 +1197,117 @@ captain_markdown_archive_path() {
     *) archive="$root/$archive" ;;
   esac
   printf '%s\n' "$archive"
+}
+
+# The answered-call check and search (bin/fm-answered-calls-lib.sh owns the
+# reading and the score). ANSWERED_CALL_LINE is the score at which `hold`
+# refuses: the 6 Dec 2026 replay of a month of real calls (306) fired at it on
+# 3, one true repeat and two near-twins asked minutes apart, and every repeat
+# wording the trial sessions wrote scored over it.
+ANSWERED_CALL_LINE=0.60
+ANSWERED_MATCHED_IDS=
+
+home_label() {  # <path>
+  case "$1" in
+    "$FM_HOME"/*) printf '%s' "${1#"$FM_HOME"/}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# Sets ANSWERED_SOURCES to the backlog file and its Done archive with their
+# labels, as fm_answered_calls takes them. Returns 1 on a backend that keeps
+# no markdown backlog, which this search cannot read.
+ANSWERED_SOURCES=()
+answered_call_sources() {
+  local data root backend file archive
+  data=$(fm_backlog_data_absolute "$DATA") || return 1
+  root=$(fm_backlog_root "$data") || return 1
+  backend=$(fm_tasks_axi_backend "$root" 2>/dev/null) || return 1
+  [ "$backend" = markdown ] || return 1
+  file=$(fm_backlog_file "$data") || return 1
+  ANSWERED_SOURCES=("$file" "$(home_label "$file")")
+  archive=$(captain_markdown_archive_path) || archive=
+  if [ -n "$archive" ] && [ -f "$archive" ]; then
+    ANSWERED_SOURCES+=("$archive" "$(home_label "$archive")")
+  fi
+}
+
+# Refuse a new call that matches one the captain already answered, unless
+# --new-question says how it differs; then ANSWERED_MATCHED_IDS names what it
+# matched. The task's own id is skipped only while its row is live: a new row
+# under an archived answered call's id is that call asked again.
+answered_call_guard() {  # <task-id> <live-0-or-1> <title> <reason> <origin> <new-question>
+  local id=$1 live=$2 title=$3 reason=$4 origin=$5 differs=$6 matches exclude=''
+  ANSWERED_MATCHED_IDS=
+  if ! answered_call_sources; then
+    printf 'fm-captain-hold: the check against answered calls reads a markdown backlog only; %s was held unchecked\n' "$id" >&2
+    return 0
+  fi
+  [ "$live" = 0 ] || exclude=$id
+  if ! matches=$(FM_ANSWERED_QUERY="$id $title $reason $origin" FM_ANSWERED_EXCLUDE="$exclude" \
+    FM_ANSWERED_LINE="$ANSWERED_CALL_LINE" FM_ANSWERED_LIMIT=3 FM_ANSWERED_WORDS=400 \
+    fm_answered_calls match "${ANSWERED_SOURCES[@]}"); then
+    printf 'fm-captain-hold: the answered calls could not be read; %s was held unchecked\n' "$id" >&2
+    return 0
+  fi
+  [ -n "$matches" ] || return 0
+  if [ -n "$differs" ]; then
+    ANSWERED_MATCHED_IDS=$(printf '%s\n' "$matches" | sed -n 's/^  \([^ ]*\) (answered .*/\1/p' | paste -sd ' ' -)
+    return 0
+  fi
+  {
+    printf 'fm-captain-hold: refused: %s looks like a question the captain has already answered. Nothing was written.\n' "$id"
+    printf '%s\n' "$matches"
+    printf 'Tell him what he said instead of asking again. His whole record: %s answered --id <id>\n' "$0"
+    printf 'If this really is a different question, repeat the command with --new-question '"'"'<how it differs>'"'"'; that reason is recorded on %s.\n' "$id"
+  } >&2
+  exit 3
+}
+
+command_answered() {
+  local mode=search id='' hours=24 max_chars=1000000 words
+  if ! answered_call_sources; then
+    printf 'fm-captain-hold: answered reads a markdown backlog only\n' >&2
+    exit 1
+  fi
+  case "${1:-}" in
+    --id)
+      [ "$#" -eq 2 ] || { usage >&2; exit 2; }
+      validate_slug task-id "$2"
+      mode=id id=$2 ;;
+    --recent)
+      shift
+      mode=recent
+      if [ "$#" -gt 0 ] && [ "${1#--}" = "$1" ]; then hours=$1; shift; fi
+      while [ "$#" -gt 0 ]; do
+        case "$1" in
+          --max-chars) shift; max_chars=${1:-} ;;
+          *) usage >&2; exit 2 ;;
+        esac
+        shift
+      done
+      case "$hours$max_chars" in ''|*[!0-9]*) fail "--recent hours and --max-chars must be whole numbers" ;; esac
+      ;;
+    ''|-*) usage >&2; exit 2 ;;
+  esac
+  case "$mode" in
+    id)
+      words=$(FM_ANSWERED_ID="$id" fm_answered_calls id "${ANSWERED_SOURCES[@]}") || exit 1
+      [ -n "$words" ] || fail "no answered call has id $id"
+      printf '%s\n' "$words"
+      ;;
+    recent)
+      # TRIAL to 13 Dec 2026: the startup summary's list of his recent answers
+      # (bin/fm-session-start.sh); remove or keep it after that date.
+      FM_ANSWERED_NOW=$(date -u +%s) FM_ANSWERED_HOURS="$hours" FM_ANSWERED_MAX_CHARS="$max_chars" \
+        FM_ANSWERED_HEADER="ANSWERED BY THE CAPTAIN in the last ${hours}h, newest first: never put one to him again; a report or line that still calls one open is out of date (whole record: bin/fm-captain-hold.sh answered --id <id>)" \
+        fm_answered_calls recent "${ANSWERED_SOURCES[@]}" || exit 1
+      ;;
+    search)
+      FM_ANSWERED_QUERY="$*" FM_ANSWERED_LINE=0 FM_ANSWERED_LIMIT=5 FM_ANSWERED_WORDS=0 \
+        fm_answered_calls match "${ANSWERED_SOURCES[@]}" || exit 1
+      ;;
+  esac
 }
 
 # Read an archived row into TASK_SHOW_OUTPUT exactly as tasks-axi shows a live
@@ -1300,9 +1443,10 @@ verify_entry_durable() {  # <origin-or-empty> <entry>; prints "<id> <how> <origi
 }
 
 command_hold() {
-  local id=${1:-} title='' reason='' repo='' origin='' until='' show state existing_title body='' hold_kind hold_set occurrence
+  local id=${1:-} title='' reason='' repo='' origin='' until='' show state existing_title='' body='' hold_kind hold_set occurrence
   local existing_hold_kind='' existing_held='' preserve_hold_set=0 stored_reason original_body='' hold_status=0
   local key='' key_log='' link policy="$DATA/$id/hold-pr-policy.json" keep_policy=0 tmp
+  local new_question='' live=0 checked=0
   [ "$#" -ge 1 ] || { usage >&2; exit 2; }
   shift
   while [ "$#" -gt 0 ]; do
@@ -1313,6 +1457,7 @@ command_hold() {
       --origin) shift; origin=${1:-} ;;
       --until) shift; until=${1:-} ;;
       --key) shift; key=${1:-} ;;
+      --new-question) shift; new_question=${1:-}; validate_one_line new-question "$new_question" ;;
       *) usage >&2; exit 2 ;;
     esac
     shift
@@ -1353,13 +1498,21 @@ command_hold() {
     if [ "$existing_hold_kind" = captain ] && [ "$existing_held" = yes ]; then
       preserve_hold_set=1
     fi
-    if [ -n "$title" ]; then
-      existing_title=$(show_field_value "$show" title)
-      [ "$existing_title" = "$title" ] || fail "existing task $id has a different title"
-    fi
+    existing_title=$(show_field_value "$show" title)
+    [ -z "$title" ] || [ "$existing_title" = "$title" ] || fail "existing task $id has a different title"
+    live=1
   else
     [ -n "$title" ] || fail "--title is required to create task $id"
     validate_one_line title "$title"
+  fi
+  # A call he already answered is refused before anything is written; the
+  # same call held again (a deferral, an unpark) is not a new question.
+  if ! captain_or_parked_hold "$existing_hold_kind" \
+    || [ "$(show_field_value "$show" hold_reason)" != "$stored_reason" ]; then
+    answered_call_guard "$id" "$live" "${title:-$existing_title}" "$reason" "$origin" "$new_question"
+    checked=1
+  fi
+  if [ "$live" = 0 ]; then
     if [ -z "$repo" ] && [ -n "$origin" ] && [ -f "$STATE/$origin.meta" ]; then
       repo=$(meta_value "$STATE/$origin.meta" project)
       repo=${repo%/}
@@ -1463,7 +1616,18 @@ command_hold() {
   occurrence=$(( $(resolution_record_count "$(show_field "$show" body)") + 1 ))
   publish_parent_hold "$id" "$occurrence" needs-decision "$reason" "$until"
   if [ -n "$origin" ]; then
-    write_hold_origin "$id" "$(show_field "$show" body)" "$origin" || exit $?
+    write_hold_line "$id" "$(show_field "$show" body)" origin "$origin" || exit $?
+  fi
+  # A checked call records why it went ahead past an answered one, and drops
+  # the reason an earlier call on this task gave.
+  if [ "$checked" = 1 ]; then
+    task_show_or_fail "$id" "task $id disappeared before recording how it differs"
+    [ -z "$new_question" ] || [ -z "$ANSWERED_MATCHED_IDS" ] \
+      || new_question="$new_question (it differs from $ANSWERED_MATCHED_IDS)"
+    if [ -n "$new_question" ] \
+      || case $'\n'"$(decode_shown_value "$(show_field "$show" body)")" in *$'\nCaptain hold new question: '*) true ;; *) false ;; esac; then
+      write_hold_line "$id" "$(show_field "$show" body)" 'new question' "$new_question" || exit $?
+    fi
   fi
   CREW_CARD_SYNC=1
   printf '%s\n' "$id"
@@ -3034,6 +3198,7 @@ case "${1:-}" in
   complete) shift; command_complete "$@" ;;
   verify) shift; command_verify "$@" ;;
   open) shift; command_open "$@" ;;
+  answered) shift; command_answered "$@" ;;
   diverged) shift; command_diverged "$@" ;;
   follow-keys) shift; command_follow_keys "$@" ;;
   reconcile) shift; command_reconcile "$@" ;;

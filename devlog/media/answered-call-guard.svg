@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="300" viewBox="0 0 760 300" font-family="Helvetica, Arial, sans-serif" font-size="14">
+  <rect width="760" height="300" fill="#ffffff"/>
+  <text x="20" y="30" font-size="17" font-weight="bold">A question he already answered, recorded again</text>
+  <text x="20" y="62" font-weight="bold" fill="#a33">Before</text>
+  <rect x="20" y="74" width="210" height="52" rx="6" fill="#fdecea" stroke="#a33"/>
+  <text x="32" y="96">New session reads a report</text>
+  <text x="32" y="114">written before his answer</text>
+  <rect x="270" y="74" width="210" height="52" rx="6" fill="#fdecea" stroke="#a33"/>
+  <text x="282" y="96">hold records the question</text>
+  <text x="282" y="114">without comment</text>
+  <rect x="520" y="74" width="220" height="52" rx="6" fill="#fdecea" stroke="#a33"/>
+  <text x="532" y="96">He is asked again</text>
+  <text x="532" y="114">(20 of 29 replayed sessions)</text>
+  <path d="M230 100 H266 M480 100 H516" stroke="#a33" stroke-width="2" marker-end="url(#r)"/>
+  <text x="20" y="170" font-weight="bold" fill="#276">After</text>
+  <rect x="20" y="182" width="210" height="52" rx="6" fill="#e8f5ee" stroke="#276"/>
+  <text x="32" y="204">New session reads the</text>
+  <text x="32" y="222">same report</text>
+  <rect x="270" y="182" width="210" height="70" rx="6" fill="#e8f5ee" stroke="#276"/>
+  <text x="282" y="204">hold refuses: shows his</text>
+  <text x="282" y="222">words, when, and where,</text>
+  <text x="282" y="240">archive included</text>
+  <rect x="520" y="182" width="220" height="52" rx="6" fill="#e8f5ee" stroke="#276"/>
+  <text x="532" y="204">He is told what he said</text>
+  <text x="532" y="222">(0 of 14 asked again)</text>
+  <path d="M230 208 H266 M480 208 H516" stroke="#276" stroke-width="2" marker-end="url(#g)"/>
+  <text x="20" y="285" fill="#555">A question that truly differs goes ahead with --new-question, and the reason is recorded on it.</text>
+  <defs>
+    <marker id="r" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 z" fill="#a33"/></marker>
+    <marker id="g" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 z" fill="#276"/></marker>
+  </defs>
+</svg>

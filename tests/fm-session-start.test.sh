@@ -2787,8 +2787,9 @@ EOF
 # make_summary_fleet <root> <home> <fakebin>: a home whose CLAUDE.local.md loads
 # its rule files and the supervision core, at the size of a real fleet: 14 task
 # records (2 working, 7 finished, 4 open decisions, 1 with no status yet), 28
-# captain calls in the backlog, 25 projects, and rule files far larger than the
-# summary may be. Needs the real tasks-axi and node.
+# captain calls in the backlog, 8 answered in the last day with long words (more
+# than the summary's list of them can hold), 25 projects, and rule files far
+# larger than the summary may be. Needs the real tasks-axi, node and perl.
 make_summary_fleet() {
   local root=$1 home=$2 fakebin=$3 i id
   make_fake_toolchain "$fakebin"
@@ -2822,6 +2823,17 @@ SH
     FM_HOME="$home" PATH="$fakebin:$BASE_PATH" "$ROOT/bin/fm-captain-hold.sh" hold "call-$i" \
       --title "Captain call $i about a choice between two designs" --reason "pick one" --repo s >/dev/null \
       || fail "holding call-$i failed"
+  done
+  for i in 1 2 3 4 5 6 7 8; do
+    FM_HOME="$home" PATH="$fakebin:$BASE_PATH" "$ROOT/bin/fm-captain-hold.sh" hold "answered-$i" \
+      --title "Answered call $i about the setting he picked" --reason "pick a setting" --repo s >/dev/null \
+      || fail "holding answered-$i failed"
+  done
+  awk 'BEGIN { for (i = 0; i < 60; i++) printf "his long answer words "; print "" }' > "$home/answer.txt"
+  for i in 1 2 3 4 5 6 7 8; do
+    FM_CAPTAIN_HOLD_NOW=$(perl -MPOSIX=strftime -e 'print strftime("%Y-%m-%dT%H:%M:%SZ", gmtime(time - 600 * $ARGV[0]))' "$i") \
+      FM_HOME="$home" PATH="$fakebin:$BASE_PATH" "$ROOT/bin/fm-captain-hold.sh" answer "answered-$i" \
+      --decision-file "$home/answer.txt" >/dev/null || fail "answering answered-$i failed"
   done
   for i in 01 02 03 04 05 06 07 08 09 10 11 12 13 14; do
     id="task-$i"
@@ -2870,7 +2882,7 @@ assert_summary_shape() {  # <summary> <label>
 }
 
 test_summary_fits_its_budget_at_a_realistic_fleet() {
-  local rec root home fakebin out reemit saved
+  local rec root home fakebin out reemit saved answers
   command -v tasks-axi >/dev/null 2>&1 || { pass "skip: tasks-axi not found"; return; }
   command -v node >/dev/null 2>&1 || { pass "skip: node not found"; return; }
   rec=$(new_world summary-fleet)
@@ -2897,6 +2909,12 @@ EOF
   assert_not_contains "$out" "endpoint dead" "a live endpoint was reported dead"
   assert_contains "$out" "PROJECTS: 25 registered" "the project count is missing"
   assert_contains "$out" "WORKER ADDITIONS: config/brief-include.md" "the summary must point at the worker additions it leaves out"
+  # TRIAL to 13 Dec 2026: his answers of the last day, newest first, within 1,200 characters.
+  answers=$(printf '%s\n' "$out" | awk '/^ANSWERED BY THE CAPTAIN in the last 24h/ { on = 1 } on && /^$/ { exit } on')
+  [ -n "$answers" ] || fail "the summary did not list his answers of the last day: $out"
+  [ "${#answers}" -le 1200 ] || fail "the list of his answers is ${#answers} characters, over 1200: $answers"
+  assert_contains "$answers" '  answered-1 (' "the newest answer is not listed"
+  assert_contains "$answers" 'older not shown' "the list did not count the answers it had no room for"
   [ "${#out}" -le 6000 ] || printf '# note: summary is %s characters, above its 6000-character target\n' "${#out}"
   saved="$home/state/.session-start-last.txt"
   [ -f "$saved" ] || fail "the session start did not save what it printed"

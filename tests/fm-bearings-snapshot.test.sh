@@ -1868,7 +1868,8 @@ test_landed_accepts_only_kind_owned_delivery_artifacts() {
     --repo firstmate --file "$main_backlog" >/dev/null \
     || fail "could not create the legacy kindless captain question"
   run_captain "$home" "$fakebin" hold legacy-local-question \
-    --reason "captain legacy local route pending" >/dev/null \
+    --reason "captain legacy local route pending" \
+    --new-question "the same question on a row with no kind, on purpose" >/dev/null \
     || fail "could not hold the legacy kindless captain question"
   run_captain "$home" "$fakebin" answer legacy-local-question \
     --decision-file "$home/question-answer.txt" >/dev/null \

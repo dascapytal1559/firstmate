@@ -11,6 +11,7 @@ This document records the deterministic mechanism, structured surfaces, compatib
 | Question | Section |
 | --- | --- |
 | What is a captain call, and which subcommand does what? | [Mechanism](#mechanism) |
+| Why was a new call refused as one he already answered? | [A call he already answered](#a-call-he-already-answered) |
 | Why does cleanup of finished work leave a captain call open? | [Cleanup never closes a captain call](#cleanup-never-closes-a-captain-call) |
 | How does a keyed answer from chat or a board reach the call? | [Answer-time resolution](#answer-time-resolution) |
 | Why did a hold placed for a worker's blocker clear or move by itself? | [A hold follows its key](#a-hold-follows-its-key) |
@@ -36,6 +37,7 @@ It never reads report bodies, review artifacts, terminal output, or chat.
 | --- | --- | --- |
 | `hold` | Creates or reuses a task and holds it for the captain, optionally for one keyed status decision or blocker (`--key`). | [Creating a hold](#creating-a-hold-hold) |
 | `answer` | Records the captain's exact words and resolves the call. | [Answering a call](#answering-a-call-answer) |
+| `answered` | Read-only search of the calls he answered, archive included. | [A call he already answered](#a-call-he-already-answered) |
 | `complete` | Records the reviewed captain-held task ids in the originating task's metadata. | [Recording a reviewed inventory](#recording-a-reviewed-inventory-complete) |
 | `verify` | Read-only check that scout teardown runs before removing source state. | [Checking before scout teardown](#checking-before-scout-teardown-verify) |
 | `open` | Read-only check of whether a row is still an open captain call; `--include-origin` also counts calls held for it on other rows. | [Cleanup never closes a captain call](#cleanup-never-closes-a-captain-call) |
@@ -52,7 +54,7 @@ It never reads report bodies, review artifacts, terminal output, or chat.
 The `hold` subcommand is the mandatory captain-hold creation path.
 It works in this order:
 
-1. It uses an existing task, or creates one when nothing exists to hold.
+1. It refuses a new call that matches one the captain already answered, before writing anything ([A call he already answered](#a-call-he-already-answered)), then uses an existing task, or creates one when nothing exists to hold.
 2. It records the task's UTC hold-set timestamp as the leading line of the task body.
 3. It invokes the underlying tasks-axi hold operation.
 4. It verifies the captain-hold annotations and timestamp.
@@ -86,6 +88,24 @@ Repeat and edge cases:
 - The reason may contain parentheses, semicolons, quotes, and line breaks.
   [`bin/fm-hold-reason-lib.sh`](../bin/fm-hold-reason-lib.sh) owns the storage encoding and compatibility rules; [`bin/fm-tasks-axi.sh --help`](../bin/fm-tasks-axi.sh) owns the public read commands and output contract.
 
+### A call he already answered
+
+A new call is compared with every call the captain has answered before `hold` writes anything, so a question he settled in an earlier session is not put to him again.
+It exists because a fresh session read a report written before his answer and asked him again a question he had closed fifteen minutes earlier; the 6 Dec 2026 session-coherence investigation measured that repeat in 20 of 29 replayed sessions, and in none once this check refused it.
+
+- A new call is a new task, or a held task whose reason changed; holding the same call again with its unchanged reason, as a deferral or an unpark does, is not checked.
+- The answered calls are the rows of the backlog and of its Done archive that carry a resolution record of his words, closed or released; a reconciliation record is not his words and does not count.
+- The comparison is a wording score, and [`bin/fm-answered-calls-lib.sh`](../bin/fm-answered-calls-lib.sh) owns which rows count and how they are scored.
+  The refusal line in `bin/fm-captain-hold.sh` was set from a replay of a month of real calls: it fired on 3 of 306, one true repeat and two near-twins asked minutes apart, and every repeat wording the trial sessions wrote scored over it.
+- A refusal writes nothing and prints each matched call's question, his recorded words, when and in which file he gave them, and his words on later answered rows that name it, so a reader cannot take his first answer for his last.
+- The task's own id is skipped only while its row is live, because a new row under an archived answered call's id is that call asked again.
+- `--new-question` lets a call that truly differs go ahead and records how it differs, with the ids it matched, on the task.
+- On a backend with no markdown backlog, or when the rows cannot be read, the hold goes ahead with a notice: the check never stands between the captain and a question.
+
+`answered` is the same search for a reader who wants to look first, by words or by task id, and the only way to read an archived answer whole.
+Its `--recent` form feeds the session-start summary's list of his answers of the last day, a trial to 13 Dec 2026; only a resolution record carrying its `Recorded at:` time can be recent.
+`bin/fm-captain-hold.sh --help` owns the exact forms and exit codes.
+
 ### Answering a call (`answer`)
 
 The `answer` subcommand records the captain's exact words and resolves the call in the same act.
@@ -102,7 +122,7 @@ With [answer words enabled](configuration.md#answer-words-confighold-answer-word
 A quiet record is a present captain and does not refuse.
 It then works in this order:
 
-1. It durably writes a resolution block carrying the decision digest and a `Resolution mode:`.
+1. It durably writes a resolution block carrying the UTC time it was recorded, the decision digest, and a `Resolution mode:`.
    With answer words enabled, a non-reconciled block also ends with at most one single-line `Selected answer:` field for readers of answered calls.
    `bin/fm-captain-hold.sh --help` owns how that value is chosen and when it is absent.
 2. It retains the leading hold-set stamp until the selected `tasks-axi done` or `tasks-axi unhold` transition succeeds.
@@ -624,6 +644,12 @@ The suite does not test the accepted merge-to-cleanup re-hold window or asynchro
 - `test_hold_origins_follow_backend_holds` exercises lookup, backend-hold, and origin-write failures for new, active, and released holds, including secondmate publication and retry deduplication.
 - `test_interrupted_origin_move_does_not_inherit_the_previous_answer` exercises failed restoration, TERM interruption, active and expired holds, earlier-answer replay, and normal released-work completion against the [hold failure semantics](#creating-a-hold-hold) and inventory checks above.
 - An answered call that markdown Done retention moved into the Done archive still passes `verify`, `complete`, and scout teardown, while an archived close carrying no recorded answer still refuses teardown, and an attested call found nowhere is refused by name.
+
+### Answered-call check
+
+- `test_a_call_he_already_answered_is_refused` answers a call, then refuses a reworded repeat with nothing written and his words shown, lets an unrelated call through, takes the repeat with `--new-question` and records why, and refuses a new row under the archived call's own id.
+- `test_answered_finds_calls_in_the_archive` finds an answer that Done retention moved into the archive, by words and by id, and shows the later answer on a row that names the first.
+- `test_recent_answers_list_only_the_last_day` lists the last day's answers newest first within the character cap, leaves out older and unstamped ones, and prints nothing when there are none.
 
 ### Answers, stamps, and deferral
 

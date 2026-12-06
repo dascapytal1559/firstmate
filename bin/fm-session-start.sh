@@ -272,7 +272,8 @@
 # the network checks. Then what waits (bootstrap diagnostics, T3 restart
 # recovery, and fm-wake-drain.sh --preview --compact: the waiting list's totals
 # and names, and each open decision the captain has not parked or put off at its newest
-# state with the time of that state), the count of live workers and the work
+# state with the time of that state, then, as a trial to 13 Dec 2026, his
+# answers of the last 24 hours: print_recent_answers), the count of live workers and the work
 # under way grouped by each task's newest status line with dead endpoints
 # named and each finished worker's due call at its current question, the ready rows, the previous dialog, and the registries as counts and
 # pointers, the worker additions (config/brief-include.md) among them. The
@@ -1320,6 +1321,19 @@ record_session_start_completion() {
   fi
 }
 
+# TRIAL to 13 Dec 2026: the captain's answers of the last 24 hours, newest
+# first, within 1,200 characters (bin/fm-captain-hold.sh answered --recent owns
+# the list), so a new session does not ask him again what he settled in the one
+# before. The 6 Dec session-coherence investigation recommended it as a
+# one-week trial, measured by the new-session check; after 13 Dec remove it, or
+# keep it and drop this note. Silent when he answered nothing, or when the
+# backlog cannot be read.
+print_recent_answers() {
+  local answers
+  answers=$("$SCRIPT_DIR/fm-captain-hold.sh" answered --recent 24 --max-chars 1200 2>/dev/null) || return 0
+  [ -z "$answers" ] || printf '\n%s\n' "$answers"
+}
+
 # The rest of the summary, after the supervision arguments are known. The
 # SUMMARY note in this file's header owns this order: every line a session
 # relies on first, then what waits, then the fleet.
@@ -1349,6 +1363,7 @@ print_summary_tail() {
     printf '\n'
     print_wake_preview "$WAKE_PREVIEW_OUT"
   fi
+  print_recent_answers
 
   stage fleet-state
   printf '\n'

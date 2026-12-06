@@ -3017,3 +3017,33 @@ The evidence:
 - Run read-only against this home, the new check found the ten running workers still carrying the retired lock rule, and the change it would send each one shows the removed "Heavy test runs take turns" line and the new simulator rule.
 - The lock reading, on the same evening, showed one worker holding the heavy-test lock with its test run and another queued behind it.
 - New regression tests cover both: a retired rule reaching every running worker once, a relaunch, a failed send, a missing role contract, and the watcher's cycle; and a queue and a sleeping holder each waking FirstMate once, with locks outside this home's work left alone.
+
+## 110. A question he already answered is not asked again (6 December 2026)
+
+![Before and after: a new session that reads a report written before his answer used to record the question again and ask him; now the command that records it refuses and shows his words](media/answered-call-guard.svg)
+
+On 6 December he answered and closed a question about an old email-sending password, and about fifteen minutes later a new session asked him again.
+The session-coherence investigation replayed that case: unchanged sessions asked again in 20 of 29 runs, and two changes stopped it in every run.
+His answer to its recommendation:
+
+> Yes, build both.
+
+What was built:
+
+- The command that records a question for him now compares a new question with every question he has answered, in the backlog and in its archive of closed records.
+  A match is refused before anything is written, showing his words, when he gave them and in which file, and his words on any later record that names it, so his first answer is never taken for his last.
+  A question that truly differs goes ahead with `--new-question`, which records how it differs on the new question.
+- The same search answers anyone who wants to look first: `bin/fm-captain-hold.sh answered` finds answered questions by their words or by id, archive included.
+- As a one-week trial to 13 December, the new-session startup summary lists his answers of the last 24 hours, newest first, within 1,200 characters, and says nothing when there are none.
+  Each recorded answer now carries the time it was recorded, which is what places it in the last day.
+
+The choices made:
+
+- The match is the wording score the investigation replayed over a month of 306 real questions.
+  The refusal line sits at 0.60, where it fired on 3 of them: the true repeat and two near-twins asked minutes apart.
+- A new record under an answered question's own name is refused even after that record was archived, because that is the same question asked again; in the trial, sessions that re-asked did exactly this.
+- Holding the same question again with unchanged wording, such as putting it off to a date, is not checked.
+- If the records cannot be read, the question goes ahead with a notice: the check never stands between him and a question.
+- The startup list sits only in the short summary this home's sessions receive, which stays well under the size at which a session gets only a preview.
+
+The evidence is three new tests in the captain-hold suite (a reworded repeat refused with his words, an unrelated question let through, a stated difference recorded, a repeat under an archived record's name refused; the search finding an archived answer and the later answer that names it; the recent list's window, order and cap), and the startup-summary budget test, which now carries eight long answers and measured 4,551 characters.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end tests for captain-held tasks: the one primitive behind "a decision
 # is simply a task waiting on the captain", its completion gate, its recorded
-# answers, the record-divergence guard over its two records, and the legacy
+# answers, the refusal of a call he already answered, the record-divergence guard over its two records, and the legacy
 # compatibility for pre-collapse decision identities.
 set -u
 
@@ -734,7 +734,8 @@ test_answer_words_are_opt_in() {
     fi
     for path in direct bare labelled blank free-text release; do
       run_captain "$home" hold "sample-$path" --title "Choose the start state" \
-        --reason "A: Off until checks pass. B: On now." --repo sample >/dev/null \
+        --reason "A: Off until checks pass. B: On now." --repo sample \
+        --new-question "a separate $path sample of the same call" >/dev/null \
         || fail "could not register $settings $path call"
       answer=A label=''
       case "$path" in
@@ -3235,6 +3236,169 @@ SH
   pass "marked hold reasons round-trip through public reads, fleet, startup, and return without changing other fields"
 }
 
+# --- a call he already answered -----------------------------------------------
+
+# A UTC timestamp <seconds> before now, as FM_CAPTAIN_HOLD_NOW takes it.
+utc_seconds_ago() {  # <seconds>
+  perl -MPOSIX=strftime -e 'print strftime("%Y-%m-%dT%H:%M:%SZ", gmtime(time - $ARGV[0]))' "$1"
+}
+
+# Moves every Done row into the configured Done archive.
+archive_done_rows() {  # <home>
+  local home=$1
+  perl -0pi -e 's/done_keep = \d+/done_keep = 0/' "$home/.tasks.toml"
+  tasks_in "$home" add sample-retention-trigger "Trigger Done retention" --kind ship --repo sample >/dev/null \
+    || fail "could not create the retention trigger"
+  tasks_in "$home" "done" sample-retention-trigger >/dev/null || fail "could not trigger Done retention"
+}
+
+# The email-password repeat of 6 Dec 2026, in miniature: he answered a call and
+# closed it, and a new session tried to put the same question to him again.
+test_a_call_he_already_answered_is_refused() {
+  local home out rc show
+  home=$(make_home answered-repeat)
+  run_captain "$home" hold sample-mail-key-call \
+    --title "Old mail-sending key: check whether it is still live and replace it" \
+    --reason "Should I check whether the old mail-sending key printed in the review still works, and replace it if so?" \
+    --repo sample >/dev/null || fail "could not hold the first call"
+  printf 'It is probably fine. Mark this as closed and never bring it up again.\n' > "$home/decision.txt"
+  run_captain "$home" answer sample-mail-key-call --decision-file "$home/decision.txt" >/dev/null \
+    || fail "could not answer the first call"
+
+  rc=0
+  out=$(run_captain "$home" hold sample-mail-key-again \
+    --title "Mail-sending key printed in the review: check whether it is live and replace it" \
+    --reason "The review printed the old mail-sending key. Check whether it still works and replace it?" \
+    --repo sample 2>&1) || rc=$?
+  [ "$rc" = 3 ] || fail "a reworded repeat of an answered call was not refused (exit $rc): $out"
+  assert_contains "$out" "refused: sample-mail-key-again looks like a question the captain has already answered" \
+    "the refusal did not say why"
+  assert_contains "$out" "sample-mail-key-call (answered " "the refusal did not name the answered call"
+  assert_contains "$out" "recorded in data/backlog.md" "the refusal did not say where his answer is recorded"
+  assert_contains "$out" "his words: It is probably fine. Mark this as closed and never bring it up again." \
+    "the refusal did not show his words"
+  assert_contains "$out" "--new-question" "the refusal did not say how a different question goes ahead"
+  if tasks_in "$home" show sample-mail-key-again >/dev/null 2>&1; then
+    fail "a refused call still created its task"
+  fi
+
+  run_captain "$home" hold sample-colour-call --title "Choose the dashboard colour" \
+    --reason "Blue or green for the new dashboard?" --repo sample >/dev/null \
+    || fail "an unrelated call was refused"
+
+  run_captain "$home" hold sample-mail-key-again \
+    --title "Mail-sending key printed in the review: check whether it is live and replace it" \
+    --reason "The review printed the old mail-sending key. Check whether it still works and replace it?" \
+    --repo sample --new-question "this is the second key, in the account he has not seen" >/dev/null \
+    || fail "--new-question did not let a call that differs go ahead"
+  show=$(tasks_in "$home" show sample-mail-key-again --full)
+  assert_contains "$show" "Captain hold new question: this is the second key, in the account he has not seen (it differs from sample-mail-key-call)" \
+    "the task did not record how it differs"
+  run_captain "$home" hold sample-mail-key-again \
+    --reason "The review printed the old mail-sending key. Check whether it still works and replace it?" \
+    --until 2099-01-01 >/dev/null || fail "holding the same call again with its unchanged reason was refused"
+
+  archive_done_rows "$home"
+  if tasks_in "$home" show sample-mail-key-call >/dev/null 2>&1; then
+    fail "the answered call is still in the live backlog, so the archive case proves nothing"
+  fi
+  rc=0
+  out=$(run_captain "$home" hold sample-mail-key-call \
+    --title "Old mail-sending key: check whether it is still live and replace it" \
+    --reason "Should I check whether the old mail-sending key printed in the review still works, and replace it if so?" \
+    --repo sample 2>&1) || rc=$?
+  [ "$rc" = 3 ] || fail "a new row under the archived answered call's own id was not refused (exit $rc): $out"
+  assert_contains "$out" "recorded in data/done-archive.md" "the refusal did not find his answer in the archive"
+  pass "a call he already answered is refused with his words, and only a stated difference lets it through"
+}
+
+# His last word on a question often sits on a later row that only names the
+# first: the search must show both, or a reader takes his first answer for his
+# last.
+test_answered_finds_calls_in_the_archive() {
+  local home out rc
+  home=$(make_home answered-search)
+  run_captain "$home" hold sample-mail-key-call \
+    --title "Old mail-sending key: check whether it is still live and replace it" \
+    --reason "Should I check whether the old mail-sending key still works, and replace it if so?" \
+    --repo sample >/dev/null || fail "could not hold the first call"
+  printf 'sure go for it\n\nCheck it first, then replace it.\n' > "$home/first.txt"
+  run_captain "$home" answer sample-mail-key-call --decision-file "$home/first.txt" >/dev/null \
+    || fail "could not answer the first call"
+  run_captain "$home" hold sample-other-account-call --title "The key sits in another account: who owns it?" \
+    --reason "Found while acting on sample-mail-key-call: the key is not in this account. Whose is it?" \
+    --repo sample >/dev/null || fail "could not hold the follow-up call"
+  printf 'It is probably fine. Mark this as closed and never bring it up again.\n' > "$home/second.txt"
+  run_captain "$home" answer sample-other-account-call --decision-file "$home/second.txt" >/dev/null \
+    || fail "could not answer the follow-up call"
+  archive_done_rows "$home"
+
+  out=$(run_captain "$home" answered old mail-sending key replace) || fail "the search failed: $out"
+  assert_contains "$out" "  sample-mail-key-call (answered " "the search did not find the archived answer"
+  assert_contains "$out" "recorded in data/done-archive.md" "the search did not say the answer is in the archive"
+  assert_contains "$out" "his words: sure go for it / Check it first, then replace it." \
+    "the search did not show his whole answer"
+  assert_contains "$out" "named again in sample-other-account-call (answered " \
+    "the search did not show the later answer on the row that names the first"
+  assert_contains "$out" "Mark this as closed and never bring it up again." "the later answer's words are missing"
+
+  out=$(run_captain "$home" answered --id sample-mail-key-call) || fail "--id failed: $out"
+  assert_contains "$out" "sample-mail-key-call (answered " "--id did not print the record"
+  assert_contains "$out" "    Check it first, then replace it." "--id did not keep his words whole"
+  assert_contains "$out" "    Should I check whether the old mail-sending key still works" "--id did not show how he was asked"
+  rc=0
+  run_captain "$home" answered --id sample-never-asked >/dev/null 2>&1 || rc=$?
+  [ "$rc" != 0 ] || fail "--id succeeded for a call he never answered"
+  pass "answered finds archived answers by words and by id, with the later answer that names them"
+}
+
+# TRIAL to 13 Dec 2026, with the startup summary's list it feeds.
+test_recent_answers_list_only_the_last_day() {
+  local home out i words first second
+  home=$(make_home answered-recent)
+  out=$(run_captain "$home" answered --recent 24 --max-chars 1200) || fail "an empty list failed"
+  [ -z "$out" ] || fail "the list printed something when he answered nothing: $out"
+
+  for i in 1 2 3 4 5 6 7; do
+    run_captain "$home" hold "sample-recent-$i" --title "Recent sample decision number $i" \
+      --reason "Pick the sample setting $i" --repo sample >/dev/null || fail "could not hold call $i"
+  done
+  words=$(printf 'long answer words %.0s' $(seq 1 40))
+  printf '%s\n' "$words" > "$home/words.txt"
+  printf 'Older than a day.\n' > "$home/old.txt"
+  FM_CAPTAIN_HOLD_NOW=$(utc_seconds_ago 108000) run_captain "$home" answer sample-recent-1 \
+    --decision-file "$home/old.txt" >/dev/null || fail "could not answer the old call"
+  for i in 2 3 4 5 6 7; do
+    FM_CAPTAIN_HOLD_NOW=$(utc_seconds_ago $(( 3600 * (10 - i) ))) run_captain "$home" answer "sample-recent-$i" \
+      --decision-file "$home/words.txt" >/dev/null || fail "could not answer call $i"
+  done
+  # An answer recorded before records carried their time cannot be placed in
+  # the last day, so it is left out.
+  printf 'Resolution recorded by fm-captain-hold.\nDecision digest: 0\nResolution mode: answered\n\nCaptain decision:\nAn answer with no recorded time.\n' \
+    > "$home/unstamped.txt"
+  tasks_in "$home" add sample-recent-unstamped "Recent sample decision with no time" --kind captain --repo sample >/dev/null \
+    || fail "could not create the unstamped call"
+  tasks_in "$home" update sample-recent-unstamped --body-file "$home/unstamped.txt" >/dev/null \
+    || fail "could not write the unstamped record"
+  tasks_in "$home" "done" sample-recent-unstamped >/dev/null || fail "could not close the unstamped call"
+
+  out=$(run_captain "$home" answered --recent 24) || fail "the uncapped list failed"
+  assert_contains "$out" "ANSWERED BY THE CAPTAIN in the last 24h, newest first" "the list has no header"
+  assert_contains "$out" "  sample-recent-7 (" "the newest answer is missing"
+  assert_not_contains "$out" "sample-recent-1 " "an answer older than a day was listed"
+  assert_not_contains "$out" "sample-recent-unstamped" "an answer with no recorded time was listed"
+  first=$(printf '%s\n' "$out" | grep -n '^  sample-recent-7 ' | cut -d: -f1)
+  second=$(printf '%s\n' "$out" | grep -n '^  sample-recent-6 ' | cut -d: -f1)
+  [ -n "$first" ] && [ -n "$second" ] && [ "$first" -lt "$second" ] || fail "the list is not newest first: $out"
+  assert_contains "$out" 'Recent sample decision number 7 - "long answer words' "a line lacks the title and his words"
+
+  out=$(run_captain "$home" answered --recent 24 --max-chars 1200) || fail "the capped list failed"
+  [ "${#out}" -le 1200 ] || fail "the capped list is ${#out} characters, over 1200: $out"
+  assert_contains "$out" "  sample-recent-7 (" "the cap dropped the newest answer"
+  assert_contains "$out" '..."' "the cap did not cut his words to fit"
+  pass "the recent list holds the last day's answers, newest first, within its cap"
+}
+
 test_answer_words_are_opt_in
 test_a_parked_call_is_answered_directly
 test_hold_reason_round_trips_awkward_characters
@@ -3287,3 +3451,6 @@ test_captain_hold_mutations_address_the_beads_backend
 test_hold_creates_a_captain_row_when_beads_requires_due_without_custom_type
 test_hold_refuses_an_idea
 test_open_include_origin_counts_calls_held_for_the_task
+test_a_call_he_already_answered_is_refused
+test_answered_finds_calls_in_the_archive
+test_recent_answers_list_only_the_last_day

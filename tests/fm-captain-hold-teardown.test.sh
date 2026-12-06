@@ -303,6 +303,7 @@ test_retained_row_artifacts_survive_captain_answers() {
     "pr=$approved_pr" "spawn_gen=fixture-$approved_id"
   printf 'done: PR %s merged\n' "$approved_pr" > "$home/state/$approved_id.status"
   run_captain "$home" hold "$approved_id" --reason "captain merge approval pending" \
+    --new-question "a different pull request from the rejected one" \
     >/dev/null || fail "could not hold the approved merge"
   printf 'Merge the approved pull request.\n' > "$home/approved-answer.txt"
   run_captain "$home" answer "$approved_id" --release \
@@ -331,6 +332,7 @@ test_retained_row_artifacts_survive_captain_answers() {
   printf 'done: ready in branch fm/%s at %s\n' "$local_id" "$(git -C "$local_wt" rev-parse HEAD)" \
     > "$home/state/$local_id.status"
   run_captain "$home" hold "$local_id" --reason "captain local merge approval pending" \
+    --new-question "a different local change from the rejected one" \
     >/dev/null || fail "could not hold the released local merge"
   printf 'Land the approved change locally.\n' > "$home/local-answer.txt"
   run_captain "$home" answer "$local_id" --release \
