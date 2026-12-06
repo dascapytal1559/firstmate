@@ -217,7 +217,11 @@
 #      `resolved` never become current state or detail. An open decision read
 #      this way ends its detail with `newest: <verb>: <note>` when the task has
 #      written a later event of its own (status_open_decision_newest), so a
-#      review board opened at round 0 reads at its current round.
+#      review board opened at round 0 reads at its current round. A paused
+#      declaration of a crew with a running detached job ends its detail with
+#      `now: job <n> running` or `now: job <n> waiting for its lock`
+#      (bin/fm-job.sh now), since a line written while the job queued on a
+#      lock goes stale once the job takes it.
 #   5. Missing meta or torn-down worktree: report unknown · none. If no run is
 #      attributed to this crew, a dead endpoint also reports unknown · none rather
 #      than trusting a stale status log. On tmux, herdr, and rex, which own a
@@ -1657,7 +1661,14 @@ if [ -n "$LOG_VERB" ]; then
     case "$LOG_VERB" in
       needs-decision|blocked) LOG_NEWEST=$(status_open_decision_newest "$LOG") ;;
     esac
-    emit "$LOG_STATE" status-log "$(status_line_note "$LOG_LINE")${LOG_NEWEST:+${SEP}newest: $LOG_NEWEST}"
+    # A pause on the crew's own detached job reads with where that job stands
+    # now (bin/fm-job.sh now): a line written while the job queued on a lock
+    # goes stale once the job takes the lock and runs.
+    JOBS_NOW=
+    if [ "$LOG_STATE" = paused ] && [ -d "$STATE/$ID.jobs" ]; then
+      JOBS_NOW=$("$SCRIPT_DIR/fm-job.sh" now "$ID" 2>/dev/null | awk 'NF { printf "%s%s", (n++ ? "; " : ""), $0 }')
+    fi
+    emit "$LOG_STATE" status-log "$(status_line_note "$LOG_LINE")${LOG_NEWEST:+${SEP}newest: $LOG_NEWEST}${JOBS_NOW:+${SEP}now: $JOBS_NOW}"
   fi
 fi
 

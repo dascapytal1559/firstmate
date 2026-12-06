@@ -10,6 +10,7 @@
 #   fm-job.sh follow <task-id> <job> [--from-end]
 #   fm-job.sh deliver
 #   fm-job.sh live
+#   fm-job.sh now <task-id>
 #   fm-job.sh reap <task-id>
 #
 # start    Run <command> (an argv, executed directly with no shell; pass
@@ -72,6 +73,13 @@
 #          identity). bin/fm-fleet-idle.sh reads it to leave a running job out
 #          of its "is this worker mid-turn" verdict, and bin/fm-teardown.sh to
 #          defer a plain cleanup while a job of the task runs.
+# now      Print one line per running job of <task-id>: "job <n> running", or
+#          "job <n> waiting for its lock" while a lock wrapper in its
+#          command's process group (lockf or flock) has not started the
+#          command it guards yet, which shows as the wrapper having no child.
+#          bin/fm-crew-state.sh prints it beside a worker's paused line, whose
+#          words ("queued on the lock") go stale once the job gets the lock.
+#          Read-only; prints nothing when no job of the task runs.
 # reap     Teardown's step (bin/fm-teardown.sh owns when it runs): stop every
 #          running job of <task-id>, then remove its job records. Exits 1,
 #          keeping the records, when a job's process group survives KILL.
@@ -435,6 +443,34 @@ cmd_live() {
   done
 }
 
+# lock_waiting <pgid>: a lockf or flock in the process group that has not
+# started the command it guards (it forks that command once it holds the lock).
+lock_waiting() {
+  local pid name
+  for pid in $(pgrep -g "$1" 2>/dev/null); do
+    name=$(ps -o comm= -p "$pid" 2>/dev/null) || continue
+    case "${name##*/}" in
+      lockf|flock) pgrep -P "$pid" >/dev/null 2>&1 || return 0 ;;
+    esac
+  done
+  return 1
+}
+
+cmd_now() {
+  local id=${1-} rec state
+  valid_task "$id"
+  for rec in "$STATE/$id.jobs"/*/record; do
+    [ -f "$rec" ] || continue
+    [ -z "$(job_get "$rec" outcome)" ] || continue
+    runner_live "$rec" || [ "$?" = 2 ] || continue
+    state=running
+    if command_live "$rec" && lock_waiting "$(job_get "$rec" command_pgid)"; then
+      state='waiting for its lock'
+    fi
+    printf 'job %s %s\n' "$(job_get "$rec" job)" "$state"
+  done
+}
+
 result_message() {  # <record>
   local rec=$1 outcome code started finished secs log tail_text
   outcome=$(job_get "$rec" outcome)
@@ -519,6 +555,7 @@ case "${1-}" in
   follow) shift; cmd_follow "$@" ;;
   deliver) shift; cmd_deliver ;;
   live) shift; cmd_live ;;
+  now) shift; cmd_now "$@" ;;
   reap) shift; cmd_reap "$@" ;;
   _run) shift; cmd_run "$@" ;;
   -h|--help|help) usage ;;

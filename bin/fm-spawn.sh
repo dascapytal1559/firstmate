@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Spawn a direct report: a crewmate in a treehouse or Orca worktree, or a
 # secondmate in its isolated firstmate home.
-# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--branch-prefix <prefix>] [--base-branch <branch>] [--closes <issue>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--fable-floor-override <reason>] [--hermes-profile <name>] [--account <entry>] [--t3-instance <id>] [--backend <name>] [--herdr-resume-lock-wait] [--upkeep|--journal|--incident] [--start-by <HH:MM|UTC ISO>] [--upstream-sync]
+# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--branch-prefix <prefix>] [--base-branch <branch>] [--closes <issue>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--fable-floor-override <reason>] [--hermes-profile <name>] [--account <entry>] [--t3-instance <id>] [--backend <name>] [--herdr-resume-lock-wait] [--upkeep|--journal|--incident] [--start-by <HH:MM|UTC ISO>] [--upstream-sync] [--nightly-review]
 #        fm-spawn.sh <task-id> <project-dir> --scout [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--fable-floor-override <reason>] [--hermes-profile <name>] [--account <entry>] [--t3-instance <id>] [--backend <name>] [--herdr-resume-lock-wait] [--upkeep|--journal|--incident] [--start-by <HH:MM|UTC ISO>]
 #        fm-spawn.sh <task-id> [<firstmate-home>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] --secondmate
 #   --mode and --yolo are this task's delivery contract, REQUIRED for every ship
@@ -843,6 +843,13 @@
 #   is this FirstMate repository (bin/fm-role-lib.sh's lineage check) or the
 #   T3 Code fork (project t3code-fork). Every other local-only task keeps
 #   waiting for the captain.
+#   --nightly-review marks a ship as a review of a project's landed work,
+#   recorded as nightly_review=1. Such a task lands only through
+#   bin/fm-reviewed-line.sh land, which moves and publishes the project's
+#   reviewed line and, for this mark alone, lets the supervision branch land it
+#   while the captain is away; bin/fm-merge-local.sh and bin/fm-pr-merge.sh
+#   refuse it. It requires --upkeep on a fresh ship, and is refused unless the
+#   project is a landing copy configured in config/reviewed-line.
 set -eu
 
 # Template replacements must stay literal on Bash 5.2+ and stock macOS Bash.
@@ -1140,6 +1147,7 @@ START_BY_ARG=
 START_BY_SET=0
 START_BY_EPOCH=
 UPSTREAM_SYNC=0
+NIGHTLY_REVIEW=0
 POS=()
 want_value=
 for a in "$@"; do
@@ -1316,6 +1324,7 @@ for a in "$@"; do
     START_BY_SET=1
     ;;
   --upstream-sync) UPSTREAM_SYNC=1 ;;
+  --nightly-review) NIGHTLY_REVIEW=1 ;;
   *) POS+=("$a") ;;
   esac
 done
@@ -1435,6 +1444,14 @@ if [ "$UPSTREAM_SYNC" -eq 1 ]; then
     exit 1
   }
 fi
+# A nightly review is the routine's own ship over a project's landed work
+# (header), landed only by bin/fm-reviewed-line.sh.
+if [ "$NIGHTLY_REVIEW" -eq 1 ]; then
+  { [ "$KIND" = ship ] && [ "$RELAUNCH" -eq 0 ] && [ "$SPAWN_LABEL" = upkeep ]; } || {
+    echo "error: --nightly-review marks a fresh ship started by the nightly routine; it needs --upkeep, and a relaunch keeps the task's own record" >&2
+    exit 1
+  }
+fi
 resolve_project_dir_arg() {
   local path=$1
   case "$path" in
@@ -1457,6 +1474,14 @@ if [ "$UPSTREAM_SYNC" -eq 1 ] && [ "$upstream_sync_batch" -eq 0 ]; then
   if [ -z "$UPSTREAM_SYNC_PROJ" ] || { [ "$(basename "$UPSTREAM_SYNC_PROJ")" != t3code-fork ] &&
     ! fm_role_self_repo "$UPSTREAM_SYNC_PROJ" "$FM_ROOT"; }; then
     echo "error: --upstream-sync marks FirstMate's or the T3 Code fork's own nightly upstream merge; project ${UPSTREAM_SYNC_PROJ:-${POS[1]:-}} is neither this FirstMate repository nor t3code-fork" >&2
+    exit 1
+  fi
+fi
+if [ "$NIGHTLY_REVIEW" -eq 1 ] && [ "$upstream_sync_batch" -eq 0 ]; then
+  NIGHTLY_REVIEW_PROJ=
+  [ -z "${POS[1]:-}" ] || NIGHTLY_REVIEW_PROJ=$(cd "$(resolve_project_dir_arg "${POS[1]}")" 2>/dev/null && pwd) || NIGHTLY_REVIEW_PROJ=
+  if [ -z "$NIGHTLY_REVIEW_PROJ" ] || ! FM_HOME="$FM_HOME" FM_CONFIG_OVERRIDE="$CONFIG" "$SCRIPT_DIR/fm-reviewed-line.sh" project "$NIGHTLY_REVIEW_PROJ" >/dev/null; then
+    echo "error: --nightly-review needs a project whose reviewed line is configured (config/reviewed-line); ${NIGHTLY_REVIEW_PROJ:-${POS[1]:-}} is not" >&2
     exit 1
   fi
 fi
@@ -2428,6 +2453,7 @@ if [ "${#POS[@]}" -gt 0 ] && [ "${POS[0]}" != "$idpart" ] && case "$idpart" in *
   [ "$T3_INSTANCE_SET" -eq 0 ] || shared_args+=(--t3-instance "$T3_INSTANCE_ARG")
   [ "$START_BY_SET" -eq 0 ] || shared_args+=(--start-by "$START_BY_ARG")
   [ "$UPSTREAM_SYNC" -eq 0 ] || shared_args+=(--upstream-sync)
+  [ "$NIGHTLY_REVIEW" -eq 0 ] || shared_args+=(--nightly-review)
   for pair in "${POS[@]}"; do
     case "$pair" in
     *=*) : ;;
@@ -7789,6 +7815,9 @@ preserve_relaunch_meta() {
   # away landing; absent on every other task. Not an owned key, so a relaunch
   # carries it forward unchanged.
   [ "$UPSTREAM_SYNC" -eq 0 ] || echo "upstream_sync=1"
+  # A nightly review (--nightly-review), read by bin/fm-reviewed-line.sh,
+  # bin/fm-merge-local.sh and bin/fm-pr-merge.sh; carried forward like the mark above.
+  [ "$NIGHTLY_REVIEW" -eq 0 ] || echo "nightly_review=1"
   # Read by bin/fm-dod-lib.sh's ready-report gate; absent on every other forge.
   [ "$EXTERNAL_REVIEW" = 0 ] || echo "forge=external"
   [ -z "$EXTERNAL_BACKUP_REMOTE" ] || echo "backup_remote=$EXTERNAL_BACKUP_REMOTE"

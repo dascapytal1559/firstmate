@@ -12,6 +12,9 @@
 #                                   against OSV's advisories and malware list;
 #   4. bin/fm-mcp-tools.sh          every reviewed remote MCP server's tools
 #                                   still as reviewed.
+#   5. bin/fm-screen-check.sh       each declared project's phone screens:
+#      nightly report              what changed since last night that no
+#                                   task marked as meant.
 # A step's diagnostics go to stderr as it wrote them. Exit status: 0 when
 # every step succeeded, else 1, after all steps have run.
 set -u
@@ -27,8 +30,10 @@ case "${1:-}" in
 esac
 
 status=0
-for step in fm-clear-watch.sh fm-usage-labels-check.sh fm-osv-scan.sh fm-mcp-tools.sh; do
-  if ! bash "$SCRIPT_DIR/$step"; then
+for step in fm-clear-watch.sh fm-usage-labels-check.sh fm-osv-scan.sh fm-mcp-tools.sh \
+  'fm-screen-check.sh nightly report'; do
+  # shellcheck disable=SC2086 # a step is its script and its fixed arguments
+  if ! bash "$SCRIPT_DIR/"$step; then
     echo "fm-nightly-checks: $step failed" >&2
     status=1
   fi

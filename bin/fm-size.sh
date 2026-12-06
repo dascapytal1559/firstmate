@@ -4,6 +4,7 @@
 #
 # Usage:
 #   fm-size.sh pick --task <id> --kind <ship|scout> --model <model> --effort <effort> --backend <backend> [--account <id>]
+#   fm-size.sh pipeline [--run <no-mistakes run id>]
 #   fm-size.sh finish --task <id>
 #   fm-size.sh due
 #   fm-size.sh report [--since <YYYY-MM-DD[THH:MMZ]>]
@@ -38,21 +39,31 @@
 #      (or account=) record, moved by a later usage-limit move, else the
 #      account its start record names, else the account whose login folder
 #      holds its newest transcript, else the standing mapping.
-#      The pipeline's account is read from no-mistakes' own config, so sizing
-#      and the pipeline never disagree: the claude launcher that
+#      A pipeline run's account is the one it picked (see pipeline below),
+#      found by the run id `no-mistakes axi status` reports for the task's
+#      branch. A run with no pick is counted on the account whose
+#      pipeline_launcher is the claude launcher
 #      ${NM_HOME:-$HOME/.no-mistakes}/config.yaml names as
-#      agent_path_override.claude, matched to the account whose
-#      pipeline_launcher is that path (~ expanded on both sides). With no
-#      account naming a launcher, pipeline runs are not counted; a run that
-#      executes while the launcher cannot be placed is not counted either, and
-#      one `sizing: no-mistakes run ... not counted: <why>` line says so.
+#      agent_path_override.claude (~ expanded on both sides), which is how a
+#      pipeline pinned to one account's launcher is placed. With no account
+#      naming a launcher, pipeline runs are not counted; a run that cannot be
+#      placed (the config names no launcher, one no account names, or
+#      bin/fm-nm-claude.sh before the run's first claude start) is not
+#      counted either, and one `sizing: no-mistakes run ... not counted: <why>`
+#      line says so.
 #   4. It fits when, on every limit the account reports, left - held - reserve
 #      >= size: the 5-hour window (reserve.five_hour), the week
 #      (reserve.weekly), and for a Fable job the Fable allowance
 #      (reserve.weekly, at the plan's fable_weekly rate, else its weekly rate).
 #      A plan without a 5-hour rate leaves that window unsized.
-#   5. The pick is the account that fits with the soonest weekly reset; else an
-#      account that could not be measured (with a warning); else the start is
+#   5. The pick is the account that fits with the highest spendPriority on its
+#      limiting scope: quota-axi's per-scope scalar for allowance on pace to
+#      reach reset unused (positive under-paced, 0 on pace, negative
+#      overdrawn), taking the lowest of the scopes that bound the job
+#      (all_models or all_products, and model: or product:<family>). An
+#      account with no known spendPriority ranks after every known one, and a
+#      tie goes to the soonest weekly reset. Else an account that could not be
+#      measured (with a warning); else the start is
 #      queued: exit 76, naming the soonest time an account's 5-hour (or weekly)
 #      reset would let it fit, a state/worker-sizing/queue/<task> entry, and
 #      state/worker-sizing-retry.check.sh, registered with the watcher while
@@ -60,22 +71,53 @@
 #      A wait over queue_notice_minutes says to tell the captain.
 #   --account <id> is firstmate's explicit choice: that account is sized and
 #   started on whether or not it fits, and the record says so.
-#   stderr: one line per account and one decision line, each `sizing: ...`.
+#   stderr: one line per account (with its spendPriority and limiting scope)
+#   and one decision line, each `sizing: ...`.
 #   stdout: the picked account id, nothing else.
 #   Exit 0 start, 76 queued, 2 a usage error or malformed file (reported,
 #   never sized around). A missing jq prints one warning and exits 0 empty.
 #
+# pipeline (bin/fm-nm-claude.sh runs it at every claude start of a no-mistakes
+# run): prints the pipeline_launcher to run claude through, nothing else.
+#   The run is --run, else the one whose folder this is started in
+#   (bin/fm-nm-run-lib.sh). A run that has picked gets its pick back, with no
+#   reading, so every claude start of a run lands on one account. The first
+#   start sizes a review as pick's steps 1-3 do for a worker - the pipeline class
+#   of opus high, against only the accounts that name a pipeline_launcher,
+#   with the account ids of FM_BACKEND, else config/backend, else tmux - and
+#   picks as step 5 does. A review cannot wait, so where a worker would be
+#   queued it runs on the first account of that same ranking, the most
+#   under-paced. When no account's quota could be read, when the sizing step
+#   fails, or when another pass holds the sizing lock for 30 s, it stays on
+#   the most recent pick of any run (else that ranking's first account, else
+#   the first account naming a launcher), and the record says so.
+#   The pick is state/worker-sizing/pipeline/<run> (account=, launcher=, ts=,
+#   fallback=, why=), written by atomic link so the first start of a run
+#   wins, and .last there names the most recent; picks older than a week are
+#   pruned. The writer also appends one
+#   `pipeline` record (below). Outside a run folder, or with no usable file
+#   or jq, it prints the most recent pick's launcher and records nothing.
+#   Exit 0 with a launcher, 1 with none to name (no file, no account naming
+#   a launcher, no earlier pick), 2 a malformed --run.
+#   quota_axi_path in the file puts that quota-axi first on PATH for every
+#   read, for a caller such as the no-mistakes daemon whose PATH lacks it.
+#
 # Records: every pick appends one JSON line to data/worker-sizing/records.jsonl
 # (event start or queue: task, kind, model, effort, the class used, account,
-# why, the estimate, every account's reading and held amount, the running work
-# counted, and the sizing step's own time and printed lines). finish, which
+# why, the spendPriority and scope the pick used, the estimate, every account's
+# reading, spendPriority and held amount, the running work
+# counted, and the sizing step's own time and printed lines; event pipeline:
+# the run, account, launcher, why, fallback true when quota could not be
+# read, and the same sizing fields when a pass ran). finish, which
 # bin/fm-teardown.sh runs at cleanup for a task this script sized, appends the
 # actual: duration, the transcripts' tokens, weight and busy minutes, the
 # account's reading then, and whether a usage limit cut the task off
 # (state/<id>.usage-limit). due prints one `check:` line per queued start
 # whose time has come and retires its entry, and the retry check once no
 # entry is left. report summarises estimate against actual per class,
-# cut-offs, queued starts and their waits, and the sizing step's cost. refit recomputes each class's p75, p90 and busy_p90 from
+# cut-offs, queued starts and their waits, review runs per picked account and
+# how many fell back, and the sizing step's cost. refit recomputes each
+# class's p75, p90 and busy_p90 from
 # finished records (classes with fewer than --min, default 5, keep theirs),
 # prints the changes, and with --write saves them, keeping a backup.
 #
@@ -99,6 +141,13 @@ LOCK="$STATE/worker-sizing/lock"
 CHECK_ID=worker-sizing-retry
 CHECK_SCRIPT="$STATE/$CHECK_ID.check.sh"
 QUEUED_EXIT=76
+# One file per no-mistakes run naming the account it picked (cmd_pipeline).
+PIPELINE_DIR="$STATE/worker-sizing/pipeline"
+# How a review run is sized: the pipeline class of this model family and effort.
+PIPELINE_FAMILY=opus
+PIPELINE_EFFORT=high
+# How long a review start waits for another sizing pass before falling back.
+PIPELINE_LOCK_SECONDS=30
 
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
@@ -174,6 +223,7 @@ JQ_CONFIG="$JQ_DEFS"'
   elif $c.pipeline_account != null then "error: pipeline_account is retired: give each account the no-mistakes launcher that runs on it as its pipeline_launcher, and the pipeline account is read from the agent_path_override in the no-mistakes config"
   elif ($c.accounts | any(has("pipeline_launcher") and ((.pipeline_launcher | type) != "string" or .pipeline_launcher == ""))) then "error: a pipeline_launcher must be a non-empty path"
   elif ([$c.accounts[] | .pipeline_launcher // empty] | (unique | length) != length) then "error: two accounts name the same pipeline_launcher"
+  elif $c.quota_axi_path != null and (($c.quota_axi_path | type) != "string" or $c.quota_axi_path == "") then "error: quota_axi_path must be a non-empty path"
   else
     ($c.fallback // {kind: "ship", model: "opus", effort: "high"}) as $fb |
     if ([$c.classes[] | select(.kind == $fb.kind and .model == $fb.model and .effort == $fb.effort)] | length) == 0
@@ -183,7 +233,7 @@ JQ_CONFIG="$JQ_DEFS"'
       reserve: {five_hour: ($c.reserve.five_hour // 10), weekly: ($c.reserve.weekly // 2)},
       max_age_seconds: ($c.max_age_seconds // 120), read_seconds: ($c.read_seconds // 20),
       queue_notice_minutes: ($c.queue_notice_minutes // 60), pending_minutes: ($c.pending_minutes // 15),
-      t3_home: ($c.t3_home // ""),
+      t3_home: ($c.t3_home // ""), quota_axi_path: ($c.quota_axi_path // ""),
       default_model: ($c.default_model // "opus"), default_effort: ($c.default_effort // "high"),
       prices: ({fable: [8, 40], opus: [4, 20], sonnet: [2, 10]} + ($c.prices // {}))
     } end
@@ -207,7 +257,9 @@ JQ_READING="$JQ_DEFS$FM_QUOTA_ROW_JQ"'
     [$row.quotaSemantics.effectiveAvailability[]? | select(.runway.status == "exhausted_now") | .scope] as $gone |
     {measured: true, five: win($row; "five_hour"; false),
      week: win($row; "seven_day"; ($gone | index("all_models")) != null),
-     fable: win($row; "model:fable"; ($gone | index("model:fable")) != null)} |
+     fable: win($row; "model:fable"; ($gone | index("model:fable")) != null),
+     spend: ([$row.quotaSemantics.effectiveAvailability[]? | select(type == "object" and (.scope | type) == "string")
+       | {key: .scope, value: (.selection.spendPriority | if type == "number" then . else null end)}] | from_entries)} |
     if .week == null then {measured: false, why: "no weekly window reported"} else . end
   end'
 
@@ -266,10 +318,21 @@ JQ_DECIDE="$JQ_DEFS"'
          rate: (if rate($a.plan; "fable_weekly"; "fable") == null then "weekly" else "fable_weekly" end),
          ok: ($r.fable.left - $held - $cfg.reserve.weekly >= $need)})
      else empty end);
+  # spend($r): the limiting scope of those that bound this job (all_models or
+  # all_products, and model: or product: of its family) - the one with the
+  # lowest known spendPriority - as {scope, value}; value null when none is known.
+  def spend($r):
+    [($r.spend // {}) | to_entries[] | select(.key == "all_models" or .key == "all_products"
+       or .key == "model:\($req.family)" or .key == "product:\($req.family)")] as $s |
+    ([$s[] | select(.value != null)] | min_by(.value)) as $m |
+    if $m != null then {scope: $m.key, value: $m.value}
+    else {scope: (if ($s | length) > 0 then ([$s[].key] | join(",")) else null end), value: null} end;
   def evaluate($a):
     if ($a.reading.measured | not) then $a + {measured: false, fits: null, running: (held($a) | length)}
     else [check($a; $a.reading; $now)] as $ch |
-      $a + {measured: true, checks: $ch, fits: ($ch | all(.ok)), running: (held($a) | length), held_work: held($a)} end;
+      $a + {measured: true, checks: $ch, fits: ($ch | all(.ok)), running: (held($a) | length), held_work: held($a),
+            spend: spend($a.reading)} end;
+  def sp: if .value == null then "unknown" else "\(.value)" end;
   # The reading a reset at $t would leave.
   def after($r; $t):
     $r | (if .five != null and .five.reset != null and .five.reset <= $t then .five = {left: 100, reset: ($t + 18000)} else . end)
@@ -282,9 +345,12 @@ JQ_DECIDE="$JQ_DEFS"'
      else ([$e.checks[] |
         if .unsized then " | \(.limit) \(.left | r1)% left, unsized"
         else " | \(.limit) \(.left | r1)-\(.held | r1) held-\(.reserve) reserve, needs \(.need | r1)\(if .rate == "weekly" then " (weekly rate)" else "" end): \(if .ok then "ok" else "short" end)" end] | join("")) +
-       " | \($e.running) running" end);
+       " | \($e.running) running | spendPriority \($e.spend | sp)\(if $e.spend.scope then " (\($e.spend.scope))" else "" end)" end);
   [$acc[] | evaluate(.)] as $ev |
-  ($ev | map(select(.measured)) | sort_by(.reading.week.reset // 9999999999)) as $measured |
+  # Highest known spendPriority first, unknown after every known one, a tie by
+  # soonest weekly reset.
+  ($ev | map(select(.measured))
+       | sort_by([(if .spend.value == null then 1 else 0 end), -(.spend.value // 0), (.reading.week.reset // 9999999999)])) as $measured |
   ($ev | map(select(.measured | not))) as $unmeasured |
   ($measured + $unmeasured) as $ordered |
   (if $explicit != "" then
@@ -295,7 +361,12 @@ JQ_DECIDE="$JQ_DEFS"'
             elif $e.fits == false then "chosen by firstmate; does not fit, starting anyway as chosen"
             else "chosen by firstmate; not measured" end)}
    elif ([$measured[] | select(.fits)] | length) > 0 then
-     {decision: "start", account: ([$measured[] | select(.fits)] | first | .id), why: "fits; soonest weekly reset of the accounts that fit"}
+     ([$measured[] | select(.fits)]) as $fit |
+     {decision: "start", account: $fit[0].id, spend: $fit[0].spend,
+      why: ("fits; " +
+        (if $fit[0].spend.value == null then "spendPriority unknown, no account that fits has a known one"
+         else "highest spendPriority of the accounts that fit, \($fit[0].spend.value) on \($fit[0].spend.scope)" end) +
+        (if $fit[0].spend.value != null and ($fit | length) > 1 and $fit[1].spend.value == $fit[0].spend.value then "; tied, soonest weekly reset" else "" end))}
    elif ($unmeasured | length) > 0 then
      {decision: "start", account: $unmeasured[0].id, why: "no measured account fits; \($unmeasured[0].id) could not be measured, starting there with a warning", warning: true}
    else
@@ -318,7 +389,8 @@ JQ_DECIDE="$JQ_DEFS"'
       else "sizing: \(if $d.decision == "explicit" then "explicit" else "start" end) \($d.account) - \($d.why) (\($req.kind) \($req.family) \($req.effort) sized as \($c.kind) \($c.model) \($c.effort), \($c.match))" end] +
      [if $d.decision == "queue" and (($d.at - $now) / 60) > $cfg.queue_notice_minutes then
         "sizing: the wait passes \($cfg.queue_notice_minutes) minutes - tell the captain" else empty end]),
-   accounts: [$ev[] | {id, plan, measured, fits, running, reading, checks: (.checks // null)}],
+   accounts: [$ev[] | {id, plan, measured, fits, running, spend: (.spend // null), reading, checks: (.checks // null)}],
+   ranked: [$ordered[].id],
    running: $run}'
 
 # --- shared helpers -------------------------------------------------------------
@@ -330,6 +402,10 @@ load_config() {
   case "$CFG_JSON" in
     '"error: '*) die "$CONFIG_FILE: $(printf '%s' "$CFG_JSON" | jq -r '.' | sed 's/^error: //') (docs/configuration.md \"Worker sizing\")" ;;
   esac
+  # A quota-axi the caller's PATH may lack, such as the no-mistakes daemon's.
+  local qa
+  qa=$(cfg '.quota_axi_path')
+  [ -z "$qa" ] || PATH="$(dirname "$(fm_claude_login_expand_home "$qa")"):$PATH"
   return 0
 }
 cfg() { printf '%s' "$CFG_JSON" | jq -r "$1"; }
@@ -448,15 +524,21 @@ EOF
   printf '%s' "$best"
 }
 
-# True when the no-mistakes run for <branch> in <worktree> is executing.
+# The id of the no-mistakes run for <branch> in <worktree> while it is
+# executing; nothing, and false, otherwise.
 pipeline_executing() {  # <worktree> <branch>
-  local out status
+  local out
   command -v no-mistakes >/dev/null 2>&1 || return 1
   [ -d "$1" ] || return 1
   out=$( cd "$1" 2>/dev/null && fm_run_timed 5 no-mistakes axi status 2>/dev/null </dev/null ) || return 1
-  status=$(printf '%s\n' "$out" | awk -F, -v b="$2" '$2 == b { gsub(/"/, "", $3); print $3; exit }')
-  case "$status" in pending|running|fixing|ci) return 0 ;; esac
-  return 1
+  printf '%s\n' "$out" | awk -F, -v b="$2" '
+    $2 == b {
+      id = $1; st = $3
+      gsub(/["[:space:]]/, "", id); gsub(/"/, "", st)
+      if (st ~ /^(pending|running|fixing|ci)$/ && id != "") { print id; found = 1 }
+      exit
+    }
+    END { exit !found }'
 }
 
 # The claude launcher a no-mistakes config names (agent_path_override.claude),
@@ -479,8 +561,11 @@ nm_claude_launcher() {  # <config.yaml>
   ' "$1"
 }
 
-# The account no-mistakes runs claude on, in PIPELINE_ACCT, or why it cannot
-# be placed, in PIPELINE_WHY. Both stay empty when no account names a
+# The account a run with no pick of its own runs claude on, in PIPELINE_ACCT:
+# the account whose pipeline_launcher is the launcher no-mistakes' config
+# names. Else why such a run cannot be placed, in PIPELINE_WHY; with
+# bin/fm-nm-claude.sh named every run picks its own account, so one without a
+# pick has not started claude yet. Both stay empty when no account names a
 # pipeline_launcher, which leaves pipeline runs uncounted.
 pipeline_account() {
   PIPELINE_ACCT=
@@ -493,6 +578,10 @@ pipeline_account() {
     return 0
   fi
   launcher=$(fm_claude_login_expand_home "$launcher")
+  if [ "$(basename "$launcher")" = fm-nm-claude.sh ]; then
+    PIPELINE_WHY="it has not picked its account yet"
+    return 0
+  fi
   PIPELINE_ACCT=$(printf '%s' "$CFG_JSON" | jq -r --arg l "$launcher" --arg h "${HOME:-}" '
     [.accounts[] | select(.pipeline_launcher and
       ((.pipeline_launcher | if . == "~" then $h elif startswith("~/") then $h + .[1:] else . end) == $l)) | .id] | first // empty')
@@ -501,7 +590,7 @@ pipeline_account() {
 }
 
 gather_running() {  # <backend> <task> <accounts-json> -> JSON array on stdout
-  local backend=$1 task=$2 accounts=$3 meta id kind harness last state acct assumed start root wt spent fam eff mode
+  local backend=$1 task=$2 accounts=$3 meta id kind harness last state acct assumed start root wt spent fam eff mode run
   local items='[]'
   pipeline_account
   for meta in "$STATE"/*.meta; do
@@ -536,10 +625,13 @@ EOF
       '. + [{task: $t, account: $a, kind: $k, family: $f, effort: $e, spent: $s, assumed: $as, started: $st, source: "worker"}]')
     mode=$(meta_get "$meta" mode)
     if { [ -n "$PIPELINE_ACCT" ] || [ -n "$PIPELINE_WHY" ]; } && [ "$mode" = no-mistakes ] &&
-      pipeline_executing "$wt" "$(meta_get "$meta" branch)"; then
-      if [ -n "$PIPELINE_ACCT" ]; then
-        items=$(printf '%s' "$items" | jq -c --arg t "$id" --arg a "$PIPELINE_ACCT" \
-          '. + [{task: ($t + " pipeline"), account: $a, kind: "pipeline", family: "opus", effort: "high", spent: 0, source: "pipeline"}]')
+      run=$(pipeline_executing "$wt" "$(meta_get "$meta" branch)"); then
+      # The account the run picked (bin/fm-nm-claude.sh), else the fixed one.
+      acct=$(meta_get "$PIPELINE_DIR/$run" account)
+      acct=${acct:-$PIPELINE_ACCT}
+      if [ -n "$acct" ]; then
+        items=$(printf '%s' "$items" | jq -c --arg t "$id" --arg r "$run" --arg a "$acct" --arg f "$PIPELINE_FAMILY" --arg e "$PIPELINE_EFFORT" \
+          '. + [{task: ($t + " pipeline"), run: $r, account: $a, kind: "pipeline", family: $f, effort: $e, spent: 0, source: "pipeline"}]')
       else
         printf 'sizing: no-mistakes run of %s not counted: %s\n' "$id" "$PIPELINE_WHY" >&2
       fi
@@ -578,45 +670,27 @@ ensure_check_script() {
   FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-check-register.sh" "$CHECK_ID" >/dev/null
 }
 
-cmd_pick() {
-  local task='' kind='' model='' effort='' backend='' explicit=''
-  while [ "$#" -gt 0 ]; do
-    case "$1" in
-      --task|--kind|--model|--effort|--backend|--account)
-        [ "$#" -ge 2 ] || die "$1 needs a value"
-        case "$1" in
-          --task) task=$2 ;; --kind) kind=$2 ;; --model) model=$2 ;;
-          --effort) effort=$2 ;; --backend) backend=$2 ;; --account) explicit=$2 ;;
-        esac
-        shift 2 ;;
-      *) die "unexpected argument: $1" ;;
-    esac
-  done
-  [ -n "$task" ] && [ -n "$backend" ] || die "pick needs --task and --backend"
-  case "$kind" in ship|scout) ;; *) die "--kind must be ship or scout" ;; esac
-  [ -f "$CONFIG_FILE" ] || return 0
-  command -v jq >/dev/null 2>&1 || { echo "warning: worker sizing skipped: jq is not installed" >&2; return 0; }
-  local t0 started family eff work accounts n i id plan root reading ts out decision account lines rc=0
+# size_job <backend> <task> <kind> <model> <family> <effort> <explicit> <accounts-filter>
+# One sizing pass under the sizing lock the caller holds: every account the
+# jq filter keeps (`true` for all) is read at once, the running work is
+# gathered, and the decision made. On success SIZE_OUT is the decision's JSON
+# and SIZE_MS its time; else SIZE_WHY is one line and it returns 1.
+size_job() {
+  local backend=$1 task=$2 kind=$3 model=$4 family=$5 eff=$6 explicit=$7 filter=$8
+  local t0 started work sel n i id plan root reading accounts out rc
+  SIZE_OUT=
+  SIZE_WHY=
+  SIZE_MS=0
   t0=$(now_ms)
   started=$(now)
-  load_config
-  family=$(family_of "$model")
-  eff=$(effort_of "$effort")
-  work=$(mktemp -d "${TMPDIR:-/tmp}/fm-size.XXXXXX") || { echo "warning: worker sizing skipped: no scratch directory" >&2; return 0; }
-  # shellcheck disable=SC2064
-  trap "rm -rf '$work'" EXIT
-  mkdir -p "$(dirname "$LOCK")"
-  # shellcheck source=bin/fm-wake-lib.sh
-  . "$SCRIPT_DIR/fm-wake-lib.sh"
-  fm_lock_acquire_wait_max "$LOCK" 120 || { echo "warning: worker sizing skipped: another start held the sizing lock for 120 s" >&2; return 0; }
-
+  work=$(mktemp -d "${TMPDIR:-/tmp}/fm-size.XXXXXX") || { SIZE_WHY="no scratch directory"; return 1; }
+  sel=$(cfg "[.accounts[] | select($filter)]")
   # Resolve every account's login, then read them all at once.
-  n=$(cfg '.accounts | length')
+  n=$(printf '%s' "$sel" | jq 'length')
   i=0
   : > "$work/accounts.jsonl"
   while [ "$i" -lt "$n" ]; do
-    id=$(cfg ".accounts[$i].id")
-    plan=$(cfg ".accounts[$i].plan")
+    id=$(printf '%s' "$sel" | jq -r ".[$i].id")
     if account_root "$backend" "$id"; then
       printf '%s\n' "$ACCT_ROOT" > "$work/root.$i"
       fm_claude_login_read "$ACCT_ROOT" "$(cfg '.max_age_seconds')s" "$(cfg '.read_seconds')" "$work/q.$i.json" &
@@ -628,8 +702,8 @@ cmd_pick() {
   wait
   i=0
   while [ "$i" -lt "$n" ]; do
-    id=$(cfg ".accounts[$i].id")
-    plan=$(cfg ".accounts[$i].plan")
+    id=$(printf '%s' "$sel" | jq -r ".[$i].id")
+    plan=$(printf '%s' "$sel" | jq -r ".[$i].plan")
     root=''
     if [ -f "$work/why.$i" ]; then
       reading=$(jq -c -n --arg w "$(cat "$work/why.$i")" '{measured: false, why: $w}')
@@ -654,31 +728,75 @@ cmd_pick() {
   out=$(jq -c -n --argjson cfg "$CFG_JSON" --argjson acc "$accounts" --argjson run "$(cat "$work/running.json")" \
     --argjson now "$started" --arg explicit "$explicit" \
     --argjson req "$(jq -c -n --arg k "$kind" --arg f "$family" --arg e "$eff" --arg m "$model" '{kind: $k, family: $f, effort: $e, model: $m}')" \
-    "$JQ_DECIDE" 2>&1) || {
+    "$JQ_DECIDE" 2>&1)
+  rc=$?
+  rm -rf -- "${work:?}"
+  if [ "$rc" -ne 0 ]; then
+    SIZE_WHY="the sizing step failed: $(printf '%s' "$out" | head -1)"
+    return 1
+  fi
+  SIZE_OUT=$out
+  SIZE_MS=$(( $(now_ms) - t0 ))
+  return 0
+}
+
+# The record fields every sizing pass shares, read from SIZE_OUT with $ms.
+# shellcheck disable=SC2016  # jq program text: its $names are jq variables.
+JQ_SIZED='
+  class: (.class | {kind, model, effort, match, p75, p90, busy_p90}),
+  accounts: [.accounts[] | {id, plan, measured, fits, running, spend, reading, checks}],
+  running: [.running[] | {task, run, account, kind, family, effort, spent, source, assumed} | with_entries(select(.value != null))],
+  sizing_ms: $ms'
+
+cmd_pick() {
+  local task='' kind='' model='' effort='' backend='' explicit=''
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --task|--kind|--model|--effort|--backend|--account)
+        [ "$#" -ge 2 ] || die "$1 needs a value"
+        case "$1" in
+          --task) task=$2 ;; --kind) kind=$2 ;; --model) model=$2 ;;
+          --effort) effort=$2 ;; --backend) backend=$2 ;; --account) explicit=$2 ;;
+        esac
+        shift 2 ;;
+      *) die "unexpected argument: $1" ;;
+    esac
+  done
+  [ -n "$task" ] && [ -n "$backend" ] || die "pick needs --task and --backend"
+  case "$kind" in ship|scout) ;; *) die "--kind must be ship or scout" ;; esac
+  [ -f "$CONFIG_FILE" ] || return 0
+  command -v jq >/dev/null 2>&1 || { echo "warning: worker sizing skipped: jq is not installed" >&2; return 0; }
+  local family eff ts decision account lines rc=0
+  load_config
+  family=$(family_of "$model")
+  eff=$(effort_of "$effort")
+  mkdir -p "$(dirname "$LOCK")"
+  # shellcheck source=bin/fm-wake-lib.sh
+  . "$SCRIPT_DIR/fm-wake-lib.sh"
+  fm_lock_acquire_wait_max "$LOCK" 120 || { echo "warning: worker sizing skipped: another start held the sizing lock for 120 s" >&2; return 0; }
+  if ! size_job "$backend" "$task" "$kind" "$model" "$family" "$eff" "$explicit" true; then
     fm_lock_release "$LOCK"
-    echo "warning: worker sizing skipped: the sizing step failed: $(printf '%s' "$out" | head -1)" >&2
+    echo "warning: worker sizing skipped: $SIZE_WHY" >&2
     return 0
-  }
-  lines=$(printf '%s' "$out" | jq -r '.lines[]')
+  fi
+  lines=$(printf '%s' "$SIZE_OUT" | jq -r '.lines[]')
   printf '%s\n' "$lines" >&2
-  decision=$(printf '%s' "$out" | jq -r '.decision.decision')
-  account=$(printf '%s' "$out" | jq -r '.decision.account // empty')
+  decision=$(printf '%s' "$SIZE_OUT" | jq -r '.decision.decision')
+  account=$(printf '%s' "$SIZE_OUT" | jq -r '.decision.account // empty')
   ts=$(now)
   local event=start at=''
   if [ "$decision" = queue ]; then
     event=queue
-    at=$(printf '%s' "$out" | jq -r '.decision.at')
+    at=$(printf '%s' "$SIZE_OUT" | jq -r '.decision.at')
   fi
-  append_record "$(printf '%s' "$out" | jq -c --arg event "$event" --argjson ts "$ts" --arg task "$task" --arg kind "$kind" \
+  append_record "$(printf '%s' "$SIZE_OUT" | jq -c --arg event "$event" --argjson ts "$ts" --arg task "$task" --arg kind "$kind" \
     --arg model "$model" --arg family "$family" --arg effort "$eff" --arg backend "$backend" \
-    --argjson ms "$(( $(now_ms) - t0 ))" --argjson nlines "$(printf '%s\n' "$lines" | wc -l | tr -d ' ')" '
+    --argjson ms "$SIZE_MS" --argjson nlines "$(printf '%s\n' "$lines" | wc -l | tr -d ' ')" '
     {event: $event, ts: $ts, task: $task, kind: $kind, model: $model, family: $family, effort: $effort, backend: $backend,
-     class: (.class | {kind, model, effort, match, p75, p90, busy_p90}),
-     decision: .decision.decision, account: .decision.account, why: .decision.why, warning: (.decision.warning // false),
+     decision: .decision.decision, account: .decision.account, why: .decision.why, spend: (.decision.spend // null),
+     warning: (.decision.warning // false),
      at: (.decision.at // null), estimate: .estimate,
-     accounts: [.accounts[] | {id, plan, measured, fits, running, reading, checks}],
-     running: [.running[] | {task, account, kind, family, effort, spent, source, assumed}],
-     sizing_ms: $ms, lines: $nlines}')" ||
+     '"$JQ_SIZED"', lines: $nlines}')" ||
     echo "warning: could not append the worker sizing record to $RECORDS" >&2
   if [ "$decision" = queue ]; then
     mkdir -p "$QUEUE_DIR"
@@ -686,11 +804,166 @@ cmd_pick() {
     ensure_check_script || echo "warning: could not write or register $CHECK_SCRIPT; retry the start by hand" >&2
     rc=$QUEUED_EXIT
   else
-    rm -f "$QUEUE_DIR/$task"
+    rm -f -- "${QUEUE_DIR:?}/${task:?}"
     printf '%s\n' "$account"
   fi
   fm_lock_release "$LOCK"
   return "$rc"
+}
+
+# --- pipeline -----------------------------------------------------------------------
+
+# The backend whose account ids the file uses: FM_BACKEND, else
+# config/backend, else tmux. Runtime detection does not apply: a review agent
+# runs under the no-mistakes daemon, not under firstmate's runtime.
+pipeline_backend() {
+  (
+    # shellcheck source=bin/fm-backend.sh
+    . "$SCRIPT_DIR/fm-backend.sh" >/dev/null 2>&1
+    FM_BACKEND_CONFIG_DIR=$CONFIG
+    fm_backend_explicit_name 2>/dev/null || printf tmux
+  )
+}
+
+# The pipeline_launcher of account <id>, ~ expanded, or nothing.
+launcher_of() {  # <id>
+  local l
+  l=$(printf '%s' "$CFG_JSON" | jq -r --arg id "$1" '.accounts[] | select(.id == $id) | .pipeline_launcher // empty' 2>/dev/null)
+  [ -z "$l" ] || fm_claude_login_expand_home "$l"
+}
+
+# The most recent run pick, named by .last, as RECENT_RUN, RECENT_ACCOUNT and
+# RECENT_LAUNCHER; returns 1 when there is none.
+recent_pick() {
+  local f
+  RECENT_RUN=
+  RECENT_ACCOUNT=
+  RECENT_LAUNCHER=
+  f=$(cat "$PIPELINE_DIR/.last" 2>/dev/null) || return 1
+  case "$f" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
+  RECENT_LAUNCHER=$(meta_get "$PIPELINE_DIR/$f" launcher)
+  [ -n "$RECENT_LAUNCHER" ] || return 1
+  RECENT_RUN=$f
+  RECENT_ACCOUNT=$(meta_get "$PIPELINE_DIR/$f" account)
+  return 0
+}
+
+# Write <run>'s pick unless another start of the run wrote one first, by an
+# atomic hard link, so the first writer wins. Returns 0 when this call wrote it.
+claim_pick() {  # <run> <account> <launcher> <why> <fallback>
+  local tmp won=1
+  mkdir -p "$PIPELINE_DIR" || return 1
+  tmp=$(mktemp "$PIPELINE_DIR/.claim.XXXXXX") || return 1
+  printf 'account=%s\nlauncher=%s\nts=%s\nfallback=%s\nwhy=%s\n' "$2" "$3" "$(now)" "$5" "$4" > "$tmp" &&
+    ln "$tmp" "$PIPELINE_DIR/$1" 2>/dev/null && won=0
+  rm -f -- "${tmp:?}"
+  if [ "$won" = 0 ]; then
+    printf '%s\n' "$1" > "$PIPELINE_DIR/.last.$$" && mv -f -- "$PIPELINE_DIR/.last.$$" "$PIPELINE_DIR/.last"
+  fi
+  return "$won"
+}
+
+# Run picks older than a week: no review runs that long.
+prune_picks() {
+  find "$PIPELINE_DIR" -type f -mtime +7 -name '[A-Za-z0-9_-]*' -exec rm -f -- {} + 2>/dev/null || true
+}
+
+# Print <run>'s launcher.
+run_launcher() {  # <run>
+  printf '%s\n' "$(meta_get "$PIPELINE_DIR/$1" launcher)"
+}
+
+cmd_pipeline() {
+  local run=''
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --run) [ "$#" -ge 2 ] || die "--run needs a value"; run=$2; shift 2 ;;
+      *) die "unexpected argument: $1" ;;
+    esac
+  done
+  if [ -z "$run" ]; then
+    # shellcheck source=bin/fm-nm-run-lib.sh
+    . "$SCRIPT_DIR/fm-nm-run-lib.sh"
+    if fm_nm_run_of_folder; then run=$FM_NM_RUN; fi
+  fi
+  case "$run" in *[!A-Za-z0-9_-]*) die "--run must be a no-mistakes run id" ;; esac
+  # A run that has picked keeps its account.
+  if [ -n "$run" ] && [ -f "$PIPELINE_DIR/$run" ]; then
+    run_launcher "$run"
+    return 0
+  fi
+  local no_recent=''
+  recent_pick || no_recent=1
+  # Outside a run, or with nothing to size by: the most recent pick, unrecorded.
+  if [ -z "$run" ] || [ ! -f "$CONFIG_FILE" ] || ! command -v jq >/dev/null 2>&1 || ! (load_config) >/dev/null 2>&1; then
+    [ -n "$RECENT_LAUNCHER" ] || return 1
+    printf '%s\n' "$RECENT_LAUNCHER"
+    return 0
+  fi
+  load_config
+  [ "$(cfg '[.accounts[] | select(.pipeline_launcher)] | length')" -gt 0 ] || return 1
+  local account='' why='' fallback=false sized=0 locked=0 ranked='' measured decision launcher
+  mkdir -p "$(dirname "$LOCK")"
+  # shellcheck source=bin/fm-wake-lib.sh
+  . "$SCRIPT_DIR/fm-wake-lib.sh"
+  if fm_lock_acquire_wait_max "$LOCK" "$PIPELINE_LOCK_SECONDS"; then
+    locked=1
+    # Another start of this run may have picked while this one waited.
+    if [ -f "$PIPELINE_DIR/$run" ]; then
+      fm_lock_release "$LOCK"
+      run_launcher "$run"
+      return 0
+    fi
+    if size_job "$(pipeline_backend)" "$run" pipeline "$PIPELINE_FAMILY" "$PIPELINE_FAMILY" "$PIPELINE_EFFORT" '' '.pipeline_launcher != null'; then
+      sized=1
+    else
+      why=$SIZE_WHY
+    fi
+  else
+    why="another start held the sizing lock for $PIPELINE_LOCK_SECONDS s"
+  fi
+  if [ "$sized" = 1 ]; then
+    decision=$(printf '%s' "$SIZE_OUT" | jq -r '.decision.decision')
+    measured=$(printf '%s' "$SIZE_OUT" | jq '[.accounts[] | select(.measured)] | length')
+    ranked=$(printf '%s' "$SIZE_OUT" | jq -r '.ranked[0] // empty')
+    if [ "$measured" -eq 0 ]; then
+      why="quota could not be read ($(printf '%s' "$SIZE_OUT" | jq -r '[.accounts[] | "\(.id): \(.reading.why)"] | join("; ")'))"
+    elif [ "$decision" = queue ]; then
+      # A review cannot wait for a reset: the most under-paced account.
+      account=$ranked
+      why="no account fits now and a review cannot wait, so the most under-paced account, $(printf '%s' "$SIZE_OUT" | jq -r '.ranked[0] as $r | .accounts[] | select(.id == $r) | .spend | if .value == null then "spendPriority unknown" else "spendPriority \(.value) on \(.scope)" end')"
+    else
+      account=$(printf '%s' "$SIZE_OUT" | jq -r '.decision.account')
+      why=$(printf '%s' "$SIZE_OUT" | jq -r '.decision.why')
+    fi
+  fi
+  if [ -z "$account" ]; then
+    # Quota could not be read: stay on the most recent pick.
+    fallback=true
+    if [ -z "$no_recent" ] && [ -n "$(launcher_of "$RECENT_ACCOUNT")" ]; then
+      account=$RECENT_ACCOUNT
+      why="$why; staying on the most recent pick, $RECENT_ACCOUNT, from run $RECENT_RUN"
+    else
+      account=${ranked:-$(cfg '[.accounts[] | select(.pipeline_launcher) | .id] | first')}
+      why="$why; no earlier pick to stay on, so $account"
+    fi
+  fi
+  launcher=$(launcher_of "$account")
+  if claim_pick "$run" "$account" "$launcher" "$why" "$fallback"; then
+    { if [ "$sized" = 1 ]; then printf '%s' "$SIZE_OUT"; else printf '{}'; fi; } |
+      jq -c --argjson ts "$(now)" --arg run "$run" --arg account "$account" --arg launcher "$launcher" --arg why "$why" \
+        --argjson fallback "$fallback" --arg family "$PIPELINE_FAMILY" --arg effort "$PIPELINE_EFFORT" --argjson ms "$SIZE_MS" '
+        {event: "pipeline", ts: $ts, run: $run, kind: "pipeline", family: $family, effort: $effort,
+         decision: (.decision.decision // null), account: $account, launcher: $launcher, why: $why, fallback: $fallback,
+         spend: (.decision.spend // null), warning: (.decision.warning // false), estimate: (.estimate // null)}
+        + (if .class then {'"$JQ_SIZED"'} else {} end)' > "$PIPELINE_DIR/.record.$$" 2>/dev/null &&
+      append_record "$(cat "$PIPELINE_DIR/.record.$$")"
+    rm -f -- "${PIPELINE_DIR:?}/.record.$$"
+    prune_picks
+  fi
+  [ "$locked" = 0 ] || fm_lock_release "$LOCK"
+  run_launcher "$run"
+  return 0
 }
 
 # --- finish -----------------------------------------------------------------------
@@ -805,6 +1078,8 @@ cmd_report() {
        found: ($f.usage.found // false), cut: $f.cut_off, minutes: $f.duration_minutes})) as $pairs |
     "worker sizing since \(if $since == 0 then "the first record" else ($since | iso) end):",
     "  starts \($starts | length) (\($starts | map(select(.decision == "explicit")) | length) explicit, \($starts | map(select(.warning)) | length) on an unmeasured account), queued \($queues | length), finished \($fin | length)",
+    ($r | map(select(.event == "pipeline"))) as $runs |
+    "  review runs \($runs | length) picked (\($runs | map(select(.fallback)) | length) on the most recent pick, quota unread)\(if ($runs | length) > 0 then ": " + ($runs | group_by(.account) | map("\(.[0].account) \(length)") | join(", ")) else "" end)",
     ($r | map(select(.sizing_ms != null))) as $sized |
     "  sizing step: median \(($sized | map(.sizing_ms) | pct(0.5) // 0) | round) ms, max \($sized | map(.sizing_ms) | max // 0) ms, median \(($sized | map(.lines) | pct(0.5) // 0) | round) lines printed",
     "  cut off by a usage limit: \($pairs | map(select(.cut)) | length) of \($pairs | length) finished\(if ($pairs | map(select(.cut)) | length) > 0 then " (" + ($pairs | map(select(.cut)) | map(.cls) | join(", ")) + ")" else "" end)",
@@ -862,10 +1137,11 @@ cmd_refit() {
 
 case "${1-}" in
   pick) shift; cmd_pick "$@" ;;
+  pipeline) shift; cmd_pipeline "$@" ;;
   finish) shift; cmd_finish "$@" ;;
   due) shift; cmd_due "$@" ;;
   report) shift; cmd_report "$@" ;;
   refit) shift; cmd_refit "$@" ;;
   -h|--help|help) usage ;;
-  *) die "usage: fm-size.sh pick|finish|due|report|refit (see --help)" ;;
+  *) die "usage: fm-size.sh pick|pipeline|finish|due|report|refit (see --help)" ;;
 esac

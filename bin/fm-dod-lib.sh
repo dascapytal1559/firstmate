@@ -50,6 +50,9 @@
 # names only the plain `Closes #<n>` line the worker writes into the PR body it
 # owns. Empty renders nothing, so a brief without one is unchanged.
 # fm_closes_valid refuses it outside a no-mistakes ship on no forge binding.
+# A ship done is also refused while its change touches a declared project's
+# phone screens without a complete screen check (fm_dod_screen_check_done;
+# bin/fm-screen-check-lib.sh owns that gate).
 # Callers of the gate are bin/fm-crew-state.sh (current-state done),
 # bin/fm-pr-check.sh (PR registration), and bin/fm-inactive-reconcile.sh
 # (secondmate ledger-first publish of a child done). A ship `done:` is not
@@ -166,6 +169,8 @@
 . "$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)/fm-brief-heading-lib.sh"
 # shellcheck source=bin/fm-external-review-lib.sh
 . "$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)/fm-external-review-lib.sh"
+# shellcheck source=bin/fm-screen-check-lib.sh
+. "$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)/fm-screen-check-lib.sh"
 
 fm_brief_worker_role() {  # <state-dir> <task-id> <code-root>
   local state=$1 task_id=$2 root=$3
@@ -1255,15 +1260,61 @@ fm_dod_named_head_reachable_outside_worktree() {  # <worktree> <project> <mode> 
 # pr_head=, and the merge-notified marker; <meta> may be a captured copy
 # (bin/fm-fleet-snapshot.sh), so the marker is read from <state>.
 fm_dod_accept_ship_done() {  # <kind> <mode> <worktree> <project> <line> [<state> <id> <meta>]
-  local kind=$1 mode=$2 wt=$3 project=$4 line=$5 state=${6:-} id=${7:-} meta=${8:-} url sha gerrit branch
-  fm_dod_should_gate_ship_done "$kind" "$mode" "$line" || return 0
+  fm_dod_should_gate_ship_done "$1" "$2" "$5" || return 0
+  fm_dod_accept_named_head "$@" || return 1
+  fm_dod_screen_check_done "$2" "$3" "$4" "${7:-}" "$FM_DOD_ACCEPTED_HEAD"
+}
+
+# The phone screen-check half of a ship done (bin/fm-screen-check-lib.sh owns
+# the gate): a change that touches a declared project's phone screens is not
+# done until its screen check is complete. The change is the accepted head
+# against its merge base with the default branch: the reported commit in the
+# project clone for local-only, the worker copy's HEAD otherwise. A head that
+# cannot be read refuses, but only for a declared project.
+fm_dod_screen_check_done() {  # <mode> <worktree> <project> <id> <local-only head>
+  local mode=$1 wt=$2 project=$3 id=$4 head=$5 repo=$3 name default base specs rc=0
+  [ -n "$id" ] && [ -n "$project" ] || return 0
+  name=$(basename "$project")
+  specs=$(fm_screen_check_pathspecs "$name") || rc=$?
+  case "$rc" in
+    0) ;;
+    1) return 0 ;;
+    *)
+      printf '%s\n' "cannot tell whether $name needs a phone screen check: $specs"
+      return 1
+      ;;
+  esac
+  if [ "$mode" != local-only ]; then
+    repo=$wt
+    head=''
+    [ -z "$wt" ] || [ ! -d "$wt" ] || head=$(git -C "$wt" rev-parse --verify --quiet HEAD 2>/dev/null) || head=''
+  fi
+  if [ -z "$head" ]; then
+    printf '%s\n' "cannot tell whether this change touches phone screens: its commit cannot be read in the worker copy"
+    return 1
+  fi
+  if ! default=$(fm_dod_local_default_branch "$repo") \
+    || ! base=$(git -C "$repo" merge-base "$default" "$head" 2>/dev/null); then
+    printf '%s\n' "cannot tell whether this change touches phone screens: $head has no merge base with the default branch"
+    return 1
+  fi
+  fm_screen_check_gate "$name" "$repo" "$base" "$head" "$id"
+}
+
+# The named-head half of a ship done: 0 when accepted, or 1 with the reason on
+# stdout. It runs in the caller's shell, because FM_DOD_REFRESH_FAILED must
+# reach the caller, and sets FM_DOD_ACCEPTED_HEAD to the reported commit for
+# local-only (empty otherwise).
+fm_dod_accept_named_head() {  # <kind> <mode> <worktree> <project> <line> [<state> <id> <meta>]
+  local mode=$2 wt=$3 project=$4 line=$5 state=${6:-} id=${7:-} meta=${8:-} url sha gerrit branch
+  FM_DOD_ACCEPTED_HEAD=
   if [ "$mode" = local-only ]; then
     branch=''
     [ -z "$meta" ] || branch=$(fm_dod_meta_value "$meta" branch)
     [ -n "$branch" ] || branch=${id:+fm/$id}
-    sha=$(fm_dod_local_ready_head "$project" "$line" "$branch") && return 0
-    printf '%s\n' "$sha"
-    return 1
+    sha=$(fm_dod_local_ready_head "$project" "$line" "$branch") || { printf '%s\n' "$sha"; return 1; }
+    FM_DOD_ACCEPTED_HEAD=$sha
+    return 0
   fi
   if [ -n "$meta" ] && [ "$(fm_dod_meta_value "$meta" forge)" = external ]; then
     fm_dod_accept_external_review_done "$wt" "$project" "$line" "$meta"

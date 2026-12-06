@@ -2753,3 +2753,157 @@ The choices made:
 - The map from a status line's verb to a worker's state now lives in one shared place, used both by the worker-state reader and by the card for a waiting thread, rather than in two copies.
 
 The evidence is new cases in the card suite (a waiting thread reads Waiting, a running turn clears it, a blocker, an open question, a failure, a pending message, a captain call, and an active test run each win as before) and in the T3 bridge suite (the waiting label is picked only for a waiting thread, and a card without one is refused).
+
+## 101. Work goes to the account most behind its pace (5 December 2026)
+
+The captain's ask:
+
+> btw lets revise account juggling rules to be use whichever account is under paced. upstream might already be this so check that first, if so we just revert to upstream
+>
+> (5 December 2026)
+
+Upstream already ranks a home's declared accounts by quota-axi's `spendPriority`, the allowance on pace to reach its reset unused: positive is under-paced, 0 is on pace, negative is overdrawn.
+This fork had replaced that with "the account whose allowance expires soonest", and the sizing step that picks the account for every Claude start used the same soonest-weekly-reset rule.
+On 5 December that sent every new worker to the account with 14% of its week left, while the other two had 81% and 75%.
+
+What was built:
+
+- **The skill reads as upstream again.** The account section of the `quota-array-dispatch` skill is upstream's `spendPriority` ranking word for word, keeping only the fork's line that the sizing step makes the pick when sizing is on.
+- **Sizing ranks by pace.** Among the accounts where the job fits, the sizing step now starts it on the one with the highest `spendPriority` on its limiting scope: the lowest of the scopes that bound the job, the account-wide one and, for Fable work, the Fable one.
+  Upstream has no sizing step and no account choice for T3 Code workers, so this is upstream's ranking applied inside the fork's step rather than a straight revert.
+- **What it shows.** Each account's line names its `spendPriority` and scope, the decision line names the one used, and the record keeps both.
+
+The choices made:
+
+- An account whose `spendPriority` quota-axi could not give ranks after every measured one, as upstream says never to treat unknown as healthy.
+- A genuine tie falls back to the soonest weekly reset, so the pick never depends on the order of the accounts in the file.
+- The fit check, the reserves, queueing when nothing fits, and the records' other fields are unchanged.
+
+The evidence is the sizing suite: an under-paced account with a later reset now beats an over-paced one that resets sooner, an unknown `spendPriority` ranks after an overdrawn measured one, and a tie goes to the soonest reset, beside the existing cases, all passing.
+
+## 102. Each review picks its own account (5 December 2026)
+
+The captain's ask, on hearing that the review pipeline ran on one fixed account:
+
+> Yeah, we should be making the review account selection dynamic. Makes me think if we've Over solidified the review pipeline.
+>
+> (5 December 2026)
+
+Workers already started on the most under-paced account where they fit, but every review ran on whichever single account the review pipeline's config named, so it never followed the pace as the week moved.
+Upstream no-mistakes can reorder agents by quota (claude against codex), but not choose between several accounts of one agent.
+
+What was built:
+
+- **A launcher that picks.** The pipeline can now start claude through `bin/fm-nm-claude.sh`, which asks the sizing step for the account and then runs that account's existing launcher.
+  The pick is the workers' own: the same quota reading, the same fit check, the same `spendPriority` ranking, sized as a review.
+- **One run, one account.** A review run is known by the folder the pipeline starts its agents in; the first claude start of a run picks and every later start of that run gets the same account, so a run never moves mid-way.
+- **Sizing counts reviews where they really run.** A running review is held on the account its run picked, not the one the config names.
+
+The choices made:
+
+- A review cannot wait, so when no account has room it runs on the most under-paced one rather than queueing.
+- When quota cannot be read it stays on the most recent pick, and the record says so; nothing in the pick ever stops a review.
+- The pick takes about a second at a run's first start (with quota-axi's cache) and a few milliseconds at every later one.
+- The pipeline's own background service does not have quota-axi on its path, so the sizing file can name it.
+
+The evidence is three new cases in the sizing suite, run with stand-in launchers and fixture quota readings: a run's first start picks the under-paced account and keeps it when the pace changes, two simultaneous first starts land on one account, no room picks the most under-paced, unreadable quota stays on the last pick, and a running review is counted on its own pick.
+
+## 103. One script marks work reviewed and publishes it (5 December 2026)
+
+![Two lines: main takes every landing at once; the reviewed line takes only a finished review's final commit, joins main by a merge, and is what the cloud gets](media/reviewed-line.svg)
+
+The captain's words, on the deep investigation's first stage:
+
+> ok lets try this.
+>
+> (5 December 2026)
+
+And on whether a finished review with no open question may land and publish by itself:
+
+> sure
+>
+> (5 December 2026)
+
+The investigation found the rule "land locally by day, review before anything reaches the cloud" sound, and the machinery not.
+"Reviewed" was a marker a model moved by hand, and on four nights it was put past work no review had seen, three of those commits reaching GitHub.
+Publishing was a sentence in the nightly routine, and on two nights a finished review was never pushed.
+The review tool also sometimes ended a large review with files its last pass had not re-read, and nothing checked the tool's own record before the work was called reviewed.
+
+What was built:
+
+- **`bin/fm-reviewed-line.sh`**, the only thing that moves a project's reviewed line or publishes it.
+  `land` takes a finished review task, checks the review tool's own record, joins the run's final commit to main by a merge, moves the line to that commit, pushes it, and writes one record line.
+  `check` is the same coverage test for the worker at the review gate, and with `--repair` it first asks the tool for its own coverage pass.
+  `status` shows per project whether the line is published and how much of main still waits for review; `push` retries a failed push.
+- **A mark at spawn.** `fm-spawn --nightly-review` marks the review task; the local landing and pull-request merge scripts refuse such a task and point at the script.
+- **Overnight landing.** While the captain is away, the overnight supervisor lands and publishes a marked review whose worker reported done with nothing after it, the same way it already lands the nightly upstream merges; a review with a question for him still waits.
+
+The choices made:
+
+- **Coverage credit.** A file counts as read when some review pass read it and it has not changed since, which is how the tool's own repair counts; on the 5 December FirstMate review that the investigation looked at, this finds every one of 212 files read, as the facts report concluded by hand.
+- **The tool's own last commits.** Documentation and lint commits the tool makes after its last pass are listed in the record rather than holding the line, because the tool makes them after review by design; any other commit there refuses.
+- **A gap waits for the captain.** A file never read holds the line, named, and only main can pass it, with the captain's words kept in the record.
+- **The line is a local branch in every project**, FirstMate included.
+  A short trial on throwaway repositories laid out like FirstMate's own home compared a local branch with using GitHub's main as the line: with a local branch a push that fails leaves the line moved and visibly ahead of the cloud, and the move needs no network, while with GitHub's main a failed push leaves no trace that the work was reviewed.
+- **The pull request stays for now.** FirstMate, the baby project and ParkSim still have their review open a pull request; the push of the reviewed commit to main makes GitHub show it merged, so no merge commit is made on GitHub and the local main needs no second join.
+- **Nothing in no-mistakes or upstream FirstMate changes.**
+
+The evidence is the new reviewed-line suite (a clean review lands and publishes, daytime work joins by a merge, a conflict moves nothing, an unread file holds the line, credit only after the last change, the tool's own commits, only a straight fast-forward, unfinished runs, the guard, a failed push and its retry, the overnight landing and its refusals, the repair at the gate), new cases in the local landing, pull-request merge and spawn suites, and read-only checks of real finished runs of three projects against the tool's own record.
+
+## 104. A phone change lands only with its pictures checked (5 December 2026)
+
+![The T3 Code fork's screen check on its made-up phone: main on the left, a change on the right where the model chip slides under the send button, the overlap outlined in amber](media/phone-screen-check-reply-box.png)
+
+The captain's ask:
+
+> I see a lot of these types of regressions on iOS development. I don't see this as much when I make web. ... In either case, we want to try to find a way. To patch this hole.
+>
+> (4 December 2026)
+
+An investigation found phone workers did picture their screens, but each on its own small made-up setup and only the part they changed, so most mistakes hid in states nobody pictured or sat in plain view with nobody comparing before and after.
+The T3 Code fork now has a screen check that pictures a fixed list of screens on one shared made-up phone, before and after a change, outlines what moved, and lists layout faults such as the overlap above.
+This entry is FirstMate's half: making that check a condition of landing, and running it each night as a net.
+
+What was built:
+
+- **Landing waits for the pictures.** For a project named in `config/screen-check`, a change that touches its phone-screen paths is refused by the local landing, and its worker's ready report is not accepted, until the task's `screens/` folder holds the review page, no layout fault new against main, and a `meant` or `fixed` mark on every changed picture.
+  The refusal names every missing piece, the worker's brief says what to run, and `fm-screen-check.sh check <task>` lets the worker see what is still missing.
+- **The night compares the whole day.** `fm-screen-check.sh nightly plan` gives a worker the range from last night's covered commit to main; the morning briefing then gets one line for any changed picture no landed task marked, any new layout fault, any picture not taken, or a night where phone screens changed and no check ran.
+  Each gated landing is recorded, so the night knows which task's marks explain which change.
+
+The choices made:
+
+- Which projects and which paths count lives in the home's own config, so the shared FirstMate code names no project.
+- A picture that could not be taken needs a mark like any change, and a malformed config refuses every gated landing rather than skip the check.
+- The run itself happens in a worker on the simulator, not in the nightly script, because driving the simulator belongs to a worker with the device tools and the nightly script never writes to a project.
+- The gate checks the output is complete, not that it was taken of the exact commit landing: the screen check's output names no commit yet.
+
+The evidence is a new suite covering the refusals, the marks, the landing record, the nightly lines and the brief, all passing, and a dry run of the nightly report over the screen check's real proof run, which named all 22 unmarked pictures and the 14 new overlaps.
+
+## 105. A finished Antigravity worker cleans up like a Claude one (5 December 2026)
+
+The captain's ask:
+
+> I see evidence of [upstream's author] using anti gravity in his first mate. I'm eager to try it out. ... Can you assess if anti-gravity is all good to go and tell me if it'll run both as first mate or just as workers for now.
+>
+> Maybe let's wait for the limits reading to come in and also yeah you fix whatever needs to be fixed ... We can either just use upstreams or um if it's a bug very specific to our crossover we'll just implement our own fix
+>
+> (5 December 2026)
+
+The first Antigravity worker, on 1 December, finished its work but its cleanup was refused: it named the worker's own Antigravity agent and a T3 Code process under it as work still running, and had to be cleared by hand.
+Upstream had already fixed the first half: its #8941 taught FirstMate that a process named `antigravity` is the agent, and that reached this fork on 4 December.
+The second half is ours alone: the process under the agent is T3 Code's own MCP bridge, which T3 hands every agent it starts over ACP in the session itself, not in a file, so the 1 December rule for Claude's and Codex's MCP servers, which reads their configuration files, could not see it.
+Upstream never needs to tell it apart, because it stops whatever a worker leaves in its copy.
+
+What was built:
+
+- The shared test for "this process is part of the agent" (`fm_agent_mcp_server_pids`) now also proves T3's bridge: its command must be T3's own executable and script, read from the T3 server that is the agent's parent, followed by `acp-mcp-bridge`, with T3's endpoint in its environment.
+  Cleanup and the fleet-idle check both use it, so an idle Antigravity worker no longer reads as busy either.
+- The same command under any other executable, and anything the agent runs from its shell, still holds cleanup, as before.
+- It covers every agent T3 starts over ACP, such as the ACP registry agents, not only Antigravity.
+
+The evidence: a live Antigravity thread on Gemini 4 Neon in T3 Code showed exactly that shape (agent, bridge, and its `sleep` command), and the new test named only the bridge as part of the agent, where the old code named nothing.
+New stand-in tests in the cleanup and fleet-idle suites fail on the old code and pass now; both suites pass in full.
+
+Antigravity's limits are not read yet.
+T3 Code reads them with `agy usage`, which needs the sign-in in T3's own profile; from the T3 build staged today (upstream T3 Code's open #41982) new sign-ins go there instead of the macOS Keychain, so the reading waits for that build to install and one more sign-in.

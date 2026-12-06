@@ -94,6 +94,19 @@
 # session's key. It reads without the lock, as `previous` does, and prints
 # nothing when that session recorded no dialog.
 #
+# TOLD. `told <epoch>` prints what MAIN told the captain since the last captain
+# message at or before <epoch>: every MAIN entry after the newest captain entry
+# recorded at or before <epoch>, from every main session (a T3 restart or a new
+# session may fall in between), oldest first, each as "[main <UTC time>] ...",
+# leaving out MAIN's no-op replies as `previous` does. With no captain entry at
+# or before <epoch> it prints the MAIN entries recorded at or after <epoch>.
+# bin/fm-afk-return.sh prints it in the return brief with the away window's
+# start, so what main itself did and told the captain during the away window
+# reaches the catch-up, not only what the away session recorded. Bounded as the feed
+# is, newest kept. It reads without the lock, as `previous` does, prints
+# nothing when MAIN said nothing, and exits 1 when the mirror is missing,
+# could not be read, or holds an invalid entry.
+#
 # VERIFIED WRITERS. `verified <harness>` exits 0 for a primary whose writers
 # were proven against the real harness to record a session's dialog from its
 # first captain prompt (docs/supervision-host.md "The dialog mirror"): Claude
@@ -109,9 +122,10 @@
 #   fm-host-mirror.sh check
 #   fm-host-mirror.sh previous
 #   fm-host-mirror.sh dialog <key> [<count>]
+#   fm-host-mirror.sh told <epoch>
 #   fm-host-mirror.sh verified <harness>
 # hook and commit always exit 0 and print nothing; previous always exits 0;
-# dialog exits 1 when the mirror is missing, could not be read, or holds an
+# dialog and told exit 1 when the mirror is missing, could not be read, or holds an
 # invalid entry, and otherwise 0; feed exits 1 when
 # the mirror is missing, could not be read, or holds an invalid entry, or the
 # main session cannot be identified, and prints nothing when there is nothing
@@ -154,13 +168,13 @@ case "${1:-}" in
     # home that does not run the host stays inert.
     fm_supervision_host_enabled "$CONFIG" "${2:-}" || exit 0
     ;;
-  feed|commit|check|previous|dialog) ;;
+  feed|commit|check|previous|dialog|told) ;;
   -h|--help) sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) usage ;;
 esac
 
 if ! command -v jq >/dev/null 2>&1 || [ ! -d "$STATE" ]; then
-  case "$1" in feed|check|dialog) exit 1 ;; esac
+  case "$1" in feed|check|dialog|told) exit 1 ;; esac
   exit 0
 fi
 
@@ -186,6 +200,23 @@ ENTRIES='if . == "" or endswith("\n") then .[:-1] else error("unterminated mirro
 # A session's dialog: its entries without MAIN's no-op replies. Needs --arg noop.
 # shellcheck disable=SC2016  # $k and $noop are jq variables.
 DIALOG='def dialog($k): map(select(.key == $k and ((.tag == "main" and .text == $noop) | not)));'
+
+# A list of rendered entries bounded to $cap characters, newest kept, with one
+# leading line naming how many earlier entries it left out, counted within the
+# bound.
+# shellcheck disable=SC2016  # $cap and $n are jq variables.
+BOUNDED='def bounded($cap):
+  reverse
+  | def omitted($n): "(\($n) earlier mirrored entries are not shown)";
+    reduce .[] as $entry ({kept: [], used: 0, left: 0};
+      if .left == 0 and (.used + ($entry | length) + 1) <= $cap then
+        .kept += [$entry] | .used += (($entry | length) + 1)
+      else .left += 1 end)
+  | until(.left == 0 or (.used + (omitted(.left) | length) + 1) <= $cap;
+      .used -= ((.kept[-1] | length) + 1) | .kept |= .[:-1] | .left += 1)
+  | (.kept | reverse) as $kept
+  | (if .left > 0 then [omitted(.left)] else [] end) + $kept
+  | .[];'
 
 # A writer records only the lock-owning primary session's dialog.
 writer_in_scope() {
@@ -396,6 +427,18 @@ case "$1" in
       | dialog($k)[-$n:][] | "[\(.tag)] \(.text)"' "$MIRROR" 2>/dev/null || exit 1
     exit 0
     ;;
+  told)
+    [ "$#" -eq 2 ] || usage
+    case "$2" in ''|*[!0-9]*) usage ;; esac
+    [ -f "$MIRROR" ] || exit 1
+    jq -Rrs --argjson since "$2" --arg noop "$NOOP_REPLY" --argjson cap "$FEED_CAP" "$BOUNDED$ENTRIES"'
+      | (map(select(.tag == "captain" and (.epoch // 0) <= $since)) | last | .seq) as $from
+      | map(select(.tag == "main" and .text != $noop
+          and (if $from == null then (.epoch // 0) >= $since else .seq > $from end)))
+      | map("[main \((.epoch // 0) | todate)] \(.text)")
+      | bounded($cap)' "$MIRROR" 2>/dev/null || exit 1
+    exit 0
+    ;;
 esac
 
 # feed <session> new|resume
@@ -417,20 +460,10 @@ fi
 if [ "$MODE" = new ] || [ "$CURSOR_SESSION" != "$SESSION" ]; then
   CURSOR_SEQ=0
 fi
-if ! OUT=$(jq -Rrs --arg key "$KEY" --argjson after "$CURSOR_SEQ" --argjson cap "$FEED_CAP" "$ENTRIES"'
+if ! OUT=$(jq -Rrs --arg key "$KEY" --argjson after "$CURSOR_SEQ" --argjson cap "$FEED_CAP" "$BOUNDED$ENTRIES"'
     | map(select(.key == $key and .seq > $after))
     | map("[\(.tag)] \(.text)")
-    | reverse
-    | def omitted($n): "(\($n) earlier mirrored entries are not shown)";
-      reduce .[] as $entry ({kept: [], used: 0, left: 0};
-        if .left == 0 and (.used + ($entry | length) + 1) <= $cap then
-          .kept += [$entry] | .used += (($entry | length) + 1)
-        else .left += 1 end)
-    | until(.left == 0 or (.used + (omitted(.left) | length) + 1) <= $cap;
-        .used -= ((.kept[-1] | length) + 1) | .kept |= .[:-1] | .left += 1)
-    | (.kept | reverse) as $kept
-    | (if .left > 0 then [omitted(.left)] else [] end) + $kept
-    | .[]' "$MIRROR" 2>/dev/null); then
+    | bounded($cap)' "$MIRROR" 2>/dev/null); then
   fm_lock_release "$LOCK"
   exit 1
 fi

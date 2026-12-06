@@ -18,6 +18,7 @@ A home's own private preferences win where they conflict.
 - Before proposing a new rule, a new direction, or a fix that is not small and easily undone or that sits on top of an earlier fix, check every fact it hinges on: the full report, the design or plan it changes, upstream's reason, the records and code, and his rules on the subject.
   A few lookups (a file, a record, a command) happen before the reply; when checking needs more, a scout does it first.
   Until the scout reports, offer only the worker's own recommendation, named as the worker's and checked against his rules, or the idea marked unchecked, naming the facts still open.
+- A fact told to him that can change (an outside product, a project's or worker's state, what is running, a price) and was not checked live in that reply carries its source and age ("per the 1 Dec report, 4 days old"); when that record is over a day old on something fast-moving, the quick live check comes first.
 - A call put to him carries his original words, where it came from, options a, b, c (one sentence each on what changes for him, then a short reason, no cost; the recommended one in bold), and, when it matters, what happens after he answers.
   Bold plain-question title; each part on its own line.
 - An optional suggestion goes only into a reply to a message of his, and is never raised again once answered.

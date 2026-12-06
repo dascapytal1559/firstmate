@@ -42,6 +42,23 @@ REAL_MV=$(command -v mv) || fail "these tests need mv to simulate a failed poll 
 
 # Build a fresh sandbox for one test case: a state dir with task metadata and a
 # directory for its forge-command mocks. Echoes the case directory.
+test_a_nightly_review_is_never_merged_here() {
+  local case_dir rc
+  case_dir=$(make_case nightly-review)
+  printf 'nightly_review=1\n' >> "$case_dir/state/task-x1.meta"
+  add_gh_mocks "$case_dir" 3333333333333333333333333333333333333333
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/21 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 1 "$rc" "nightly-review: fm-pr-merge should refuse"
+  assert_grep 'bin/fm-reviewed-line.sh land task-x1' "$case_dir/stderr" \
+    "nightly-review: the refusal did not name the reviewed-line landing"
+  [ ! -s "$case_dir/gh.log" ] || fail "nightly-review: gh pr merge was invoked"
+  pass "fm-pr-merge refuses a nightly review, which publishes through its reviewed line"
+}
+
 make_case() {
   local name=$1 case_dir fakebin
   case_dir="$TMP_ROOT/$name"
@@ -3587,6 +3604,7 @@ test_github_queued_outcome_is_verified
 test_github_queue_required_refusal_names_retry_flags
 test_extra_merge_args_forwarded
 test_missing_meta_refuses_before_merge
+test_a_nightly_review_is_never_merged_here
 test_malformed_url_refuses_before_merge
 test_help_prints_usage_and_exits_zero
 test_rejects_unsafe_url_segments_before_recording

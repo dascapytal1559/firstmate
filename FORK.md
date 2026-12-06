@@ -86,9 +86,11 @@ Cleanup uses T3 Code's own Stop, which also stops any tasks the worker started i
 Full access and refusing settings T3 Code cannot honour are upstream's; the clean stop is this fork's, since upstream refuses to stop a T3 Code worker.
 Upstream stops any process left in a worker's copy as leaked, and [#7606](https://github.com/kunchenguid/firstmate/issues/7606) reports that killing a running end-to-end test and calling the run passed; this fork refuses instead, naming each process, because landed code proves the merge and not that the worker's last command finished, and the main session can confirm those processes and what they started as leftovers so stray ones still get stopped.
 An MCP server the worker's own agent started from its configuration is part of that agent, so it holds neither cleanup nor the fleet-idle check, and cleanup stops it by name with the worker's own processes; only that configuration tells it apart from a background command the agent started, which still holds.
+An agent T3 Code starts over ACP, such as Antigravity, gets T3's own MCP bridge from T3 in the session rather than from a file, so that bridge counts as part of the agent only when it runs T3's own executable and script, read from T3 itself as the agent's parent.
+Upstream needs neither test, because it stops whatever a worker leaves in its copy as leaked.
 Details: [task lifecycle](docs/t3code-backend.md#current-lifecycle-and-safety).
 
-Upstream: partly ([#7518](https://github.com/kunchenguid/firstmate/pull/7518) for full access, [#8223](https://github.com/kunchenguid/firstmate/pull/8223) for the tool exclusion refusal).
+Upstream: partly ([#7518](https://github.com/kunchenguid/firstmate/pull/7518) for full access, [#8223](https://github.com/kunchenguid/firstmate/pull/8223) for the tool exclusion refusal, [#8941](https://github.com/kunchenguid/firstmate/pull/8941) for knowing Antigravity's `antigravity` process as the agent).
 
 ### Approvals at once
 
@@ -525,6 +527,21 @@ An outside contributor's open upstream PR proves a rebase identical by comparing
 Approved by the captain on 2026-11-19.
 Details: [`fm-merge-local.sh`](bin/fm-merge-local.sh) and the ready-report contract in [`fm-dod-lib.sh`](bin/fm-dod-lib.sh).
 
+### Phone screen check
+
+A change to a project's phone screens lands only once its screen check has pictured the screens before and after, found no new layout fault, and every changed picture is marked as meant, and each night the day's landings are pictured together.
+Phone workers did picture their screens, but each on its own small test setup and only the part they changed, so most of the mistakes the captain found on his phone hid in states nobody pictured or in plain view with nobody comparing before and after.
+The project's own screen check (in the T3 Code fork, `mobile:screens`) pictures a fixed list of screens on one shared made-up setup and writes its findings to a folder; FirstMate makes that folder a condition of landing:
+
+- **Landing waits.** For a project named in `config/screen-check`, a change that touches its phone-screen paths is refused by the local landing, and its worker's ready report is not accepted, until `data/<task>/screens/` holds the review page, no layout finding new against the default branch, and a `meant` or `fixed` mark on every changed picture; the refusal names each missing piece, and the worker's brief says what to run.
+- **Nightly net.** A worker runs the screen check over the range `fm-screen-check.sh nightly plan` gives, last night's covered commit to the default branch now, and the nightly checks put one line in the morning briefing for any changed picture no landed task marked, any new layout finding, and any picture not taken, or say that no check ran although phone screens changed.
+
+Each landing it gated is recorded, so the night can tell which task's marks explain a change.
+Asked for by the captain on 2026-12-04.
+Details: [Configuration](docs/configuration.md#phone-screen-check-configscreen-check) and [`fm-screen-check-lib.sh`](bin/fm-screen-check-lib.sh).
+
+Upstream: none.
+
 Upstream: none for landing the commit a report names; open PRs, each by an outside contributor and not merged, for parts of the same problem ([#8281](https://github.com/kunchenguid/firstmate/pull/8281) an identical rebase, [#8282](https://github.com/kunchenguid/firstmate/pull/8282) recording when the worker cannot be read, [#8301](https://github.com/kunchenguid/firstmate/pull/8301) a first report with no commits).
 
 ### Trusted review wakes
@@ -569,13 +586,15 @@ Upstream: partly ([#8121](https://github.com/kunchenguid/firstmate/pull/8121), m
 
 ### Sized worker starts
 
-Each Claude worker is sized against every account's quota before it starts, and starts on the account where it fits whose week resets soonest, or waits for the soonest reset where it fits.
+Each Claude worker is sized against every account's quota before it starts, and starts on the account where it fits that is most under-paced, or waits for the soonest reset where it fits.
 With `config/worker-sizing.json` set, every Claude ship or scout is sized against each account's 5-hour window, its week, and for Fable work its Fable allowance, counting what the workers and pipeline runs already on that account are still expected to spend.
-Starting on the account whose week resets soonest uses the allowance that expires first, while enough is kept back that a worker is rarely cut off midway.
+Among the accounts where it fits, the pick is upstream's ranking: the highest `spendPriority`, quota-axi's measure of allowance on pace to reach its reset unused, while enough is kept back that a worker is rarely cut off midway.
 When no account has room, the start waits for the soonest reset where it fits and FirstMate is woken then; a wait over about an hour is reported to the captain.
 The sizing is a script inside the start, printing one short line per account, so it costs FirstMate almost nothing however many workers start in a day.
+Review runs follow the same rule: the review pipeline starts claude through a launcher that sizes each run at its first start and keeps that account for the whole run, so reviews follow the pace through the week instead of sitting on one configured account.
+Upstream no-mistakes routes a run between agents by quota (claude or codex), not between several accounts of one agent, so the per-run account pick is this fork's.
 Every start and every cleanup is recorded, and `bin/fm-size.sh report` and `refit` show how estimates compared with what workers actually spent and update the cost table from that data.
-The multi-account list and measuring each account are upstream's, with an optional mid-task quota watch, but upstream leaves account eligibility to FirstMate's judgement, with quota-axi as data only; deterministic sizing and choosing the account whose week resets soonest are this fork's.
+The multi-account list and measuring each account are upstream's, with an optional mid-task quota watch, but upstream leaves account eligibility to FirstMate's judgement, with quota-axi as data only; deterministic sizing, and applying upstream's `spendPriority` ranking inside it on T3 Code too, are this fork's.
 The fork makes that judgement a deterministic step because doing it by hand cost thousands of tokens per start that stayed in FirstMate's context all session.
 Approved by the captain on 2026-11-16.
 Details: [Worker sizing](docs/configuration.md#worker-sizing-configworker-sizingjson).
@@ -624,7 +643,7 @@ Seven of upstream's standing rules read differently here, each changed where ups
 Everything else in those rules stands, the limits on force, discarding work, destructive steps, and red merges included.
 
 - **Routine steps** ([AGENTS.md](AGENTS.md) section 9): FirstMate does the routine steps of work already asked for without asking, and tells the captain; upstream also needs no approval but keeps such steps out of sight, because it reports outcomes, not mechanics.
-- **Account limits** (the `stuck-crewmate-recovery` and `quota-array-dispatch` skills): work a limit has stopped moves at once to another subscription with room, other running workers stay where they started, and new work starts on the account whose allowance expires soonest; upstream ranks a subscription's accounts by `spendPriority`, keeps the one chosen at the start, and reports a tight choice rather than moving on.
+- **Account limits** (the `stuck-crewmate-recovery` and `quota-array-dispatch` skills): work a limit has stopped moves at once to another subscription with room, and other running workers stay where they started; upstream keeps the account chosen at the start and reports a tight choice rather than moving on.
 - **New projects** (the `project-management` skill): a new project is registered to land its own finished, green work unless the captain says otherwise; upstream leaves that off until the captain turns it on, because autonomy "exists only as an explicit grant, never as a default".
 - **Going live** ([AGENTS.md](AGENTS.md) sections 1 and 7): after landing, FirstMate runs each project's declared go-live (a command where one exists, otherwise its runbook), only where that project's rules grant it and only those steps, and reports say whether work is landed or also live; upstream lets FirstMate run a project operation only when the captain approves that one in the moment, with no standing authority, because the first mate stays free to command by never doing the work itself.
 - **The captain's own copy** ([AGENTS.md](AGENTS.md) sections 1 and 8): after every landing FirstMate also fast-forwards the captain's own copy of the project, and stops and says so if that copy is off its default branch, dirty in the way, or diverged; upstream refreshes only FirstMate's clone, because FirstMate reads projects and never changes them.
@@ -723,5 +742,25 @@ The runbook and the check that runs after a change (registry rows, log entries, 
 Upstream keeps no rules runbook or rule registry, so it has nothing of this to gate.
 Asked for by the captain on 2026-12-04 ("Yep ur call but do it properly").
 Details: [Rule files](docs/configuration.md#rule-files-configrule-files).
+
+Upstream: none.
+
+### The reviewed line
+
+Work lands on main at once and reaches the cloud only after a review, and one script is the only thing that marks work reviewed and publishes it.
+Each project reviewed after landing keeps a reviewed line, a branch that trails main and holds only what a finished review read in full; the cloud gets that line, never main.
+Before, "reviewed" was a marker moved by hand and the push was a sentence in the nightly routine: on four nights the marker was put past work no review had seen, three of those commits reached GitHub, and on two nights a finished review was never pushed, with nothing noticing.
+`bin/fm-reviewed-line.sh` changes that:
+
+- **Only the reviewed commit.** The line moves only to the exact commit a finished no-mistakes run ended on, only as a straight fast-forward, and only from a review that began on the line.
+- **Every file read.** It reads the review tool's own record and moves nothing while a file changed since the line was never read after its last change, crediting a read from an earlier pass when the file has not changed since, as the tool's own repair does; the tool's documentation and lint commits after its last pass are listed, not held, and any other commit after it, a test or CI fix included, holds the line.
+  At the review gate the worker runs the same check with `--repair`, which first asks the tool for its own coverage pass.
+- **A merge, never a rewrite.** The reviewed commit joins main by a merge, so daytime work landed during the review needs no second worker and the reviewed commit keeps its identity.
+- **Published or visibly not.** The line is pushed behind the copy's privacy guard as part of the move, one record line is kept per move, and `status` shows a line ahead of the cloud as not published until `push` retries it.
+- **By itself overnight.** A review started with `fm-spawn --nightly-review` lands only through this script, and while the captain is away the overnight supervisor lands and publishes one whose worker reported done with no question after it, as it already lands the nightly upstream merges.
+
+Upstream reviews each task on its own worker before it lands, so it has no line to keep; the fork reviews after landing because the captain wants his changes live at once and never blocked by a review.
+Approved by the captain on 2026-12-05 ("ok lets try this."), with the overnight landing granted the same day ("sure").
+Details: [Reviewed line](docs/configuration.md#reviewed-line-configreviewed-line) and [`fm-reviewed-line.sh`](bin/fm-reviewed-line.sh).
 
 Upstream: none.

@@ -30,7 +30,11 @@
 # merge-notification marker bin/fm-pr-lib.sh owns, read from durable records
 # only, never the forge - finished work that owes an ordinary teardown, which
 # is fleet work and so waits for the gate rather than holding it), then what
-# the away session handled, then cost. The health snapshot is taken BEFORE the
+# the main session itself told the captain since the last captain message (its own
+# replies in the dialog mirror, bin/fm-host-mirror.sh `told`: work main did
+# and reported while the captain was away never reaches the outcome store, and a reply
+# that said "this goes in the morning report" is owed in the catch-up), then
+# what the away session handled, then cost. The health snapshot is taken BEFORE the
 # daemon shutdown so the shutdown itself cannot read as a gap.
 #
 # THE GATE. `blocked:` is the crewmate protocol's firstmate-actionable verb. A
@@ -540,7 +544,7 @@ scan_landed_awaiting_cleanup() {  # -> <task>\t<url> rows
 
 render_return_brief() {  # <evidence-file> <blockers-file> <since-epoch> <drain-ok>
   local evidence=$1 blockers=$2 since=$3 drain_ok=$4 now record superseded superseded_at archive_dir stamp dropped why
-  local tag task key summary count routine routine_visible captain handed handed_part visible_outcomes live held_err last verb rows status url drained=0 pointer held queued parked holds snapshot holds_ok
+  local tag task key summary count routine routine_visible captain handed handed_part visible_outcomes live held_err last verb rows status url drained=0 pointer held queued parked holds snapshot holds_ok told
   now=$(date +%s)
   # Where main processes outcomes through the drain's BRANCH OUTCOMES section
   # (the supervision host off Pi, docs/supervision-host.md "Captain outcomes"),
@@ -710,7 +714,23 @@ $(scan_landed_awaiting_cleanup)
 EOF
   [ "$count" -gt 0 ] || printf '  (nothing)\n'
 
-  # 6. handled while away. Every outcome the away session recorded in the
+  # 6. what main itself told the captain since the last captain message.
+  printf 'Main told you since your last message (relay what it did and anything it said would wait for this report):\n'
+  if [ -z "$since" ]; then
+    printf '  (the away window'"'"'s start is unknown, so this is not listed)\n'
+  elif [ ! -f "$STATE/.host-mirror.jsonl" ]; then
+    printf '  (no dialog mirror on this home, so main'"'"'s own replies are not listed)\n'
+  elif told=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-host-mirror.sh" told "$since" 2>/dev/null); then
+    if [ -n "$told" ]; then
+      printf '%s\n' "$told" | sed 's/^/    /'
+    else
+      printf '  (nothing)\n'
+    fi
+  else
+    printf '  (the dialog mirror could not be read, so main'"'"'s own replies are not listed)\n'
+  fi
+
+  # 7. handled while away. Every outcome the away session recorded in the
   # store during the window counts as handled. On Pi the supervision branch,
   # and on a home that runs it the supervision host (docs/supervision-host.md), took
   # every safe actionable wake it could while main was parked; wakes it
@@ -743,7 +763,7 @@ EOF
     printf '  (no routine outcomes recorded in the store for this window)\n'
   fi
 
-  # 7. cost.
+  # 8. cost.
   live=0
   for meta in "$STATE"/*.meta; do [ -f "$meta" ] && live=$((live + 1)); done
   printf 'Cost: %s supervision outcome(s) recorded (%s routine%s, %s captain); %s task(s) live at return.\n' \

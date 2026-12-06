@@ -493,10 +493,22 @@ EOF
   printf '%s' "$out" | jq -e '
     .backlog.records[] | select(.id == "captain-run")
     | .blocked_by_ids == ["worker", "missing"]
-      and .unresolved_blocker_ids == ["missing"]
+      and .unresolved_blocker_ids == []
+      and .captain_actionable == true
+  ' >/dev/null || fail "a blocker with no record (pruned to the done archive) stayed open, unlike tasks-axi ready: $out"
+
+  printf -- '- [ ] missing - Still open blocker (repo: alpha) (kind: ship)\n' > "$home/data/open-blocker.row"
+  awk -v row="$(cat "$home/data/open-blocker.row")" '{print} /^## Queued$/{print row}' \
+    "$home/data/backlog.md" > "$home/data/backlog.next"
+  mv "$home/data/backlog.next" "$home/data/backlog.md"
+  rm "$home/data/open-blocker.row"
+  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
+  printf '%s' "$out" | jq -e '
+    .backlog.records[] | select(.id == "captain-run")
+    | .unresolved_blocker_ids == ["missing"]
       and .captain_actionable == false
-  ' >/dev/null || fail "a missing blocker was incorrectly treated as resolved: $out"
-  pass "backlog normalization preserves strict roles and resolves every blocker compatibly"
+  ' >/dev/null || fail "a blocker with an open record was treated as resolved: $out"
+  pass "backlog normalization preserves strict roles and resolves every blocker as tasks-axi ready does"
 }
 
 test_event_hints_follow_reconciled_current_state() {

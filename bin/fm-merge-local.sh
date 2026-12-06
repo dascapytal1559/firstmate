@@ -44,6 +44,9 @@
 # away record's lock is held from that recheck through the ref transaction so
 # a return cannot land between them. Every other local-only task refuses the
 # branch in both postures.
+# A change that touches a declared project's phone screens is refused until
+# its screen check in data/<task-id>/screens/ is complete, and its landing is
+# recorded for the nightly screen check (bin/fm-screen-check-lib.sh).
 # tests/fm-merge-local.test.sh covers reported-commit landing, successive
 # reports, refusals, the approved-commit check, and race refusals.
 set -eu
@@ -121,6 +124,12 @@ else
 fi
 
 [ -f "$META" ] || { echo "error: no meta for task $ID at $META" >&2; exit 1; }
+# A nightly review (fm-spawn --nightly-review) lands only through its project's
+# reviewed line, which joins main by a merge and publishes (bin/fm-reviewed-line.sh).
+if [ "$(grep '^nightly_review=' "$META" | tail -1 | cut -d= -f2-)" = 1 ]; then
+  echo "error: task $ID is a nightly review; land it with bin/fm-reviewed-line.sh land $ID" >&2
+  exit 1
+fi
 if ! fm_backlog_meta_spawn_gen_optional "$META" "$STATE"; then
   echo "error: local merge refused: $FM_BACKLOG_TRANSITION_ERROR" >&2
   exit 1
@@ -210,6 +219,15 @@ if ! git -C "$PROJ" merge-base --is-ancestor "$before" "$MERGE_HEAD"; then
   echo "Have the crewmate rebase $BRANCH onto $DEFAULT and report ready again, then retry." >&2
   exit 1
 fi
+
+# A change that touches a declared project's phone screens lands only with a
+# complete screen check (bin/fm-screen-check-lib.sh owns the gate).
+if ! screen_refusal=$(fm_screen_check_gate "$(basename "$PROJ")" "$PROJ" "$before" "$MERGE_HEAD" "$ID"); then
+  echo "error: task $ID is not landed: $screen_refusal" >&2
+  exit 1
+fi
+SCREEN_CHECK_APPLIED=0
+fm_screen_check_touches "$(basename "$PROJ")" "$PROJ" "$before" "$MERGE_HEAD" >/dev/null && SCREEN_CHECK_APPLIED=1
 
 hold_status=0
 FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
@@ -301,6 +319,9 @@ after=$(git -C "$PROJ" rev-parse --short "$DEFAULT")
 later=$(git -C "$PROJ" rev-list --count "$MERGE_HEAD..$BRANCH_HEAD")
 fm_lock_release "$MERGE_PROJECT_LOCK" || true
 MERGE_PROJECT_LOCK=
+# The nightly screen check reads which task's marks explain a landed change.
+[ "$SCREEN_CHECK_APPLIED" != 1 ] || fm_screen_check_record_landing "$(basename "$PROJ")" "$ID" "$MERGE_HEAD" \
+  || echo "warning: landed, but the screen-check landing record for $ID could not be written" >&2
 # The latest landed origin, which a T3 restart names (bin/fm-t3-origin-lib.sh).
 fm_t3_origin_landed_record "$STATE" "$ID"
 # Opt-in fleet activity ledger (docs/fleet-ledger.md); off costs one file test.

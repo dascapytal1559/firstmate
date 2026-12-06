@@ -83,7 +83,9 @@
 #     that has no record-side gate of its own - landing local-only work or
 #     retiring a secondmate - is never relocated and keeps refusing the branch
 #     in both postures, except the landing of a nightly upstream merge marked
-#     at spawn, which bin/fm-merge-local.sh gates on that mark itself. An
+#     at spawn, which bin/fm-merge-local.sh gates on that mark itself, and of a
+#     nightly review marked at spawn, which bin/fm-reviewed-line.sh gates the
+#     same way. An
 #     archived, absent, unconfirmed, or unreadable record
 #     is absence: the
 #     attended refusal, byte for byte. The record is validated immediately

@@ -1,0 +1,487 @@
+#!/usr/bin/env bash
+# The reviewed line moves only to the exact commit a finished review run ended
+# on, only with every changed file read after its last change, only as a
+# straight fast-forward; the reviewed commit joins main by a merge, the line is
+# pushed behind the copy's guard, and every move leaves one record line.
+# Every repository here is a throwaway fixture, and the review tool's record is
+# a made-up database in the tool's own shape (bin/fm-reviewed-line.sh header).
+set -u
+# shellcheck source=tests/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+TMP_ROOT=$(fm_test_tmproot fm-reviewed-line)
+fm_git_identity fmtest fmtest@example.invalid
+SCRIPT="$ROOT/bin/fm-reviewed-line.sh"
+RUN_SEQ=0
+
+# A fresh world: a bare "cloud", the captain's copy cloned from it, a landing
+# copy (the same directory with --same, else a clone of the captain's copy), a
+# gate repository for the review tool, and a home with config and state.
+make_case() {  # <name> [--same]
+  CASE="$TMP_ROOT/$1"
+  HOME_DIR="$CASE/home"
+  NM="$CASE/nm"
+  CLOUD="$CASE/cloud.git"
+  COPY="$CASE/copy"
+  GATE_ID=gate$RANDOM$RANDOM
+  GATE="$NM/repos/$GATE_ID.git"
+  mkdir -p "$HOME_DIR/state" "$HOME_DIR/data" "$HOME_DIR/config" "$NM/repos"
+  fm_git_init_commit "$CASE/seed"
+  printf 'one\n' > "$CASE/seed/a.txt"
+  printf 'two\n' > "$CASE/seed/b.txt"
+  git -C "$CASE/seed" add a.txt b.txt
+  git -C "$CASE/seed" commit -qm 'seed files'
+  git clone -q --bare "$CASE/seed" "$CLOUD"
+  git clone -q "$CLOUD" "$COPY"
+  if [ "${2:-}" = --same ]; then
+    LAND=$COPY
+  else
+    LAND="$CASE/landing"
+    git clone -q "$COPY" "$LAND"
+  fi
+  git init -q --bare "$GATE"
+  git -C "$LAND" remote add no-mistakes "$GATE"
+  git -C "$COPY" branch nightly-reviewed main
+  printf 'proj landing=%s copy=%s main=main marker=nightly-reviewed cloud=origin/main guard=none\n' "$LAND" "$COPY" \
+    > "$HOME_DIR/config/reviewed-line"
+  sqlite3 "$NM/state.sqlite" <<'SQL'
+CREATE TABLE runs (id TEXT PRIMARY KEY, repo_id TEXT NOT NULL, branch TEXT NOT NULL, head_sha TEXT NOT NULL,
+  base_sha TEXT NOT NULL, review_approved_head_sha TEXT, status TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE step_results (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, step_name TEXT NOT NULL, step_order INTEGER NOT NULL);
+CREATE TABLE step_rounds (id TEXT PRIMARY KEY, step_result_id TEXT NOT NULL, round INTEGER NOT NULL,
+  trigger_type TEXT NOT NULL, findings_json TEXT, reviewed_head_sha TEXT, duration_ms INTEGER NOT NULL, created_at INTEGER NOT NULL);
+SQL
+  WT="$CASE/worker"
+  git -C "$LAND" worktree add -q -b fm/nightly "$WT" main
+  TASK=nightly
+  META="$HOME_DIR/state/$TASK.meta"
+  STATUS="$HOME_DIR/state/$TASK.status"
+  printf 'kind=ship\nmode=local-only\nyolo=on\nbranch=fm/nightly\nproject=%s\nworktree=%s\nnightly_review=1\n' "$LAND" "$WT" > "$META"
+  AT=1790000000
+  : > "$STATUS"
+  BASE=$(git -C "$COPY" rev-parse main)
+}
+
+rl() {  # <script arguments>
+  FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$HOME_DIR" FM_STATE_OVERRIDE="$HOME_DIR/state" NM_HOME="$NM" \
+    bash "$SCRIPT" "$@"
+}
+
+work() {  # <file> <content> [<subject>]: the worker commits one change
+  printf '%s\n' "$2" > "$WT/$1"
+  git -C "$WT" add "$1"
+  git -C "$WT" commit -qm "${3:-change $1}"
+  git -C "$WT" rev-parse HEAD
+}
+
+daytime() {  # <file> <content>: an unreviewed landing on main in the landing copy
+  printf '%s\n' "$2" > "$LAND/$1"
+  git -C "$LAND" add "$1"
+  git -C "$LAND" commit -qm "daytime $1"
+}
+
+# Record one run in the tool's shape: rounds given as "<head>|<read,paths>".
+# The scope of the last round is every file changed from <base> to its head.
+nm_run() {  # <status> <base> <final> <approved|-> <round>...
+  local status=$1 base=$2 final=$3 approved=$4 rid sid n=0 r head paths scope json
+  shift 4
+  RUN_SEQ=$((RUN_SEQ + 1))
+  rid=RUN$RUN_SEQ
+  sid=SR$RUN_SEQ
+  git -C "$WT" push -q --force "$GATE" "fm/nightly:refs/heads/fm/nightly"
+  [ "$approved" != - ] || approved=''
+  sqlite3 "$NM/state.sqlite" "insert into runs values('$rid','$GATE_ID','fm/nightly','$final','0000000000000000000000000000000000000000',nullif('$approved',''),'$status',$((1790000000 + RUN_SEQ)));
+    insert into step_results values('$sid','$rid','review',3);"
+  for r in "$@"; do
+    n=$((n + 1))
+    head=${r%%|*} paths=${r#*|}
+    scope=$(git -C "$WT" diff --name-only --no-renames "$base" "$head" 2>/dev/null | jq -R . | jq -sc .)
+    json=$(jq -nc --arg base "$base" --arg paths "$paths" --argjson scope "$scope" \
+      '{reviewed_paths: ($paths | split(",") | map(select(. != ""))), review_coverage_scope: {base_sha: $base, paths: $scope}}')
+    sqlite3 "$NM/state.sqlite" "insert into step_rounds values('$sid-$n','$sid',$n,'auto_fix','${json//\'/\'\'}','$head',1,1);"
+  done
+  RUN=$rid
+}
+
+say() {  # <status line after the stamp>
+  AT=$((AT + 1))
+  printf '%s\n' "${1%%:*} [at=$AT]:${1#*:}" >> "$STATUS"
+}
+
+marker() { git -C "$COPY" rev-parse nightly-reviewed; }
+short_sha() { printf '%s\n' "${1:0:12}"; }
+cloud() { git -C "$CLOUD" rev-parse main; }
+landing_main() { git -C "$LAND" rev-parse main; }
+
+assert_nothing_moved() {  # <what>
+  [ "$(marker)" = "$BASE" ] || fail "$1 moved the reviewed line"
+  [ "$(cloud)" = "$BASE" ] || fail "$1 pushed"
+  [ "$(landing_main)" = "$LANDING_BEFORE" ] || fail "$1 moved main"
+  [ ! -s "$HOME_DIR/data/reviewed-line.log" ] || fail "$1 wrote a record line"
+}
+
+expect_refused() {  # <label> <land arguments...>
+  local label=$1 rc=0
+  shift
+  LANDING_BEFORE=$(landing_main)
+  OUT=$(rl land "$TASK" "$@" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "$label: landing unexpectedly succeeded: $OUT"
+  assert_nothing_moved "$label"
+}
+
+test_a_clean_review_lands_and_publishes() {
+  local f out record
+  make_case clean
+  work a.txt 'one, reviewed' >/dev/null
+  f=$(work b.txt 'two, reviewed')
+  nm_run completed "$BASE" "$f" "$f" "$f|a.txt,b.txt"
+  say "done: ready in branch fm/nightly at $f"
+  out=$(rl land "$TASK" 2>&1) || fail "a clean review was refused: $out"
+  [ "$(marker)" = "$f" ] || fail 'the line did not move to the run'"'"'s final commit'
+  [ "$(cloud)" = "$f" ] || fail 'the line was not pushed'
+  [ "$(landing_main)" = "$f" ] || fail 'main did not take the reviewed commit by fast-forward'
+  assert_contains "$out" 'published to origin/main' 'the outcome did not say it published'
+  record=$(cat "$HOME_DIR/data/reviewed-line.log")
+  [ "$(wc -l < "$HOME_DIR/data/reviewed-line.log" | tr -d ' ')" = 1 ] || fail "one move wrote more than one record line: $record"
+  assert_contains "$record" "to=$f" 'the record does not name the reviewed commit'
+  assert_contains "$record" "run=$RUN" 'the record does not name the run'
+  assert_contains "$record" 'push=pushed' 'the record does not say it published'
+  out=$(rl status proj) || fail "status failed: $out"
+  assert_contains "$out" 'published (origin/main matches)' 'status did not show the line published'
+  assert_contains "$out" 'main is 0 commit(s), 0 file(s) ahead of it' 'status did not show main level with the line'
+  pass 'a finished review with every file read lands, moves the line to its final commit, publishes it and records one line'
+}
+
+test_daytime_work_joins_by_a_merge_and_keeps_the_reviewed_commit() {
+  local f out m parents
+  make_case merge --same
+  f=$(work a.txt 'one, reviewed')
+  nm_run completed "$BASE" "$f" "$f" "$f|a.txt"
+  daytime c.txt 'landed during the review'
+  local day
+  day=$(landing_main)
+  out=$(rl land "$TASK" 2>&1) || fail "a review with later daytime work was refused: $out"
+  m=$(landing_main)
+  parents=$(git -C "$LAND" rev-list --parents -n1 "$m")
+  [ "$parents" = "$m $day $f" ] || fail "main did not join the reviewed commit by a merge of ($day, $f): $parents"
+  [ "$(marker)" = "$f" ] || fail 'the line did not move to the reviewed commit itself'
+  [ "$(cloud)" = "$f" ] || fail 'the cloud did not get exactly the reviewed commit'
+  [ "$(git -C "$LAND" show "$m:c.txt")" = 'landed during the review' ] || fail 'the merge lost the daytime work'
+  [ -z "$(git -C "$LAND" status --porcelain)" ] || fail 'the join left the landing copy dirty'
+  out=$(rl status proj)
+  assert_contains "$out" 'main is 2 commit(s), 1 file(s) ahead of it' 'status did not count the unreviewed daytime work'
+  pass 'daytime work landed during the review joins by a merge; the reviewed commit keeps its identity and only it is published'
+}
+
+test_a_conflict_with_main_moves_nothing() {
+  local f
+  make_case conflict
+  f=$(work a.txt 'reviewed side')
+  nm_run completed "$BASE" "$f" "$f" "$f|a.txt"
+  daytime a.txt 'daytime side'
+  expect_refused 'a conflicting join'
+  assert_contains "$OUT" 'conflict' 'the refusal did not name the conflict'
+  assert_contains "$OUT" 'a.txt' 'the refusal did not name the conflicting file'
+  pass 'a reviewed commit that conflicts with main moves nothing anywhere'
+}
+
+test_an_unread_file_holds_the_line_until_the_captain_passes_it() {
+  local f out
+  make_case gap
+  work a.txt 'one, changed' >/dev/null
+  f=$(work b.txt 'two, changed')
+  nm_run completed "$BASE" "$f" "$f" "$f|a.txt"
+  expect_refused 'a coverage gap'
+  assert_contains "$OUT" 'b.txt' 'the refusal did not name the unread file'
+  assert_contains "$OUT" 'never read after their last change' 'the refusal did not say why'
+  out=$(rl land "$TASK" --captain-accepts 'publish it, I read b myself' 2>&1) || fail "the captain's word did not pass the gap: $out"
+  [ "$(marker)" = "$f" ] || fail 'the line did not move on the captain'"'"'s word'
+  assert_grep 'unread_accepted=1' "$HOME_DIR/data/reviewed-line.log"
+  assert_grep 'words=publish it, I read b myself' "$HOME_DIR/data/reviewed-line.log"
+  pass 'a file the record shows never read holds the line, named, until the captain passes it in his own words'
+}
+
+test_credit_counts_only_reads_after_the_last_change() {
+  local h1 h2
+  make_case credit
+  work a.txt 'one, first' >/dev/null
+  h1=$(work b.txt 'two, first')
+  h2=$(work a.txt 'one, fixed' 'no-mistakes(review): fix a')
+  # Round 1 read both; round 2 re-read only b. a changed after round 1's read.
+  nm_run completed "$BASE" "$h2" "$h2" "$h1|a.txt,b.txt" "$h2|b.txt"
+  expect_refused 'a file changed after its only read'
+  assert_contains "$OUT" 'a.txt' 'a file changed after its read was credited'
+  assert_not_contains "$OUT" '  b.txt' 'a file read in the final round was named as unread'
+  # Round 2 re-reads nothing but a; b's round-1 read still counts, unchanged since.
+  make_case credit2
+  work a.txt 'one, first' >/dev/null
+  h1=$(work b.txt 'two, first')
+  h2=$(work a.txt 'one, fixed' 'no-mistakes(review): fix a')
+  nm_run completed "$BASE" "$h2" "$h2" "$h1|a.txt,b.txt" "$h2|a.txt"
+  rl land "$TASK" >/dev/null 2>&1 || fail 'a file read in an earlier round and unchanged since was not credited'
+  pass 'a read counts only when the file has not changed since; an earlier unchanged read counts as the tool'"'"'s repair does'
+}
+
+test_tool_post_review_edits_are_listed_and_other_commits_refused() {
+  local h f out step
+  make_case tool
+  h=$(work a.txt 'one, reviewed')
+  work README.md 'docs' 'no-mistakes(document): sync docs' >/dev/null
+  f=$(work .lintrc 'lint' 'no-mistakes(lint): fix lint')
+  nm_run completed "$BASE" "$f" "$h" "$h|a.txt"
+  out=$(rl land "$TASK" 2>&1) || fail "the tool's own document and lint commits held the line: $out"
+  [ "$(marker)" = "$f" ] || fail 'the line did not move to the run'"'"'s final commit'
+  assert_grep 'tool_files=2' "$HOME_DIR/data/reviewed-line.log"
+  make_case tool2
+  h=$(work a.txt 'one, reviewed')
+  f=$(work c.txt 'slipped in after the review')
+  nm_run completed "$BASE" "$f" "$h" "$h|a.txt"
+  expect_refused 'a non-tool commit after the last review'
+  assert_contains "$OUT" 'no review round read it' 'the refusal did not say why'
+  for step in test ci review; do
+    make_case "tool-$step"
+    h=$(work a.txt 'one, reviewed')
+    f=$(work a.txt "one, changed by the $step step" "no-mistakes($step): fix after the review")
+    nm_run completed "$BASE" "$f" "$h" "$h|a.txt"
+    expect_refused "a $step-step commit after the last review"
+    assert_contains "$OUT" "$(short_sha "$f")" "the $step-step refusal did not name the commit"
+    assert_contains "$OUT" 'no review round read it' "the $step-step refusal did not say why"
+  done
+  pass "only the tool's document and lint commits after the last review are listed, not held; a test, CI or review fix or any other commit there refuses"
+}
+
+test_an_unresolvable_round_head_credits_nothing() {
+  local f rc=0 out bogus=deadbeefdeadbeefdeadbeefdeadbeefdeadbeef
+  make_case lost-round
+  work a.txt 'one, changed' >/dev/null
+  f=$(work b.txt 'two, changed')
+  # Round 1's head is in neither the copy nor the gate; round 2 re-read only b.
+  nm_run completed "$BASE" "$f" "$f" "$bogus|a.txt,b.txt" "$f|b.txt"
+  expect_refused 'a round whose head cannot be resolved'
+  assert_contains "$OUT" "round 1's head $(short_sha "$bogus") is in neither the copy nor the gate" 'the refusal did not name the lost round'
+  out=$(rl check proj "$RUN" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "check credited a round whose head cannot be resolved: $out"
+  assert_contains "$out" 'is in neither the copy nor the gate' 'check did not name the lost round'
+  pass 'a review round whose head cannot be resolved refuses the check and the landing instead of crediting what it read'
+}
+
+test_only_a_straight_fast_forward_moves_the_line() {
+  local f other
+  # The review began after the line: commits between were never reviewed.
+  make_case late-base
+  work a.txt 'unreviewed, before the review base' >/dev/null
+  local late
+  late=$(git -C "$WT" rev-parse HEAD)
+  f=$(work b.txt 'reviewed')
+  nm_run completed "$late" "$f" "$f" "$f|b.txt"
+  expect_refused 'a review that began after the line'
+  assert_contains "$OUT" 'not on the reviewed line' 'the refusal did not explain the late base'
+  # The line moved elsewhere: the run is no longer a fast-forward of it.
+  make_case diverged
+  f=$(work a.txt 'reviewed')
+  nm_run completed "$BASE" "$f" "$f" "$f|a.txt"
+  other=$(git -C "$COPY" commit-tree "$(git -C "$COPY" rev-parse 'main^{tree}')" -p "$BASE" -m elsewhere)
+  git -C "$COPY" update-ref refs/heads/nightly-reviewed "$other"
+  BASE=$other
+  LANDING_BEFORE=$(landing_main)
+  local rc=0
+  OUT=$(rl land "$TASK" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail 'a non-fast-forward move succeeded'
+  [ "$(marker)" = "$other" ] || fail 'a refused non-fast-forward moved the line'
+  [ "$(landing_main)" = "$LANDING_BEFORE" ] || fail 'a refused non-fast-forward moved main'
+  pass 'the line moves only by a straight fast-forward from a review that began on it'
+}
+
+test_unfinished_or_mismatched_runs_refuse() {
+  local f
+  make_case unfinished
+  f=$(work a.txt 'reviewed')
+  nm_run running "$BASE" "$f" '-' "$f|a.txt"
+  expect_refused 'a running review'
+  assert_contains "$OUT" 'not finished' 'the refusal did not say the run is unfinished'
+  make_case approved-elsewhere
+  local h
+  h=$(work a.txt 'reviewed')
+  f=$(work b.txt 'fixed after approval' 'no-mistakes(review): late fix')
+  nm_run completed "$BASE" "$f" "$f" "$h|a.txt"
+  expect_refused 'a review fix no round read'
+  make_case report-mismatch
+  h=$(work a.txt 'reviewed')
+  nm_run completed "$BASE" "$h" "$h" "$h|a.txt"
+  f=$(work z.txt 'more work after the run')
+  say "done: ready in branch fm/nightly at $f"
+  expect_refused 'a ready report naming another commit'
+  assert_contains "$OUT" 'land what the review read' 'the refusal did not say why'
+  make_case unmarked
+  f=$(work a.txt 'reviewed')
+  nm_run completed "$BASE" "$f" "$f" "$f|a.txt"
+  sed -i.bak '/^nightly_review=/d' "$META"
+  expect_refused 'a task with no nightly-review mark'
+  assert_contains "$OUT" 'not a nightly review' 'the refusal did not say why'
+  make_case yolo-off
+  f=$(work a.txt 'reviewed')
+  nm_run completed "$BASE" "$f" "$f" "$f|a.txt"
+  sed -i.bak 's/^yolo=on/yolo=off/' "$META"
+  expect_refused 'a yolo-off landing with no approved commit'
+  rl land "$TASK" --expected-head "$f" >/dev/null 2>&1 || fail 'a yolo-off landing naming the run'"'"'s commit refused'
+  pass 'an unfinished run, a fix no round read, a report naming other work, an unmarked task and an unapproved landing all refuse'
+}
+
+test_the_guard_is_required_and_runs() {
+  local f hooks out
+  make_case guard
+  sed -i.bak 's/guard=none/guard=required/' "$HOME_DIR/config/reviewed-line"
+  f=$(work a.txt 'reviewed')
+  nm_run completed "$BASE" "$f" "$f" "$f|a.txt"
+  expect_refused 'a copy with no guard installed'
+  assert_contains "$OUT" 'privacy guard' 'the refusal did not name the missing guard'
+  hooks=$(git -C "$COPY" rev-parse --path-format=absolute --git-common-dir)/hooks
+  mkdir -p "$hooks"
+  printf '#!/bin/sh\necho guard-ran >> "%s"\nexit 0\n' "$CASE/guard.log" > "$hooks/pre-push"
+  chmod +x "$hooks/pre-push"
+  out=$(rl land "$TASK" 2>&1) || fail "a guarded copy refused: $out"
+  [ -s "$CASE/guard.log" ] || fail 'the push skipped the copy'"'"'s guard'
+  pass 'a project that requires the privacy guard moves nothing without it, and its push runs through it'
+}
+
+test_a_failed_push_is_visible_and_retried() {
+  local f out rc=0 extra
+  make_case push-fail
+  f=$(work a.txt 'reviewed')
+  nm_run completed "$BASE" "$f" "$f" "$f|a.txt"
+  extra=$(git -C "$CLOUD" commit-tree "$(git -C "$CLOUD" rev-parse 'main^{tree}')" -p "$BASE" -m 'pushed by hand elsewhere')
+  git -C "$CLOUD" update-ref refs/heads/main "$extra"
+  out=$(rl land "$TASK" 2>&1) || rc=$?
+  [ "$rc" -eq 4 ] || fail "a rejected push exited $rc, not 4: $out"
+  [ "$(marker)" = "$f" ] || fail 'the line did not move before its push'
+  assert_grep 'push=failed' "$HOME_DIR/data/reviewed-line.log"
+  git -C "$COPY" fetch -q origin
+  out=$(rl status proj)
+  assert_contains "$out" 'NOT PUBLISHED: reviewed is 1 commit(s) ahead of origin/main' 'status hid the missed push'
+  assert_contains "$out" 'holds 1 commit(s) not on the reviewed line' 'status hid the cloud'"'"'s stray commit'
+  git -C "$CLOUD" update-ref refs/heads/main "$BASE"
+  git -C "$COPY" fetch -q --prune origin '+refs/heads/main:refs/remotes/origin/main'
+  out=$(rl push proj 2>&1) || fail "the retry failed: $out"
+  [ "$(cloud)" = "$f" ] || fail 'the retry did not publish the line'
+  [ "$(grep -c 'event=push' "$HOME_DIR/data/reviewed-line.log")" = 1 ] || fail 'the retry wrote no record line'
+  out=$(rl push proj 2>&1) || fail "a second retry failed: $out"
+  assert_contains "$out" 'nothing to publish' 'a published line was pushed again'
+  pass 'a failed push leaves the line moved, exits 4 and shows as not published until push retries it'
+}
+
+test_init_and_status_without_a_line() {
+  local out
+  make_case init
+  git -C "$COPY" branch -D -q nightly-reviewed
+  out=$(rl status proj)
+  assert_contains "$out" 'no reviewed line' 'status did not report the missing line'
+  out=$(rl init proj 2>&1) || fail "init failed: $out"
+  [ "$(marker)" = "$(cloud)" ] || fail 'init did not start the line at the cloud'
+  rl init proj >/dev/null 2>&1 && fail 'init moved an existing line'
+  pass 'init creates a missing line at the cloud and never moves an existing one'
+}
+
+away_land() { FM_SUPERVISION_ACTOR=branch rl land "$TASK" "$@"; }
+go_away() {
+  FM_HOME="$HOME_DIR" FM_STATE_OVERRIDE="$HOME_DIR/state" "$ROOT/bin/fm-afk-contract.sh" enter \
+    --words 'Okay, I am going to bed.' >/dev/null 2>&1 || fail 'away entry failed'
+}
+
+test_the_supervisor_lands_a_finished_review_only_while_away() {
+  local f rc=0 out
+  make_case away
+  f=$(work a.txt 'reviewed')
+  nm_run completed "$BASE" "$f" "$f" "$f|a.txt"
+  say "done: ready in branch fm/nightly at $f"
+  LANDING_BEFORE=$(landing_main)
+  out=$(away_land 2>&1) || rc=$?
+  [ "$rc" -eq 6 ] || fail "the supervisor landed while the captain was present (exit $rc): $out"
+  assert_nothing_moved 'an attended supervisor landing'
+  go_away
+  say 'needs-decision: one finding needs the captain'
+  rc=0
+  out=$(away_land 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "a review with a question for the captain landed while away: $out"
+  assert_nothing_moved 'a landing with a question open'
+  say "done: ready in branch fm/nightly at $f"
+  rc=0
+  out=$(away_land --captain-accepts 'anything' 2>&1) || rc=$?
+  [ "$rc" -eq 6 ] || fail "the supervisor passed unread files (exit $rc): $out"
+  out=$(away_land 2>&1) || fail "the supervisor's away landing refused: $out"
+  assert_contains "$out" 'proceeds for the supervision branch' 'the away landing did not say why it proceeds'
+  [ "$(cloud)" = "$f" ] || fail 'the away landing did not publish'
+  pass 'the supervisor lands and publishes a finished review with no open question while the captain is away, and never otherwise'
+}
+
+test_check_runs_the_tools_repair_first() {
+  local f fake out rc=0
+  make_case check
+  work a.txt 'one, reviewed' >/dev/null
+  f=$(work b.txt 'two, reviewed')
+  nm_run fixing "$BASE" "$f" '-' "$f|a.txt"
+  out=$(rl check proj "$RUN" 2>&1) && fail "check passed a gap: $out"
+  assert_contains "$out" 'b.txt' 'check did not name the unread file'
+  fake="$CASE/bin"
+  mkdir -p "$fake"
+  cat > "$fake/no-mistakes" <<EOF
+#!/bin/sh
+echo "\$*" >> "$CASE/nm-calls"
+json='{"reviewed_paths":["b.txt"],"review_coverage_scope":{"base_sha":"$BASE","paths":["a.txt","b.txt"]}}'
+sqlite3 "$NM/state.sqlite" "insert into step_rounds values('SR$RUN_SEQ-9','SR$RUN_SEQ',9,'coverage','\$json','$f',1,1);"
+EOF
+  chmod +x "$fake/no-mistakes"
+  out=$(PATH="$fake:$PATH" rl check proj "$RUN" --repair 2>&1) || fail "check did not pass after the repair: $out"
+  assert_grep "respond --run $RUN --step review --action complete-coverage" "$CASE/nm-calls"
+  printf '#!/bin/sh\necho "refused: findings are open" >&2\nexit 1\n' > "$fake/no-mistakes"
+  make_case check-refused
+  work a.txt 'one, again' >/dev/null
+  f=$(work b.txt 'two, again')
+  nm_run fixing "$BASE" "$f" '-' "$f|a.txt"
+  out=$(PATH="$fake:$PATH" rl check proj "$RUN" --repair 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail 'check passed when the tool refused its repair'
+  assert_contains "$out" 'refused its coverage repair' 'check did not say the repair was refused'
+  [ "$(marker)" = "$BASE" ] || fail 'check moved the line'
+  pass "check asks for the tool's own coverage repair first and passes only when nothing is left out"
+}
+
+test_a_run_from_another_project_refuses() {
+  local f out
+  make_case foreign
+  f=$(work a.txt 'reviewed')
+  nm_run completed "$BASE" "$f" "$f" "$f|a.txt"
+  git init -q --bare "$CASE/other-gate.git"
+  git -C "$LAND" remote set-url no-mistakes "$CASE/other-gate.git"
+  out=$(rl check proj "$RUN" 2>&1) && fail "check accepted another repository's run: $out"
+  assert_contains "$out" 'belongs to another repository' 'the refusal did not say why'
+  pass 'a run whose gate is not the project'"'"'s own is refused'
+}
+
+test_help_and_bad_requests() {
+  local rc
+  rl --help | grep -q 'fm-reviewed-line.sh land <task-id>' || fail 'help does not show usage'
+  rc=0; rl >/dev/null 2>&1 || rc=$?
+  expect_code 2 "$rc" 'no subcommand'
+  rc=0; rl land >/dev/null 2>&1 || rc=$?
+  expect_code 2 "$rc" 'land with no task'
+  make_case bad
+  printf 'proj landing=relative copy=%s main=main marker=nightly-reviewed cloud=none guard=none\n' "$COPY" > "$HOME_DIR/config/reviewed-line"
+  rl status proj >/dev/null 2>&1 && fail 'a relative landing path was accepted'
+  pass 'help prints the usage, and bad requests and configuration are refused'
+}
+
+fm_test_run test_a_clean_review_lands_and_publishes \
+  test_daytime_work_joins_by_a_merge_and_keeps_the_reviewed_commit \
+  test_a_conflict_with_main_moves_nothing \
+  test_an_unread_file_holds_the_line_until_the_captain_passes_it \
+  test_credit_counts_only_reads_after_the_last_change \
+  test_tool_post_review_edits_are_listed_and_other_commits_refused \
+  test_an_unresolvable_round_head_credits_nothing \
+  test_only_a_straight_fast_forward_moves_the_line \
+  test_unfinished_or_mismatched_runs_refuse \
+  test_the_guard_is_required_and_runs \
+  test_a_failed_push_is_visible_and_retried \
+  test_init_and_status_without_a_line \
+  test_the_supervisor_lands_a_finished_review_only_while_away \
+  test_check_runs_the_tools_repair_first \
+  test_a_run_from_another_project_refuses \
+  test_help_and_bad_requests

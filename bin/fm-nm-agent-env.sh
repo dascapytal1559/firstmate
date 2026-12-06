@@ -8,11 +8,11 @@
 #   fm-nm-agent-env.sh <command> [args...]
 #
 # The no-mistakes daemon starts each review and fix agent in its run's own
-# folder, <no-mistakes home>/worktrees/<repo>/<run>, with the daemon's own
-# environment, which names no task. A launcher ends with this script in front
-# of the agent binary. In a run folder it reads that run's branch and
-# repository from no-mistakes' state database, read only, and looks for the one
-# FirstMate task recorded for them: a state/<task>.meta holding both
+# folder with the daemon's own environment, which names no task
+# (bin/fm-nm-run-lib.sh owns how the run is read from that folder). A launcher
+# ends with this script in front of the agent binary. In a run folder it reads
+# that run's branch and repository from no-mistakes' state database, read only,
+# and looks for the one FirstMate task recorded for them: a state/<task>.meta holding both
 # project=<repository> and branch=<branch>, in the home that holds the
 # repository - the repository itself (a home's own checkout) or the home whose
 # projects/ folder holds it. When exactly one task matches, it exports
@@ -29,19 +29,17 @@ if [ "$#" -lt 1 ]; then
   exit 2
 fi
 TAB=$(printf '\t')
+# shellcheck source=bin/fm-nm-run-lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-nm-run-lib.sh"
 
 # task_of_run_folder: print "<task> TAB <home>" for the current folder's run,
 # or nothing.
 task_of_run_folder() {
-  local root here rel run row branch repo parent home meta task='' task_home='' n=0
+  local root run row branch repo parent home meta task='' task_home='' n=0
   command -v sqlite3 >/dev/null 2>&1 || return 0
-  root=${NM_HOME:-${HOME:-}/.no-mistakes}
-  root=$(cd "$root" 2>/dev/null && pwd -P) || return 0
-  here=$(pwd -P 2>/dev/null) || return 0
-  case "$here/" in "$root"/worktrees/*/*/) ;; *) return 0 ;; esac
-  rel=${here#"$root"/worktrees/*/}
-  run=${rel%%/*}
-  case "$run" in ''|*[!A-Za-z0-9_-]*) return 0 ;; esac
+  fm_nm_run_of_folder || return 0
+  root=$FM_NM_ROOT
+  run=$FM_NM_RUN
   row=$(sqlite3 -cmd '.timeout 2000' -separator "$TAB" "file:$root/state.sqlite?mode=ro" \
     "select r.branch, p.working_path from runs r join repos p on p.id = r.repo_id where r.id = '$run'" 2>/dev/null) || return 0
   case "$row" in *"$TAB"/*) ;; *) return 0 ;; esac

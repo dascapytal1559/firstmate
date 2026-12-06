@@ -44,6 +44,7 @@ Outside T3 Code:
 - [Local midnight](FORK.md#local-midnight): a decision put off to a date returns at the start of that day where the captain is.
 - [Quick report list](FORK.md#quick-report-list): Bearings lists past reports in one pass, a fraction of a second instead of seconds on a home with a thousand reports.
 - [Reported landings](FORK.md#reported-landings): a `local-only` ready report names its commit and exactly that commit lands, stage after stage, with no stored record to go stale.
+- [Phone screen check](FORK.md#phone-screen-check): a phone-screen change lands only once its before-and-after pictures are taken and every change in them is marked meant, and each night names what changed that no task marked.
 - [Trusted review wakes](FORK.md#trusted-review-wakes): a worker parked on review restarts only for review activity from trusted people.
 - [Codex efforts](FORK.md#codex-efforts): a Codex model's efforts come from Codex's own catalog, not a model name.
 - [Fable quota floor](FORK.md#fable-quota-floor): a Fable worker never starts on a Claude account nearly out of its allowance.
@@ -56,6 +57,7 @@ Outside T3 Code:
 - [The night's journal reaches main](FORK.md#the-nights-journal-reaches-main): the overnight supervisor hands the main session's own work back to it at once, the night's journal joins the away words, and a home can keep a turn from ending until its own check passes.
 - [A lean contract](FORK.md#a-lean-contract): each session starts with less to read, a rule that binds at one moment loads at that moment, and a Claude home's session start is a short summary.
 - [Rule changes checked on the way in](FORK.md#rule-changes-checked-on-the-way-in): a change to one of the captain's rule files is refused until the rules runbook is loaded, for FirstMate and its Claude workers alike.
+- [The reviewed line](FORK.md#the-reviewed-line): work lands at once and reaches the cloud only through a reviewed line that one script moves to the exact commit a review read in full, joins to main by a merge, and publishes.
 
 Details and pictures: [FORK.md](FORK.md). The rest of this README is upstream's.
 

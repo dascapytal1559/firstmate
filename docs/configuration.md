@@ -11,7 +11,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | Task windows and worker tools | [Runtime backend](#runtime-backend-configbackend--fm_backend) and [harness support](#harness-support) |
 | Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [several Codex accounts](#several-codex-accounts-configcodex-accounts), [Fable quota floor](#fable-quota-floor-configfable-quota-floor), [worker sizing](#worker-sizing-configworker-sizingjson), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
 | Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), [stow guard](#stow-guard-configstow-guard), [rule files](#rule-files-configrule-files), and [turn-end home check](#turn-end-home-check-configturnend-check) |
-| Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [away worker limit](#away-worker-limit-configaway-worker-limit), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), and [Calm preference](#calm-preference-configcalm) |
+| Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [away worker limit](#away-worker-limit-configaway-worker-limit), [reviewed line](#reviewed-line-configreviewed-line), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), and [Calm preference](#calm-preference-configcalm) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
 | Review bots on owned GitHub pull requests | [Contribution review bots](#contribution-review-bots-configcontribution-review-bots) |
 | Stopping idle workers while a PR awaits review, and cleanup on merge | [Park on review](#park-on-review) |
@@ -1086,6 +1086,26 @@ A drop is never silent: the check names it and why the start never ran (the item
 The limit only holds back new starts, so a limit below the number already working stops nothing.
 The file is a per-machine choice and is not inherited by secondmate homes; `bin/fm-afk-contract.sh` "SPEND CAP" owns the counting rule.
 
+## Reviewed line (config/reviewed-line)
+
+The optional local, gitignored `config/reviewed-line` file names the projects whose work lands on main unreviewed by day and reaches the cloud only after a review.
+Each such project keeps a reviewed line: a branch that trails main, holds only work a finished no-mistakes run read in full, and is what gets pushed.
+`bin/fm-reviewed-line.sh` is the only thing that moves or publishes it; its header owns the rules and the file format.
+
+Each line of the file names one project and where its pieces live, for example:
+
+```text
+t3code-fork landing=/path/to/home/projects/t3code-fork copy=/path/to/captains/t3code-fork main=main marker=nightly-reviewed cloud=origin/main guard=required
+```
+
+`landing` is the copy firstmate lands work in, `copy` is the captain's copy that holds the line and pushes it (it may be the same directory), `cloud` is the remote branch the line is published to or `none`, and `guard=required` makes every move refuse unless the captain's copy has its pre-push privacy guard installed.
+A project's review worker is started with `bin/fm-spawn.sh --nightly-review`, which is refused for a project this file does not name.
+Such a task lands only through `bin/fm-reviewed-line.sh land <task>`: `bin/fm-merge-local.sh` and `bin/fm-pr-merge.sh` refuse it.
+The landing joins the reviewed commit to main by a merge, moves the line to it, pushes it, and appends one line to `data/reviewed-line.log`.
+While the captain is away, the supervision branch may run that landing for a review whose worker reported done with nothing after it.
+`bin/fm-reviewed-line.sh status` shows, per project, whether the line is published and how much of main is still waiting for review, so a missed push shows as the line being ahead of the cloud.
+The file is a per-machine choice and is not inherited by secondmate homes.
+
 ## Lane capacity (config/lane-capacity)
 
 The optional local, gitignored `config/lane-capacity` file says how many ship and scout lanes this home should run at once, and when it should stop taking more.
@@ -2134,17 +2154,28 @@ The file is local, gitignored, and not inherited into secondmate homes.
 | `max_age_seconds`, `read_seconds` | how old a reused quota reading may be (default 120) and how long one read may take (default 20) |
 | `queue_notice_minutes`, `pending_minutes` | the wait after which the captain hears of a queued start (default 60), and how long a just-picked start is counted before its task record exists (default 15) |
 | `default_model`, `default_effort`, `prices`, `t3_home` | the family and effort a `default` model or effort is sized as (opus, high), per-family list prices per million input and output tokens, and T3's data folder as for the [Fable quota floor](#fable-quota-floor-configfable-quota-floor) |
+| `quota_axi_path` | the quota-axi to read with, when the caller's PATH may lack it, as the no-mistakes daemon's can; default quota-axi on PATH |
 
 A malformed file, an undefined plan, a missing weekly rate, or the retired `pipeline_account` key refuses the start and names the problem.
 
-No-mistakes runs are held on the account no-mistakes itself runs claude on: the launcher its own config names as `agent_path_override.claude` (in `${NM_HOME:-~/.no-mistakes}/config.yaml`), matched to the account whose `pipeline_launcher` is that path.
-Moving the pipeline to another account is then one edit, to the no-mistakes config, and sizing follows it.
-Without any `pipeline_launcher`, pipeline runs are not counted; a run executing while the launcher matches no account is not counted either, and a `sizing:` line says why.
+With [`bin/fm-nm-claude.sh`](../bin/fm-nm-claude.sh) as no-mistakes' `agent_path_override.claude` (in `${NM_HOME:-~/.no-mistakes}/config.yaml`), each review run picks its own account.
+The run's first claude start is sized like a worker, as the `pipeline` class, against the accounts that name a `pipeline_launcher`, and runs claude through the launcher of the fitting account with the highest `spendPriority`.
+Every later claude start of that run, found by the run folder the daemon starts it in, gets the same account without a new reading, so a run never moves between accounts mid-way.
+A review cannot wait, so when no account fits it runs on the most under-paced account rather than queueing.
+When no quota can be read it stays on the most recent run's pick, and the record says so; outside a run folder it uses that pick without recording one.
+Nothing about this ever stops a review: with no account to name, claude runs as an ordinary launcher would run it.
+Each run's pick is kept in `state/worker-sizing/pipeline/<run>` for a week and recorded as a `pipeline` record in `data/worker-sizing/records.jsonl`.
+
+A running review is held on the account its run picked.
+A run with no pick is held on the account whose `pipeline_launcher` is the launcher the no-mistakes config names, which is how a pipeline pinned to one account's launcher is counted.
+Without any `pipeline_launcher`, pipeline runs are not counted; a run executing while it cannot be placed (the config names no launcher, a launcher no account names, or `fm-nm-claude.sh` before the run's first claude start) is not counted either, and a `sizing:` line says why.
 
 For each account, read once with quota-axi's cache, the new job is sized at its class's 90th percentile, its 5-hour share scaled by the minutes left to that window's reset over the class's busy minutes.
 Every live Claude worker on the account, every no-mistakes run executing for one of them, and every start picked moments ago is held at its class's 75th percentile less what its transcripts show it has spent.
 It fits when, on every limit the account reports, the percent left less what is held and the reserve is at least its size.
-The start goes to the fitting account whose week resets soonest; when none fits, to an account quota-axi could not measure, with a warning; otherwise it is queued.
+The start goes to the fitting account with the highest `spendPriority` on its limiting scope, the lowest of the scopes that bound the job (`all_models` or `all_products`, and the job's own model family's scope), so the account most under-paced to use its allowance before reset gets the work.
+An account whose `spendPriority` is unknown ranks after every measured one, and a tie goes to the account whose week resets soonest.
+When none fits, the start goes to an account quota-axi could not measure, with a warning; otherwise it is queued.
 
 A queued start exits 76 with nothing leased or launched, so its backlog item stays queued, and names the soonest time a 5-hour or weekly reset would let it fit.
 `state/worker-sizing-retry.check.sh`, registered as a watcher check while any start is queued and retired once none is, then wakes firstmate at that time to dispatch it again, and a wait over `queue_notice_minutes` says to tell the captain.
@@ -2153,8 +2184,8 @@ The pick becomes that one start's `--t3-instance` on T3 Code or its `--account` 
 An explicit `--t3-instance <id>` or `--account <entry>` from firstmate is still sized and recorded, and starts there even when it does not fit.
 `--t3-instance` also works without the file, for one start on another T3 instance, and is recorded as `t3_instance=` in the task record.
 
-Every start or queue decision appends a record to `data/worker-sizing/records.jsonl`, and cleanup appends the actual: duration, transcript tokens, weight and busy minutes, the account's reading then, and whether a usage limit cut the task off.
-`bin/fm-size.sh report [--since <date>]` sets estimates against actuals per class and counts cut-offs, queued starts and their waits, and the sizing step's own time and printed lines.
+Every start or queue decision appends a record to `data/worker-sizing/records.jsonl`, naming each account's `spendPriority` and the one the pick used, and cleanup appends the actual: duration, transcript tokens, weight and busy minutes, the account's reading then, and whether a usage limit cut the task off.
+`bin/fm-size.sh report [--since <date>]` sets estimates against actuals per class and counts cut-offs, queued starts and their waits, review runs per picked account and how many fell back, and the sizing step's own time and printed lines.
 `bin/fm-size.sh refit [--min <n>] [--write]` recomputes each class's percentiles from finished records, keeping classes with fewer than `--min` (default 5), and with `--write` saves them beside a backup.
 The [Fable quota floor](#fable-quota-floor-configfable-quota-floor) stays a backstop on the account sizing picked.
 
@@ -2387,6 +2418,21 @@ When every place is held, `bin/fm-spawn.sh` launches nothing, creates no record,
 A malformed or unreadable file refuses every fresh ship or scout spawn until it is fixed, rather than guessing the intended limit, and so does a local home's state directory or task record that cannot be read while counting a capped project's holders.
 Firstmate cannot see which part of a worker's life uses the resource, so the number bounds whole workers from launch to handoff, and the tightest resource every worker needs should decide it.
 [`bin/fm-project-capacity-lib.sh`](../bin/fm-project-capacity-lib.sh) owns the file format, what holds a place, and why concurrent spawns cannot both take the last one.
+
+## Phone screen check (config/screen-check)
+
+The optional local, gitignored `config/screen-check` names the projects whose phone-screen changes land only with a complete screen check, and which paths count as phone screens.
+It holds one line per project, the registered name (the clone directory name) and then git pathspecs:
+
+```text
+t3code-fork apps/mobile/src apps/mobile/modules apps/mobile/assets :(exclude,glob)**/*.test.ts :(exclude,glob)**/*.test.tsx
+```
+
+For a change that touches those paths, `bin/fm-merge-local.sh` refuses to land and a ship's `done:` is not accepted until `data/<task-id>/screens/` holds the project's screen-check output with no new layout finding and every changed picture marked `meant` or `fixed`; the refusal names each missing piece.
+A ship brief for the project carries the steps, and `bin/fm-screen-check.sh check <task-id>` prints what is still missing.
+Each night, `bin/fm-screen-check.sh nightly plan <project>` gives the range from last night's covered commit to the default branch for a worker to run the screen check over, and the nightly checks put anything no landed task marked into the morning briefing.
+A malformed file refuses every gated landing rather than skip the check.
+[`bin/fm-screen-check-lib.sh`](../bin/fm-screen-check-lib.sh) owns the file format, the output contract, and the landing record; [`bin/fm-screen-check.sh`](../bin/fm-screen-check.sh) owns the nightly steps.
 
 ## Crew dispatch profiles (config/crew-dispatch.json)
 

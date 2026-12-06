@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="250" viewBox="0 0 760 250" font-family="Helvetica, Arial, sans-serif" font-size="13">
+  <rect width="760" height="250" fill="#ffffff"/>
+  <text x="20" y="28" font-size="15" font-weight="bold" fill="#222">Main lands at once; the cloud gets only the reviewed line</text>
+  <text x="20" y="78" fill="#555">main</text>
+  <line x1="80" y1="74" x2="720" y2="74" stroke="#888" stroke-width="3"/>
+  <circle cx="120" cy="74" r="7" fill="#888"/><circle cx="200" cy="74" r="7" fill="#888"/>
+  <circle cx="300" cy="74" r="7" fill="#888"/><circle cx="420" cy="74" r="7" fill="#c77d00"/>
+  <circle cx="560" cy="74" r="9" fill="#fff" stroke="#2a7" stroke-width="3"/><circle cx="660" cy="74" r="7" fill="#c77d00"/>
+  <text x="408" y="56" fill="#c77d00">landed during the review</text>
+  <text x="545" y="102" fill="#2a7">merge</text>
+  <text x="20" y="178" fill="#555">reviewed</text>
+  <line x1="80" y1="174" x2="560" y2="174" stroke="#2a7" stroke-width="3"/>
+  <circle cx="120" cy="174" r="7" fill="#2a7"/>
+  <path d="M300 74 C 330 120, 360 174, 400 174" fill="none" stroke="#2a7" stroke-width="2" stroke-dasharray="5 4"/>
+  <circle cx="400" cy="174" r="7" fill="#2a7"/><circle cx="470" cy="174" r="7" fill="#2a7"/>
+  <text x="330" y="205" fill="#2a7">review fixes; the run's final commit</text>
+  <path d="M470 174 C 510 150, 540 100, 556 82" fill="none" stroke="#2a7" stroke-width="2"/>
+  <text x="600" y="170" fill="#222">cloud = reviewed line</text>
+  <text x="600" y="188" fill="#555">pushed as part of the move</text>
+  <text x="20" y="235" fill="#555">Main ahead of reviewed is exactly the work still waiting for review; reviewed ahead of the cloud is a missed push.</text>
+</svg>
