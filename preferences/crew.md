@@ -21,7 +21,7 @@ A home's own private preferences win where they conflict.
   Note it for the captain about deprecation so he can decide if backward compatibility is needed.
   Everything of ours that reads the old form changes in the same work.
 - Prefer event-driven sequence handling over time elapse or poll.
-- Test what your change touches; the full sweep runs in the nightly review.
+- Test what your change touches; whole suites run on their own schedule, not in your task unless asked.
 - The phone is a view layer: phone layouts need the read path only.
   Visual goals mean clean and intuitive, not absolutes; time-box any optimisation.
 - Every backup or copy taken before a change carries a note (what, why, which task, where else it exists, when it can go).
