@@ -450,6 +450,8 @@ autoarm_alarm_banner() {
     need_desc="$FM_SUP_SOURCES process-event source(s) registered"
   elif [ "${FM_SUP_CHECKS:-0}" -gt 0 ]; then
     need_desc="$FM_SUP_CHECKS registered custom check(s)"
+  elif [ "${FM_SUP_JOBS:-0}" -gt 0 ]; then
+    need_desc="$FM_SUP_JOBS job(s) of firstmate's own still to report"
   else
     need_desc="X-mode relay polling active"
   fi

@@ -4071,13 +4071,18 @@ event_wait_or_sleep() {
   esac
 }
 
-# Detached jobs (bin/fm-job.sh): hand each ended job's result to its worker
-# through the steering inbox. Silent and never a wake: the worker, not
-# firstmate, acts on the result. Off costs one glob.
+# Detached jobs (bin/fm-job.sh): hand each ended job's result to its owner. A
+# worker's result goes through its steering inbox and is never a wake: the
+# worker, not firstmate, acts on it. Firstmate's own job (a build, a release,
+# an install) ends as a queued check wake, lost included, which deliver prints
+# and this tick wakes with. Off costs two globs.
 detached_job_tick() {
-  compgen -G "$STATE/*.jobs/*/record" >/dev/null || return 0
-  FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-job.sh" deliver </dev/null >/dev/null 2>&1 \
+  local woke
+  compgen -G "$STATE/*.jobs/*/record" >/dev/null \
+    || compgen -G "$STATE/firstmate-jobs/*/record" >/dev/null || return 0
+  woke=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-job.sh" deliver </dev/null 2>/dev/null) \
     || triage_log "detached-job result delivery unavailable"
+  [ -z "$woke" ] || wake "${woke%%$'\n'*}"
 }
 
 # --- Main entry: the runtime below runs only when this file is executed as a

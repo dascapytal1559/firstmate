@@ -129,6 +129,24 @@ test_predicate_registered_check_needs_supervision() {
   pass "fm_supervision_needed: a registered custom check needs supervision with no task in flight"
 }
 
+# A job firstmate started for itself (bin/fm-job.sh start --firstmate) has no
+# task record, and only the watcher's cycle reports its end, so it needs
+# supervision until its result is delivered.
+test_predicate_firstmate_job_needs_supervision_until_delivered() {
+  local state="$TMP_ROOT/pred-own-job/state"
+  mkdir -p "$state/firstmate-jobs/1"
+  printf 'owner=firstmate\njob=1\nstarted=100\n' > "$state/firstmate-jobs/1/record"
+  fm_supervision_needed "$state" 300 || fail "a running job of firstmate's own did not register as supervision need"
+  [ "$FM_SUP_IN_FLIGHT" -eq 0 ] || fail "a job of firstmate's own must not count as an in-flight task"
+  [ "$FM_SUP_JOBS" -eq 1 ] || fail "expected one job of firstmate's own, got $FM_SUP_JOBS"
+  printf 'outcome=lost\n' >> "$state/firstmate-jobs/1/record"
+  fm_supervision_needed "$state" 300 || fail "an ended job whose result is not yet delivered still needs supervision"
+  printf 'notified=200\n' >> "$state/firstmate-jobs/1/record"
+  ! fm_supervision_needed "$state" 300 || fail "a delivered job of firstmate's own must not need supervision"
+  [ "$FM_SUP_JOBS" -eq 0 ] || fail "a delivered job must not be counted, got $FM_SUP_JOBS"
+  pass "fm_supervision_needed: a job of firstmate's own needs supervision until its result is delivered"
+}
+
 test_predicate_registered_check_survives_rebinding_drift() {
   local state="$TMP_ROOT/pred-check-drift/state"
   mkdir -p "$state"
@@ -493,6 +511,18 @@ test_hook_registered_check_only_blocks_with_check_banner() {
   assert_contains "$out" "1 registered custom check(s), but no live watcher" "check-only blind stop must identify its supervision need"
   assert_not_contains "$out" "X-mode relay polling needs supervision" "check-only blind stop must not be misreported as relay polling"
   pass "fm-turnend-guard: registered-check-only supervision is named in the block banner"
+}
+
+test_hook_firstmate_job_only_blocks_with_job_banner() {
+  local dir out status
+  dir=$(make_primary_dir "$TMP_ROOT/hook-own-job-only")
+  mkdir -p "$dir/state/firstmate-jobs/1"
+  printf 'owner=firstmate\njob=1\nstarted=100\n' > "$dir/state/firstmate-jobs/1/record"
+  out=$(run_hook "$dir" false); status=$?
+  expect_code 2 "$status" "default hook mode must block a blind turn while a job of firstmate's own is still to report"
+  assert_contains "$out" "1 job(s) of firstmate's own still to report, but no live watcher" "the block banner must name the job"
+  assert_not_contains "$out" "X-mode relay polling needs supervision" "a job-only blind stop must not be misreported as relay polling"
+  pass "fm-turnend-guard: a job of firstmate's own keeps the turn from ending blind"
 }
 
 test_hook_ignores_repo_state_when_fm_home_set() {
@@ -2671,6 +2701,7 @@ test_predicate_queue_pending_flag
 test_predicate_x_mode_needs_supervision
 test_predicate_source_needs_supervision
 test_predicate_registered_check_needs_supervision
+test_predicate_firstmate_job_needs_supervision_until_delivered
 test_predicate_registered_check_survives_rebinding_drift
 test_predicate_unregistered_check_needs_nothing
 test_predicate_task_pr_poll_is_not_a_custom_check
@@ -2687,6 +2718,7 @@ test_hook_blocks_from_fm_home_state
 test_hook_x_mode_reason_sources_cadence
 test_hook_x_mode_only_blocks_in_default_mode
 test_hook_registered_check_only_blocks_with_check_banner
+test_hook_firstmate_job_only_blocks_with_job_banner
 test_hook_ignores_repo_state_when_fm_home_set
 test_hook_uses_state_override
 test_hook_loop_guard_allows_retry

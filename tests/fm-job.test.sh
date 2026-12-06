@@ -27,6 +27,18 @@
 #   8. `deliver` holds a just-ended result for FM_JOB_DELIVER_GRACE seconds, so
 #      a follower that saw the end marks it first and no second copy is sent,
 #      while a result no follower took is still sent on a later cycle.
+#   9. firstmate's own job (`--firstmate`) runs detached with no task record,
+#      appends to a named --log file without touching its earlier lines, and
+#      start prints its record (runner pid, start time); `follow` and the
+#      result read only this job's own output.
+#  10. `detached` passes only inside a running job, so a build script that
+#      calls it refuses to run from firstmate's own shell.
+#  11. firstmate's own job's end - passed, failed, or lost because its runner
+#      is gone - is queued as a check wake at once (no deadline to wait for),
+#      printed for the watcher, which wakes with it, and sent only once.
+#  12. A delivered job of firstmate's is forgotten after FM_JOB_KEEP seconds
+#      (its --log file stays), job numbers still count up, and firstmate's
+#      jobs are never reaped.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -493,6 +505,166 @@ test_unknown_task_refused() {
   pass "a start for an unrecorded task or with no command is refused"
 }
 
+own_rec() { printf '%s\n' "$1/state/firstmate-jobs/$2/record"; }  # <home> <job>
+
+test_firstmate_job_runs_detached_with_a_named_log() {
+  local h out r runner ppid start rc
+  h=$(new_home own-start)
+  mkdir -p "$h/logs"
+  printf 'earlier run\nRELEASE-EXIT: 0\n' > "$h/logs/build.log"
+  start=$(wc -c < "$h/logs/build.log" | tr -d ' ')
+  out=$(job "$h" start --firstmate --log "$h/logs/build.log" --cwd "$h/wt" -- bash -c 'echo this run; sleep 1; exit 5') \
+    || fail "a firstmate start failed: $out"
+  r=$(own_rec "$h" 1)
+  [ -f "$r" ] || fail "firstmate's job should be recorded under state/firstmate-jobs: $out"
+  [ ! -e "$h/state/--firstmate.jobs" ] || fail "firstmate's job must not be recorded as a task's"
+  remember_runner "$r"
+  runner=$(field "$r" runner_pid)
+  assert_contains "$out" "job: 1" "start names the job number"
+  assert_contains "$out" "log: $h/logs/build.log" "start names the named log"
+  assert_contains "$out" "record: $r" "start names the record a watch can read"
+  assert_contains "$out" "runner: $runner" "start prints the runner's pid"
+  assert_contains "$out" "started: $(field "$r" started)" "start prints the start time"
+  [ -n "$runner" ] || fail "the record should hold the runner's pid"
+  ppid=$(ps -o ppid= -p "$runner" | tr -d ' ')
+  if [ "$ppid" != 1 ]; then
+    case "$(ps -o comm= -p "$ppid" 2>/dev/null)" in
+      systemd|*/systemd) ;;
+      *) fail "firstmate's job runner should be reparented to init, parent is $ppid" ;;
+    esac
+  fi
+  [ "$(field "$r" owner)" = firstmate ] || fail "the record should name firstmate as its owner: $(cat "$r")"
+  [ "$(field "$r" log_start)" = "$start" ] || fail "the record should keep where this job's output starts: $(cat "$r")"
+  wait_outcome "$r" || fail "firstmate's job never ended"
+  [ "$(field "$r" outcome)" = failed ] && [ "$(field "$r" exit)" = 5 ] || fail "the outcome should be recorded: $(cat "$r")"
+  assert_equals $'earlier run\nRELEASE-EXIT: 0\nthis run' "$(cat "$h/logs/build.log")" "the named log is appended to, never truncated"
+  out=$(job "$h" status --firstmate)
+  assert_contains "$out" $'1\tfailed\texit=5' "status --firstmate lists the job"
+
+  job "$h" start --firstmate --log "$h/logs/build.log" -- bash -c 'echo second run' >/dev/null || fail "second firstmate start failed"
+  remember_runner "$(own_rec "$h" 2)"
+  rc=0
+  out=$(env FM_JOB_FOLLOW_POLL=0.2 PATH="$FAKEBIN:$PATH" FM_HOME="$h" "$JOB" follow --firstmate 2) || rc=$?
+  expect_code 0 "$rc" "a follow of firstmate's job exits with its code"
+  assert_contains "$out" "second run" "a follow prints this job's output"
+  assert_not_contains "$out" "earlier run" "a follow of a named log starts where this job's output starts"
+  assert_not_contains "$out" "this run" "a follow does not repeat an earlier job's output"
+
+  rc=0
+  job "$h" start --firstmate --log "$h/missing/build.log" -- true >/dev/null 2>&1 || rc=$?
+  expect_code 2 "$rc" "a --log in a directory that does not exist is refused"
+  pass "firstmate's own job runs detached, appends to its named log, and prints its record"
+}
+
+test_detached_guard_tells_a_job_from_a_session_shell() {
+  local h r out rc
+  h=$(new_home own-guard)
+  rc=0
+  out=$(env -u FM_JOB_RECORD FM_HOME="$h" "$JOB" detached 2>&1) || rc=$?
+  expect_code 1 "$rc" "detached fails outside a job"
+  assert_contains "$out" "start --firstmate" "the refusal names how to start the job"
+  # shellcheck disable=SC2016 # Expanded by the job's shell.
+  job "$h" start --firstmate -- bash -c '"$0" detached && echo guard-passed' "$JOB" >/dev/null || fail "guard job did not start"
+  r=$(own_rec "$h" 1)
+  remember_runner "$r"
+  wait_outcome "$r" || fail "the guard job never ended"
+  [ "$(field "$r" outcome)" = passed ] || fail "detached should pass inside a running job: $(cat "$(field "$r" log)")"
+  assert_grep "guard-passed" "$(field "$r" log)" "a script inside the job runs past the guard"
+  rc=0
+  env FM_JOB_RECORD="$r" FM_HOME="$h" "$JOB" detached >/dev/null 2>&1 || rc=$?
+  expect_code 1 "$rc" "detached fails for a job that has ended"
+  pass "detached passes only inside a running job"
+}
+
+test_firstmate_job_end_and_loss_wake_firstmate() {
+  local h r out queue
+  h=$(new_home own-wake)
+  mkdir -p "$h/logs"
+  printf 'earlier\nRELEASE-EXIT: 0\n' > "$h/logs/build.log"
+  job "$h" start --firstmate --log "$h/logs/build.log" -- bash -c 'echo DESKTOP: staged; echo; exit 0' >/dev/null || fail "start failed"
+  r=$(own_rec "$h" 1)
+  remember_runner "$r"
+  wait_outcome "$r" || fail "the job never ended"
+  # A second job whose runner vanished without an outcome: killed with the
+  # session that started it, or the machine restarted.
+  mkdir -p "$h/state/firstmate-jobs/2"
+  : > "$h/state/firstmate-jobs/2/log"
+  printf 'owner=firstmate\njob=2\ncommand=bash build.sh\ncwd=%s\nlog=%s\nlog_start=0\ntimeout=14400\nstarted=%s\nrunner_identity=gone\nrunner_pid=999999\n' \
+    "$h/wt" "$h/state/firstmate-jobs/2/log" "$(date +%s)" > "$h/state/firstmate-jobs/2/record"
+  out=$(job "$h" deliver) || fail "deliver failed"
+  assert_contains "$out" "check: firstmate job 1 ended: passed (exit 0)" "deliver prints the ended job's wake reason"
+  assert_contains "$out" "log: $h/logs/build.log" "the reason names the log"
+  assert_contains "$out" "last output: DESKTOP: staged" "the reason carries this job's last output line"
+  assert_not_contains "$out" "RELEASE-EXIT" "the reason never shows an earlier job's line"
+  assert_contains "$out" "check: firstmate job 2 ended: lost" "a job whose runner is gone is reported at once"
+  assert_contains "$out" "runner is gone without recording a result" "the lost reason says why"
+  [ "$(field "$(own_rec "$h" 2)" outcome)" = lost ] || fail "the vanished job should read lost"
+  queue="$h/state/.wake-queue"
+  assert_grep "firstmate job 1 ended: passed" "$queue" "the ended job is queued as a wake"
+  assert_grep "firstmate job 2 ended: lost" "$queue" "the lost job is queued as a wake"
+  [ "$(awk -F '\t' '$3 == "check"' "$queue" | wc -l | tr -d ' ')" = 2 ] || fail "each result is one check row: $(cat "$queue")"
+  [ -n "$(field "$r" notified)" ] && [ -n "$(field "$(own_rec "$h" 2)" notified)" ] || fail "both results should be marked delivered"
+  [ ! -e "$h/state/firstmate.inbox" ] && [ ! -e "$h/state/--firstmate.inbox" ] || fail "firstmate's result must not go to a steering inbox"
+  out=$(job "$h" deliver) || fail "second deliver failed"
+  assert_equals "" "$out" "a delivered result is not woken again"
+  [ "$(wc -l < "$queue" | tr -d ' ')" = 2 ] || fail "a delivered result must not be queued twice"
+  pass "firstmate's own job's end, a lost one included, is queued and printed as a wake once"
+}
+
+test_watcher_tick_wakes_firstmate_for_its_own_job() {
+  local h out
+  h=$(new_home own-watcher)
+  mkdir -p "$h/state/firstmate-jobs/1"
+  printf 'RELEASE-EXIT: 1\n' > "$h/state/firstmate-jobs/1/log"
+  printf 'owner=firstmate\njob=1\ncommand=bash build.sh\ncwd=%s\nlog=%s\nstarted=100\nexit=1\nfinished=160\noutcome=failed\n' \
+    "$h/wt" "$h/state/firstmate-jobs/1/log" > "$h/state/firstmate-jobs/1/record"
+  # shellcheck disable=SC2016 # Expanded by the inner shell.
+  out=$(env PATH="$FAKEBIN:$PATH" FM_HOME="$h" FM_STATE_OVERRIDE="$h/state" bash -eu -c '
+    . "$1/bin/fm-watch.sh"
+    wake() { printf "WOKE %s\n" "$1"; exit 0; }
+    detached_job_tick
+    echo NO-WAKE
+  ' _ "$ROOT") || fail "the watcher's detached-job tick failed: $out"
+  assert_contains "$out" "WOKE check: firstmate job 1 ended: failed (exit 1) after 1m00s" "the watcher wakes firstmate with its job's result"
+  assert_contains "$out" "last output: RELEASE-EXIT: 1" "the wake carries the last output line"
+  # shellcheck disable=SC2016 # Expanded by the inner shell.
+  out=$(env PATH="$FAKEBIN:$PATH" FM_HOME="$h" FM_STATE_OVERRIDE="$h/state" bash -eu -c '
+    . "$1/bin/fm-watch.sh"
+    wake() { printf "WOKE %s\n" "$1"; exit 0; }
+    detached_job_tick
+    echo NO-WAKE
+  ' _ "$ROOT") || fail "the second detached-job tick failed: $out"
+  assert_equals "NO-WAKE" "$out" "a delivered result does not wake again"
+  pass "the watcher's cycle wakes firstmate when its own job ends"
+}
+
+test_firstmate_jobs_are_forgotten_after_keep_and_never_reaped() {
+  local h out rc j
+  h=$(new_home own-keep)
+  mkdir -p "$h/logs"
+  for j in 1 2; do
+    mkdir -p "$h/state/firstmate-jobs/$j"
+    printf 'owner=firstmate\njob=%s\ncommand=true\ncwd=%s\nlog=%s\nstarted=100\nexit=0\nfinished=160\noutcome=passed\n' \
+      "$j" "$h/wt" "$h/logs/build.log" > "$h/state/firstmate-jobs/$j/record"
+  done
+  : > "$h/logs/build.log"
+  printf 'notified=%s\n' "$(($(date +%s) - 120))" >> "$(own_rec "$h" 1)"
+  printf 'notified=%s\n' "$(date +%s)" >> "$(own_rec "$h" 2)"
+  out=$(FM_JOB_KEEP=60 job "$h" deliver) || fail "deliver failed"
+  assert_equals "" "$out" "forgetting a job wakes nobody"
+  [ ! -e "$h/state/firstmate-jobs/1" ] || fail "a job delivered past FM_JOB_KEEP should be forgotten"
+  [ -e "$h/state/firstmate-jobs/2" ] || fail "a job delivered within FM_JOB_KEEP should be kept"
+  [ -e "$h/logs/build.log" ] || fail "a named --log file is never removed"
+  out=$(job "$h" start --firstmate -- true) || fail "start after forgetting failed"
+  remember_runner "$(own_rec "$h" 3)"
+  assert_contains "$out" "job: 3" "job numbers count up from the highest recorded job"
+  rc=0
+  job "$h" reap --firstmate >/dev/null 2>&1 || rc=$?
+  expect_code 2 "$rc" "firstmate's jobs are never reaped"
+  [ -e "$h/state/firstmate-jobs/2" ] || fail "a refused reap must leave firstmate's jobs alone"
+  pass "a delivered job of firstmate's is forgotten after FM_JOB_KEEP, and firstmate's jobs are never reaped"
+}
+
 trap 'cleanup_jobs; fm_test_cleanup' EXIT
 test_start_runs_detached_and_records_the_result
 test_timeout_stop_and_leftovers
@@ -507,3 +679,8 @@ test_deliver_waits_for_a_follower_to_take_the_result
 test_follow_ends_at_its_bound_and_leaves_the_result_for_deliver
 test_now_tells_a_job_waiting_for_its_lock_from_a_running_one
 test_unknown_task_refused
+test_firstmate_job_runs_detached_with_a_named_log
+test_detached_guard_tells_a_job_from_a_session_shell
+test_firstmate_job_end_and_loss_wake_firstmate
+test_watcher_tick_wakes_firstmate_for_its_own_job
+test_firstmate_jobs_are_forgotten_after_keep_and_never_reaped

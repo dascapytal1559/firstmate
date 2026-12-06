@@ -1,44 +1,60 @@
 #!/usr/bin/env bash
-# fm-job.sh - run a worker's long command as a detached job, outside the
-# process tree of the agent and the app that hosts it, and hand its result back
-# through the task's durable steering inbox.
+# fm-job.sh - run a long command as a detached job, outside the process tree of
+# the agent and the app that hosts it, and hand its result back: a worker's job
+# through the task's durable steering inbox, firstmate's own job as a wake.
 #
 # Usage:
-#   fm-job.sh start <task-id> [--timeout <secs>] [--cwd <dir>] -- <command> [args...]
-#   fm-job.sh status <task-id> [<job>]
-#   fm-job.sh stop <task-id> <job>
-#   fm-job.sh follow <task-id> <job> [--from-end]
+#   fm-job.sh start <owner> [--timeout <secs>] [--cwd <dir>] [--log <file>] -- <command> [args...]
+#   fm-job.sh status <owner> [<job>]
+#   fm-job.sh stop <owner> <job>
+#   fm-job.sh follow <owner> <job> [--from-end]
+#   fm-job.sh now <owner>
+#   fm-job.sh detached
 #   fm-job.sh deliver
 #   fm-job.sh live
-#   fm-job.sh now <task-id>
 #   fm-job.sh reap <task-id>
+#
+# <owner> is a task id recorded in this home (a worker's job), or --firstmate
+# for a job firstmate itself starts: a build, a release, an install, or any
+# command that must outlive firstmate's own session. That is the one way
+# firstmate starts such a command; a job started from firstmate's own shell
+# dies with its session (a new T3 session or a T3 restart stops every process
+# the session started), and a log line nobody is left to write never arrives.
+# Firstmate's jobs live in state/firstmate-jobs/, outside every task's
+# namespace, so no task's teardown reaps them.
 #
 # start    Run <command> (an argv, executed directly with no shell; pass
 #          `bash -c '...'` for shell syntax) in <dir> (default: the current
-#          directory) as job <n> of <task-id>, a task recorded in this home.
+#          directory) as job <n> of <owner>. Job numbers count up from the
+#          owner's highest recorded job.
 #          The command keeps the caller's environment, reads /dev/null, and
-#          writes stdout and stderr to the job's log. It is started through a
+#          writes stdout and stderr to the job's log: its own log file, or the
+#          named <file> given by --log, which is appended to (created if
+#          missing, in a directory that must exist). It is started through a
 #          double fork and setsid, so its runner is reparented to init in its
-#          own session: restarting the app that hosts the worker (T3 Code
-#          stops every process it started) or closing the worker's pane does
-#          not stop it. The job is stopped after --timeout seconds (default
-#          FM_JOB_TIMEOUT, 7200). Prints the job number and log path; the
-#          worker then runs `follow`, which watches it for a bounded time.
+#          own session: restarting the app that hosts the caller (T3 Code
+#          stops every process it started), starting a new session, or closing
+#          the caller's pane does not stop it. The job is stopped after
+#          --timeout seconds (default FM_JOB_TIMEOUT, 7200). Prints the job's
+#          record: its number, log, record file, runner pid, start time,
+#          command, directory, and timeout. A worker then runs `follow`, which
+#          watches it for a bounded time; firstmate does not follow its own
+#          job, whose end arrives as a wake (deliver below).
 #          The timeout timer checks every FM_JOB_TIMER_POLL seconds (default
 #          5) that its runner still exists and exits when it does not.
-# status   Print one line per job of <task-id> (or just <job>): its number,
+# status   Print one line per job of <owner> (or just <job>): its number,
 #          outcome (running until it ends), exit code, start time, log path,
 #          and command.
 # stop     Stop a running job: TERM to its process group, then KILL after
 #          FM_JOB_KILL_GRACE seconds (default 10). Its outcome reads stopped,
 #          and its result is still delivered.
-# follow   Print job <n>'s log from its start, then each new line (checked
+# follow   Print job <n>'s output from its start, then each new line (checked
 #          every FM_JOB_FOLLOW_POLL seconds, default 1) until the job ends;
 #          then print its outcome, exit code, run time, and log path, mark its
 #          result delivered, and exit with the job's exit code (1 when it has
 #          none). It only reads: killing it leaves the job running, and it can
 #          be started again on the same job at any time, including after the
-#          job ended (it prints the whole log and the result at once).
+#          job ended (it prints the whole output and the result at once).
 #          A follow never outlives FM_JOB_FOLLOW_MAX seconds (default 540,
 #          under the ten-minute limit of a worker's command tool): if the job
 #          is still running by then it prints that the job is still running and
@@ -49,51 +65,71 @@
 #          the worker's instructions, so a watching worker's turn, which T3
 #          counts as running, never holds a restart or install longer than
 #          that. A job whose follower was cut keeps its result for `deliver`. A
-#          re-attach passes --from-end, which starts at the log's last
+#          re-attach passes --from-end, which starts at the output's last
 #          FM_JOB_TAIL_LINES lines (default 20) instead of its start, so
 #          following the same job again does not repeat the output already
 #          shown.
-# deliver  Firstmate's watcher runs this on every cycle while any job record
-#          exists. Each ended job whose result has not been delivered is sent
-#          to its task with bin/fm-send.sh (a durable steering-inbox record
-#          that survives an app restart, plus a doorbell that starts the
-#          worker's next turn): its outcome, exit code, run time, log path, and
-#          the log's last lines. A job whose runner is gone without recording
-#          an outcome (the machine restarted, or it was killed) is recorded as
-#          lost and delivered the same way, after stopping any command it left
-#          running, so the lost result never leaves a second copy running. A
-#          result is sent only once its job has been ended for
-#          FM_JOB_DELIVER_GRACE seconds (default 5, a few follow polls), so a
-#          follower watching the job marks it delivered first and the worker is
-#          not also sent a result it already saw. A failed send is retried on
-#          the next cycle. Silent; exits 0 unless the state directory is
-#          unusable.
-# live     Print "<task-id><TAB><runner-pid>" for every job still running whose
-#          runner is the process that recorded itself (pid plus start
-#          identity). bin/fm-fleet-idle.sh reads it to leave a running job out
-#          of its "is this worker mid-turn" verdict, and bin/fm-teardown.sh to
-#          defer a plain cleanup while a job of the task runs.
-# now      Print one line per running job of <task-id>: "job <n> running", or
+# now      Print one line per running job of <owner>: "job <n> running", or
 #          "job <n> waiting for its lock" while a lock wrapper in its
 #          command's process group (lockf or flock) has not started the
 #          command it guards yet, which shows as the wrapper having no child.
 #          bin/fm-crew-state.sh prints it beside a worker's paused line, whose
 #          words ("queued on the lock") go stale once the job gets the lock.
-#          Read-only; prints nothing when no job of the task runs.
+#          Read-only; prints nothing when no job of the owner runs.
+# detached Exit 0 when the calling process runs inside a job this script
+#          started and is still running: the runner gives its command
+#          FM_JOB_RECORD, the absolute path of the job's record. Otherwise
+#          print why and how to start it, and exit 1. A build, release, or
+#          install script firstmate starts for itself calls it first
+#          (`"<home>/bin/fm-job.sh" detached || exit 2`), so the script refuses
+#          to run from firstmate's own shell, where it would die with the
+#          session.
+# deliver  Firstmate's watcher runs this on every cycle while any job record
+#          exists. Each ended job whose result has not been delivered is
+#          delivered once: a worker's job to its task with bin/fm-send.sh (a
+#          durable steering-inbox record that survives an app restart, plus a
+#          doorbell that starts the worker's next turn) carrying its outcome,
+#          exit code, run time, log path, and the last lines of its output;
+#          firstmate's own job as a durable `check` wake row whose reason names
+#          the job, its outcome, its command, its log, and its last output
+#          line, printed on stdout so the watcher wakes firstmate with it. A
+#          job whose runner is gone without recording an outcome (the machine
+#          restarted, or it was killed) is recorded as lost and delivered the
+#          same way, after stopping any command it left running, so the lost
+#          result never leaves a second copy running and is reported on the
+#          watcher's next cycle rather than at some later deadline. A result
+#          is sent only once its job has been ended for FM_JOB_DELIVER_GRACE
+#          seconds (default 5, a few follow polls), so a follower watching the
+#          job marks it delivered first and is not also sent a result it
+#          already saw. A failed send is retried on the next cycle. Jobs of a
+#          task no longer recorded are left alone. A delivered job of
+#          firstmate's is forgotten (its job directory removed; a --log file
+#          stays) FM_JOB_KEEP seconds after delivery (default 604800, a week).
+#          Prints nothing else; exits 0 unless the state directory is
+#          unusable.
+# live     Print "<task-id><TAB><runner-pid>" for every worker job still
+#          running whose runner is the process that recorded itself (pid plus
+#          start identity). bin/fm-fleet-idle.sh reads it to leave a running
+#          job out of its "is this worker mid-turn" verdict, and
+#          bin/fm-teardown.sh to defer a plain cleanup while a job of the task
+#          runs. Firstmate's own jobs belong to no task and are not listed.
 # reap     Teardown's step (bin/fm-teardown.sh owns when it runs): stop every
 #          running job of <task-id>, then remove its job records. Exits 1,
 #          keeping the records, when a job's process group survives KILL.
+#          Firstmate's own jobs are never reaped.
 #
-# Records live in this home's state/<task-id>.jobs/<n>/: `record` holds
-# key=value lines read last-value-wins (task, job, command, cwd, log,
-# timeout, started, runner_pid, runner_identity, command_start, command_pgid,
-# exit, finished, outcome, notified), `argv` holds the NUL-separated command,
-# and `log` its output. Lines are only ever appended. `outcome=` (passed,
-# failed, timed-out, stopped, or lost) is written last and is what marks a job
-# ended; `notified=` marks its result delivered. The runner, a start that gives
-# up on it, stop, and deliver each claim an unstarted job by creating its
-# `claimed` directory, so a runner that starts late never runs a job already
-# given up.
+# Records live in this home's state/<task-id>.jobs/<n>/ or
+# state/firstmate-jobs/<n>/: `record` holds key=value lines read
+# last-value-wins (task or owner, job, command, cwd, log, log_start, timeout,
+# started, runner_pid, runner_identity, command_start, command_pgid, exit,
+# finished, outcome, notified), `argv` holds the NUL-separated command, and
+# `log` its output unless --log named another file; log_start is the log's
+# size in bytes when the job started, where its own output begins. Lines are
+# only ever appended. `outcome=` (passed, failed, timed-out, stopped, or lost)
+# is written last and is what marks a job ended; `notified=` marks its result
+# delivered. The runner, a start that gives up on it, stop, and deliver each
+# claim an unstarted job by creating its `claimed` directory, so a runner that
+# starts late never runs a job already given up.
 #
 # Process shape: the runner (`fm-job.sh _run <dir>`, never called directly)
 # leads its own session, and starts the command in a process group of its own
@@ -121,6 +157,8 @@ FOLLOW_POLL=${FM_JOB_FOLLOW_POLL:-1}
 FOLLOW_MAX=${FM_JOB_FOLLOW_MAX:-540}
 FOLLOW_BOUND_EXIT=75
 DELIVER_GRACE=${FM_JOB_DELIVER_GRACE:-5}
+KEEP=${FM_JOB_KEEP:-604800}
+FIRSTMATE_JOBS="$STATE/firstmate-jobs"
 
 # shellcheck source=bin/fm-pr-lib.sh
 . "$SCRIPT_DIR/fm-pr-lib.sh"
@@ -150,10 +188,45 @@ valid_task() {  # <task-id>: a path-safe id with a task record in this home
   [ -f "$STATE/$1.meta" ] || die "no task $1 is recorded in this home ($STATE)" 2
 }
 
-job_dir() {  # <task-id> <job>
-  case "${2-}" in ''|*[!0-9]*) die "invalid job number: ${2-}" 2 ;; esac
-  [ -f "$STATE/$1.jobs/$2/record" ] || die "task $1 has no job $2" 2
-  printf '%s' "$STATE/$1.jobs/$2"
+# resolve_owner <owner>: set OWNER (a task id, or firstmate) and JOBS (its job
+# directory) for a task recorded in this home or --firstmate.
+resolve_owner() {
+  case "${1-}" in
+    --firstmate) OWNER=firstmate; JOBS=$FIRSTMATE_JOBS ;;
+    *) valid_task "${1-}"; OWNER=$1; JOBS="$STATE/$1.jobs" ;;
+  esac
+}
+
+owner_text() { [ "$OWNER" = firstmate ] && printf 'firstmate' || printf 'task %s' "$OWNER"; }
+
+job_dir() {  # <job>, after resolve_owner
+  case "${1-}" in ''|*[!0-9]*) die "invalid job number: ${1-}" 2 ;; esac
+  [ -f "$JOBS/$1/record" ] || die "$(owner_text) has no job $1" 2
+  printf '%s' "$JOBS/$1"
+}
+
+# log_start <record>: the byte offset in the job's log where its own output
+# begins (a --log file may hold earlier output).
+log_start() {
+  local start
+  start=$(job_get "$1" log_start)
+  case "$start" in ''|*[!0-9]*) start=0 ;; esac
+  printf '%s' "$start"
+}
+
+# log_tail <record> <lines>: the last lines of the job's own output.
+log_tail() {
+  tail -c "+$(($(log_start "$1") + 1))" "$(job_get "$1" log)" 2>/dev/null | tail -n "$2"
+}
+
+# ran_for <record>: " after <m>m<ss>s" when the job's start and finish are known.
+ran_for() {
+  local started finished secs
+  started=$(job_get "$1" started)
+  finished=$(job_get "$1" finished)
+  case "$started$finished" in ''|*[!0-9]*) return 0 ;; esac
+  secs=$((finished - started))
+  printf ' after %sm%02ds' "$((secs / 60))" "$((secs % 60))"
 }
 
 # runner_live <record>: 0 when the recorded runner is alive and is still the
@@ -199,14 +272,16 @@ stop_group() {
 }
 
 cmd_start() {
-  local id=${1-} timeout=$JOB_TIMEOUT cwd jobs n dir display i launched=1
+  local id=${1-} timeout=$JOB_TIMEOUT cwd caller log='' log_dir start=0 n top dir display i launched=1 owner_line
   [ "$#" -gt 0 ] && shift
-  valid_task "$id"
-  cwd=$(pwd -P)
+  resolve_owner "$id"
+  caller=$(pwd -P)
+  cwd=$caller
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --timeout) [ "$#" -ge 2 ] || die "--timeout needs seconds" 2; timeout=$2; shift 2 ;;
       --cwd) [ "$#" -ge 2 ] || die "--cwd needs a directory" 2; cwd=$2; shift 2 ;;
+      --log) [ "$#" -ge 2 ] && [ -n "$2" ] || die "--log needs a file" 2; log=$2; shift 2 ;;
       --) shift; break ;;
       *) die "unknown option before --: $1" 2 ;;
     esac
@@ -214,21 +289,42 @@ cmd_start() {
   [ "$#" -gt 0 ] || die "no command given after --" 2
   positive_int "$timeout" || die "--timeout must be a positive number of seconds: $timeout" 2
   cwd=$(cd "$cwd" 2>/dev/null && pwd -P) || die "working directory is unavailable: $cwd" 2
-  jobs="$STATE/$id.jobs"
-  mkdir -p "$jobs" || die "cannot create $jobs"
-  n=1
-  until mkdir "$jobs/$n" 2>/dev/null; do
-    n=$((n + 1))
-    [ "$n" -le 100000 ] || die "cannot claim a job number under $jobs"
+  if [ -n "$log" ]; then
+    case "$log" in /*) ;; *) log="$caller/$log" ;; esac
+    case "$log" in */) die "--log names a directory, not a file: $log" 2 ;; esac
+    log_dir=$(cd "${log%/*}/" 2>/dev/null && pwd -P) || die "the --log file's directory does not exist: ${log%/*}" 2
+    log="$log_dir/${log##*/}"
+    [ ! -d "$log" ] || die "--log names a directory, not a file: $log" 2
+    : >> "$log" || die "cannot append to $log" 2
+    start=$(wc -c < "$log" | tr -d ' ')
+  fi
+  mkdir -p "$JOBS" || die "cannot create $JOBS"
+  # Count up from the highest recorded job, so a number firstmate forgot
+  # (FM_JOB_KEEP) is not handed out again while later jobs are recorded.
+  top=0
+  for dir in "$JOBS"/*/; do
+    n=${dir%/}
+    n=${n##*/}
+    case "$n" in ''|*[!0-9]*) continue ;; esac
+    [ "$n" -le "$top" ] || top=$n
   done
-  dir="$jobs/$n"
+  n=$((top + 1))
+  until mkdir "$JOBS/$n" 2>/dev/null; do
+    n=$((n + 1))
+    [ "$n" -le $((top + 100000)) ] || die "cannot claim a job number under $JOBS"
+  done
+  dir="$JOBS/$n"
   printf '%s\0' "$@" > "$dir/argv" || die "cannot write $dir/argv"
   display=$(printf '%q ' "$@")
   display=${display% }
-  : > "$dir/log" || die "cannot create $dir/log"
+  if [ -z "$log" ]; then
+    log="$dir/log"
+    : > "$log" || die "cannot create $log"
+  fi
+  if [ "$OWNER" = firstmate ]; then owner_line='owner=firstmate'; else owner_line="task=$OWNER"; fi
   {
-    printf 'task=%s\njob=%s\ncommand=%s\ncwd=%s\nlog=%s\ntimeout=%s\nstarted=%s\n' \
-      "$id" "$n" "$display" "$cwd" "$dir/log" "$timeout" "$(now)"
+    printf '%s\njob=%s\ncommand=%s\ncwd=%s\nlog=%s\nlog_start=%s\ntimeout=%s\nstarted=%s\n' \
+      "$owner_line" "$n" "$display" "$cwd" "$log" "$start" "$timeout" "$(now)"
   } > "$dir/record" || die "cannot write $dir/record"
   # Double fork with setsid: the middle child leads a new session and exits,
   # so the runner is reparented to init with no controlling terminal and no
@@ -258,7 +354,9 @@ cmd_start() {
     fi
     sleep 0.1
   done
-  printf 'job: %s\nlog: %s\nruns: %s\nin: %s\ntimeout: %ss\n' "$n" "$dir/log" "$display" "$cwd" "$timeout"
+  printf 'job: %s\nlog: %s\nrecord: %s\nrunner: %s\nstarted: %s\nruns: %s\nin: %s\ntimeout: %ss\n' \
+    "$n" "$log" "$dir/record" "$(job_get "$dir/record" runner_pid)" "$(job_get "$dir/record" started)" \
+    "$display" "$cwd" "$timeout"
 }
 
 cmd_run() {
@@ -283,7 +381,7 @@ cmd_run() {
   # Job control gives the command and the timer each a process group of their
   # own, so either can be signalled as a whole without signalling this runner.
   set -m
-  "${argv[@]}" < /dev/null >> "$log" 2>&1 &
+  FM_JOB_RECORD=$rec "${argv[@]}" < /dev/null >> "$log" 2>&1 &
   cpid=$!
   job_put "$rec" command_start "$(fm_pid_start_time "$cpid" 2>/dev/null)"
   job_put "$rec" command_pgid "$cpid"
@@ -365,39 +463,41 @@ status_line() {  # <dir>
 }
 
 cmd_status() {
-  local id=${1-} dir
-  valid_task "$id"
+  local dir
+  resolve_owner "${1-}"
   if [ -n "${2-}" ]; then
-    status_line "$(job_dir "$id" "$2")"
+    status_line "$(job_dir "$2")"
     return 0
   fi
-  for dir in "$STATE/$id.jobs"/*/; do
+  for dir in "$JOBS"/*/; do
     [ -f "$dir/record" ] || continue
     status_line "${dir%/}"
   done
 }
 
 cmd_stop() {
-  local id=${1-} dir
-  valid_task "$id"
-  dir=$(job_dir "$id" "${2-}")
+  local dir
+  resolve_owner "${1-}"
+  dir=$(job_dir "${2-}")
   stop_job "$dir" || die "job $2's process group survived KILL"
   status_line "$dir"
 }
 
 cmd_follow() {
-  local id=${1-} dir rec log off=0 size code outcome started finished secs began
-  valid_task "$id"
-  dir=$(job_dir "$id" "${2-}")
+  local dir rec log off start size code outcome began
+  resolve_owner "${1-}"
+  dir=$(job_dir "${2-}")
   case "$#:${3-}" in 2:|3:--from-end) ;; *) usage >&2; exit 2 ;; esac
   positive_int "$FOLLOW_MAX" || die "FM_JOB_FOLLOW_MAX must be a positive number of seconds, got: $FOLLOW_MAX" 2
   began=$(now)
   rec="$dir/record"
   log=$(job_get "$rec" log)
+  start=$(log_start "$rec")
+  off=$start
   if [ "$#" = 3 ]; then
     size=$(wc -c < "$log" 2>/dev/null | tr -d ' ')
-    off=$(( ${size:-0} - $(head -c "${size:-0}" "$log" 2>/dev/null | tail -n "$TAIL_LINES" | wc -c) ))
-    [ "$off" -eq 0 ] || printf 'fm-job: from the last %s lines of the log; earlier output is in %s\n' "$TAIL_LINES" "$log"
+    off=$(( ${size:-0} - $(head -c "${size:-0}" "$log" 2>/dev/null | tail -c "+$((start + 1))" | tail -n "$TAIL_LINES" | wc -c) ))
+    [ "$off" -eq "$start" ] || printf 'fm-job: from the last %s lines of the log; earlier output is in %s\n' "$TAIL_LINES" "$log"
   fi
   while :; do
     # Read the outcome before the log, so the last pass prints every line the
@@ -417,13 +517,9 @@ cmd_follow() {
     sleep "$FOLLOW_POLL"
   done
   code=$(job_get "$rec" exit)
-  started=$(job_get "$rec" started)
-  finished=$(job_get "$rec" finished)
-  secs=''
-  case "$started$finished" in ''|*[!0-9]*) ;; *) secs=$((finished - started)) ;; esac
   printf '\nfm-job: job %s ended: %s' "$(job_get "$rec" job)" "$outcome"
   [ -z "$code" ] || printf ' (exit %s)' "$code"
-  [ -z "$secs" ] || printf ' after %sm%02ds' "$((secs / 60))" "$((secs % 60))"
+  ran_for "$rec"
   printf '\nlog: %s\n' "$log"
   # The follower has shown the result, so an inbox message would only repeat it.
   [ -n "$(job_get "$rec" notified)" ] || job_put "$rec" notified "$(now)"
@@ -443,6 +539,17 @@ cmd_live() {
   done
 }
 
+cmd_detached() {
+  local rec=${FM_JOB_RECORD-} rl=0
+  if [ -n "$rec" ] && [ -f "$rec" ] && [ -z "$(job_get "$rec" outcome)" ]; then
+    runner_live "$rec" || rl=$?
+    [ "$rl" = 1 ] || return 0
+  fi
+  printf 'fm-job: not running as a detached job, so this would stop with the session that started it.\n' >&2
+  printf 'Start it with: %s start --firstmate [--timeout <secs>] [--log <file>] -- <command> [args...]\n' "$SELF" >&2
+  return 1
+}
+
 # lock_waiting <pgid>: a lockf or flock in the process group that has not
 # started the command it guards (it forks that command once it holds the lock).
 lock_waiting() {
@@ -457,9 +564,9 @@ lock_waiting() {
 }
 
 cmd_now() {
-  local id=${1-} rec state
-  valid_task "$id"
-  for rec in "$STATE/$id.jobs"/*/record; do
+  local rec state
+  resolve_owner "${1-}"
+  for rec in "$JOBS"/*/record; do
     [ -f "$rec" ] || continue
     [ -z "$(job_get "$rec" outcome)" ] || continue
     runner_live "$rec" || [ "$?" = 2 ] || continue
@@ -471,36 +578,72 @@ cmd_now() {
   done
 }
 
+# clean_text: drop terminal escapes and control characters, cap each line.
+clean_text() {
+  sed $'s/\x1b\\[[0-9;?]*[A-Za-z]//g' | LC_ALL=C tr -d '\000-\010\013-\037\177' | cut -c1-300
+}
+
 result_message() {  # <record>
-  local rec=$1 outcome code started finished secs log tail_text
+  local rec=$1 outcome code log tail_text
   outcome=$(job_get "$rec" outcome)
   code=$(job_get "$rec" exit)
-  started=$(job_get "$rec" started)
-  finished=$(job_get "$rec" finished)
   log=$(job_get "$rec" log)
-  secs=''
-  case "$started$finished" in ''|*[!0-9]*) ;; *) secs=$((finished - started)) ;; esac
   printf 'Your detached job %s ended: %s' "$(job_get "$rec" job)" "$outcome"
   [ -z "$code" ] || printf ' (exit %s)' "$code"
-  [ -z "$secs" ] || printf ' after %sm%02ds' "$((secs / 60))" "$((secs % 60))"
+  ran_for "$rec"
   printf '.\nCommand: %s\nLog: %s\n' "$(job_get "$rec" command)" "$log"
   [ "$outcome" != lost ] || printf 'Its runner is gone without recording a result (the machine restarted or it was killed); rerun it if you still need it.\n'
-  tail_text=$(tail -n "$TAIL_LINES" "$log" 2>/dev/null | sed $'s/\x1b\\[[0-9;?]*[A-Za-z]//g' | LC_ALL=C tr -d '\000-\010\013-\037\177' | cut -c1-300)
+  tail_text=$(log_tail "$rec" "$TAIL_LINES" | clean_text)
   [ -z "$tail_text" ] || printf 'Last lines of the log:\n%s\n' "$tail_text"
   printf 'No follow of this job saw it end, so this is its result: carry on with your task (resolve any paused wait you declared for it).'
+}
+
+# firstmate_wake <record>: queue firstmate's wake for its own ended job, then
+# print the reason for the watcher to wake with.
+firstmate_wake() {
+  local rec=$1 outcome code last reason
+  outcome=$(job_get "$rec" outcome)
+  code=$(job_get "$rec" exit)
+  reason="check: firstmate job $(job_get "$rec" job) ended: $outcome"
+  [ -z "$code" ] || reason="$reason (exit $code)"
+  reason="$reason$(ran_for "$rec")"
+  [ "$outcome" != lost ] || reason="$reason - its runner is gone without recording a result (the machine restarted or it was killed), so whatever it was making is not done"
+  reason="$reason; command: $(job_get "$rec" command | cut -c1-300); log: $(job_get "$rec" log)"
+  last=$(log_tail "$rec" 20 | clean_text | awk 'NF { line = $0 } END { print line }')
+  [ -z "$last" ] || reason="$reason; last output: $last"
+  fm_wake_append check "firstmate-job:$(job_get "$rec" job):$(job_get "$rec" started)" "$reason" || return 1
+  printf '%s\n' "$reason"
+}
+
+# forget_delivered <dir>: remove one of firstmate's ended, delivered jobs once
+# FM_JOB_KEEP seconds have passed since delivery.
+forget_delivered() {
+  local rec="$1/record" notified
+  [ -n "$(job_get "$rec" outcome)" ] || return 0
+  notified=$(job_get "$rec" notified)
+  case "$notified" in ''|*[!0-9]*) return 0 ;; esac
+  [ "$(($(now) - notified))" -ge "$KEEP" ] || return 0
+  rm -rf -- "$1"
 }
 
 cmd_deliver() {
   local rec dir id started rl finished
   [ -d "$STATE" ] || return 2
-  for rec in "$STATE"/*.jobs/*/record; do
+  for rec in "$STATE"/*.jobs/*/record "$FIRSTMATE_JOBS"/*/record; do
     [ -f "$rec" ] || continue
-    [ -z "$(job_get "$rec" notified)" ] || continue
     dir=${rec%/record}
-    id=${dir%/*}
-    id=${id##*/}
-    id=${id%.jobs}
-    [ -f "$STATE/$id.meta" ] || continue
+    if [ "${dir%/*}" = "$FIRSTMATE_JOBS" ]; then
+      id=''
+    else
+      id=${dir%/*}
+      id=${id##*/}
+      id=${id%.jobs}
+      [ -f "$STATE/$id.meta" ] || continue
+    fi
+    if [ -n "$(job_get "$rec" notified)" ]; then
+      [ -n "$id" ] || forget_delivered "$dir"
+      continue
+    fi
     if [ -z "$(job_get "$rec" outcome)" ]; then
       rl=0
       runner_live "$rec" || rl=$?
@@ -525,7 +668,9 @@ cmd_deliver() {
       ''|*[!0-9]*) ;;
       *) [ "$(($(now) - finished))" -ge "$DELIVER_GRACE" ] || continue ;;
     esac
-    if FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-send.sh" "$id" "$(result_message "$rec")" >/dev/null 2>&1; then
+    if [ -z "$id" ]; then
+      firstmate_wake "$rec" && job_put "$rec" notified "$(now)"
+    elif FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-send.sh" "$id" "$(result_message "$rec")" >/dev/null 2>&1; then
       job_put "$rec" notified "$(now)"
     fi
   done
@@ -534,6 +679,7 @@ cmd_deliver() {
 
 cmd_reap() {
   local id=${1-} dir failed=''
+  [ "$id" != --firstmate ] || die "firstmate's own jobs are never reaped; stop one with fm-job.sh stop --firstmate <job>" 2
   fm_task_id_path_safe "$id" || die "invalid task id: $id" 2
   [ -d "$STATE/$id.jobs" ] || return 0
   for dir in "$STATE/$id.jobs"/*/; do
@@ -556,6 +702,7 @@ case "${1-}" in
   deliver) shift; cmd_deliver ;;
   live) shift; cmd_live ;;
   now) shift; cmd_now "$@" ;;
+  detached) shift; cmd_detached ;;
   reap) shift; cmd_reap "$@" ;;
   _run) shift; cmd_run "$@" ;;
   -h|--help|help) usage ;;

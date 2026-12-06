@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="300" viewBox="0 0 900 300" font-family="Helvetica, Arial, sans-serif" font-size="14">
+  <rect width="900" height="300" fill="#ffffff"/>
+  <text x="20" y="32" font-size="18" font-weight="bold" fill="#222">A build firstmate starts for itself, across a new session</text>
+
+  <text x="20" y="78" font-weight="bold" fill="#b03030">Before</text>
+  <rect x="100" y="60" width="170" height="30" rx="5" fill="#f4dede" stroke="#b03030"/>
+  <text x="185" y="80" text-anchor="middle" fill="#222">started in its own shell</text>
+  <rect x="300" y="60" width="170" height="30" rx="5" fill="#f4dede" stroke="#b03030"/>
+  <text x="385" y="80" text-anchor="middle" fill="#222">new session: build killed</text>
+  <rect x="500" y="60" width="200" height="30" rx="5" fill="#f4dede" stroke="#b03030"/>
+  <text x="600" y="80" text-anchor="middle" fill="#222">log-line watch stays silent</text>
+  <rect x="730" y="60" width="150" height="30" rx="5" fill="#f4dede" stroke="#b03030"/>
+  <text x="805" y="80" text-anchor="middle" fill="#222">told at deadline, 4 h</text>
+  <path d="M270 75 H300 M470 75 H500 M700 75 H730" stroke="#b03030" stroke-width="2"/>
+
+  <text x="20" y="168" font-weight="bold" fill="#2a7a3a">After</text>
+  <rect x="100" y="150" width="170" height="30" rx="5" fill="#ddf0e1" stroke="#2a7a3a"/>
+  <text x="185" y="170" text-anchor="middle" fill="#222">fm-job.sh --firstmate</text>
+  <rect x="300" y="150" width="170" height="30" rx="5" fill="#ddf0e1" stroke="#2a7a3a"/>
+  <text x="385" y="170" text-anchor="middle" fill="#222">own session: survives</text>
+  <rect x="500" y="150" width="200" height="30" rx="5" fill="#ddf0e1" stroke="#2a7a3a"/>
+  <text x="600" y="170" text-anchor="middle" fill="#222">ends, fails, or is lost</text>
+  <rect x="730" y="150" width="150" height="30" rx="5" fill="#ddf0e1" stroke="#2a7a3a"/>
+  <text x="805" y="170" text-anchor="middle" fill="#222">wake, next cycle</text>
+  <path d="M270 165 H300 M470 165 H500 M700 165 H730" stroke="#2a7a3a" stroke-width="2"/>
+
+  <text x="100" y="225" fill="#444">The new session's start lists the job while it runs.</text>
+  <text x="100" y="250" fill="#444">A build script that calls fm-job.sh detached refuses to run from firstmate's own shell.</text>
+  <text x="100" y="275" fill="#444">Supervision stays on until the job's result is reported, even with no worker running.</text>
+</svg>

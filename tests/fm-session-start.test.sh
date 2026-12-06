@@ -2977,8 +2977,23 @@ EOF
   (cd "$home" && tasks-axi add stray 'Snoozed with a date' --file data/backlog.md >/dev/null \
     && tasks-axi hold stray --reason 'Snoozed in T3' --kind parked --until 2020-01-01 --file data/backlog.md >/dev/null) \
     || fail "could not seed the dated park"
+  # A build firstmate started for itself belongs to no task: one running job
+  # is listed on its own line, and one that ended is not.
+  FM_HOME="$home" "$ROOT/bin/fm-job.sh" start --firstmate --log "$home/data/build.log" -- sleep 60 >/dev/null \
+    || fail "could not start firstmate's own job"
+  FM_HOME="$home" "$ROOT/bin/fm-job.sh" start --firstmate -- true >/dev/null || fail "could not start firstmate's second job"
+  for i in $(seq 1 50); do
+    [ -n "$(awk -F= '$1 == "outcome"' "$state/firstmate-jobs/2/record")" ] && break
+    sleep 0.1
+  done
 
   out=$(FM_FAKE_HARNESS_PID=$$ run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  FM_HOME="$home" "$ROOT/bin/fm-job.sh" stop --firstmate 1 >/dev/null || fail "could not stop firstmate's own job"
+  assert_contains "$out" "FIRSTMATE'S OWN JOBS (bin/fm-job.sh status --firstmate; each one's end, a lost one included, arrives as a wake):" \
+    "the summary did not list firstmate's own running job"
+  assert_contains "$out" "  job 1 running since " "the running job was not named"
+  assert_contains "$out" ": sleep 60 (log $home/data/build.log)" "the running job's command and log were not named"
+  assert_not_contains "$out" "  job 2 running" "an ended job was listed as running"
   assert_contains "$out" "  endpoint dead (stuck-crewmate-recovery) (1): task-15" "a dead worker was not named on its own line"
   assert_contains "$out" "  endpoint unknown (no window recorded) (1): task-16" "a worker with no window was not named on its own line"
   assert_contains "$out" "READY TO DISPATCH: none." "the summary listed a dated park as ready work"

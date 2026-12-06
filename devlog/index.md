@@ -2907,3 +2907,25 @@ New stand-in tests in the cleanup and fleet-idle suites fail on the old code and
 
 Antigravity's limits are not read yet.
 T3 Code reads them with `agy usage`, which needs the sign-in in T3's own profile; from the T3 build staged today (upstream T3 Code's open #41982) new sign-ins go there instead of the macOS Keychain, so the reading waits for that build to install and one more sign-in.
+
+## 106. A build firstmate starts for itself outlives its session (6 December 2026)
+
+![Before: a build started in firstmate's own shell died with the session and its finish watch stayed silent for four hours; after: the build runs as firstmate's own detached job and its end, or its loss, wakes firstmate on the next cycle](media/own-jobs-timeline.svg)
+
+The ask comes from the week-long new-session check he asked for on 4 December, so that each miss after a session change is found and its cause fixed until session changes are seamless.
+On 6 December that check found the evening desktop and TestFlight builds he had been told were under way were dead: the build script had been started from firstmate's own session, sat waiting its turn for the heavy-test lock, and was stopped with that session, writing nothing.
+The watch armed on its finish line would have stayed silent until its deadline four hours later.
+The rule against starting such a job in firstmate's own session already existed, but only as a written note, and it was not followed.
+
+What was built:
+
+- `bin/fm-job.sh`, the detached-job launcher workers already use, now takes `--firstmate` for firstmate's own jobs: a build, a release, an install.
+  It starts the command in a session of its own, outside the app's process tree, appends its output to a named log with `--log`, and prints the job's record: its runner's process id and start time.
+  Extending the worker launcher, rather than adding a second one, keeps one owner for starting, timing out, stopping and reporting a detached job.
+- The job's end reaches firstmate by itself: the watcher's existing cycle queues it as a wake, with the outcome, the command, the log and its last line.
+  A job whose runner is gone without a result is reported as lost on that same cycle, so no watch waits for a deadline, and firstmate's own jobs need no separate finish watch.
+- A home with such a job still to report keeps its supervision on even when no worker is running, and the new session's start lists the job while it runs, since it belongs to no worker task.
+- `fm-job.sh detached` lets a build or release script refuse to run unless it was started this way, which turns the written rule into a check the script makes itself.
+- The always-loaded rules and the watch guide now say to start such a command only through the launcher.
+
+The evidence is five new tests in the launcher's suite (the detached start and its printed record, the named log, the guard, the ended and lost wakes, and the watcher waking with them) and new cases in the turn-end guard and session-start suites, all passing.

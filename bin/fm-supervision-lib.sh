@@ -35,10 +35,15 @@ fm_sup_stat_mtime() {
 #                         sweep's call at execution time, and a home whose check
 #                         no longer validates needs the watcher precisely so the
 #                         sweep can report the rejection instead of going quiet.
+#   FM_SUP_JOBS           count of firstmate's own detached jobs
+#                         (bin/fm-job.sh --firstmate) whose result has not been
+#                         delivered: running, or ended and still to be reported
 #   FM_SUP_NEEDED         true/false - in-flight work, an X-mode relay poll, a
 #                         registered event source (a source is a wait on an
 #                         external process, not a task, so it has no metadata),
-#                         or a registered custom check
+#                         a registered custom check, or a job of firstmate's
+#                         own still to report (only the watcher's cycle reports
+#                         its end, lost included)
 #   FM_SUP_WATCHER_FRESH  true/false - a watcher beacon within the grace window
 #   FM_SUP_BEACON_DESC    human-readable beacon age, for banners ("never" if absent)
 #   FM_SUP_QUEUE_PENDING  true/false - state/.wake-queue has unread records
@@ -72,10 +77,17 @@ fm_supervision_status() {
     [ -e "$state/$id.check-trust" ] || continue
     FM_SUP_CHECKS=$((FM_SUP_CHECKS + 1))
   done
+  FM_SUP_JOBS=0
+  for check in "$state"/firstmate-jobs/*/record; do
+    [ -f "$check" ] || continue
+    grep -q '^notified=' "$check" 2>/dev/null && continue
+    FM_SUP_JOBS=$((FM_SUP_JOBS + 1))
+  done
   if [ "$FM_SUP_IN_FLIGHT" -gt 0 ] \
     || [ -f "$state/x-watch.check.sh" ] \
     || [ "$FM_SUP_SOURCES" -gt 0 ] \
-    || [ "$FM_SUP_CHECKS" -gt 0 ]; then
+    || [ "$FM_SUP_CHECKS" -gt 0 ] \
+    || [ "$FM_SUP_JOBS" -gt 0 ]; then
     FM_SUP_NEEDED=true
   fi
 

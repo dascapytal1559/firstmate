@@ -122,7 +122,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-procevent-quota.sh`  | Wake Firstmate when tracked quota drops below a threshold, is exhausted, or cannot be polled |
 | `fm-procevent-when.sh`   | Fire a trust-bound deterministic action at most once when its registered condition holds, then wake with the outcome |
 | `fm-fleet-idle.sh`       | Exit 0 when no direct report of this home is mid-turn or running its own work, for a "do X when the fleet goes idle" watch |
-| `fm-job.sh`              | Run a worker's long command as a detached job that an app restart cannot stop, record it, deliver its result through the steering inbox, and hold a plain cleanup until it ends |
+| `fm-job.sh`              | Run a worker's long command, or firstmate's own build, release or install, as a detached job that an app restart or a new session cannot stop, record it, deliver its result through the steering inbox (a worker's) or as a wake (firstmate's, a lost job included), and hold a plain cleanup until a worker's job ends |
 | `fm-gate-refuse-lib.sh`  | Shared gate-context lifecycle boundary for real and lab homes                      |
 | `fm-watch-arm.sh`        | Verified home-scoped watcher arm wrapper with loud cycle endings and bounded lifecycle ledger |
 | `fm-agy-t3-ring.sh`      | Inside a T3 Code thread, take the Antigravity primary's watcher cycle out of its Stop hook into one detached waiter that rings the thread on a wake (fork) |

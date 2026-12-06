@@ -1150,6 +1150,26 @@ print_work_under_way() {
   summary_group 'status logs with no task record' "$orphans"
 }
 
+# FIRSTMATE'S OWN JOBS: each build, release, or install firstmate started for
+# itself with bin/fm-job.sh start --firstmate and still running. It belongs to
+# no task, so the work list above cannot show it; its end, a lost one included,
+# arrives as a wake. Silent when none runs.
+print_own_jobs() {
+  local n outcome started log command at lines=''
+  [ -d "$STATE/firstmate-jobs" ] || return 0
+  while IFS=$'\t' read -r n outcome _ started log command; do
+    [ "$outcome" = running ] || continue
+    started=${started#started=}
+    at=$(date -u -r "$started" '+%Y-%m-%d %H:%MZ' 2>/dev/null || date -u -d "@$started" '+%Y-%m-%d %H:%MZ' 2>/dev/null || printf '%s' "$started")
+    lines="$lines$(fm_cap_line "  job $n running since $at: $command (log ${log#log=})" 400)
+"
+  done <<EOF
+$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" bash "$SCRIPT_DIR/fm-job.sh" status --firstmate 2>/dev/null)
+EOF
+  [ -n "$lines" ] || return 0
+  printf "FIRSTMATE'S OWN JOBS (bin/fm-job.sh status --firstmate; each one's end, a lost one included, arrives as a wake):\n%s" "$lines"
+}
+
 # READY TO DISPATCH: the backlog's dispatchable-now items by id, ideas left out,
 # through the same tasks-axi listing the full digest uses.
 print_ready_to_dispatch() {
@@ -1317,6 +1337,7 @@ print_summary_tail() {
   printf '\n'
   print_work_under_way
   printf '  (state of one task: bin/fm-crew-state.sh <id>; the backlog: bin/fm-tasks-axi.sh list)\n'
+  print_own_jobs
   print_ready_to_dispatch
   print_public_commitments
 
