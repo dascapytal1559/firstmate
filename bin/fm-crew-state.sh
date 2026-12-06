@@ -12,6 +12,7 @@
 # the pane busy-signature) and reconciles the possibly-stale log against it.
 # A ship `done:` is current-state done only when bin/fm-dod-lib.sh accepts the
 # named head as reachable outside the worker's disposable copy; otherwise blocked.
+# A local-only `done:` whose ready commit is already landed says so in its detail.
 #
 # The determinism lives entirely here - run-step / pane / log reads, fixed
 # mapping logic, and terminal passed-run PR detail from bounded evidence only,
@@ -358,9 +359,14 @@ fi
 # which runs when a ready report is registered, and on each watcher sweep when
 # config/pr-register-scan is on, refreshes the same copy before it refuses, so
 # a read after it sees the fetched head.
+# A local-only ready report already landed (fm_dod_local_ready_landed) reads
+# done with that said, since the task then waits only for cleanup; a worker
+# still busy after it read working at step 4, before this fallback.
 emit_ship_status_done() {  # [extra-detail]
   local extra=${1:-} reason
   if reason=$(fm_dod_accept_ship_done "$KIND" "$(meta_value mode)" "$WT" "$(meta_value project)" "$LOG_LINE" "$STATE" "$ID" "$META"); then
+    ! fm_dod_local_ready_landed "$STATE" "$ID" "$LOG_LINE" \
+      || extra="${extra:+$extra${SEP}}landed: waiting for cleanup"
     emit "done" status-log "$(status_line_note "$LOG_LINE")${extra:+${SEP}$extra}"
   fi
   emit blocked status-log "$reason"

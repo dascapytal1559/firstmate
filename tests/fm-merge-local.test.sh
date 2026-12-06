@@ -280,6 +280,37 @@ test_a_landed_report_does_not_land_again() {
   pass 'a report that already landed does not land again'
 }
 
+# A landing is recorded on the task, so a reader knows the newest ready report
+# is landed while the worker carries on after it; a newer report is not landed,
+# and a landing made another way still reads landed.
+test_a_landing_is_recorded_on_the_task() {
+  local y
+  make_case landing-record
+  report
+  fm_dod_local_ready_landed "$HOME_DIR/state" local-task && fail 'an unlanded report read landed'
+  assert_landed "$X" 'the first landing'
+  [ "$(grep -c '^landed_head=' "$META")" = 1 ] || fail "the landing was not recorded once: $(cat "$META")"
+  [ "$(fm_meta_value landed_head)" = "$X" ] || fail "the landing record names $(fm_meta_value landed_head), not $X"
+  case "$(fm_meta_value landed_at)" in ''|*[!0-9]*) fail 'the landing record carries no time' ;; esac
+  say 'working: carrying on with the next stage'
+  fm_dod_local_ready_landed "$HOME_DIR/state" local-task || fail 'a landed report did not read landed'
+  y=$(commit stage-2)
+  report
+  fm_dod_local_ready_landed "$HOME_DIR/state" local-task && fail 'a newer report read landed before it landed'
+  assert_landed "$y" 'the second landing'
+  [ "$(grep -c '^landed_head=' "$META")" = 1 ] || fail "the second landing did not replace the first: $(cat "$META")"
+  [ "$(fm_meta_value landed_head)" = "$y" ] || fail 'the second landing was not recorded'
+  y=$(commit stage-3)
+  report
+  git -C "$PROJ" merge -q --ff-only fm/local-task
+  fm_dod_local_ready_landed "$HOME_DIR/state" local-task || fail 'a landing made another way did not read landed'
+  pass 'a landing is recorded on the task, and its report reads landed until a newer one'
+}
+
+fm_meta_value() {  # <key>
+  fm_dod_meta_value "$META" "$1"
+}
+
 # Safety 11. Without yolo the landing is the captain's approval of one commit:
 # the approver names it, and a newer report is not that approval.
 test_an_approval_names_one_commit() {
@@ -783,6 +814,7 @@ fm_test_run test_two_tasks_cannot_undo_a_same_tree_landing \
   test_promoted_scout_lands_on_its_ship_report test_landing_on_a_scout_done_line_refuses \
   test_report_with_an_open_question_lands test_reports_that_name_no_commit_refuse \
   test_report_naming_a_commit_off_the_branch_refuses test_a_landed_report_does_not_land_again \
+  test_a_landing_is_recorded_on_the_task \
   test_an_approval_names_one_commit test_approved_work_lands_after_an_identical_rebase \
   test_approved_work_changed_by_a_rebase_refuses test_accepting_a_report_writes_nothing \
   test_a_long_lived_owner_lands_every_stage test_help_and_bad_requests \

@@ -848,9 +848,12 @@ decision_update_words() {  # <newest-crew-line> <now-epoch>
 # the opening note is shortened and that newest event follows it, so a review
 # board opened at round 0 reads at its current round. Each entry also says when
 # its task last reported (decision_update_words), so a line days old is never
-# read as fresh news. In a compact preview (session start's summary) the
+# read as fresh news. No entry is cut before its options: bin/fm-line-cap-lib.sh's
+# fm_cap_decision_var lets an entry that offers a choice run past the per-item
+# cap rather than lose it. In a compact preview (session start's summary) the
 # section prints on fd 3 as one counted line and one short line per entry
-# carrying only that newest state and its time; marked entries are left out
+# carrying only that newest state and its time, followed by the opening note's
+# options when it offered any; marked entries are left out
 # there and only counted, since a new session reads that list as what is
 # waiting.
 print_open_decisions_section() {
@@ -910,11 +913,18 @@ EOF
     newest=$newest_value
     update=$update_value
     [ -n "$newest" ] || [ "$key" = "$newest_key" ] || update=
+    # A decision's options are never cut (fm_cap_decision_var): an entry whose
+    # newer event follows the opening note keeps the note's options too.
+    fm_options_start_var "$note"
     if [ "$PREVIEW_COMPACT" = true ]; then
-      line="  $task [$key]${update:+ $update}: ${newest:-$note}"
-      fm_cap_line_var "$line" 199
+      if [ -n "$newest" ] && [ "$FM_OPTIONS_START" -ge 0 ]; then
+        line="  $task [$key]${update:+ $update}: $newest - asked: ${note:$FM_OPTIONS_START}"
+      else
+        line="  $task [$key]${update:+ $update}: ${newest:-$note}"
+      fi
+      fm_cap_decision_var "$line" 199
       global_bytes=$compact_bytes
-    elif [ -n "$newest" ]; then
+    elif [ -n "$newest" ] && [ "$FM_OPTIONS_START" -lt 0 ]; then
       fm_cap_line_var "$note" 100
       line="$task [key=$key] $verb${update:+, $update}: $FM_LINE_CAP_LINE - newest: $newest"
       # The shared cut counts the item's own characters; the trailing newline
@@ -922,8 +932,8 @@ EOF
       # per-item allowance passed down is one short of the cap.
       fm_cap_line_var "$line" $((item_bytes - 1))
     else
-      line="$task [key=$key] $verb${update:+, $update}: $note"
-      fm_cap_line_var "$line" $((item_bytes - 1))
+      line="$task [key=$key] $verb${update:+, $update}: $note${newest:+ - newest: $newest}"
+      fm_cap_decision_var "$line" $((item_bytes - 1))
     fi
     line=$FM_LINE_CAP_LINE
     bytes=$(( ${#line} + 1 ))

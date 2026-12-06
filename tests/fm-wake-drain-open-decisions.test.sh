@@ -182,14 +182,15 @@ test_status_symlink_is_not_followed() {
 # session-start digest's status tails so one truncation marker means the same
 # thing wherever an agent meets it. This pins the drain's own end of that
 # contract: the lede survives, the marker appears, and the item still fits the
-# section's per-item budget including the newline it is charged for.
+# section's per-item budget including the newline it is charged for. A note
+# that offers a choice may run longer (test_long_decision_keeps_its_options).
 test_over_long_decision_note_is_capped_with_a_marker() {
   local dir state out line longest
   dir=$(make_case long-note)
   state="$dir/state"
   out="$dir/drain.out"
   {
-    printf 'needs-decision [key=api-shape]: pick REST or RPC'
+    printf 'needs-decision [key=api-shape]: the API shape is open'
     awk 'BEGIN { while (i++ < 200) printf " and-then-some" }'
     printf '\n'
   } > "$state/task-long.status"
@@ -198,7 +199,7 @@ test_over_long_decision_note_is_capped_with_a_marker() {
 
   line=$(grep -F 'task-long' "$out")
   case "$line" in
-    'task-long [key=api-shape] needs-decision: pick REST or RPC'*' [truncated]') : ;;
+    'task-long [key=api-shape] needs-decision: the API shape is open'*' [truncated]') : ;;
     *) fail "an over-long decision note was not capped with its lede intact: $line" ;;
   esac
   longest=${#line}
@@ -213,6 +214,57 @@ test_over_long_decision_note_is_capped_with_a_marker() {
   fi
 
   pass "an over-long open decision is cut to its per-item budget with the shared truncation marker"
+}
+
+# A decision is never cut before its options: a long note that offers a choice
+# keeps every option and the recommendation, its context shortened instead, in
+# the full drain, in session start's compact list, and when a newer event of
+# the task follows the opening note. A long line offering no choice is still
+# cut at the per-item cap.
+test_long_decision_keeps_its_options() {
+  local dir state out line context
+  dir=$(make_case options)
+  state="$dir/state"
+  out="$dir/drain.out"
+  context=$(awk 'BEGIN { while (i++ < 30) printf "context%02d ", i }')
+  printf 'needs-decision [key=stacking]: built as specced; %spictures in the report. Options: (1, recommended) one line up to 8 dots; (2) keep it as built; (3) one line while 12 or fewer. Screen check passes.\n' \
+    "$context" > "$state/dots.status"
+  printf 'blocked [key=route]: need a route; %s\n' "$context$context" > "$state/route.status"
+
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" || fail "drain failed on a long decision with options"
+  line=$(grep -F 'dots [key=stacking]' "$out")
+  case "$line" in
+    'dots [key=stacking] needs-decision: built as specced; context01'*' [...] Options: (1, recommended) one line up to 8 dots; (2) keep it as built; (3) one line while 12 or fewer. Screen check passes.') : ;;
+    *) fail "a long decision lost its options in the drain: $line" ;;
+  esac
+  [ "${#line}" -le 438 ] || fail "a decision with options ran ${#line} characters, past twice the per-item cap"
+  line=$(grep -F 'route [key=route]' "$out")
+  case "$line" in *' [truncated]') : ;; *) fail "a long blocker offering no choice was not cut: $line" ;; esac
+  [ "${#line}" -le 219 ] || fail "a blocker with no options ran past the per-item cap: ${#line}"
+
+  FM_STATE_OVERRIDE="$state" "$DRAIN" --preview "$dir/preview.summary" --compact > "$out" \
+    || fail "the compact preview failed on a long decision with options"
+  line=$(grep -F '  dots [stacking]' "$out")
+  case "$line" in
+    *'(1, recommended) one line up to 8 dots; (2) keep it as built; (3) one line while 12 or fewer.'*) : ;;
+    *) fail "the compact list lost a decision's options: $line" ;;
+  esac
+
+  printf 'note: pictures refreshed\n' >> "$state/dots.status"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" --preview "$dir/preview.summary" --compact > "$out" \
+    || fail "the compact preview failed on a decision with a newer event"
+  line=$(grep -F '  dots [stacking]' "$out")
+  case "$line" in
+    '  dots [stacking]: note: pictures refreshed - asked: Options: (1, recommended)'*'(3) one line while 12 or fewer. Screen check passes.') : ;;
+    *) fail "a newer event hid the decision's options in the compact list: $line" ;;
+  esac
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" || fail "drain failed on a decision with a newer event"
+  line=$(grep -F 'dots [key=stacking]' "$out")
+  case "$line" in
+    *'(3) one line while 12 or fewer. Screen check passes. - newest: note: pictures refreshed') : ;;
+    *) fail "a newer event hid the decision's options in the drain: $line" ;;
+  esac
+  pass "a long decision keeps its options and recommendation, its context cut instead"
 }
 
 # A decision reads at its newest state: a board decision opened at round 0
@@ -555,6 +607,7 @@ test_buried_decision_still_surfaces
 test_open_decision_reads_at_its_newest_state
 test_open_decision_carries_its_time
 test_over_long_decision_note_is_capped_with_a_marker
+test_long_decision_keeps_its_options
 test_explicit_resolution_closes_it
 test_later_unrelated_terminal_line_does_not_close_it
 test_reserved_key_namespace_is_owned_by_its_library

@@ -44,6 +44,9 @@
 # away record's lock is held from that recheck through the ref transaction so
 # a return cannot land between them. Every other local-only task refuses the
 # branch in both postures.
+# A landing is recorded on the task as meta landed_head= (the full id landed)
+# and landed_at= (epoch seconds), which bin/fm-dod-lib.sh's
+# fm_dod_local_ready_landed reads.
 # A change that touches a declared project's phone screens is refused until
 # its screen check in data/<task-id>/screens/ is complete, and its landing is
 # recorded for the nightly screen check (bin/fm-screen-check-lib.sh).
@@ -309,6 +312,29 @@ if [ "$merge_status" -ne 0 ]; then
     echo "error: local merge refused and checkout restoration failed in $PROJ" >&2
     exit 1
   }
+fi
+# Record the landing on the task, still under its meta lock: the full id that
+# landed and when, replacing any earlier landing of the same task. A reader of
+# the task (bin/fm-dod-lib.sh's fm_dod_local_ready_landed) then knows its newest
+# ready report is landed, so a worker that carries on after a ready report never
+# reads as waiting for landing. The rewrite is private (0600, as
+# bin/fm-pr-check.sh writes the record). A failed write leaves the landing intact.
+record_landing() {
+  local tmp line
+  tmp=$(mktemp "$STATE/.fm-merge-local-meta.XXXXXX") || return 1
+  if {
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in landed_head=*|landed_at=*) ;; *) printf '%s\n' "$line" ;; esac
+    done < "$META"
+    printf 'landed_head=%s\nlanded_at=%s\n' "$MERGE_HEAD" "$(date +%s)"
+  } > "$tmp" && mv -f -- "$tmp" "$META"; then
+    return 0
+  fi
+  rm -f -- "$tmp"
+  return 1
+}
+if [ "$merge_status" -eq 0 ] && ! record_landing; then
+  echo "warning: landed, but the landing record for $ID could not be written to its task record" >&2
 fi
 fm_lock_release "$MERGE_META_LOCK" || true
 MERGE_META_LOCK=

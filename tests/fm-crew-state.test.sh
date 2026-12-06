@@ -2647,6 +2647,40 @@ test_merged_pr_reads_done_under_captured_meta() {
   pass "recorded merged PR reads done under the fleet snapshot's captured meta"
 }
 
+# A local-only ready report already landed reads done with that said, so the
+# task waits only for cleanup; the same worker busy after it reads working.
+test_landed_local_only_done_says_it_landed() {
+  reset_fakes
+  local d sha out gen
+  d=$(new_case landed-local)
+  make_repo_on_branch "$d/wt" fm/landed
+  git -C "$d/wt" commit -q --allow-empty -m 'landed stage'
+  sha=$(git -C "$d/wt" rev-parse HEAD)
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/landed.meta" \
+    "window=fm:fm-landed" "worktree=$d/wt" "project=$d/wt" "branch=fm/landed" \
+    "kind=ship" "mode=local-only" "harness=claude"
+  printf 'done: ready in branch fm/landed at %s\n' "$sha" > "$d/state/landed.status"
+  FM_FAKE_AXI_STATUS=""
+  FM_FAKE_RUNS_LIST=""
+  FM_FAKE_BUSY=0
+  arm_idle_record "$d/state" landed
+  out=$(run_crew_state "$d" landed)
+  assert_contains "$out" "state: done" "an unlanded ready report must read done"
+  assert_not_contains "$out" "landed: waiting for cleanup" "an unlanded ready report must not read landed"
+  printf 'landed_head=%s\n' "$sha" >> "$d/state/landed.meta"
+  out=$(run_crew_state "$d" landed)
+  assert_contains "$out" "state: done" "a landed ready report must read done"
+  assert_contains "$out" "landed: waiting for cleanup" "a landed ready report must say it landed"
+  FM_FAKE_BUSY=1
+  gen=$("$ROOT/bin/fm-busy-event.sh" arm "$d/state" landed)
+  "$ROOT/bin/fm-busy-event.sh" apply "$d/state" landed busy --gen "$gen" \
+    --source claude-hook --event user-prompt-submit
+  out=$(run_crew_state "$d" landed)
+  assert_contains "$out" "state: working" "a worker carrying on after a landed report must read working"
+  pass "a landed local-only ready report reads done and landed, or working while the worker carries on"
+}
+
 test_no_mistakes_prevalidation_done_stays_done() {
   reset_fakes
   local d out
@@ -6971,6 +7005,7 @@ test_coarse_run_does_not_probe_other_branch_ci_log_for_ready_status
 test_other_branch_run_ignored
 test_unpushed_ship_done_is_blocked
 test_merged_pr_reads_done_under_captured_meta
+test_landed_local_only_done_says_it_landed
 test_no_mistakes_prevalidation_done_stays_done
 test_moved_remote_branch_without_named_head_is_blocked
 test_external_review_done_reads_ready

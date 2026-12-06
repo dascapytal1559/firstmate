@@ -325,6 +325,59 @@ test_routine_steer_never_closes() {
   pass "fm-send preserves decisions through routine work and refuses superseded terminal decisions"
 }
 
+# A steer without --resolve-key to a task with an open keyed decision or
+# blocker is still sent, with one warning naming the open keys and the close;
+# a task with nothing open, an answer that names its key, a supervisor's own
+# key on the task, and a send that fails draw no warning.
+run_send_err() {  # <fakebin> <home> <send-log> <stderr-file> <fm-send args...>
+  local fb=$1 home=$2 log=$3 err=$4; shift 4
+  : > "$log"
+  env PATH="$fb:$PATH" \
+    FM_ROOT_OVERRIDE="$home" FM_HOME="$home" FM_SEND_LOG="$log" FM_SEND_SETTLE=0 \
+    "$SEND" "$@" 2> "$err" >/dev/null
+}
+
+test_steer_without_key_warns_about_open_keys() {
+  local dir fb log home rc warn
+  dir="$TMP_ROOT/warn-open"; mkdir -p "$dir"
+  fb=$(make_stubs "$dir"); log="$dir/send.log"
+  home=$(setup_home warn-open)
+  fm_write_meta "$home/state/t4.meta" "window=sess:fm-t4" "kind=ship"
+  printf 'blocked [key=browser-route]: need a route\nneeds-decision [key=stacking]: pick one\n' > "$home/state/t4.status"
+
+  run_send_err "$fb" "$home" "$log" "$dir/err" t4 "open the window as documented"; rc=$?
+  expect_code 0 "$rc" "a steer to a task with open keys must still be sent"
+  [ -e "$home/state/t4.inbox/001.msg" ] || fail "the steer was not delivered"
+  warn=$(grep -F 'warning:' "$dir/err")
+  [ "$(printf '%s\n' "$warn" | grep -c .)" = 1 ] || fail "expected one warning line: $(cat "$dir/err")"
+  assert_contains "$warn" "t4 still has open: browser-route stacking" "the warning did not name the open keys"
+  assert_contains "$warn" "bin/fm-send.sh t4 --resolve-key <key>" "the warning did not say how to close one"
+  grep -F 'resolved' "$home/state/t4.status" >/dev/null && fail "a warned steer closed a decision"
+
+  # A send that fails prints its own error, never the warning in its place.
+  fm_write_meta "$home/state/t6.meta" "window=sess:fm-t6" "kind=ship"
+  printf 'blocked [key=creds]: need the deploy token\n' > "$home/state/t6.status"
+  : > "$home/state/t6.inbox"   # a FILE where the inbox dir must go
+  run_send_err "$fb" "$home" "$log" "$dir/err" t6 "keep going"; rc=$?
+  [ "$rc" -ne 0 ] || fail "a send with no inbox to write should fail"
+  grep -F 'warning:' "$dir/err" >/dev/null && fail "a failed send printed the open-keys warning: $(cat "$dir/err")"
+
+  run_send_err "$fb" "$home" "$log" "$dir/err" t4 --resolve-key browser-route "use the documented window"; rc=$?
+  expect_code 0 "$rc" "an answer naming its key must be sent"
+  grep -F 'warning:' "$dir/err" >/dev/null && fail "an answer that names its key drew the warning: $(cat "$dir/err")"
+
+  fm_write_meta "$home/state/t5.meta" "window=sess:fm-t5" "kind=ship"
+  printf 'needs-decision [key=pending-reply-abc]: a supervisor library key\nworking: on it\n' > "$home/state/t5.status"
+  run_send_err "$fb" "$home" "$log" "$dir/err" t5 "keep going"; rc=$?
+  expect_code 0 "$rc" "a steer to a task with only a supervisor key must be sent"
+  grep -F 'warning:' "$dir/err" >/dev/null && fail "a supervisor's own key drew the warning: $(cat "$dir/err")"
+  printf 'resolved [key=stacking]: answered\n' >> "$home/state/t4.status"
+  run_send_err "$fb" "$home" "$log" "$dir/err" t4 "keep going"; rc=$?
+  expect_code 0 "$rc" "a steer to a task with nothing open must be sent"
+  grep -F 'warning:' "$dir/err" >/dev/null && fail "a task with nothing open drew the warning: $(cat "$dir/err")"
+  pass "a steer without --resolve-key warns once about the task's open keys and is still sent"
+}
+
 test_not_open_key_refuses_before_send() {
   local dir fb log home err rc out
   dir="$TMP_ROOT/not-open"; mkdir -p "$dir"
@@ -1170,6 +1223,7 @@ test_refusal_keyed_resend_keeps_the_accepted_keys() {
 }
 
 test_answer_send_closes_open_decision
+test_steer_without_key_warns_about_open_keys
 test_answer_close_is_self_announced
 test_separate_resolve_key_answers_do_not_rewake
 test_listed_key_closes_a_trailing_token_blocker

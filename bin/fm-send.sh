@@ -231,7 +231,10 @@
 # delivered answer whose closing append fails exits nonzero with the exact
 # manual close command, leaving the decision open to re-surface (the safe
 # direction). A send without the flag never closes anything: a routine steer,
-# working:, or done: event still cannot clear a captain decision. The flag is
+# working:, or done: event still cannot clear a captain decision. A text send
+# without it to a task holding open keys of its own still sends, and once it
+# is delivered prints one warning on stderr naming those keys and the close.
+# The flag is
 # refused with --key, with an explicit backend target (no task ledger in this
 # home), and with an empty message.
 #
@@ -830,6 +833,24 @@ if [ -n "$RESOLVE_KEYS" ]; then
   done
 fi
 
+# A text steer without --resolve-key to a task that holds an open keyed
+# decision or blocker of its own (status_own_open_decisions) is sent as asked,
+# with one warning naming those keys and the close, since a steer that answers
+# or supersedes one leaves it open otherwise. Many steers legitimately do not
+# answer the open call, so this only warns, and only once the steer is
+# delivered (fm_send_warn_open_keys at each delivered exit), so the warning
+# never displaces a failed send's own error for a caller that reads one line.
+FM_SEND_OPEN_KEYS_WARNING=
+fm_send_warn_open_keys() {
+  [ -z "$FM_SEND_OPEN_KEYS_WARNING" ] || printf '%s\n' "$FM_SEND_OPEN_KEYS_WARNING" >&2
+}
+if [ -z "$RESOLVE_KEYS" ] && [ -n "$TARGET_SELECTOR" ] && [ -n "$TARGET_META" ] && [ "${1:-}" != "--key" ]; then
+  warn_task=$(fm_send_id_from_meta "$TARGET_META")
+  warn_keys=$(status_own_open_decisions "$STATE/$warn_task.status" 2>/dev/null | cut -f1 | awk 'NF' | paste -sd ' ' -) || warn_keys=
+  [ -z "$warn_keys" ] \
+    || FM_SEND_OPEN_KEYS_WARNING="warning: $warn_task still has open: $warn_keys; if this steer answers or supersedes one, close it with bin/fm-send.sh $warn_task --resolve-key <key> '<answer>' (a send without --resolve-key closes nothing)"
+fi
+
 # Close each answered decision in this home's ledger, only after the answer is
 # durably sent: enqueued on the inbox plane, submit-confirmed on the typed
 # plane. An append failure exits nonzero with the manual close
@@ -1170,6 +1191,7 @@ else
       fm_send_feed_resolved_holds "$RESOLVE_ANSWER_TEXT" || exit 1
       fm_send_follow_hold_keys || exit 1
     fi
+    fm_send_warn_open_keys
     exit 0
   fi
   if [ "$INBOX_PLANE" = 1 ]; then
@@ -1292,6 +1314,7 @@ else
          echo "fm-send: doorbell not typed because the agent in $T has exited; the steer is durably recorded at $INBOX_RECORD for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane" >&2
        fi ;;
     esac
+    fm_send_warn_open_keys
     exit 0
   fi
   # Slash commands open a completion popup in some TUIs (verified on codex);
@@ -1420,3 +1443,4 @@ else
   # disables it. Scoped to this path only, never the shared submit core.
   [ "${FM_SEND_SETTLE:-1}" = 0 ] || sleep "${FM_SEND_SETTLE:-1}"
 fi
+fm_send_warn_open_keys

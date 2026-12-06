@@ -233,10 +233,11 @@ fm_board_counts() {  # <task> <crew-state-line>
 
 # True when a finished ship's work is already in: bin/fm-crew-state.sh read its
 # PR merged, the merge poll recorded its recorded PR merged, or the commit its
-# newest ready report names is on a local-only project's default branch.
+# newest ready report names is landed (bin/fm-dod-lib.sh's
+# fm_dod_local_ready_landed).
 # Unreadable evidence is not landed.
 _fm_hold_ship_landed() {  # <state> <worker> <crew-state-line>
-  local state=$1 worker=$2 meta="$1/$2.meta" project branch ready head default
+  local state=$1 worker=$2 meta="$1/$2.meta"
   case "$3" in
     'state: done · source: run-step · run passed: PR merged'*|'state: done · source: run-step · checks green: PR merged'*)
       return 0
@@ -247,14 +248,7 @@ _fm_hold_ship_landed() {  # <state> <worker> <crew-state-line>
       "$FM_PR_PROVIDER" "$FM_PR_HOST" "$FM_PR_PATH" "$FM_PR_NUMBER"; then
     return 0
   fi
-  [ "$(fm_meta_get "$meta" mode)" = local-only ] || return 1
-  project=$(fm_meta_get "$meta" project)
-  [ -n "$project" ] || return 1
-  branch=$(fm_meta_get "$meta" branch)
-  ready=$(fm_dod_local_newest_ready "$state/$worker.status") || return 1
-  head=$(fm_dod_local_ready_head "$project" "$ready" "${branch:-fm/$worker}") || return 1
-  default=$(fm_dod_local_default_branch "$project") || return 1
-  git -C "$project" merge-base --is-ancestor "$head" "refs/heads/$default" 2>/dev/null
+  fm_dod_local_ready_landed "$state" "$worker"
 }
 
 # fm_ship_awaits_word <state> <worker> <crew-state-line>: exit 0 when the

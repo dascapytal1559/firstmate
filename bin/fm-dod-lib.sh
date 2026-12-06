@@ -969,6 +969,33 @@ fm_dod_local_newest_ready() {  # <status-file>
   [ -n "$last" ] && printf '%s\n' "$last"
 }
 
+# 0 when the commit a local-only task's ready report names is already on its
+# project's default branch: the report the worker wrote is landed, so the task
+# no longer waits for landing, whatever its newest line still says. <ready-line>
+# defaults to the task's newest ready report (fm_dod_local_newest_ready). The
+# landing bin/fm-merge-local.sh records on the task (meta landed_head=, the full
+# id it landed) answers without Git; otherwise the project clone answers, so a
+# landing made another way still counts. Anything unreadable is not landed.
+fm_dod_local_ready_landed() {  # <state> <task-id> [<ready-line>]
+  local state=$1 id=$2 ready=${3:-} meta="$1/$2.meta" note named landed project branch head default
+  [ -f "$meta" ] || return 1
+  [ "$(fm_dod_meta_value "$meta" mode)" = local-only ] || return 1
+  [ -n "$ready" ] || ready=$(fm_dod_local_newest_ready "$state/$id.status") || return 1
+  status_line_note "$ready" note
+  case "$note" in 'ready in branch '*' at '*) ;; *) return 1 ;; esac
+  named=${note#ready in branch * at }
+  named=${named%%[!0-9a-f]*}
+  [ "${#named}" -ge 7 ] || return 1
+  landed=$(fm_dod_meta_value "$meta" landed_head)
+  case "$landed" in "$named"*) return 0 ;; esac
+  project=$(fm_dod_meta_value "$meta" project)
+  [ -n "$project" ] || return 1
+  branch=$(fm_dod_meta_value "$meta" branch)
+  head=$(fm_dod_local_ready_head "$project" "$ready" "${branch:-fm/$id}") || return 1
+  default=$(fm_dod_local_default_branch "$project") || return 1
+  git -C "$project" merge-base --is-ancestor "$head" "refs/heads/$default" 2>/dev/null
+}
+
 # The project's default branch name: origin/HEAD's target, else main or master.
 fm_dod_local_default_branch() {  # <project>
   local ref branch

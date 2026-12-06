@@ -512,6 +512,8 @@ PRIMARY_HARNESS=$("$SCRIPT_DIR/fm-harness.sh" 2>/dev/null || printf unknown)
 . "$SCRIPT_DIR/fm-hold-reason-lib.sh"
 # shellcheck source=bin/fm-classify-lib.sh
 . "$SCRIPT_DIR/fm-classify-lib.sh"
+# shellcheck source=bin/fm-dod-lib.sh
+. "$SCRIPT_DIR/fm-dod-lib.sh"
 # shellcheck source=bin/fm-claude-local-lib.sh
 . "$SCRIPT_DIR/fm-claude-local-lib.sh"
 
@@ -1003,12 +1005,13 @@ EOF
 
 # A finished worker's held captain call at its current question: one line per
 # finished worker with a due call raised for it (the hold's origin), naming
-# the call and its hold reason, cut to one short line. A done line is written
+# the call and its hold reason, cut to one short line that keeps the call's
+# options (fm_cap_decision_var). A done line is written
 # once and goes stale as the work moves on, while the hold reason is revised
 # with it, so a reply about the call cites the question now asked. Reads the
 # backlog through bin/fm-fleet-snapshot.sh under the endpoint bound, at most
-# four lines of 360 characters; prints nothing when the read fails or no finished worker holds
-# a due call.
+# four lines of 360 characters, or up to twice that for options; prints nothing
+# when the read fails or no finished worker holds a due call.
 print_finished_calls() {  # <finished-ids, one per line>
   local ids snapshot lines line n
   ids=$(printf '%s' "$1" | awk 'NF' | jq -Rsc 'split("\n") | map(select(length > 0))' 2>/dev/null) || return 0
@@ -1026,7 +1029,7 @@ print_finished_calls() {  # <finished-ids, one per line>
   while IFS= read -r line; do
     n=$((n + 1))
     [ "$n" -le 4 ] || continue
-    fm_cap_line_var "    $line" 360
+    fm_cap_decision_var "    $line" 360
     printf '%s\n' "$FM_LINE_CAP_LINE"
   done <<EOF
 $lines
@@ -1043,11 +1046,14 @@ EOF
 # count of the workers running: every one whose endpoint answered alive,
 # whatever its newest line, since a worker paused on a job, a lock, or a
 # resolved line is still running; the finished ones among them are named in
-# that count, because they only wait for cleanup.
+# that count, because they only wait for cleanup. A local-only task whose
+# newest ready report is already landed (fm_dod_local_ready_landed) waits for no
+# landing: it is working while its endpoint is busy, since a worker carries on
+# after a ready report, and otherwise landed and waiting for cleanup.
 print_work_under_way() {
-  local meta id kind window endpoint_rc status line verb total=0 orphans='' read_out want_busy
+  local meta id kind window endpoint_rc status line verb total=0 orphans='' read_out want_busy landed
   local live=0 live_finished=0
-  local working='' finished='' deciding='' blocked='' paused='' failed='' fresh='' other='' mates='' dead='' unreadable='' unknown=''
+  local working='' finished='' landed_ids='' deciding='' blocked='' paused='' failed='' fresh='' other='' mates='' dead='' unreadable='' unknown=''
   local paused_verb=${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}
   local captain_held_verb=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}
   for meta in "$STATE"/*.meta; do
@@ -1058,6 +1064,7 @@ print_work_under_way() {
     window=$(fm_meta_get "$meta" window)
     verb=
     want_busy=0
+    landed=0
     if [ "$kind" != secondmate ]; then
       status="$STATE/$id.status"
       line=''
@@ -1072,6 +1079,10 @@ print_work_under_way() {
       # written its first line yet, and a note or a closed decision is no stop.
       # An idle worker keeps the group its line names.
       case "$verb" in ''|other) want_busy=1 ;; esac
+      if [ "$verb" = "done" ] && fm_dod_local_ready_landed "$STATE" "$id" "$line"; then
+        landed=1
+        want_busy=1
+      fi
     fi
     read_out=
     endpoint_rc=0
@@ -1098,8 +1109,13 @@ print_work_under_way() {
     [ "$endpoint_rc" -eq 0 ] || continue
     live=$((live + 1))
     case "$read_out" in *busy*) verb=working ;; esac
+    [ "$verb" != "done" ] || [ "$landed" -eq 0 ] || verb=landed
     case "$verb" in
       working) working="$working$id
+" ;;
+      landed)
+        live_finished=$((live_finished + 1))
+        landed_ids="$landed_ids$id
 " ;;
       done|"$captain_held_verb")
         # A captain-held line hands the call to another record and the worker
@@ -1136,6 +1152,7 @@ print_work_under_way() {
   fi
   summary_group working "$working"
   summary_group 'finished, waiting for cleanup or landing' "$finished"
+  summary_group 'landed, waiting for cleanup' "$landed_ids"
   print_finished_calls "$finished"
   summary_group 'open decision' "$deciding"
   summary_group blocked "$blocked"

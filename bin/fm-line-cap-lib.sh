@@ -13,7 +13,9 @@
 # Callers keep their own composite policy: fm-wake-drain.sh still owns the
 # OPEN DECISIONS global byte cap and its "N more omitted" disclosure, and
 # fm-session-start.sh still owns how many tail lines it prints per task. This
-# file owns only the per-line cut.
+# file owns only the per-line cut, and the variant for a line that carries a
+# call (fm_cap_decision_var), which never cuts the call's options: a reader
+# given a decision cut before its options reads the call as a finished result.
 #
 # The cap counts characters, so a plain-ASCII line - what status lines are in
 # practice - is bounded to the same number of bytes, and a multibyte character
@@ -41,6 +43,94 @@ fm_cap_line_var() {
   keep=$((max - ${#FM_LINE_CAP_SUFFIX}))
   [ "$keep" -ge 0 ] || keep=0
   FM_LINE_CAP_LINE="${line:0:$keep}$FM_LINE_CAP_SUFFIX"
+}
+
+# fm_options_start_var <text>: put in FM_OPTIONS_START the character offset at
+# which <text> starts offering a choice, or -1 when it offers none this rule
+# can see. Case is ignored. The earliest of: an "Options:" or "Choices:" label;
+# the word "pick" or "choose"; a first list item "(1)", "(1,", "(a)" or "(a,";
+# a bare "1)" or "a." item followed later by its "2)" or "b." sibling; and,
+# only when none of those is present, the clause (after the nearest ". ", "; "
+# or ": ") that says "recommend" or "(rec". No subshell: it runs per item.
+fm_options_start_var() {
+  local text=$1 at sep pre nocase=0
+  shopt -q nocasematch && nocase=1
+  shopt -s nocasematch
+  FM_OPTIONS_START=-1
+  _fm_options_first "$text" '(options?|choices?)[[:space:]]*:'
+  _fm_options_first "$text" '(^|[^[:alnum:]])(pick|choose)[[:space:]]' item
+  _fm_options_first "$text" '\((1|a)[),]'
+  [[ ! $text =~ (^|[[:space:]])1\)[[:space:]].*[[:space:]]2\)[[:space:]] ]] \
+    || _fm_options_first "$text" '(^|[[:space:]])1\)[[:space:]]' item
+  [[ ! $text =~ (^|[[:space:]])a\.[[:space:]].*[[:space:]]b\.[[:space:]] ]] \
+    || _fm_options_first "$text" '(^|[[:space:]])a\.[[:space:]]' item
+  if [ "$FM_OPTIONS_START" -ge 0 ] || [[ ! $text =~ recommend|\(rec ]]; then
+    [ "$nocase" -eq 1 ] || shopt -u nocasematch
+    return 0
+  fi
+  [ "$nocase" -eq 1 ] || shopt -u nocasematch
+  pre=${text%%"${BASH_REMATCH[0]}"*}
+  at=${#pre}
+  FM_OPTIONS_START=0
+  for sep in '. ' '; ' ': '; do
+    case "${text:0:$at}" in
+      *"$sep"*)
+        pre=${text:0:$at}
+        pre=${pre%"$sep"*}
+        [ $((${#pre} + 2)) -le "$FM_OPTIONS_START" ] || FM_OPTIONS_START=$((${#pre} + 2))
+        ;;
+    esac
+  done
+}
+
+# _fm_options_first <text> <ere> [item]: lower FM_OPTIONS_START to the
+# offset of the first match of <ere>, past the one character that may lead an item.
+_fm_options_first() {
+  local pre at
+  [[ $1 =~ $2 ]] || return 0
+  pre=${1%%"${BASH_REMATCH[0]}"*}
+  at=${#pre}
+  [ -z "${3:-}" ] || [[ ! ${1:$at:1} =~ [^[:alnum:]] ]] || at=$((at + 1))
+  [ "$FM_OPTIONS_START" -ge 0 ] && [ "$FM_OPTIONS_START" -le "$at" ] || FM_OPTIONS_START=$at
+}
+
+# fm_cap_decision_var <line> [<max>]: the cut for a line that carries a call -
+# an open decision or blocker, a captain call's question - put in
+# FM_LINE_CAP_LINE. It never cuts the call's options: a line at or under <max>
+# is kept whole, and a longer line that offers options (fm_options_start_var)
+# may run to twice <max>, its context before the options shortened first, to no
+# less than half of <max>, with " [...] " where context was cut, and the options
+# cut at their end only when they alone outrun that room. A longer line with no
+# options this rule can see is cut as fm_cap_line_var cuts it.
+fm_cap_decision_var() {
+  local line=$1 max=${2:-$FM_LINE_CAP_DEFAULT} total lede opts keep min sep=' [...] '
+  total=$((max * 2))
+  if [ "${#line}" -le "$max" ]; then
+    FM_LINE_CAP_LINE=$line
+    return 0
+  fi
+  fm_options_start_var "$line"
+  if [ "$FM_OPTIONS_START" -lt 0 ]; then
+    fm_cap_line_var "$line" "$max"
+    return 0
+  fi
+  if [ "${#line}" -le "$total" ] || [ "$FM_OPTIONS_START" -eq 0 ]; then
+    fm_cap_line_var "$line" "$total"
+    return 0
+  fi
+  lede=${line:0:$FM_OPTIONS_START}
+  opts=${line:$FM_OPTIONS_START}
+  min=$((max / 2))
+  keep=$((total - ${#sep} - ${#opts}))
+  if [ "${#lede}" -le "$min" ]; then
+    fm_cap_line_var "$opts" $((total - ${#lede}))
+    FM_LINE_CAP_LINE="$lede$FM_LINE_CAP_LINE"
+  elif [ "$keep" -ge "$min" ]; then
+    FM_LINE_CAP_LINE="${lede:0:$keep}$sep$opts"
+  else
+    fm_cap_line_var "$opts" $((total - ${#sep} - min))
+    FM_LINE_CAP_LINE="${lede:0:$min}$sep$FM_LINE_CAP_LINE"
+  fi
 }
 
 # fm_cap_line <line> [<max>]: the same cut, printed on stdout, for a caller that

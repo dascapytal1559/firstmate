@@ -2929,3 +2929,29 @@ What was built:
 - The always-loaded rules and the watch guide now say to start such a command only through the launcher.
 
 The evidence is five new tests in the launcher's suite (the detached start and its printed record, the named log, the guard, the ended and lost wakes, and the watcher waking with them) and new cases in the turn-end guard and session-start suites, all passing.
+
+## 107. A new session reads landed work, answered questions and whole calls (6 December 2026)
+
+![What a new session reads at startup, before and after: a landed worker still working now reads working, a message that leaves a question open warns, and a cut decision keeps its options](media/new-session-records.svg)
+
+The week-long new-session check the captain asked for on 4 December, to find each miss in a new session's replies and fix its cause until a change of session is seamless, found five misses in the 6 December 14:18 session.
+Three came from FirstMate's own records and startup summary, and those are fixed here; the other two were reading errors, not records.
+
+What was built:
+
+- A local-only landing is now recorded on the task: which commit landed and when.
+  The startup summary and the worker's current-state read no longer list a task as waiting for landing once its newest ready commit is landed, whether FirstMate landed it or it landed another way.
+  A worker still busy after that reads as working, since a long task carries on after each ready report; an idle one reads as landed and waiting only for cleanup.
+- A message to a worker that has an open question, sent without saying which question it answers, is still sent, with one warning naming the open questions and how to close one.
+  Many messages do not answer the open question, so it only warns.
+- A line that carries a call - an open decision in the startup summary or the supervision digest, or a finished worker's call - is never cut before its options.
+  When it is too long, the context before the options is shortened instead, and such a line may use up to twice the usual space.
+  If the worker wrote something newer after asking, the short summary now shows that newer line and then the options it asked.
+
+The choices made:
+
+- The landing record is a field on the task rather than a status line, so it never wakes FirstMate and never reads as the worker's own words.
+- Where options start is found from the shapes workers write: an "Options:" label, "pick" or "choose", numbered or lettered items, and otherwise the clause that recommends.
+  A long line with none of those is cut as before.
+
+The evidence is new regression tests in the landing, startup summary, worker state, message and open-decision suites, each pinning the case the check found: the landing record and a landing made another way, a landed worker that is busy or idle beside one still waiting, the warning and the cases that draw none, and a decision whose options and recommendation survive in every view.

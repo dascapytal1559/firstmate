@@ -3015,13 +3015,48 @@ EOF
   assert_contains "$out" "the number running): 14, of which 2 finished" "the live count or its finished share is wrong"
   # Every live worker sits in exactly one group, and the live count is their sum.
   running=$(printf '%s\n' "$out" | awk '
-    /^  (working|finished, waiting for cleanup or landing|open decision|blocked|paused|failed|no status yet|other status) \(/ {
+    /^  (working|finished, waiting for cleanup or landing|landed, waiting for cleanup|open decision|blocked|paused|failed|no status yet|other status) \(/ {
       match($0, /\([0-9]+\)/); total += substr($0, RSTART + 1, RLENGTH - 2) }
     END { print total + 0 }')
   [ "$running" -eq 14 ] || fail "the groups add up to $running, not the 14 live workers: $out"
   printf '%s\n' "$out" | grep -E '^  (working|open decision) \(' | grep -E 'task-1[56]' >/dev/null \
     && fail "a worker that is not running sits in a status group: $out"
   pass "a busy worker with no declared state counts as working, a handed-over call counts as finished, and the groups add up to the live count"
+}
+
+# A local-only task whose newest ready report is already landed waits for no
+# landing: busy, it is working (a worker carries on after a ready report);
+# idle, it is landed and waits only for cleanup. An unlanded report still waits.
+test_summary_does_not_list_landed_work_as_waiting_for_landing() {
+  local rec root home fakebin out state id group
+  command -v tasks-axi >/dev/null 2>&1 || { pass "skip: tasks-axi not found"; return; }
+  command -v node >/dev/null 2>&1 || { pass "skip: node not found"; return; }
+  rec=$(new_world summary-landed)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_summary_fleet "$root" "$home" "$fakebin"
+  state="$home/state"
+  for id in task-03 task-04 task-05; do
+    printf 'harness=claude\nmode=local-only\n' >> "$state/$id.meta"
+  done
+  printf 'landed_head=abc1234000000000000000000000000000000000\n' >> "$state/task-03.meta"
+  printf 'landed_head=abc1234000000000000000000000000000000000\n' >> "$state/task-04.meta"
+  arm_summary_busy_record "$state" task-03 busy
+  arm_summary_busy_record "$state" task-04 idle
+  arm_summary_busy_record "$state" task-05 idle
+
+  out=$(FM_FAKE_HARNESS_PID=$$ run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_summary_shape "$out" "a session start with landed work"
+  assert_contains "$out" "  working (3): task-01, task-02, task-03" "a worker carrying on after a landed report is not working"
+  assert_contains "$out" "  landed, waiting for cleanup (1): task-04" "an idle worker whose report landed is not landed"
+  group=$(summary_group_line "$out" 'finished, waiting for cleanup or landing')
+  assert_contains "$group" "task-05" "an unlanded ready report no longer waits for landing"
+  for id in task-03 task-04; do
+    assert_not_contains "$group" "$id" "$id is landed yet waits for landing"
+  done
+  assert_contains "$out" "the number running): 14, of which 6 finished" "a landed worker was miscounted among the finished"
+  pass "landed work is working or waiting for cleanup, never waiting for landing"
 }
 
 # A finished worker's held call shows its current question beside the worker,
@@ -4349,6 +4384,7 @@ test_runtime_bound_leaves_harness_ancestry_headroom
 test_codex_sessionstart_hook_chain_selects_the_codex_protocol
 test_summary_fits_its_budget_at_a_realistic_fleet
 test_summary_groups_a_live_worker_by_what_it_is_doing
+test_summary_does_not_list_landed_work_as_waiting_for_landing
 test_summary_names_a_finished_workers_call_at_its_current_question
 test_summary_truncated_before_its_rules_line_names_its_own_stages
 test_summary_falls_back_to_the_full_digest_loudly

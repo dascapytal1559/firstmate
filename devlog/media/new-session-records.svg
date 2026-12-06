@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="330" viewBox="0 0 960 330" font-family="-apple-system, Helvetica, Arial, sans-serif">
+  <rect width="960" height="330" fill="#ffffff"/>
+  <text x="24" y="34" font-size="20" font-weight="600" fill="#1f2328">What a new session reads at startup, before and after</text>
+  <text x="24" y="58" font-size="14" fill="#57606a">Illustration of the three records the 6 December check found out of date or cut short.</text>
+
+  <g font-size="13" fill="#1f2328">
+    <text x="24" y="96" font-weight="600" fill="#57606a">Before</text>
+    <text x="500" y="96" font-weight="600" fill="#57606a">After</text>
+
+    <rect x="24" y="110" width="452" height="52" rx="6" fill="#ffebe9" stroke="#cf222e"/>
+    <text x="36" y="131">finished, waiting for cleanup or landing: sweep</text>
+    <text x="36" y="151" fill="#57606a">its ready work was already landed; it was still working</text>
+    <rect x="500" y="110" width="436" height="52" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="512" y="131">working: sweep</text>
+    <text x="512" y="151" fill="#57606a">the landing is recorded on the task; idle, it reads landed</text>
+
+    <rect x="24" y="176" width="452" height="52" rx="6" fill="#ffebe9" stroke="#cf222e"/>
+    <text x="36" y="197">open: a blocker already answered by two messages</text>
+    <text x="36" y="217" fill="#57606a">neither message said which question it answered</text>
+    <rect x="500" y="176" width="436" height="52" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="512" y="197">warning: the task still has open: route</text>
+    <text x="512" y="217" fill="#57606a">a message that leaves a question open says so, and how to close it</text>
+
+    <rect x="24" y="242" width="452" height="64" rx="6" fill="#ffebe9" stroke="#cf222e"/>
+    <text x="36" y="263">dots: built as specced; small mixes now stack,</text>
+    <text x="36" y="281">pictures i [truncated]</text>
+    <text x="36" y="299" fill="#57606a">a three-way pick read as a finished result</text>
+    <rect x="500" y="242" width="436" height="64" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="512" y="263">dots: built as specced; small mixes [...] Options:</text>
+    <text x="512" y="281">(1, recommended) one line up to 8 dots; (2) ...; (3) ...</text>
+    <text x="512" y="299" fill="#57606a">the context is shortened, never the options</text>
+  </g>
+</svg>
