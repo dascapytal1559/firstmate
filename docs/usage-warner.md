@@ -4,8 +4,8 @@
 It is a warner, not a viewer: it never renders a live usage report, and it speaks only once when a configured window reaches a configured percentage of itself consumed.
 
 The read itself is not new.
-[`quota-axi`](configuration.md) is the one Claude-quota reader this fleet depends on, already exposing `--json`, `--full`, `--tui`, and `--no-credential-refresh`; this script runs that exact read (through `bin/fm-quota-axi-lib.sh`'s own provider-row join) and never re-implements it.
-Every call passes `--no-credential-refresh`, so the read is strictly read-only; the script never passes `--allow-keychain-prompt` or any other credential-refreshing flag.
+It runs the fleet's one quota read, [`bin/fm-quota.sh`](../bin/fm-quota.sh), which hands `quota-axi` the usage readings T3 Code already keeps ([Quota readings from T3](configuration.md#quota-readings-from-t3)), and joins the provider row through `bin/fm-quota-axi-lib.sh`; it never re-implements either.
+The read is strictly read-only: it touches no credential and asks no vendor, and the script never passes `--allow-keychain-prompt`.
 
 ## Opt-in is load-bearing
 
@@ -30,7 +30,7 @@ When the two overlap, they are serialized on `state/.usage-warner.lock`, and a c
 A window that crosses a configured threshold notifies once, stays quiet while it remains at or above that threshold, and re-arms the moment it next reads back below threshold (an account-level window's own reset does exactly this).
 Each directive is tracked on its own, so tiered thresholds on one window such as `five_hour:80` and `five_hour:95` each warn on their own crossing.
 Multiple windows crossing in the same read are batched into one notification rather than one per window.
-A standing read failure (`quota-axi` missing, `jq` missing, a malformed response, or a read that does not finish inside its bound) is reported once until it changes, the same contract `bin/fm-mail-check.sh` and `bin/fm-tool-update-check.sh` already use for their own standing checks.
+A standing read failure (`quota-axi` missing, `jq` missing, a malformed response, no usable T3 reading, or a read that does not finish inside its bound) is reported once until it changes, the same contract `bin/fm-mail-check.sh` and `bin/fm-tool-update-check.sh` already use for their own standing checks.
 The read bound is 10 seconds, or `FM_CHECK_TIMEOUT` minus 3 seconds when that is lower, so the watcher never kills the check first; when that leaves under 1 second the read is skipped and reported as not measured.
 
 ## Notification path
@@ -60,5 +60,5 @@ Install, refresh, or write any credential; read or render a live usage report; o
 Account or seat switching is explicitly out of scope: only the default account lane is ever read.
 
 It also does not stop or pace anything: crossing a threshold posts a warning and nothing else, so dispatch, running work, and merge behaviour are all unchanged.
-Its coverage is exactly what `quota-axi` can see locally.
-A plan or organisation spend cap that `quota-axi` does not report is therefore not covered by any threshold configured here, and surfaces only as an error in a harness pane; a silent warner means no configured window crossed, never that no cap is close.
+Its coverage is exactly what T3 Code reads and `quota-axi` reports from it.
+A plan or organisation spend cap that neither reports is therefore not covered by any threshold configured here, and surfaces only as an error in a harness pane; a silent warner means no configured window crossed, never that no cap is close.

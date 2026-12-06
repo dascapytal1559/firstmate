@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # Behavior tests for bin/fm-claude-account-quota.sh: each account declared in
-# config/claude-accounts is measured under its own CLAUDE_CONFIG_DIR and its
-# quota facts and uncertainty are printed, never a choice.
+# config/claude-accounts is measured from T3's reading of its own login folder
+# and its quota facts and uncertainty are printed, never a choice.
 #
-# A fake quota-axi answers from <root>/quota.json, the way the real
-# --profile-only read answers from that root's own credential file, and logs
-# the root and arguments of every read.
+# Every account folder is a fake T3 instance with a fresh reading, so
+# bin/fm-quota.sh answers it; the fake quota-axi answers from
+# <root>/quota.json and logs the root and arguments of every read
+# (tests/fixtures.sh owns both fakes).
 set -u
 
-# shellcheck source=tests/lib.sh
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=tests/fixtures.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
 
 TMP_ROOT=$(fm_test_tmproot fm-claude-account-quota)
 TOOL="$ROOT/bin/fm-claude-account-quota.sh"
@@ -20,19 +21,21 @@ new_case() {
   HOME_DIR="$CASE/home"
   FAKEBIN="$CASE/fakebin"
   mkdir -p "$HOME_DIR/config" "$FAKEBIN" "$CASE/user-home"
-  cat > "$FAKEBIN/quota-axi" <<SH
-#!/usr/bin/env bash
-printf '%s %s %s\n' "\${CLAUDE_CONFIG_DIR-unset}" "\${QUOTA_AXI_SNAPSHOT-unset}" "\$*" >> '$CASE/reads'
-[ ! -f "\$CLAUDE_CONFIG_DIR/sleep" ] || sleep "\$(cat "\$CLAUDE_CONFIG_DIR/sleep")"
-[ -f "\$CLAUDE_CONFIG_DIR/quota.json" ] || exit 1
-cat "\$CLAUDE_CONFIG_DIR/quota.json"
-[ ! -f "\$CLAUDE_CONFIG_DIR/exit-1" ] || exit 1
-SH
-  chmod +x "$FAKEBIN/quota-axi"
+  fm_test_fake_quota_axi_by_instance "$FAKEBIN/quota-axi" "$CASE/t3-map" "$CASE/reads"
+}
+
+# t3_login <dir>: the fake user's ~/.t3 gets an instance named after the login
+# folder <dir> that reads it (~/.claude is the ordinary login).
+t3_login() {
+  if [ "$1" = "$CASE/user-home/.claude" ]; then
+    fm_test_t3_reading "$CASE/user-home/.t3" ordinary claudeAgent "" "$CASE/t3-map" "$1"
+  else
+    fm_test_t3_reading "$CASE/user-home/.t3" "$(basename "$1")" claudeAgent "$1" "$CASE/t3-map" "$1"
+  fi
 }
 
 # account <dir> <all_models-percent> <all_models-spendPriority> [runway] [model-scope-spendPriority] [usableRunwaySeconds]
-# A Claude root whose profile-only read reports these numbers.
+# A Claude root whose T3 reading reports these numbers.
 account() {
   local dir=$1 pct=$2 sp=$3 runway=${4:-through_reset} model_sp=${5:-} seconds=${6:-}
   mkdir -p "$dir"
@@ -53,6 +56,7 @@ account() {
       }
     }]
   }' > "$dir/quota.json"
+  t3_login "$dir"
 }
 
 # rate_limited_account <dir>: a root whose read the vendor rate-limits, which
@@ -68,6 +72,7 @@ rate_limited_account() {
     }]
   }' > "$1/quota.json"
   : > "$1/exit-1"
+  t3_login "$1"
 }
 
 # RUN_ENV holds extra space-separated NAME=value pairs for the tool's environment.
@@ -94,9 +99,9 @@ test_two_accounts_print_their_own_rows() {
   assert_contains "$out" "row: $CASE/a  root=$CASE/a  scope=all_models  status=known  remaining=70%  spendPriority=0.2  runway=through_reset" "account a's own row should be shown"
   assert_contains "$out" "row: $CASE/b  root=$CASE/b  scope=all_models  status=known  remaining=60%  spendPriority=0.5  runway=through_reset" "account b's own row should be shown"
   assert_no_choice "$out"
-  assert_grep "$CASE/a unset --provider claude --profile-only --json" "$CASE/reads" "account a should be read in isolation under its own root"
-  assert_grep "$CASE/b unset --provider claude --profile-only --json" "$CASE/reads" "account b should be read in isolation under its own root"
-  pass "each declared account prints its own quota row, read under its own root"
+  assert_grep "$CASE/a|--provider claude --json" "$CASE/reads" "account a should be read in isolation from its own login's T3 reading"
+  assert_grep "$CASE/b|--provider claude --json" "$CASE/reads" "account b should be read in isolation from its own login's T3 reading"
+  pass "each declared account prints its own quota row, read from its own login's T3 reading"
 }
 
 test_the_model_scope_is_printed() {
@@ -123,24 +128,24 @@ test_exhausted_and_unreadable_accounts_print_facts() {
   out=$(run_tool)
   assert_contains "$out" "row: $CASE/spent  root=$CASE/spent  scope=all_models  status=known  remaining=0%  spendPriority=0.9  runway=through_reset" "a 0% account prints its facts"
   assert_contains "$out" "row: $CASE/dry  root=$CASE/dry  scope=all_models  status=known  remaining=40%  spendPriority=0.8  runway=exhausted_now" "an exhausted account prints its runway"
-  assert_contains "$out" "row: $CASE/unread  root=$CASE/unread  uncertainty: quota-axi could not read this account" "an unreadable account is disclosed uncertainty"
+  assert_contains "$out" "row: $CASE/unread  root=$CASE/unread  uncertainty: no T3 instance answers claude login $CASE/unread; reported unknown" "a login T3 does not read is disclosed uncertainty"
   assert_no_choice "$out"
   pass "exhausted, 0%, and unreadable accounts print facts and uncertainty without a verdict"
 }
 
-test_the_claude_read_timeout_is_honored() {
+test_the_read_timeout_is_honored() {
   local out
   new_case timeout
   account "$CASE/slow" 70 0.2
   printf '3\n' > "$CASE/slow/sleep"
   printf '%s\n' "$CASE/slow" > "$HOME_DIR/config/claude-accounts"
-  out=$(RUN_ENV="FM_CLAUDE_ACCOUNT_QUOTA_SECONDS=1" run_tool)
+  out=$(RUN_ENV="FM_ACCOUNT_QUOTA_SECONDS=1" run_tool)
   assert_contains "$out" "row: $CASE/slow  root=$CASE/slow  uncertainty: quota-axi could not read this account" \
-    "a read slower than FM_CLAUDE_ACCOUNT_QUOTA_SECONDS should be cut off as unreadable"
-  out=$(RUN_ENV="FM_CLAUDE_ACCOUNT_QUOTA_SECONDS=1 FM_ACCOUNT_QUOTA_SECONDS=10" run_tool)
+    "a read slower than FM_ACCOUNT_QUOTA_SECONDS should be cut off as unreadable"
+  out=$(RUN_ENV="FM_ACCOUNT_QUOTA_SECONDS=10" run_tool)
   assert_contains "$out" "row: $CASE/slow  root=$CASE/slow  scope=all_models  status=known  remaining=70%" \
-    "FM_ACCOUNT_QUOTA_SECONDS should take precedence over FM_CLAUDE_ACCOUNT_QUOTA_SECONDS"
-  pass "FM_CLAUDE_ACCOUNT_QUOTA_SECONDS bounds a Claude read unless FM_ACCOUNT_QUOTA_SECONDS overrides it"
+    "a read inside FM_ACCOUNT_QUOTA_SECONDS should be measured"
+  pass "FM_ACCOUNT_QUOTA_SECONDS bounds each account read"
 }
 
 test_projected_runway_prints_its_seconds() {
@@ -183,7 +188,7 @@ test_ordinary_is_measured_from_the_default_root() {
   out=$(run_tool)
   assert_contains "$out" "row: ordinary  root=$CASE/user-home/.claude  scope=all_models  status=known  remaining=50%  spendPriority=0.3" "the ordinary account should be measurable"
   assert_no_choice "$out"
-  assert_grep "$CASE/user-home/.claude unset" "$CASE/reads" "ordinary should be read from ~/.claude"
+  assert_grep "unset|--provider claude --json" "$CASE/reads" "ordinary should be read from the T3 instance with no homePath"
   pass "ordinary is measured from the default ~/.claude root"
 }
 
@@ -204,7 +209,7 @@ test_absent_or_malformed_lists_refuse() {
 test_two_accounts_print_their_own_rows
 test_the_model_scope_is_printed
 test_exhausted_and_unreadable_accounts_print_facts
-test_the_claude_read_timeout_is_honored
+test_the_read_timeout_is_honored
 test_projected_runway_prints_its_seconds
 test_a_rate_limited_account_names_the_vendor_reason
 test_ordinary_is_measured_from_the_default_root

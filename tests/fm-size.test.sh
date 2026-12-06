@@ -3,15 +3,20 @@
 # finish, due, report and refit, and bin/fm-spawn.sh starting on the picked
 # account or deferring a start no account has room for.
 #
-# A fake quota-axi answers with a quota-axi --json snapshot fixture from
-# <login-folder>/quota.json and logs every read; FM_SIZE_NOW pins the clock.
-# No test reads a real account.
+# Every account's login folder is a fake T3 instance with a fresh reading, so
+# bin/fm-quota.sh answers it; the fake quota-axi then answers with a quota-axi
+# --json snapshot fixture from <login-folder>/quota.json and logs every read
+# (tests/fixtures.sh owns both fakes). FM_SIZE_NOW pins the clock. No test
+# reads a real account.
 set -u
 
 # shellcheck source=tests/fixtures.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
 
 TMP_ROOT=$(fm_test_tmproot fm-size)
+# T3 keeps a homePath exactly as written, ~ included; the literal is the point.
+# shellcheck disable=SC2088
+TILDE_THIRD='~/third'
 TOOL="$ROOT/bin/fm-size.sh"
 NOW=1794800000
 unset QUOTA_AXI_SNAPSHOT QUOTA_AXI_CLAUDE_PROFILES T3CODE_HOME ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN FM_T3CODE_SPAWN_INSTANCE
@@ -19,13 +24,7 @@ unset QUOTA_AXI_SNAPSHOT QUOTA_AXI_CLAUDE_PROFILES T3CODE_HOME ANTHROPIC_API_KEY
 # make_fakes <fakebin> <case-dir>: quota-axi from fixtures, and a claude whose
 # sign-in check passes for a root holding .credentials.json.
 make_fakes() {
-  cat > "$1/quota-axi" <<SH
-#!/usr/bin/env bash
-printf '%s|%s\n' "\${CLAUDE_CONFIG_DIR-unset}" "\$*" >> '$2/reads'
-dir=\${CLAUDE_CONFIG_DIR:-'$2/ordinary'}
-[ -f "\$dir/quota.json" ] || exit 1
-cat "\$dir/quota.json"
-SH
+  fm_test_fake_quota_axi_by_instance "$1/quota-axi" "$2/t3-map" "$2/reads"
   cat > "$1/claude" <<SH
 #!/usr/bin/env bash
 if [ "\${1:-}" = auth ] && [ "\${2:-}" = status ]; then
@@ -34,15 +33,18 @@ if [ "\${1:-}" = auth ] && [ "\${2:-}" = status ]; then
 fi
 printf 'CLAUDE_CONFIG_DIR=%s\n' "\${CLAUDE_CONFIG_DIR-unset}" > '$2/claude-worker'
 SH
-  chmod +x "$1/quota-axi" "$1/claude"
+  chmod +x "$1/claude"
 }
 
-# new_case <name> -> sets CASE HOME_DIR FAKEBIN USER_HOME
+# new_case <name> -> sets CASE HOME_DIR FAKEBIN USER_HOME, and T3_FIX, the T3
+# data folder `account` registers each login folder in (~/.t3 of the fake
+# user, the one a tmux start reads; empty registers nothing).
 new_case() {
   CASE="$TMP_ROOT/$1"
   HOME_DIR="$CASE/home"
   FAKEBIN="$CASE/fakebin"
   USER_HOME="$CASE/user-home"
+  T3_FIX="$USER_HOME/.t3"
   mkdir -p "$HOME_DIR/config" "$HOME_DIR/state" "$HOME_DIR/data" "$FAKEBIN" "$USER_HOME"
   make_fakes "$FAKEBIN" "$CASE"
 }
@@ -68,7 +70,9 @@ sizing_config() {
 }
 
 # account <dir> <five|-> <five-reset-min> <week> <week-reset-hours> [fable|-] [spendPriority|unknown]
-# The all_models scope's spendPriority defaults to 1.
+# The all_models scope's spendPriority defaults to 1. <dir> is a login folder,
+# $CASE/ordinary standing for the ordinary login; T3_FIX gets an instance
+# named after it that reads that login.
 account() {
   local dir=$1 five=$2 five_min=$3 week=$4 week_h=$5 fable=${6:--} spend=${7:-1}
   mkdir -p "$dir"
@@ -80,6 +84,8 @@ account() {
       quotaSemantics: {status: "known", effectiveAvailability: [{scope: "all_models", status: "known",
         effectivePercentRemaining: ($week | tonumber), runway: {status: "through_reset"},
         selection: (if $spend == "unknown" then {status: "unknown"} else {status: "known", spendPriority: ($spend | tonumber)} end)}]}}]}' > "$dir/quota.json"
+  [ -z "$T3_FIX" ] || fm_test_t3_reading "$T3_FIX" "$(basename "$dir")" claudeAgent \
+    "$([ "$dir" = "$CASE/ordinary" ] || printf '%s' "$dir")" "$CASE/t3-map" "$dir"
 }
 
 run_tool() {
@@ -121,7 +127,7 @@ test_fit_picks_the_highest_spend_priority() {
     fail "the start record names the decision, the account, the class and the spendPriority used: $(last_record)"
   [ "$(last_record | jq -c '[.accounts[].spend.value]')" = "[0.4,-0.3]" ] || fail "the record keeps every account's spendPriority: $(last_record)"
   [ "$(last_record | jq '.accounts | length')" = 2 ] || fail "the record keeps every account's reading"
-  assert_grep "$CASE/a1|--provider claude --json --no-credential-refresh --max-age 120s" "$CASE/reads" "each account is read once, read-only, through quota-axi's cache"
+  assert_grep "$CASE/a1|--provider claude --json" "$CASE/reads" "each account is read once, from T3's reading of its login"
   pass "a job that fits starts on the fitting account with the highest spendPriority, not the soonest reset, and the pick is recorded"
 }
 
@@ -313,7 +319,7 @@ test_unmeasured_account_proceeds_with_a_warning() {
   mkdir -p "$CASE/a2"
   out=$(pick um-1); rc=$?
   expect_code 0 "$rc" "an unmeasured account does not block: $out"
-  assert_contains "$out" "sizing: $CASE/a2 (big) | not measured: quota-axi could not measure it" "the unmeasured account is named"
+  assert_contains "$out" "sizing: $CASE/a2 (big) | not measured: no T3 instance answers claude login $CASE/a2; reported unknown" "the unmeasured account is named with T3's reason"
   assert_contains "$out" "could not be measured, starting there with a warning" "the decision says why"
   [ "$(last_record | jq -r '.warning')" = true ] || fail "the warning is recorded"
   pass "when no measured account fits, an account that could not be measured is used with a warning"
@@ -352,16 +358,16 @@ test_t3_accounts_are_instances_with_their_own_login_folders() {
   new_case t3
   sizing_config '[{"id":"claudeAgent","plan":"big"},{"id":"claudeThird","plan":"small"}]'
   jq --arg t3 "$CASE/t3" '. + {t3_home: $t3}' "$HOME_DIR/config/worker-sizing.json" > "$CASE/c" && mv "$CASE/c" "$HOME_DIR/config/worker-sizing.json"
-  mkdir -p "$CASE/t3/userdata"
-  jq -n '{providerInstances: {claudeAgent: {driver: "claudeAgent", config: {}}, claudeThird: {driver: "claudeAgent", config: {homePath: "~/third"}}}}' \
-    > "$CASE/t3/userdata/settings.json"
+  T3_FIX=
   account "$CASE/ordinary" - 0 50 48
   account "$USER_HOME/third" 50 300 50 24
+  fm_test_t3_reading "$CASE/t3" claudeAgent claudeAgent "" "$CASE/t3-map" "$CASE/ordinary"
+  fm_test_t3_reading "$CASE/t3" claudeThird claudeAgent "$TILDE_THIRD" "$CASE/t3-map" "$USER_HOME/third"
   out=$(run_tool pick --task t3-1 --kind scout --model default --effort default --backend t3code 2>"$CASE/err"); rc=$?
   expect_code 0 "$rc" "a T3 start is sized: $(cat "$CASE/err")"
   assert_equals claudeThird "$out" "the pick is a T3 instance id"
   assert_grep "unset|--provider" "$CASE/reads" "an instance with no homePath is read as the ordinary login"
-  assert_grep "$USER_HOME/third|--provider" "$CASE/reads" "an instance is read under its own login folder"
+  assert_grep "$TILDE_THIRD|--provider" "$CASE/reads" "an instance is read under its own login folder"
   assert_contains "$(cat "$CASE/err")" "(scout opus high sized as ship opus high, same model and effort)" "a default model and effort use the table's defaults"
   pass "on T3 Code each account is a provider instance read under its own login folder"
 }
@@ -376,12 +382,13 @@ test_t3_data_folder_is_the_signed_in_servers() {
   printf 'env-other\n' > "$USER_HOME/.t3/userdata/environment-id"
   printf 'env-fork\n' > "$USER_HOME/.t3-fork/userdata/environment-id"
   jq -n '{providerInstances: {claudeThird: {driver: "claudeAgent", config: {homePath: "~/wrong"}}}}' > "$USER_HOME/.t3/userdata/settings.json"
-  jq -n '{providerInstances: {claudeThird: {driver: "claudeAgent", config: {homePath: "~/third"}}}}' > "$USER_HOME/.t3-fork/userdata/settings.json"
+  T3_FIX=
   account "$USER_HOME/third" 50 300 50 24
+  fm_test_t3_reading "$USER_HOME/.t3-fork" claudeThird claudeAgent "$TILDE_THIRD" "$CASE/t3-map" "$USER_HOME/third"
   out=$(run_tool pick --task disc-1 --kind ship --model claude-opus-5-5 --effort high --backend t3code 2>&1); rc=$?
   expect_code 0 "$rc" "the signed-in server's settings are found without t3_home: $out"
   assert_contains "$out" "sizing: start claudeThird" "the instance is measured"
-  assert_grep "$USER_HOME/third|" "$CASE/reads" "the login folder comes from the folder whose environment id matches the credential"
+  assert_grep "$TILDE_THIRD|" "$CASE/reads" "the login folder comes from the folder whose environment id matches the credential"
   pass "without t3_home, T3's data folder is the one whose environment id matches the signed-in server"
 }
 
@@ -437,6 +444,8 @@ new_spawn_case() {
   PROJ="$CASE/project"
   WT="$CASE/wt"
   FAKEBIN=$(fm_test_make_spawn_fakebin "$CASE/fake")
+  # fm_test_run_spawn runs with HOME at $HOME_DIR/user-home.
+  T3_FIX="$HOME_DIR/user-home/.t3"
   make_fakes "$FAKEBIN" "$CASE"
   fm_test_spawn_home "$HOME_DIR" claude
   fm_git_worktree "$PROJ" "$WT" "wt-$1"

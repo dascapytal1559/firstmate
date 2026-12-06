@@ -151,6 +151,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-parked-pile.sh`      | Single owner of the captain's parked pile: park an item with his words and no date, bring it back exactly as it was, and list the pile (see [configuration.md](configuration.md#parked)) |
 | `fm-tasks-axi-lib.sh`    | Shared backlog-backend selector and `tasks-axi` compatibility probe                  |
 | `fm-backlog-transition-lib.sh` | Pair task-record changes with their backlog transitions and replay interrupted closes |
+| `fm-quota.sh`            | Every FirstMate quota read: hand `quota-axi` the usage readings T3 Code already keeps, so no vendor is asked twice (see [configuration.md](configuration.md#quota-readings-from-t3)) |
 | `fm-quota-axi-lib.sh`    | Shared `quota-axi` compatibility floor and quota snapshot schema validation           |
 | `fm-credential-source-lib.sh` | Single owner of the declared credential-source schema and its adapters, read by `fm-dispatch-resolve.sh` and checked by `fm-bootstrap.sh` |
 | `fm-quota-choose.sh`     | Choose the first candidate with known positive quota from an ordered harness:model list |

@@ -12,6 +12,8 @@ set -u
 
 BASE_PATH=${FM_TEST_BASE_PATH:-/usr/bin:/bin:/usr/sbin:/sbin}
 TMP_ROOT=$(fm_test_tmproot fm-capacity)
+# fm-quota.sh reads T3 readings from here: none, so no real T3 folder is read.
+export T3CODE_HOME="$TMP_ROOT/no-t3"
 CAPACITY="$ROOT/bin/fm-capacity.sh"
 
 # make_home <name> <ship-count> <secondmate-count>: a home with that many

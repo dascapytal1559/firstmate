@@ -5,8 +5,8 @@
 # Usage:
 #   fm-claude-account-quota.sh [--model <model>]
 #
-# Each entry is read with CLAUDE_CONFIG_DIR=<root> quota-axi --provider claude
-# --profile-only --json, `ordinary` meaning ~/.claude. Prints a
+# Each entry is read from T3's saved reading of that login with
+# bin/fm-quota.sh --login claude:<root>, `ordinary` meaning ~/.claude. Prints a
 # `claude-account-quota:` block of facts and never picks an account.
 # bin/fm-account-quota-lib.sh owns the read, the output rows, and the exit
 # codes; bin/fm-codex-account-quota.sh is the Codex counterpart.

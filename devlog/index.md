@@ -2955,3 +2955,33 @@ The choices made:
   A long line with none of those is cut as before.
 
 The evidence is new regression tests in the landing, startup summary, worker state, message and open-decision suites, each pinning the case the check found: the landing record and a landing made another way, a landed worker that is busy or idle beside one still waiting, the warning and the cases that draw none, and a decision whose options and recommendation survive in every view.
+
+## 108. Every quota read comes from T3 Code's own readings (6 December 2026)
+
+The ask, in the captain's words:
+
+> I wonder if we can unify the two. I know Axes are extremely token efficient, so yeah, you tell me.
+>
+> Yeah. Do it properly. Evaluate the token efficiency as well.
+
+T3 Code already reads every provider's usage limits about every five minutes, for every Claude, Codex, Antigravity and Grok instance it runs.
+FirstMate was asking the same vendors again with quota-axi: at every dispatch, for every account a worker could start on, before every Fable start, and in its hourly quota log.
+
+What was built:
+
+- One script, `bin/fm-quota.sh`, turns T3's saved readings into a quota-axi snapshot and runs quota-axi on it.
+  quota-axi still computes the spend priority, runway, pace and its short report, so nothing about how a route or an account is chosen changed.
+- Dispatch intake, typed dispatch resolution, worker sizing, the Fable floor, the account quota tools, lane capacity, the quota event source and the usage warner all read through it, and none of them asks a vendor any more.
+- Each reading keeps its real time, which quota-axi shows as "last refreshed".
+  A reading over ten minutes old, one T3 marked unavailable, and an instance T3 saved signed out are reported unknown with a one-line reason, never as fresh.
+  There is no fallback to a live read: when T3 is not running, quota is unknown.
+- Antigravity's Gemini windows are now known quota for the Antigravity worker, where the live read could not measure Antigravity at all; its Claude and GPT windows stay a separate Antigravity scope and never count toward a Claude account.
+- The three Claude accounts are separate lanes in one report, the standing account being the ordinary row.
+
+The evidence:
+
+- T3's numbers matched the live vendor read on the same morning: Claude 45 percent left, Codex 94, Grok 95.
+- A quota read now takes about 0.15 seconds instead of 0.8 to 0.9 seconds, and the intake report grew from about 385 to 570 tokens, because it now carries the Antigravity and extra Claude rows the old read could not.
+- Reading T3's saved files directly instead would cost about 89,000 tokens for every provider, or 17,000 for one Claude account, and would still lack the spend priority.
+- About 26 vendor requests an hour on an ordinary week of starts go away, and 4 more once the private hourly quota log moves to the new read.
+- New regression tests cover the mapping for each provider, the age and sign-out reasons, the Claude lanes, the one-account reads, and, where quota-axi is installed, that the real quota-axi reads the snapshot offline.

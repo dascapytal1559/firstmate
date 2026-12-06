@@ -7,18 +7,16 @@
 #
 # fm_account_quota_report <harness> <config-dir> <model>
 # For every declared entry, in file order, runs
-#   <VAR>=<root> quota-axi --provider <harness> --profile-only --json
-# where <VAR> is CLAUDE_CONFIG_DIR or CODEX_HOME and <root> is the entry's own
-# directory, or ~/.claude or ~/.codex for `ordinary`. --profile-only reads only
-# that root's credential file (no Keychain, refresh, fallback, or cache), so
-# each row is that account's own quota and never the ambient account's; a root
-# quota-axi cannot read there, such as an `ordinary` Claude login kept in the
-# macOS Keychain, is reported unmeasured. QUOTA_AXI_SNAPSHOT is removed from
-# each read so a fixture for one account cannot answer for all. quota-axi exits
-# nonzero when it cannot measure a provider, for example when the vendor
-# rate-limits the quota endpoint, yet still prints a valid snapshot naming that
-# state; such a snapshot is kept, so the account is reported unmeasured with the
-# vendor's own reason rather than as an unreadable root.
+#   bin/fm-quota.sh --login <harness>:<root> --provider <harness> --json
+# where <root> is the entry's own directory, or ~/.claude or ~/.codex for
+# `ordinary`: the reading T3 keeps for the T3 instance of that runner whose
+# login folder is <root>, so each row is that account's own quota and never
+# another's, and nothing asks the vendor. A root no T3 instance reads, or whose
+# reading is too old, is reported unmeasured with bin/fm-quota.sh's own reason
+# (its first stderr line). fm-quota.sh exits nonzero when it cannot answer the
+# provider yet still prints a valid snapshot naming that state; such a
+# snapshot is kept, so the account is reported unmeasured with that reason
+# rather than as an unreadable root.
 #
 # Each entry binds to its own snapshot's <harness> row and to the scopes that
 # bound <model>: all_models/all_products plus model:<id> and product:<id> for
@@ -46,8 +44,7 @@
 # credential, or changes any home or account file. bin/fm-spawn.sh runs the
 # sign-in check for the account a launch names.
 #
-# FM_ACCOUNT_QUOTA_SECONDS bounds each read (default 60); for Claude, the older
-# FM_CLAUDE_ACCOUNT_QUOTA_SECONDS is honored when FM_ACCOUNT_QUOTA_SECONDS is unset.
+# FM_ACCOUNT_QUOTA_SECONDS bounds each read (default 60).
 
 # shellcheck source=bin/fm-worker-account-lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-worker-account-lib.sh"
@@ -55,14 +52,13 @@
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-quota-axi-lib.sh"
 
 fm_account_quota_report() {
-  local harness=$1 config=$2 model=$3 file var listed work entry root error rc=0 seconds=60
-  [ "$harness" != claude ] || seconds=${FM_CLAUDE_ACCOUNT_QUOTA_SECONDS:-60}
-  seconds=${FM_ACCOUNT_QUOTA_SECONDS:-$seconds}
+  local harness=$1 config=$2 model=$3 file listed work entry root error rc=0
+  local quota note seconds=${FM_ACCOUNT_QUOTA_SECONDS:-60}
+  quota="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-quota.sh"
   file=$(fm_worker_account_list_file "$harness") || {
     printf 'error: %s has no declared account list\n' "$harness" >&2
     return 2
   }
-  var=$(fm_worker_account_root_var "$harness")
   command -v jq >/dev/null 2>&1 || { printf 'error: jq is required\n' >&2; return 2; }
   listed=$(fm_worker_account_list "$harness" "$config") || return 2
   [ -n "$listed" ] || {
@@ -86,12 +82,17 @@ fm_account_quota_report() {
     root=$entry
     [ "$entry" != ordinary ] || root="${HOME:?HOME is required to measure the ordinary account}/.$harness"
     error=
-    if fm_run_timed "$seconds" env -u QUOTA_AXI_SNAPSHOT "$var=$root" \
-        quota-axi --provider "$harness" --profile-only --json > "$work/snapshot.json" 2>/dev/null </dev/null; then
+      : > "$work/note"
+    if fm_run_timed "$seconds" "$quota" --login "$harness:$root" --provider "$harness" --json \
+        > "$work/snapshot.json" 2> "$work/note" </dev/null; then
       fm_quota_json_valid < "$work/snapshot.json" || error="quota-axi returned an invalid snapshot"
     elif ! fm_quota_json_valid < "$work/snapshot.json"; then
       error="quota-axi could not read this account"
     fi
+    # fm-quota.sh's own reason (no T3 instance reads this login, or its
+    # reading is too old) explains an unmeasured account best.
+    note=$(sed -n 's/^fm-quota: //p' "$work/note" | head -1)
+    [ -z "$note" ] || error=$note
     if [ -n "$error" ]; then
       jq -cn --arg account "$entry" --arg root "$root" --arg error "$error" '{account: $account, root: $root, error: $error}'
     else

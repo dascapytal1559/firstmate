@@ -96,8 +96,8 @@
 #     an away record exists, else macOS HID idle time under the threshold is
 #     present and at or over it idle; anything unreadable is unknown),
 #   quota null | {provider, runway} (the all_models runway status from
-#     quota-axi --json --provider <p> --max-age 15m, bounded to 5 s; unknown
-#     when it cannot be read),
+#     bin/fm-quota.sh --json --provider <p>, T3's saved reading, bounded to
+#     5 s; unknown when it cannot be read or T3 has none young enough),
 #   limits {min_avail_gb, min_disk_gb, max_load1} (null when unset),
 #   verdict {admit, free_lanes, reasons[]}.
 # verdict.admit is true only with a valid cap, lanes under it, and no
@@ -1294,7 +1294,7 @@ if [ -n "$quota_provider" ]; then
   if command -v quota-axi >/dev/null 2>&1; then
     # shellcheck source=bin/fm-timeout-lib.sh
     . "$SCRIPT_DIR/fm-timeout-lib.sh"
-    qout=$(fm_run_timed "$QUOTA_TIMEOUT" quota-axi --json --provider "$quota_provider" --max-age 15m 2>/dev/null) || qout=
+    qout=$(fm_run_timed "$QUOTA_TIMEOUT" "$SCRIPT_DIR/fm-quota.sh" --json --provider "$quota_provider" 2>/dev/null) || qout=
     v=$(printf '%s' "$qout" | jq -r --arg p "$quota_provider" '
       [.providers[]? | select(.provider == $p) | .quotaSemantics.effectiveAvailability[]?
        | select(.scope == "all_models") | .runway.status | strings] | first // empty' 2>/dev/null) || v=

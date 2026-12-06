@@ -7,7 +7,7 @@
 #
 # Generic reporters, temp roots, git fixtures, and fail/pass/fm_test_cleanup
 # come from tests/lib.sh, pulled in below. This file owns the shared fake
-# no-mistakes, gh, gh-axi, tmux, ssh, and spawn-world helpers. Wake-queue mocks
+# no-mistakes, gh, gh-axi, tmux, ssh, T3 usage reading, and spawn-world helpers. Wake-queue mocks
 # stay in wake-helpers.sh; secondmate-lifecycle mocks stay in
 # secondmate-helpers.sh.
 #
@@ -366,6 +366,58 @@ printf '%s\n' "${1:-}" >> "${FM_SLEEP_LOG:-/dev/null}"
 exit 0
 SH
   chmod +x "$fakebin/sleep"
+}
+
+# --- fake T3 usage readings -------------------------------------------------
+
+# fm_test_t3_reading <t3-home> <instance> <driver> <homePath> <map-file> <fixture-dir>
+# Registers a T3 provider instance (driver claudeAgent or codex) in
+# <t3-home>/userdata/settings.json with that homePath ("" is the ordinary
+# login) and saves a fresh usage reading for it in <t3-home>/caches, the
+# shape bin/fm-quota.sh reads. The reading's one weekly window is a
+# placeholder: the stub below answers from <fixture-dir>/quota.json, found
+# through the line "<instance><TAB><homePath or unset><TAB><fixture-dir>" this
+# appends to <map-file>.
+fm_test_t3_reading() {
+  local t3=$1 instance=$2 driver=$3 home=$4 map=$5 dir=$6 settings window
+  settings="$t3/userdata/settings.json"
+  mkdir -p "$t3/userdata" "$t3/caches"
+  [ -f "$settings" ] || printf '{"providerInstances":{}}\n' > "$settings"
+  jq --arg i "$instance" --arg d "$driver" --arg h "$home" \
+    '.providerInstances[$i] = {driver: $d, enabled: true, config: {homePath: $h}}' "$settings" > "$settings.tmp" &&
+    mv "$settings.tmp" "$settings"
+  case "$driver" in
+    codex) window='{"id":"primary","kind":"weekly","label":"Weekly","usedPercent":10,"windowDurationMins":10080}' ;;
+    *) window='{"id":"seven_day","kind":"weekly","label":"Weekly","usedPercent":10,"windowDurationMins":10080}' ;;
+  esac
+  jq -n --arg i "$instance" --arg d "$driver" --arg at "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" --argjson w "$window" \
+    '{instanceId: $i, driver: $d, enabled: true, auth: {email: "\($i)@example.test"},
+      usageLimits: {checkedAt: $at, windows: [$w]}}' > "$t3/caches/$instance.json"
+  printf '%s\t%s\t%s\n' "$instance" "${home:-unset}" "$dir" >> "$map"
+}
+
+# fm_test_fake_quota_axi_by_instance <stub-path> <map-file> <reads-log>
+# Writes a quota-axi stub for code that reads quota through bin/fm-quota.sh.
+# It finds the T3 instance that answered from the snapshot fm-quota.sh hands
+# it (state.sourcesTried "t3:<instance>"), logs "<homePath or unset>|<args>",
+# and answers from that instance's <fixture-dir>/quota.json: a file `sleep`
+# there delays the answer by its seconds and a file `exit-1` makes it exit 1
+# after answering. A snapshot no instance answers, or a fixture directory
+# with no quota.json, exits 1 with no output.
+fm_test_fake_quota_axi_by_instance() {
+  cat > "$1" <<SH
+#!/usr/bin/env bash
+instance=\$(jq -r '.providers[0].state.sourcesTried[0] // "" | ltrimstr("t3:")' "\${QUOTA_AXI_SNAPSHOT:-/dev/null}" 2>/dev/null)
+line=\$(awk -F '\t' -v i="\$instance" '\$1 == i { l = \$0 } END { print l }' '$2' 2>/dev/null)
+label=\$(printf '%s' "\$line" | cut -f2)
+dir=\$(printf '%s' "\$line" | cut -f3)
+printf '%s|%s\n' "\${label:-none}" "\$*" >> '$3'
+[ -n "\$dir" ] && [ -f "\$dir/quota.json" ] || exit 1
+[ ! -f "\$dir/sleep" ] || sleep "\$(cat "\$dir/sleep")"
+cat "\$dir/quota.json"
+[ ! -f "\$dir/exit-1" ] || exit 1
+SH
+  chmod +x "$1"
 }
 
 # --- spawn-world ------------------------------------------------------------

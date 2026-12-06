@@ -19,6 +19,8 @@ unset TYPESAFE_BASE TYPESAFE_API_KEY OPENROUTER_API_KEY OPENAI_API_KEY \
 
 TOOL="$ROOT/bin/fm-dispatch-resolve.sh"
 TMP_ROOT=$(fm_test_tmproot fm-dispatch-resolve)
+# fm-quota.sh reads T3 readings from here: none, so no real T3 folder is read.
+export T3CODE_HOME="$TMP_ROOT/no-t3"
 HOME_DIR="$TMP_ROOT/home"
 FAKEBIN=$(fm_fakebin "$TMP_ROOT")
 NO_CURL_BIN="$TMP_ROOT/no-curl-bin"
@@ -1843,7 +1845,7 @@ jq 'del(.providers[1].accountKey)' "$SCHEMA6" > "$TMP_ROOT/schema6-keyless.json"
 reset_log
 TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$TMP_ROOT/schema6-keyless.json" run code out err "$BRIEF"
 assert_contains "$out" '  status: error' "a schema 6 row without accountKey is an error outcome"
-assert_contains "$out" '  reason: quota-axi --json returned an invalid snapshot' "keyless schema 6 row is named as an invalid snapshot"
+assert_contains "$out" '  reason: fm-quota.sh --json returned an invalid snapshot' "keyless schema 6 row is named as an invalid snapshot"
 cp "$BASE_RULES" "$RULES"
 pass "schema 6: each candidate binds to its account row; schema 5 is unchanged"
 
@@ -1858,7 +1860,7 @@ reset_log
 TYPESAFE_API_KEY=$KEY FAKE_QUOTA_FAIL=1 run code out err "$BRIEF"
 expect_code 0 "$code" "quota-axi failure exits 0"
 assert_contains "$out" '  status: error' "quota-axi failure is an error outcome"
-assert_contains "$out" '  reason: quota-axi --json failed' "quota-axi failure is named"
+assert_contains "$out" '  reason: fm-quota.sh --json failed' "quota-axi failure is named"
 pass "quota evidence comes from one quota-axi --json read, and its failure is an error outcome"
 
 # --- API and response failures are error outcomes, exit 0 ----------------------

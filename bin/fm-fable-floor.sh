@@ -26,8 +26,9 @@
 #     exports (empty means the ordinary login, CLAUDE_CONFIG_DIR unset).
 #     --account names it in messages, such as a config/claude-accounts entry.
 #
-# The read is fm_claude_login_read with --max-age 60s, read-only. The snapshot
-# is joined with FM_QUOTA_ROW_JQ.
+# The read is fm_claude_login_read: T3's saved reading of that login through
+# bin/fm-quota.sh, which never asks the vendor. The snapshot is joined with
+# FM_QUOTA_ROW_JQ.
 # Window percentages come from the row's windows[] (five_hour, seven_day,
 # model:fable), using percentRemaining, else 100 - percentUsed.
 #
@@ -35,7 +36,8 @@
 #   exit 0, no output        under every floor, or the check does not apply.
 #   exit 0, `uncertain: <why>` on stdout
 #                            the account could not be measured (no quota-axi,
-#                            a failed or invalid read, a vendor rate limit, no
+#                            a failed or invalid read, no T3 reading of that
+#                            login young enough, with fm-quota.sh's reason, no
 #                            claude row, no Fable or weekly window, unreadable
 #                            T3 settings); the launch proceeds and the caller
 #                            records the line.
@@ -170,8 +172,11 @@ LABEL="$LABEL (${ROOT:-~/.claude, the ordinary login})"
 command -v quota-axi >/dev/null 2>&1 || uncertain "quota-axi is not installed, so $LABEL was not measured"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/fm-fable-floor.XXXXXX") || uncertain "cannot create a scratch directory"
 trap 'rm -rf "$WORK"' EXIT
-fm_claude_login_read "$ROOT" 60s "$FM_FABLE_FLOOR_SECONDS" "$WORK/snapshot.json" ||
-  uncertain "quota-axi could not measure $LABEL"
+READ_OK=1
+fm_claude_login_read "$T3_HOME_SETTING" "$ROOT" "$FM_FABLE_FLOOR_SECONDS" "$WORK/snapshot.json" || READ_OK=0
+# bin/fm-quota.sh's own reason when T3 has no usable reading of this login.
+NOTE=$(sed -n 's/^fm-quota: //p' "$WORK/snapshot.json.note" 2>/dev/null | head -1)
+[ "$READ_OK" = 1 ] || { [ -z "$NOTE" ] || uncertain "$LABEL: $NOTE"; uncertain "quota-axi could not measure $LABEL"; }
 
 verdict=$(jq -r \
   --arg fable_weekly "$FLOOR_FABLE_WEEKLY" --arg weekly "$FLOOR_WEEKLY" --arg five_hour "$FLOOR_FIVE_HOUR" "$FM_QUOTA_ROW_JQ"'
@@ -212,7 +217,7 @@ kind=${verdict%%$'\t'*}
 detail=${verdict#*$'\t'}
 case "$kind" in
   ok) exit 0 ;;
-  uncertain) uncertain "$LABEL: $detail" ;;
+  uncertain) uncertain "$LABEL: ${NOTE:-$detail}" ;;
   refuse)
     printf 'error: refusing to start a Fable worker (%s) on Claude account %s: %s. Either %s, or, with the captain'"'"'s word to start anyway, pass --fable-floor-override <reason> (docs/configuration.md "Fable quota floor").\n' \
       "$MODEL" "$LABEL" "$detail" "$REMEDY" >&2

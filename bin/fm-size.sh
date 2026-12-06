@@ -21,8 +21,9 @@
 #      provider instance, whose login folder comes from fm_claude_login_t3_root;
 #      on any other backend a config/claude-accounts entry (`ordinary` or a
 #      Claude config directory). All accounts are read at once with
-#      fm_claude_login_read at the file's max_age_seconds, so a read within
-#      that age reuses quota-axi's cache instead of asking the vendor again.
+#      fm_claude_login_read: T3's saved reading of each login, through
+#      bin/fm-quota.sh, so sizing never asks the vendor itself. A login with
+#      no young enough T3 reading is unmeasured, with fm-quota.sh's reason.
 #   2. The new job is sized at its class's p90 (class = kind, model family,
 #      effort; else the same model family and effort; else the file's
 #      fallback class), in the class's weight unit (list-price dollars of
@@ -174,6 +175,17 @@ now_ms() {
     printf '%s' "$(( $(date +%s) * 1000 ))"
   fi
 }
+# with_note <reading-json> <note-file>: an unmeasured reading takes
+# bin/fm-quota.sh's own reason (its first stderr line) when it gave one.
+with_note() {
+  local note=
+  [ ! -s "$2" ] || note=$(sed -n 's/^fm-quota: //p' "$2" | head -1)
+  if [ -n "$note" ]; then
+    printf '%s' "$1" | jq -c --arg n "$note" 'if .measured == false then .why = $n else . end'
+  else
+    printf '%s' "$1"
+  fi
+}
 meta_get() {  # <file> <key>: the last <key>= value, or nothing
   [ -f "$1" ] || return 0
   awk -v k="$2=" 'index($0, k) == 1 { v = substr($0, length(k) + 1) } END { printf "%s", v }' "$1"
@@ -219,7 +231,7 @@ JQ_CONFIG="$JQ_DEFS"'
   elif ($c.classes | type) != "array" or ($c.classes | length) == 0 then "error: classes must list at least one class"
   elif ($c.classes | any(type != "object" or (.kind | type) != "string" or (.model | type) != "string" or (.effort | type) != "string"
         or (.p75 | num | not) or (.p90 | num | not) or (.busy_p90 | num | not) or .p75 < 0 or .p90 < 0 or .busy_p90 < 0)) then "error: each class needs kind, model, effort, p75, p90 and busy_p90"
-  elif ([$c.reserve.five_hour?, $c.reserve.weekly?, $c.max_age_seconds, $c.read_seconds, $c.queue_notice_minutes, $c.pending_minutes] | any(. != null and (num | not))) then "error: reserve, max_age_seconds, read_seconds, queue_notice_minutes and pending_minutes must be numbers"
+  elif ([$c.reserve.five_hour?, $c.reserve.weekly?, $c.read_seconds, $c.queue_notice_minutes, $c.pending_minutes] | any(. != null and (num | not))) then "error: reserve, read_seconds, queue_notice_minutes and pending_minutes must be numbers"
   elif $c.pipeline_account != null then "error: pipeline_account is retired: give each account the no-mistakes launcher that runs on it as its pipeline_launcher, and the pipeline account is read from the agent_path_override in the no-mistakes config"
   elif ($c.accounts | any(has("pipeline_launcher") and ((.pipeline_launcher | type) != "string" or .pipeline_launcher == ""))) then "error: a pipeline_launcher must be a non-empty path"
   elif ([$c.accounts[] | .pipeline_launcher // empty] | (unique | length) != length) then "error: two accounts name the same pipeline_launcher"
@@ -231,7 +243,7 @@ JQ_CONFIG="$JQ_DEFS"'
     else {
       accounts: $c.accounts, plans: $c.plans, classes: $c.classes, fallback: $fb,
       reserve: {five_hour: ($c.reserve.five_hour // 10), weekly: ($c.reserve.weekly // 2)},
-      max_age_seconds: ($c.max_age_seconds // 120), read_seconds: ($c.read_seconds // 20),
+      read_seconds: ($c.read_seconds // 20),
       queue_notice_minutes: ($c.queue_notice_minutes // 60), pending_minutes: ($c.pending_minutes // 15),
       t3_home: ($c.t3_home // ""), quota_axi_path: ($c.quota_axi_path // ""),
       default_model: ($c.default_model // "opus"), default_effort: ($c.default_effort // "high"),
@@ -693,7 +705,7 @@ size_job() {
     id=$(printf '%s' "$sel" | jq -r ".[$i].id")
     if account_root "$backend" "$id"; then
       printf '%s\n' "$ACCT_ROOT" > "$work/root.$i"
-      fm_claude_login_read "$ACCT_ROOT" "$(cfg '.max_age_seconds')s" "$(cfg '.read_seconds')" "$work/q.$i.json" &
+      fm_claude_login_read "$(cfg '.t3_home')" "$ACCT_ROOT" "$(cfg '.read_seconds')" "$work/q.$i.json" &
     else
       printf '%s\n' "$ACCT_WHY" > "$work/why.$i"
     fi
@@ -717,6 +729,7 @@ size_job() {
       else
         reading='{"measured":false,"why":"quota-axi is not installed"}'
       fi
+      reading=$(with_note "$reading" "$work/q.$i.json.note")
     fi
     jq -c -n --arg id "$id" --arg plan "$plan" --arg root "$root" --argjson r "$reading" \
       '{id: $id, plan: $plan, root: $root, reading: $r}' >> "$work/accounts.jsonl"
@@ -981,7 +994,7 @@ cmd_finish() {
   local start_rec
   start_rec=$(last_start "$task")
   [ -n "$start_rec" ] || return 0
-  [ -f "$CONFIG_FILE" ] && load_config || CFG_JSON='{"prices":{"fable":[8,40],"opus":[4,20],"sonnet":[2,10]},"max_age_seconds":120,"t3_home":""}'
+  [ -f "$CONFIG_FILE" ] && load_config || CFG_JSON='{"prices":{"fable":[8,40],"opus":[4,20],"sonnet":[2,10]},"read_seconds":20,"t3_home":""}'
   local meta="$STATE/$task.meta" started backend account root wt usage reading limited window ended work
   started=$(printf '%s' "$start_rec" | jq -r '.ts')
   backend=$(printf '%s' "$start_rec" | jq -r '.backend')
@@ -994,11 +1007,12 @@ cmd_finish() {
     root=$ACCT_ROOT
     work=$(mktemp -d "${TMPDIR:-/tmp}/fm-size.XXXXXX") || work=
     if [ -n "$work" ]; then
-      if fm_claude_login_read "$root" "$(cfg '.max_age_seconds // 120')s" 15 "$work/q.json"; then
+      if fm_claude_login_read "$(cfg '.t3_home // ""')" "$root" 15 "$work/q.json"; then
         reading=$(jq -c "$JQ_READING" "$work/q.json" 2>/dev/null) || reading='{"measured":false,"why":"cannot read the snapshot"}'
       else
         reading='{"measured":false,"why":"quota-axi could not measure it"}'
       fi
+      reading=$(with_note "$reading" "$work/q.json.note")
       rm -rf "$work"
     fi
   fi

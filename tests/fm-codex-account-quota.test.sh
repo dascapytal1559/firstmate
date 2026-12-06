@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # Behavior tests for bin/fm-codex-account-quota.sh: each account declared in
-# config/codex-accounts is measured under its own CODEX_HOME and its quota
-# facts and uncertainty are printed, never a choice.
+# config/codex-accounts is measured from T3's reading of its own login folder
+# and its quota facts and uncertainty are printed, never a choice.
 #
-# A fake quota-axi answers from <root>/quota.json, the way the real
-# --profile-only read answers from that root's own credential file, and logs
-# the root and arguments of every read. tests/fm-claude-account-quota.test.sh
-# covers the shared row format in depth.
+# Every account folder is a fake T3 instance with a fresh reading; the fake
+# quota-axi answers from <root>/quota.json and logs the root and arguments of
+# every read (tests/fixtures.sh owns both fakes).
+# tests/fm-claude-account-quota.test.sh covers the shared row format in depth.
 set -u
 
-# shellcheck source=tests/lib.sh
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=tests/fixtures.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
 
 TMP_ROOT=$(fm_test_tmproot fm-codex-account-quota)
 TOOL="$ROOT/bin/fm-codex-account-quota.sh"
@@ -21,18 +21,21 @@ new_case() {
   HOME_DIR="$CASE/home"
   FAKEBIN="$CASE/fakebin"
   mkdir -p "$HOME_DIR/config" "$FAKEBIN" "$CASE/user-home"
-  cat > "$FAKEBIN/quota-axi" <<SH
-#!/usr/bin/env bash
-printf '%s %s %s %s\n' "\${CODEX_HOME-unset}" "\${CLAUDE_CONFIG_DIR-unset}" "\${QUOTA_AXI_SNAPSHOT-unset}" "\$*" >> '$CASE/reads'
-[ -f "\$CODEX_HOME/quota.json" ] || exit 1
-cat "\$CODEX_HOME/quota.json"
-[ ! -f "\$CODEX_HOME/exit-1" ] || exit 1
-SH
-  chmod +x "$FAKEBIN/quota-axi"
+  fm_test_fake_quota_axi_by_instance "$FAKEBIN/quota-axi" "$CASE/t3-map" "$CASE/reads"
+}
+
+# t3_login <dir>: the fake user's ~/.t3 gets a Codex instance named after the
+# login folder <dir> that reads it (~/.codex is the ordinary login).
+t3_login() {
+  if [ "$1" = "$CASE/user-home/.codex" ]; then
+    fm_test_t3_reading "$CASE/user-home/.t3" ordinary codex "" "$CASE/t3-map" "$1"
+  else
+    fm_test_t3_reading "$CASE/user-home/.t3" "$(basename "$1")" codex "$1" "$CASE/t3-map" "$1"
+  fi
 }
 
 # account <dir> <all_models-percent> <all_models-spendPriority> [runway] [usableRunwaySeconds]
-# A Codex home whose profile-only read reports these numbers.
+# A Codex home whose T3 reading reports these numbers.
 account() {
   local dir=$1 pct=$2 sp=$3 runway=${4:-through_reset} seconds=${5:-}
   mkdir -p "$dir"
@@ -52,6 +55,7 @@ account() {
       }
     }]
   }' > "$dir/quota.json"
+  t3_login "$dir"
 }
 
 run_tool() {
@@ -79,14 +83,14 @@ test_each_codex_home_prints_its_own_rows() {
     "the second account's own row and runway seconds should be shown"
   assert_not_contains "$out" "scope=model:gpt-5.5" "a model scope does not apply without --model"
   assert_no_choice "$out"
-  assert_grep "$CASE/work unset unset --provider codex --profile-only --json" "$CASE/reads" \
-    "the first account should be read in isolation under its own CODEX_HOME"
-  assert_grep "$CASE/personal unset unset --provider codex --profile-only --json" "$CASE/reads" \
-    "the second account should be read in isolation under its own CODEX_HOME"
+  assert_grep "$CASE/work|--provider codex --json" "$CASE/reads" \
+    "the first account should be read in isolation from its own login's T3 reading"
+  assert_grep "$CASE/personal|--provider codex --json" "$CASE/reads" \
+    "the second account should be read in isolation from its own login's T3 reading"
   out=$(run_tool --model gpt-5.5)
   assert_contains "$out" "row: $CASE/work  root=$CASE/work  scope=model:gpt-5.5  status=known  remaining=40%  spendPriority=0.7" \
     "the model scope should be printed for that model"
-  pass "each declared Codex home prints its own quota rows, read under its own CODEX_HOME"
+  pass "each declared Codex home prints its own quota rows, read from its own login's T3 reading"
 }
 
 test_ordinary_unreadable_and_rate_limited_codex_accounts() {
@@ -98,12 +102,13 @@ test_ordinary_unreadable_and_rate_limited_codex_accounts() {
     state: {status: "rate_limited", error: "Codex usage endpoint rate limited"},
     quotaSemantics: {status: "unknown", effectiveAvailability: []}}]}' > "$CASE/limited/quota.json"
   : > "$CASE/limited/exit-1"
+  t3_login "$CASE/limited"
   printf '%s\n' ordinary "$CASE/unread" "$CASE/limited" > "$HOME_DIR/config/codex-accounts"
   out=$(run_tool)
   assert_contains "$out" "row: ordinary  root=$CASE/user-home/.codex  scope=all_models  status=known  remaining=50%  spendPriority=0.3" \
     "ordinary should be measured from ~/.codex"
-  assert_contains "$out" "row: $CASE/unread  root=$CASE/unread  uncertainty: quota-axi could not read this account" \
-    "an unreadable account is disclosed uncertainty"
+  assert_contains "$out" "row: $CASE/unread  root=$CASE/unread  uncertainty: no T3 instance answers codex login $CASE/unread; reported unknown" \
+    "a login T3 does not read is disclosed uncertainty"
   assert_contains "$out" "row: $CASE/limited  root=$CASE/limited  uncertainty: quota unknown (rate_limited: Codex usage endpoint rate limited)" \
     "a rate-limited read keeps quota-axi's own reason"
   assert_no_choice "$out"

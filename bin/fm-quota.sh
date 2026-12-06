@@ -1,0 +1,354 @@
+#!/usr/bin/env bash
+# fm-quota.sh - every FirstMate quota read, answered from the usage readings
+# T3 Code already keeps, so no vendor's limits are fetched twice.
+#
+# Usage:
+#   fm-quota.sh [--t3-home <dir>] [--instance <id> | --login <provider>:<dir>] [--] [quota-axi arguments]
+#   fm-quota.sh snapshot [--t3-home <dir>] [--instance <id> | --login <provider>:<dir>]
+#
+# T3 Code reads every account's usage limits on its own (about every five
+# minutes) and saves each provider instance's latest reading in
+# <t3-home>/caches/<instance>.json under usageLimits. This script turns those
+# saved readings into a quota-axi cache-format snapshot and runs
+#   QUOTA_AXI_SNAPSHOT=<snapshot> quota-axi <arguments>
+# so quota-axi computes spendPriority, runway, confidence, pace, and its
+# compact TOON from T3's numbers exactly as from a live read, and never asks a
+# vendor itself. docs/configuration.md "Quota readings from T3" owns the
+# operator contract; this header owns the mechanics.
+#
+# Where the readings come from:
+#   <t3-home> is --t3-home, else fm_claude_login_default_t3_home (the signed-in
+#   T3 server's own data folder; bin/fm-claude-login-lib.sh owns it). When
+#   config/t3code-token names an environment id, <t3-home>/userdata/
+#   environment-id must match it, so another T3 install is never read.
+#   Every caches/*.json carrying instanceId is one instance's reading; one
+#   with no usageLimits (T3 sometimes saves an instance without it) is an
+#   instance with no usable reading. Its provider comes from its usageDriver, else its driver:
+#   claudeAgent -> claude, codex -> codex, antigravity -> agy, grok -> grok.
+#   Any other driver, and an instance T3 has disabled, is not read.
+#
+# Honest age, never a relabelled old number:
+#   Each reading keeps T3's own checkedAt as its refreshedAt, which quota-axi
+#   prints as `reused, last refreshed <time>`. A reading older than
+#   FM_QUOTA_MAX_AGE seconds (default 600, two missed T3 refreshes), one T3
+#   marks unavailable, one with no windows, one from the future, and one whose
+#   windows this script cannot map are left out of the snapshot. An account
+#   with no other usable reading is then reported by quota-axi as
+#   `unavailable` with `not_in_snapshot` (an unknown, never a fresh figure),
+#   and one `fm-quota: <why>` line per reading on stderr says why. When T3
+#   is not running, its readings simply age past the limit.
+#   There is no fallback to a live vendor read: unknown stays unknown.
+#   quota-axi computes pace at its own clock, so a kept reading's figures are
+#   up to FM_QUOTA_MAX_AGE behind; the attention line shows how far.
+#
+# Window mapping (T3 window -> quota-axi window, both as each provider's own
+# quota-axi reader names them):
+#   claude  five_hour -> five_hour, seven_day -> seven_day, seven_day_<model>
+#           -> model:<model>, monthly_spend -> extra_usage; any other id stays
+#           an unfamiliar window, which quota-axi reports as partial.
+#   codex   a 300-minute window -> five_hour, 10080 -> weekly, another length
+#           -> window:<hours>h; a window with no length (T3's monthly
+#           `individual` credit limit) cannot be named the way quota-axi's
+#           Codex reader names it, so that reading is left out as unknown.
+#   agy     Antigravity's buckets keep quota-axi's groups: Gemini (`gemini`,
+#           or `gemini_argon`), Claude/GPT (`claude_gpt`), else the group's
+#           own name; 300 minutes -> _5h, 10080 -> _weekly. The Claude/GPT
+#           group stays an agy scope and is never a Claude account.
+#   grok    subscription -> credits (the all_products bound).
+#   Percentages are whole numbers, as quota-axi rounds them.
+#
+# Lanes: T3 instances reading the same account (same provider and sign-in
+# email) are one account, answered by its freshest reading. A provider with
+# one account is its ordinary row. A provider with several (Claude's
+# claudeAgent, claudeSecond, claudeThird) keeps its standing instance's
+# account as the ordinary row (accountKey default) - for claude
+# fm_claude_login_standing_instance, for another provider its
+# config/t3code-instances line - and every other account as its own lane,
+# accountKey the answering instance id in lowercase.
+#
+# Selecting one account:
+#   --instance <id>          only that T3 instance's reading, as its
+#                            provider's ordinary row.
+#   --login <provider>:<dir> only the reading of the T3 instance of that
+#                            provider (claude or codex) whose homePath in
+#                            <t3-home>/userdata/settings.json is <dir>; an
+#                            empty <dir> or `ordinary` is the ordinary login
+#                            (~/.claude or ~/.codex, homePath empty).
+#   With neither, every account T3 reads.
+#
+# Running quota-axi: the arguments pass through unchanged, except that with
+# no --provider the providers T3 reads are named, so the many providers T3
+# does not read are not each reported as missing. `auth` (credential state,
+# not limits) and --profile-only are refused: run quota-axi itself for those.
+# QUOTA_AXI_CLAUDE_PROFILES, QUOTA_AXI_CODEX_HOMES, QUOTA_AXI_CLAUDE_SWAP,
+# CLAUDE_CONFIG_DIR and CODEX_HOME are removed from quota-axi's environment,
+# since the snapshot alone answers. The exit status is quota-axi's (1 when no
+# provider it was asked for could be answered); 2 is a usage error, and 127
+# a missing quota-axi or jq.
+#
+# snapshot prints the snapshot JSON itself, with the same stderr notes.
+set -u
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+FM_HOME="${FM_HOME:-$FM_ROOT}"
+CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
+
+# shellcheck source=bin/fm-claude-login-lib.sh
+. "$SCRIPT_DIR/fm-claude-login-lib.sh"
+
+die() { printf 'error: %s\n' "$1" >&2; exit 2; }
+usage() {
+  awk '
+    NR == 1 { next }
+    /^#/ { sub(/^# ?/, ""); print; next }
+    { exit }
+  ' "${BASH_SOURCE[0]}"
+}
+
+MAX_AGE=${FM_QUOTA_MAX_AGE:-600}
+case "$MAX_AGE" in ''|*[!0-9]*|0) die "FM_QUOTA_MAX_AGE must be a whole number of seconds above 0" ;; esac
+
+# The snapshot builder. Input: one object per reading, {instanceId, driver,
+# usageDriver, enabled, email, authStatus, usageLimits}. Arguments: $now, $maxAge,
+# $standing ({provider: instance}), $select (null, {instance}, or
+# {provider, instances}). Output: {snapshot, notes}.
+# shellcheck disable=SC2016  # jq program text: its $names are jq variables.
+JQ_BUILD='
+  def ep: try (sub("\\.[0-9]+"; "") | sub("(?<z>[+-][0-9]{2}):(?<m>[0-9]{2})$"; "\(.z)\(.m)")
+    | if test("Z$") then fromdateiso8601 else strptime("%Y-%m-%dT%H:%M:%S%z") | mktime end) catch null;
+  def age($s): if $s < 120 then "\($s)s" elif $s < 7200 then "\($s / 60 | floor)m"
+    elif $s < 172800 then "\($s / 3600 | floor)h" else "\($s / 86400 | floor)d" end;
+  def providerOf: {claudeAgent: "claude", codex: "codex", antigravity: "agy", grok: "grok"}[.usageDriver // .driver // ""];
+  def labelOf: {claude: "Claude", codex: "Codex", agy: "Antigravity", grok: "Grok"}[.];
+  def slug: ascii_downcase | gsub("[^a-z0-9]+"; "_") | gsub("^_+|_+$"; "");
+  def pct: (if . < 0 then 0 elif . > 100 then 100 else . end) | round;
+  def hours($m): ($m / 60) as $h | if ($h | floor) == $h then "\($h)" else "\($h * 100 | round / 100)" end;
+  def numbers($w): ($w.usedPercent | pct) as $u |
+    {percentUsed: $u, percentRemaining: (100 - $u)} + (if $w.resetsAt then {resetsAt: $w.resetsAt} else {} end);
+  def claudeWindow:
+    if .id == "five_hour" then {id: "five_hour", label: "session", kind: "session", windowSeconds: 18000}
+    elif .id == "seven_day" then {id: "seven_day", label: "week", kind: "weekly", windowSeconds: 604800}
+    elif .id == "monthly_spend" then {id: "extra_usage", label: "extra usage", kind: "credits"}
+    elif (.id | startswith("seven_day_")) then
+      {id: "model:\(.id | ltrimstr("seven_day_") | slug)",
+       label: "\(.label | split(" · ") | last) week", kind: "model", windowSeconds: 604800}
+    else {id: .id, label: .label, kind: "unknown"} end;
+  def codexWindow:
+    if .windowDurationMins == 300 then {id: "five_hour", label: "session", kind: "session", windowSeconds: 18000}
+    elif .windowDurationMins == 10080 then {id: "weekly", label: "week", kind: "weekly", windowSeconds: 604800}
+    elif (.windowDurationMins | type) == "number" and .windowDurationMins > 0 then
+      hours(.windowDurationMins) as $h |
+      {id: "window:\($h)h", label: "\($h)h window", kind: "unknown", windowSeconds: (.windowDurationMins * 60)}
+    else null end;
+  def agyWindow:
+    ("\(.label | split(" · ") | first) \(.id)" | ascii_downcase) as $n |
+    (if ($n | test("gemini")) and ($n | test("argon")) then {id: "gemini_argon", label: "Gemini Argon"}
+     elif ($n | test("gemini")) then {id: "gemini", label: "Gemini"}
+     elif ($n | test("claude|gpt|3p")) then {id: "claude_gpt", label: "Claude/GPT"}
+     else (.label | split(" · ") | first) as $g | {id: ($g | slug | if . == "" then "quota" else . end), label: $g} end) as $g |
+    (if .windowDurationMins == 300 then {id: "5h", label: "5-hour", kind: "session", windowSeconds: 18000}
+     elif .windowDurationMins == 10080 then {id: "weekly", label: "weekly", kind: "weekly", windowSeconds: 604800}
+     else {id: "unknown", label: "quota", kind: "unknown"} end) as $k |
+    {id: "\($g.id)_\($k.id)", label: "\($g.label) \($k.label)", kind: $k.kind}
+      + (if $k.windowSeconds then {windowSeconds: $k.windowSeconds} else {} end);
+  def grokWindow:
+    if .id == "subscription" then
+      {id: "credits", label: (if .kind == "monthly" then "month" else "week" end),
+       kind: (if .kind == "weekly" or .kind == "monthly" then .kind else "unknown" end)}
+      + (if (.windowDurationMins | type) == "number" and .windowDurationMins > 0 then {windowSeconds: (.windowDurationMins * 60)} else {} end)
+    else null end;
+  def mapWindows($p):
+    [.[] | . as $w |
+      (if $p == "claude" then claudeWindow elif $p == "codex" then codexWindow
+       elif $p == "agy" then agyWindow else grokWindow end) as $m |
+      if $m == null then null else $m + numbers($w) end];
+  # Codex ids repeat as id, id_2, id_3 when one length appears twice.
+  def numberRepeats:
+    reduce .[] as $w ({seen: {}, out: []};
+      (.seen[$w.id] // 0) as $n |
+      .seen[$w.id] = ($n + 1) |
+      .out += [if $n == 0 then $w else $w + {id: "\($w.id)_\($n + 1)"} end]) | .out;
+
+  [ .[] | . as $r | ($r | providerOf) as $p | select($p != null and $r.enabled != false)
+    | ($r.usageLimits.checkedAt // "" | ep) as $at
+    | ($r.usageLimits.windows // []) as $raw
+    | (if $p == "codex" then ($raw | mapWindows($p) | if any(. == null) then null else numberRepeats end)
+       else ($raw | mapWindows($p) | map(select(. != null))) end) as $windows
+    | {instance: $r.instanceId, provider: $p, account: "\($p)\t\($r.email // ("instance:" + $r.instanceId))",
+       at: $at, checkedAt: $r.usageLimits.checkedAt, windows: $windows,
+       why: (if $r.usageLimits == null then
+               "T3 has no usage reading\(if $r.authStatus == "unauthenticated" then " (T3 reports it signed out)" else "" end)"
+             elif $r.usageLimits.unavailable != null then
+               "T3 could not read it (\($r.usageLimits.message // $r.usageLimits.reason // $r.usageLimits.unavailable | tostring))"
+             elif $at == null then "T3 reading has no readable time"
+             elif $at > $now + 60 then "T3 reading is dated in the future (\($r.usageLimits.checkedAt))"
+             elif $now - $at > $maxAge then "T3 reading is \(age($now - $at)) old, over the \(age($maxAge)) limit"
+             elif ($raw | length) == 0 then "T3 reading has no windows"
+             elif $windows == null then "T3 reading has a \($p) window quota-axi has no name for"
+             elif ($windows | length) == 0 then "T3 reading has no \($p) window quota-axi reads"
+             else null end)} ] as $all |
+
+  ( if $select == null then $all
+    elif $select.instance then [$all[] | select(.instance == $select.instance)]
+    else [$all[] | select(.provider == $select.provider and (.instance | IN($select.instances[])))] end ) as $chosen |
+
+  ( [$chosen | group_by(.account)[] |
+      { account: .[0].account, provider: .[0].provider, instances: [.[].instance], readings: .,
+        answer: ([.[] | select(.why == null)] | sort_by(.at) | last) } ] ) as $accounts |
+
+  { snapshot: {
+      generatedAt: ($now | todate), schemaVersion: 3,
+      providers: [ $accounts | group_by(.provider)[] | . as $group |
+        ($group[0].provider) as $p |
+        ([$group[] | select(($standing[$p] // null) as $s | $s != null and (.instances | index($s)))] | first) as $ordinary |
+        $group[] | select(.answer != null) |
+        { provider: $p }
+        + (if ($group | length) > 1 and ($select == null) and (. != $ordinary)
+           then {accountKey: (.answer.instance | ascii_downcase | gsub("[^a-z0-9:_-]"; "-") | .[0:96])} else {} end)
+        + { label: ($p | labelOf), source: "cache", windows: .answer.windows,
+            state: {status: "fresh", stale: false, refreshedAt: .answer.checkedAt, sourcesTried: ["t3:\(.answer.instance)"]} } ] },
+    notes: (
+      [ $accounts[] | select(.answer == null) | .readings[] |
+        "\(.provider) on T3 instance \(.instance): \(.why); reported unknown" ]
+      + [ $accounts | group_by(.provider)[] | select(length > 1 and $select == null) | .[0].provider as $p |
+          select(($standing[$p] // null) == null or (map(.instances | index($standing[$p])) | all(. == null))) |
+          "\($p): T3 reads \(length) accounts and none is the standing one, so every one is its own lane" ]
+      + (if $select != null and ($chosen | length) == 0 then
+           ["no T3 instance answers \(if $select.instance then "instance \($select.instance)" else "\($select.provider) login \($select.login)" end); reported unknown"]
+         else [] end) ),
+    providers: ([(if $select == null then $all else $chosen end)[] | .provider] | unique) }
+'
+
+# t3_home_checked <t3-home>: 0 when its readings may be used; else one note.
+t3_home_checked() {
+  local token_env home_env
+  token_env=
+  [ ! -f "$CONFIG/t3code-token" ] || token_env=$(jq -r '.environment_id // empty' "$CONFIG/t3code-token" 2>/dev/null) || token_env=
+  [ -n "$token_env" ] || return 0
+  home_env=$(tr -d '[:space:]' < "$1/userdata/environment-id" 2>/dev/null) || home_env=
+  [ "$home_env" = "$token_env" ] && return 0
+  printf 'fm-quota: T3 data at %s belongs to %s T3 environment, not the signed-in server %s; no readings used\n' \
+    "$1" "${home_env:-an unknown}" "$token_env" >&2
+  return 1
+}
+
+# The instance ids of <provider> whose login folder is <root>, one per line.
+login_instances() {  # <t3-home> <provider> <root>
+  local driver ordinary root
+  case "$2" in
+    claude) driver=claudeAgent; ordinary="${HOME:-}/.claude" ;;
+    codex) driver=codex; ordinary="${HOME:-}/.codex" ;;
+    *) return 0 ;;
+  esac
+  root=${3%/}
+  [ "$root" != ordinary ] && [ "$root" != "$ordinary" ] || root=
+  jq -r --arg driver "$driver" --arg root "$root" --arg home "${HOME:-}" --arg ordinary "$ordinary" '
+    .providerInstances // {} | to_entries[]
+    | select(.value.driver == $driver)
+    | (.value.config.homePath // "" | sub("^\\s+"; "") | sub("\\s+$"; "")
+       | if . == "~" then $home elif startswith("~/") then $home + .[1:] else . end
+       | sub("/+$"; "") | if . == $ordinary then "" else . end) as $path
+    | select($path == $root) | .key
+  ' "$1/userdata/settings.json" 2>/dev/null
+}
+
+# build <t3-home> <select-json>: prints the builder result JSON.
+build() {
+  local t3_home=$1 select=$2 standing p line harness instance files=()
+  standing='{}'
+  if [ -d "$t3_home/caches" ] && t3_home_checked "$t3_home"; then
+    # Every saved instance file, so an instance T3 saved without a usage
+    # reading is reported unknown rather than silently missing.
+    for line in "$t3_home"/caches/*.json; do [ ! -f "$line" ] || files+=("$line"); done
+  elif [ ! -d "$t3_home/caches" ]; then
+    printf 'fm-quota: no T3 readings at %s/caches; every provider reported unknown\n' "$t3_home" >&2
+  fi
+  # The standing instance of each provider: its harness's config/t3code-instances
+  # line, and for claude the full fm_claude_login_standing_instance resolution.
+  # Only the full snapshot has lanes to name, so one account's read skips it.
+  [ "$select" != null ] ||
+  for p in claude codex agy grok; do
+    harness=$p
+    if [ "$p" = claude ]; then
+      instance=$(fm_claude_login_standing_instance "$CONFIG" "$SCRIPT_DIR/fm-t3-mcp.mjs")
+    else
+      instance=
+      [ ! -f "$CONFIG/t3code-instances" ] ||
+        instance=$(sed -n "s/^$harness=//p" "$CONFIG/t3code-instances" | tail -1)
+    fi
+    [ -z "$instance" ] || standing=$(jq -c --arg p "$p" --arg i "$instance" '. + {($p): $i}' <<< "$standing")
+  done
+  {
+    [ "${#files[@]}" -eq 0 ] || jq -c '{instanceId, driver, usageDriver, enabled, email: .auth.email, authStatus: .auth.status, usageLimits}
+      | select(.instanceId | type == "string")' "${files[@]}" 2>/dev/null
+  } | jq -cs --argjson now "${FM_QUOTA_NOW:-$(date +%s)}" --argjson maxAge "$MAX_AGE" \
+      --argjson standing "$standing" --argjson select "$select" "$JQ_BUILD"
+}
+
+command -v jq >/dev/null 2>&1 || { printf 'error: jq is required\n' >&2; exit 127; }
+
+MODE=run
+case "${1-}" in
+  snapshot) MODE=snapshot; shift ;;
+  -h|--help|help) usage; exit 0 ;;
+esac
+
+T3_HOME_SETTING=
+INSTANCE=
+LOGIN=
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --t3-home) [ -n "${2-}" ] || die "--t3-home needs a directory"; T3_HOME_SETTING=$2; shift 2 ;;
+    --instance) [ -n "${2-}" ] || die "--instance needs an id"; INSTANCE=$2; shift 2 ;;
+    --login) [ -n "${2-}" ] || die "--login needs <provider>:<dir>"; LOGIN=$2; shift 2 ;;
+    --) shift; break ;;
+    *) [ "$MODE" = run ] || die "unexpected argument: $1"; break ;;
+  esac
+done
+[ -z "$INSTANCE" ] || [ -z "$LOGIN" ] || die "--instance and --login select one account each; give one"
+case "$INSTANCE" in *[!A-Za-z0-9_-]*) die "--instance takes a T3 instance id" ;; esac
+
+T3_HOME=$(fm_claude_login_default_t3_home "$T3_HOME_SETTING" "$CONFIG")
+SELECT=null
+if [ -n "$INSTANCE" ]; then
+  SELECT=$(jq -cn --arg i "$INSTANCE" '{instance: $i}')
+elif [ -n "$LOGIN" ]; then
+  provider=${LOGIN%%:*}
+  [ "$provider" != "$LOGIN" ] || die "--login takes <provider>:<dir>"
+  case "$provider" in claude|codex) ;; *) die "--login reads a claude or codex login, not $provider" ;; esac
+  root=$(fm_claude_login_expand_home "${LOGIN#*:}")
+  SELECT=$(login_instances "$T3_HOME" "$provider" "$root" |
+    jq -Rcs --arg p "$provider" --arg login "${LOGIN#*:}" '{provider: $p, login: $login, instances: (split("\n") | map(select(. != "")))}')
+fi
+
+RESULT=$(build "$T3_HOME" "$SELECT") || { printf 'error: cannot read the T3 readings at %s\n' "$T3_HOME" >&2; exit 2; }
+jq -r '.notes[] | "fm-quota: \(.)"' <<< "$RESULT" >&2
+
+if [ "$MODE" = snapshot ]; then
+  jq '.snapshot' <<< "$RESULT"
+  exit 0
+fi
+
+command -v quota-axi >/dev/null 2>&1 || { printf 'error: quota-axi is not installed\n' >&2; exit 127; }
+case "${1-}" in auth) die "auth reads credentials, not limits: run quota-axi auth itself" ;; esac
+has_provider=0
+for arg in "$@"; do
+  case "$arg" in
+    --profile-only) die "--profile-only reads a vendor directly; fm-quota.sh answers from T3's readings (use --login)" ;;
+    --provider|--provider=*) has_provider=1 ;;
+  esac
+done
+if [ "$has_provider" = 0 ]; then
+  providers=$(jq -r '.providers | join(",")' <<< "$RESULT")
+  [ -n "$providers" ] || [ "$SELECT" = null ] || providers=$(jq -r '.provider // empty' <<< "$SELECT")
+  [ -z "$providers" ] || set -- "$@" --provider "$providers"
+fi
+
+SNAPSHOT=$(mktemp "${TMPDIR:-/tmp}/fm-quota.XXXXXX") || { printf 'error: cannot create a snapshot file\n' >&2; exit 2; }
+trap 'rm -f "$SNAPSHOT"' EXIT
+jq '.snapshot' <<< "$RESULT" > "$SNAPSHOT"
+rc=0
+env -u QUOTA_AXI_CLAUDE_PROFILES -u QUOTA_AXI_CODEX_HOMES -u QUOTA_AXI_CLAUDE_SWAP \
+  -u CLAUDE_CONFIG_DIR -u CODEX_HOME QUOTA_AXI_SNAPSHOT="$SNAPSHOT" quota-axi "$@" || rc=$?
+exit "$rc"

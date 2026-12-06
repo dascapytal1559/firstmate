@@ -3,10 +3,12 @@
 # verdicts, and bin/fm-spawn.sh refusing, proceeding, and recording the
 # override before anything is launched.
 #
-# A fake quota-axi answers with a quota-axi --json snapshot fixture from
-# <login-folder>/quota.json (the ordinary login, CLAUDE_CONFIG_DIR unset,
-# answers from <case>/ordinary), and logs the login folder and arguments of
-# every read. No test reads a real account.
+# Every login folder is a fake T3 instance with a fresh reading, so
+# bin/fm-quota.sh answers it; the fake quota-axi answers with a quota-axi
+# --json snapshot fixture from <login-folder>/quota.json (the ordinary login,
+# an instance with no homePath, answers from <case>/ordinary) and logs the
+# login folder and arguments of every read (tests/fixtures.sh owns both
+# fakes). No test reads a real account.
 set -u
 
 # shellcheck source=tests/fixtures.sh
@@ -19,23 +21,18 @@ unset QUOTA_AXI_SNAPSHOT QUOTA_AXI_CLAUDE_PROFILES T3CODE_HOME ANTHROPIC_API_KEY
 
 # make_fake_quota <fakebin> <case-dir>
 make_fake_quota() {
-  cat > "$1/quota-axi" <<SH
-#!/usr/bin/env bash
-printf '%s|%s|%s|%s\n' "\${CLAUDE_CONFIG_DIR-unset}" "\${QUOTA_AXI_SNAPSHOT-unset}" "\${QUOTA_AXI_CLAUDE_PROFILES-unset}" "\$*" >> '$2/reads'
-dir=\${CLAUDE_CONFIG_DIR:-'$2/ordinary'}
-[ -f "\$dir/quota.json" ] || exit 1
-cat "\$dir/quota.json"
-[ ! -f "\$dir/exit-1" ] || exit 1
-SH
-  chmod +x "$1/quota-axi"
+  fm_test_fake_quota_axi_by_instance "$1/quota-axi" "$2/t3-map" "$2/reads"
 }
 
-# new_tool_case <name> -> sets CASE HOME_DIR FAKEBIN USER_HOME
+# new_tool_case <name> -> sets CASE HOME_DIR FAKEBIN USER_HOME, and T3_FIX, the
+# T3 data folder `account` registers each login folder in (~/.t3 of the fake
+# user; empty registers nothing).
 new_tool_case() {
   CASE="$TMP_ROOT/$1"
   HOME_DIR="$CASE/home"
   FAKEBIN="$CASE/fakebin"
   USER_HOME="$CASE/user-home"
+  T3_FIX="$USER_HOME/.t3"
   mkdir -p "$HOME_DIR/config" "$FAKEBIN" "$USER_HOME"
   make_fake_quota "$FAKEBIN" "$CASE"
 }
@@ -44,6 +41,13 @@ new_tool_case() {
 floors() {
   if [ "$#" -eq 0 ]; then set -- 'fable_weekly=2' 'weekly=2' 'five_hour=50'; fi
   printf '%s\n' "$@" > "$HOME_DIR/config/fable-quota-floor"
+}
+
+# t3_login <dir>: T3_FIX gets an instance named after the login folder <dir>
+# that reads it ($CASE/ordinary stands for the ordinary login).
+t3_login() {
+  [ -z "$T3_FIX" ] || fm_test_t3_reading "$T3_FIX" "$(basename "$1")" claudeAgent \
+    "$([ "$1" = "$CASE/ordinary" ] || printf '%s' "$1")" "$CASE/t3-map" "$1"
 }
 
 # account <dir> <five_hour|-> <seven_day|-> <fable|-> [fable-runway]
@@ -68,6 +72,7 @@ account() {
         }
       }]
     }' > "$dir/quota.json"
+  t3_login "$dir"
 }
 
 # rate_limited <dir>: a read the vendor rate-limits; quota-axi exits 1 and
@@ -78,6 +83,7 @@ rate_limited() {
     state: {status: "rate_limited", error: "Claude quota endpoint rate limited"},
     quotaSemantics: {status: "unknown", effectiveAvailability: []}}]}' > "$1/quota.json"
   : > "$1/exit-1"
+  t3_login "$1"
 }
 
 run_tool() {
@@ -125,8 +131,8 @@ test_measured_values_at_or_below_a_floor_refuse() {
   out=$(run_tool --model "$FABLE" --backend tmux --root "$CASE/dry"); rc=$?
   expect_code 3 "$rc" "an exhausted_now Fable runway must refuse above the floor"
   assert_contains "$out" "Fable allowance exhausted now" "the exhausted runway is named"
-  assert_grep "$CASE/fable-low|unset|unset|--provider claude --json --no-credential-refresh --max-age 60s" "$CASE/reads" \
-    "the read runs under the account's own folder, read-only, with no fixture or profile list leaking in"
+  assert_grep "$CASE/fable-low|--provider claude --json" "$CASE/reads" \
+    "the read is T3's reading of the account's own folder, with no caller fixture or profile list leaking in"
   pass "a measured window at or below its floor, or an exhausted runway, refuses"
 }
 
@@ -151,9 +157,12 @@ test_an_unmeasured_account_proceeds_with_its_reason() {
   floors
   mkdir -p "$CASE/unread"
   out=$(run_tool --model "$FABLE" --backend tmux --root "$CASE/unread"); rc=$?
-  expect_code 0 "$rc" "an unreadable account must not block"
-  assert_contains "$out" "uncertain: quota-axi could not measure $CASE/unread" "the uncertainty is named"
+  expect_code 0 "$rc" "an account with no T3 readings at all must not block"
+  assert_contains "$out" "no T3 readings at $USER_HOME/.t3/caches" "the missing readings are named"
   rate_limited "$CASE/limited"
+  out=$(run_tool --model "$FABLE" --backend tmux --root "$CASE/unread"); rc=$?
+  expect_code 0 "$rc" "an account T3 does not read must not block"
+  assert_contains "$out" "no T3 instance answers claude login $CASE/unread; reported unknown" "the uncertainty is named with T3's reason"
   out=$(run_tool --model "$FABLE" --backend tmux --root "$CASE/limited"); rc=$?
   expect_code 0 "$rc" "a rate-limited read must not block"
   assert_contains "$out" "rate_limited: Claude quota endpoint rate limited" "the vendor's own reason is named"
@@ -176,8 +185,8 @@ test_the_ordinary_login_is_read_with_the_root_unset() {
   out=$(run_tool --model "$FABLE" --backend tmux --root "$USER_HOME/.claude/"); rc=$?
   expect_code 3 "$rc" "the default folder by name is the ordinary login"
   [ "$(cut -d'|' -f1 "$CASE/reads" | sort -u)" = unset ] ||
-    fail "the ordinary login must be read with CLAUDE_CONFIG_DIR unset: $(cat "$CASE/reads")"
-  pass "the ordinary login, empty or named, is read with CLAUDE_CONFIG_DIR unset"
+    fail "the ordinary login must be read from the instance with no homePath: $(cat "$CASE/reads")"
+  pass "the ordinary login, empty or named, is read from the T3 instance with no homePath"
 }
 
 # t3_settings <t3-home> <env-id>: T3 provider settings with three Claude instances.
@@ -199,9 +208,13 @@ test_t3_reads_the_mapped_instance_login_folder() {
   floors 'fable_weekly=2' "t3_home=$CASE/t3"
   t3_settings "$CASE/t3" env-1
   printf '{"environment_id":"env-1","access_token":"x"}\n' > "$HOME_DIR/config/t3code-token"
+  T3_FIX=
   account "$CASE/ordinary" 80 40 1
   account "$CASE/second" 80 40 30
   account "$USER_HOME/third" 80 40 2
+  fm_test_t3_reading "$CASE/t3" claudeAgent claudeAgent "" "$CASE/t3-map" "$CASE/ordinary"
+  fm_test_t3_reading "$CASE/t3" claudeSecond claudeAgent "$CASE/second" "$CASE/t3-map" "$CASE/second"
+  fm_test_t3_reading "$CASE/t3" claudeThird claudeAgent " ~/third " "$CASE/t3-map" "$USER_HOME/third"
   out=$(run_tool --model "$FABLE" --backend t3code); rc=$?
   expect_code 3 "$rc" "with no mapping the HARNESSES default instance is checked: $out"
   assert_contains "$out" "T3 instance claudeAgent (~/.claude, the ordinary login)" "an empty homePath is the ordinary login"
@@ -229,6 +242,7 @@ test_t3_settings_of_another_server_are_not_read() {
   floors 'fable_weekly=2'
   t3_settings "$CASE/t3" env-other
   printf '{"environment_id":"env-1"}\n' > "$HOME_DIR/config/t3code-token"
+  T3_FIX=
   account "$CASE/ordinary" 80 40 1
   out=$(T3CODE_HOME_TEST="$CASE/t3" run_tool --model "$FABLE" --backend t3code); rc=$?
   expect_code 0 "$rc" "another server's settings must not decide the verdict"
@@ -245,7 +259,9 @@ test_t3_finds_the_signed_in_servers_data_folder() {
   t3_settings "$USER_HOME/.t3" env-other
   t3_settings "$USER_HOME/.t3-fork" env-fork
   printf 'claude=claudeSecond\n' > "$HOME_DIR/config/t3code-instances"
+  T3_FIX=
   account "$CASE/second" 80 40 1
+  fm_test_t3_reading "$USER_HOME/.t3-fork" claudeSecond claudeAgent "$CASE/second" "$CASE/t3-map" "$CASE/second"
   out=$(run_tool --model "$FABLE" --backend t3code); rc=$?
   expect_code 3 "$rc" "without t3_home the signed-in server's own folder is read: $out"
   assert_contains "$out" "T3 instance claudeSecond ($CASE/second)" "the instance's login folder comes from the matching folder"
@@ -279,6 +295,7 @@ new_spawn_case() {
   PROJ="$CASE/project"
   WT="$CASE/wt"
   FAKEBIN=$(fm_test_make_spawn_fakebin "$CASE/fake")
+  T3_FIX="$HOME_DIR/user-home/.t3"
   make_fake_quota "$FAKEBIN" "$CASE"
   fm_test_spawn_home "$HOME_DIR" claude
   fm_git_worktree "$PROJ" "$WT" "wt-$1"
@@ -328,10 +345,11 @@ test_spawn_proceeds_on_an_unmeasured_account() {
   new_spawn_case spawn-unmeasured
   floors
   mkdir -p "$CASE/acct"
+  rate_limited "$CASE/other"
   out=$(spawn_ship "$id" --model "$FABLE"); rc=$?
   expect_code 0 "$rc" "an unmeasured account must not block: $out"
-  assert_contains "$out" "warning: Fable quota floor not checked, starting anyway: quota-axi could not measure $CASE/acct" "the warning is printed"
-  assert_grep "fable_floor_uncertain=quota-axi could not measure $CASE/acct" "$HOME_DIR/state/$id.meta" "the warning is recorded"
+  assert_contains "$out" "warning: Fable quota floor not checked, starting anyway: $CASE/acct ($CASE/acct): no T3 instance answers claude login $CASE/acct; reported unknown" "the warning is printed with T3's reason"
+  assert_grep "fable_floor_uncertain=$CASE/acct ($CASE/acct): no T3 instance answers claude login $CASE/acct; reported unknown" "$HOME_DIR/state/$id.meta" "the warning is recorded"
   pass "an unmeasured account starts with a recorded one-line warning"
 }
 

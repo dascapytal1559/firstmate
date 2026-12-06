@@ -1136,7 +1136,7 @@ An unknown key, a repeated single key, or a malformed value makes the whole file
 
 A pressure file is any producer of the `lookout.beat` 1.x shape, read by its own file age on this machine; a missing, stale, or unreadable one is skipped with its reason and the host's own probes stand in, so a broken beat never blocks anything.
 `captain-idle` reads input idle time locally and publishes only `present`, `idle`, or `away` (an away record), never the idle time itself.
-`quota-provider` is the only key that makes the script reach the network, through `quota-axi`, bounded to five seconds.
+No key makes the script reach the network: `quota-provider` reads that provider's quota from T3's saved readings ([Quota readings from T3](#quota-readings-from-t3)), bounded to five seconds.
 
 ### Auto budget
 
@@ -1977,6 +1977,37 @@ Each relaunch installs a fresh worker extension with the home's current list, so
 
 [`bin/fm-exclude-tools-lib.sh`](../bin/fm-exclude-tools-lib.sh) implements parsing and pre-launch validation for this contract; [`bin/fm-spawn.sh`](../bin/fm-spawn.sh)'s header owns the launch-flag mechanics.
 
+## Quota readings from T3
+
+Every FirstMate quota read answers from the usage readings T3 Code already keeps, so no vendor's limits are fetched twice.
+T3 Code reads each provider instance's usage limits on its own, about every five minutes, and saves the latest reading in its data folder.
+[`bin/fm-quota.sh`](../bin/fm-quota.sh) turns those saved readings into one quota-axi snapshot and runs quota-axi on it, so quota-axi still computes `spendPriority`, runway, pace, and its compact output without asking a vendor itself.
+Dispatch intake, typed dispatch resolution, [worker sizing](#worker-sizing-configworker-sizingjson), the [Fable quota floor](#fable-quota-floor-configfable-quota-floor), the account quota tools, [lane capacity](#lane-capacity-configlane-capacity), the quota process-event source, and the [usage warner](#local-claude-usage-warner-configusage-warner) all read through it.
+
+Which readings count:
+
+- T3's data folder is found as for the Fable quota floor: `$T3CODE_HOME`, else the `~/.t3` or `~/.t3-*` folder whose environment id matches `config/t3code-token`, else `~/.t3`; readings from another T3 environment are never used.
+- Claude instances give the `claude` provider, Codex instances `codex`, Antigravity `agy`, and the Grok agent `grok`; T3 reads no other provider, so FirstMate reports every other provider unknown.
+- Antigravity's Gemini windows are the `agy` provider's `gemini` scope.
+- Antigravity's "Claude and GPT models" windows stay a separate `agy` scope, `claude_gpt`, and never count toward a Claude account.
+- Several instances signed in to one account are one account, answered by its freshest reading.
+- When a provider has several accounts, the standing one is the provider's ordinary row: for Claude the instance `config/t3code-instances` names, else T3's default instance, and for another provider its `config/t3code-instances` line.
+- Every other account of that provider is its own quota lane, keyed by its instance id in lower case.
+- `bin/fm-quota.sh --instance <id>` or `--login claude:<dir>` reads one account; its header owns every option.
+
+Each reading keeps its real age, shown in quota-axi's output as `reused` and `last refreshed <time>`.
+A reading older than `FM_QUOTA_MAX_AGE` seconds (default 600, two missed T3 refreshes), one T3 marked unavailable, and one whose windows cannot be named are left out.
+quota-axi then reports that account unavailable (`not_in_snapshot`), never as a fresh figure, and a `fm-quota: <reason>` line on standard error says why.
+When T3 Code is not running, its readings age past the limit and every provider becomes unknown.
+There is no fallback to a live vendor read: an unknown reading stays unknown, and each reader handles it as it handles any account it cannot measure.
+quota-axi computes pace at its own clock, so the pace of a kept reading is up to that age limit behind.
+
+Known limits:
+
+- A Codex reading that includes T3's monthly credit window, which has no length, is unknown as a whole, because quota-axi's own Codex reader cannot name that window.
+- Grok's per-product windows are not carried; its weekly subscription window is the all-products bound.
+- `quota-axi auth` and `--profile-only` reach credentials and vendors directly, so `bin/fm-quota.sh` refuses them; run quota-axi itself for credential state.
+
 ## Worker account pin (config/claude-account, config/pi-account)
 
 A home that mixes accounts for one runner, such as a work login and a personal one, can pin the account its own Claude and Pi workers launch on.
@@ -2045,7 +2076,7 @@ The list is opt-in: without it, every launch, including the single pin above, be
 A home keeps either the list or `config/claude-account`, never both; with both present, every Claude launch refuses.
 
 While the list is present, every Claude ship or scout spawn must name one declared entry with `--account <entry>`.
-Firstmate chooses that entry at dispatch intake under the [`quota-array-dispatch`](../.agents/skills/quota-array-dispatch/SKILL.md) procedure, and [`bin/fm-claude-account-quota.sh`](../bin/fm-claude-account-quota.sh) measures each entry for it by running `quota-axi --provider claude --profile-only` under that entry's own config directory (`~/.claude` for `ordinary`).
+Firstmate chooses that entry at dispatch intake under the [`quota-array-dispatch`](../.agents/skills/quota-array-dispatch/SKILL.md) procedure, and [`bin/fm-claude-account-quota.sh`](../bin/fm-claude-account-quota.sh) measures each entry for it from T3's saved reading of that entry's config directory (`~/.claude` for `ordinary`), as [Quota readings from T3](#quota-readings-from-t3) describes; an entry no T3 instance reads is reported unmeasured.
 Firstmate never picks an entry by default, by file order, or from the ambient account, and never discovers, adds, or copies a login.
 
 The named entry passes the same refusals as a pin before anything launches: its directory must exist, a raw Claude command must not override it, and `claude auth status` must say it is signed in, with the stripped environment and credential unsetting described above.
@@ -2078,7 +2109,7 @@ A Codex home holds that account's whole Codex configuration, not only its login,
 The list follows the [Claude account list](#several-claude-accounts-configclaude-accounts) contract with these Codex specifics:
 
 - File format, opt-in behavior, the required `--account <entry>` on every Codex ship or scout spawn, the refusals, the `account=` record, and relaunch reuse are the same; without the list every Codex launch is unchanged and `--account` refuses.
-- [`bin/fm-codex-account-quota.sh`](../bin/fm-codex-account-quota.sh) measures each entry by running `quota-axi --provider codex --profile-only` under that entry's `CODEX_HOME`, and the [`quota-array-dispatch`](../.agents/skills/quota-array-dispatch/SKILL.md) procedure chooses the entry at intake.
+- [`bin/fm-codex-account-quota.sh`](../bin/fm-codex-account-quota.sh) measures each entry from T3's saved reading of that entry's Codex home, and the [`quota-array-dispatch`](../.agents/skills/quota-array-dispatch/SKILL.md) procedure chooses the entry at intake.
 - The sign-in check is `codex login status`, run with the same stripped environment, and a signed-out entry refuses.
 - The launch sets `CODEX_HOME` to the chosen entry, or unsets it for `ordinary`, and unsets `CODEX_API_KEY` and `CODEX_ACCESS_TOKEN`, which Codex would otherwise spend instead of the stored login; `OPENAI_API_KEY` is not a Codex login and stays.
 - Codex has no single-account pin, so a Codex secondmate's own agent ignores the list and launches as it would without it, while `--account` still refuses for every secondmate.
@@ -2110,7 +2141,7 @@ Under `backend=t3code` it is the instance that start was given (`--t3-instance`,
 Without `t3_home` or `$T3CODE_HOME`, T3's data folder is the first of `~/.t3` and `~/.t3-*` whose `userdata/environment-id` matches the environment id `config/t3code-token` records, so a T3 fork's own folder such as `~/.t3-fork` is found; with no match it is `~/.t3`.
 When `config/t3code-token` records an environment id, those settings are used only when T3's `userdata/environment-id` matches it.
 On a pane backend it is the `config/claude-account` pin or `--account` entry, else the `CLAUDE_CONFIG_DIR` the launch forwards.
-[`bin/fm-fable-floor.sh`](../bin/fm-fable-floor.sh) reads that one account with a read-only `quota-axi --provider claude --json`, with `CLAUDE_CONFIG_DIR` unset for the ordinary login.
+[`bin/fm-fable-floor.sh`](../bin/fm-fable-floor.sh) reads that one account from T3's saved reading of its login folder ([Quota readings from T3](#quota-readings-from-t3)).
 
 The launch refuses when a measured window is at or below its floor, or when quota-axi reports the Fable or all-models allowance `exhausted_now`.
 The refusal names the account, each figure and its floor, and the two ways forward:
@@ -2118,7 +2149,7 @@ The refusal names the account, each figure and its floor, and the two ways forwa
 - point the spawn at another account: map `claude` to another instance in `config/t3code-instances` on T3 Code, or pass another `--account` entry or pin on a pane backend;
 - with the captain's word to start anyway, pass `--fable-floor-override <reason>`, which skips the check for that launch and records `fable_floor_override=<reason>` in the task record.
 
-An account quota-axi cannot measure, such as an unreadable credential, a vendor rate limit, a missing Fable or weekly window, or T3 settings that cannot be read, does not block.
+An account that cannot be measured, such as a login no T3 instance reads, a reading that is too old or that T3 marked unavailable, a missing Fable or weekly window, or T3 settings that cannot be read, does not block.
 The launch proceeds, prints `warning: Fable quota floor not checked, starting anyway: <reason>`, and records that reason as `fable_floor_uncertain=` in the task record.
 quota-axi stays data-only and firstmate still judges eligibility at intake; this floor is a backstop for the case where that judgement was skipped or stale.
 
@@ -2152,10 +2183,10 @@ The file is local, gitignored, and not inherited into secondmate homes.
 | `classes` | per kind (`ship`, `scout`, `pipeline`), model family and effort: the 75th and 90th percentile cost in weight units (list-price dollars of everything but cache reads) and the 90th percentile busy minutes |
 | `fallback` | the class used when neither the exact class nor the same model and effort exists; default ship opus high, which must be listed |
 | `reserve` | points kept free on the 5-hour window (default 10) and the week and Fable allowance (default 2) |
-| `max_age_seconds`, `read_seconds` | how old a reused quota reading may be (default 120) and how long one read may take (default 20) |
+| `read_seconds` | how long one quota read may take (default 20); how old a reading may be is `FM_QUOTA_MAX_AGE` under [Quota readings from T3](#quota-readings-from-t3), and a leftover `max_age_seconds` key is ignored |
 | `queue_notice_minutes`, `pending_minutes` | the wait after which the captain hears of a queued start (default 60), and how long a just-picked start is counted before its task record exists (default 15) |
 | `default_model`, `default_effort`, `prices`, `t3_home` | the family and effort a `default` model or effort is sized as (opus, high), per-family list prices per million input and output tokens, and T3's data folder as for the [Fable quota floor](#fable-quota-floor-configfable-quota-floor) |
-| `quota_axi_path` | the quota-axi to read with, when the caller's PATH may lack it, as the no-mistakes daemon's can; default quota-axi on PATH |
+| `quota_axi_path` | the quota-axi that computes from T3's readings, when the caller's PATH may lack it, as the no-mistakes daemon's can; default quota-axi on PATH |
 
 A malformed file, an undefined plan, a missing weekly rate, or the retired `pipeline_account` key refuses the start and names the problem.
 
@@ -2171,7 +2202,7 @@ A running review is held on the account its run picked.
 A run with no pick is held on the account whose `pipeline_launcher` is the launcher the no-mistakes config names, which is how a pipeline pinned to one account's launcher is counted.
 Without any `pipeline_launcher`, pipeline runs are not counted; a run executing while it cannot be placed (the config names no launcher, a launcher no account names, or `fm-nm-claude.sh` before the run's first claude start) is not counted either, and a `sizing:` line says why.
 
-For each account, read once with quota-axi's cache, the new job is sized at its class's 90th percentile, its 5-hour share scaled by the minutes left to that window's reset over the class's busy minutes.
+For each account, read once from T3's saved reading of its login ([Quota readings from T3](#quota-readings-from-t3)), the new job is sized at its class's 90th percentile, its 5-hour share scaled by the minutes left to that window's reset over the class's busy minutes.
 Every live Claude worker on the account, every no-mistakes run executing for one of them, and every start picked moments ago is held at its class's 75th percentile less what its transcripts show it has spent.
 It fits when, on every limit the account reports, the percent left less what is held and the reserve is at least its size.
 The start goes to the fitting account with the highest `spendPriority` on its limiting scope, the lowest of the scopes that bound the job (`all_models` or `all_products`, and the job's own model family's scope), so the account most under-paced to use its allowance before reset gets the work.
@@ -2653,7 +2684,7 @@ After the answer, code applies all remaining checks and ranking:
 
 - The confidence floor and the matched rule's `approval` and `floor`.
 - Each candidate's `provider`, `quota_scope`, and `floor`.
-- Every applicable account-wide and model/product row from one `quota-axi --json` snapshot.
+- Every applicable account-wide and model/product row from one `bin/fm-quota.sh --json` snapshot of [T3's readings](#quota-readings-from-t3).
 - The optional `preferred_provider` restriction under the [profile-array procedure](../.agents/skills/quota-array-dispatch/SKILL.md#rank-by-spendpriority).
 - The numeric `spendPriority` argmax within that candidate pool, using each candidate's limiting row.
 - With the home's `shared_quota: true` declaration ("Crew dispatch profiles"), the quota snapshot, floors, runway gates, and `spendPriority` argmax are skipped entirely; resolution is the matched rule's declared profile order (`preferred_provider` still narrows the pool; declared order then picks within it).
@@ -3065,7 +3096,7 @@ Arm the check once per home with `bin/fm-tool-update-check.sh arm`.
 
 `config/usage-warner` is an optional local, gitignored set of Claude usage-window thresholds.
 It is opt-in and load-bearing: an unconfigured home sees no behaviour change, and [`bin/fm-usage-warner.sh`](../bin/fm-usage-warner.sh) refuses to arm without at least one valid threshold.
-This is a threshold warner, not a usage viewer - it runs the existing `quota-axi` read (`--no-credential-refresh`, never a credential-refreshing flag) and speaks only once when a configured window crosses a configured percentage, batching several crossings from the same read into one notification and re-arming once a window reads back below its threshold.
+This is a threshold warner, not a usage viewer - it reads the default Claude lane from [T3's saved readings](#quota-readings-from-t3), never a credential or a vendor, and speaks only once when a configured window crosses a configured percentage, batching several crossings from the same read into one notification and re-arming once a window reads back below its threshold.
 Warnings post through macOS Notification Center, the same OS-level path the away-mode wedge alarm resolves to on this platform, without sourcing or coupling to that daemon's away-mode-specific config or rate limiting.
 
 This section is the single owner of the canonical schema.

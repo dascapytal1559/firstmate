@@ -7,8 +7,8 @@
 #   fm-usage-warner.sh disarm
 #   fm-usage-warner.sh --help
 #
-# A THRESHOLD WARNER, NOT A USAGE VIEWER. quota-axi is the one Claude-quota
-# reader this fleet depends on (bin/fm-quota-axi-lib.sh); this script never
+# A THRESHOLD WARNER, NOT A USAGE VIEWER. bin/fm-quota.sh (quota-axi over T3's
+# saved readings) is the one Claude-quota read this fleet depends on; this script never
 # re-implements that read, and never renders a live percentage report. All it
 # adds is: run that existing read, and speak once when a configured window
 # reaches a configured percentage of itself consumed. docs/usage-warner.md
@@ -28,11 +28,11 @@
 # therefore gains no behaviour change, no new failure mode, and no new hard
 # dependency.
 #
-# The read: quota-axi --provider claude --json --full --no-credential-refresh,
-# bounded by fm_run_timed. `--no-credential-refresh` keeps every call strictly
-# read-only; this script never passes `--allow-keychain-prompt` or any other
-# credential-refreshing flag, and never installs, refreshes, or writes a
-# credential. The snapshot is validated with fm_quota_json_valid and the
+# The read: bin/fm-quota.sh --provider claude --json --full, bounded by
+# fm_run_timed: quota-axi over T3's saved readings, so it never asks the
+# vendor, never touches a credential, and its default claude row is the
+# standing T3 instance's account (bin/fm-quota.sh owns that). The snapshot is
+# validated with fm_quota_json_valid and the
 # provider row is selected with FM_QUOTA_ROW_JQ's quota_row, the same join the
 # dispatch consumers use, so this never invents a second selection rule.
 # Per-window percentages come from that row's `windows[]` entries, which carry
@@ -180,7 +180,7 @@ id_in_list() {
 # per provider. Account or seat switching is out of scope for this feature, so
 # only the default lane is ever read here.
 usage_warner_read() {
-  local json rc=0 rows
+  local json rc=0 rows note
   command -v quota-axi >/dev/null 2>&1 || {
     printf 'quota-axi is not installed\n'
     return 1
@@ -193,13 +193,18 @@ usage_warner_read() {
     printf 'quota-axi read not measured: FM_CHECK_TIMEOUT of %ss leaves no room for a read\n' "$CHECK_TIMEOUT"
     return 1
   fi
-  json=$(fm_run_timed "$READ_TIMEOUT_SECS" quota-axi --provider "$PROVIDER" --json --full --no-credential-refresh 2>/dev/null)
+  note=$(mktemp "${TMPDIR:-/tmp}/fm-usage-warner.XXXXXX") || {
+    printf 'quota read not measured: no scratch file\n'
+    return 1
+  }
+  json=$(fm_run_timed "$READ_TIMEOUT_SECS" "$SCRIPT_DIR/fm-quota.sh" --provider "$PROVIDER" --json --full 2>"$note")
   rc=$?
+  note=$(sed -n 's/^fm-quota: //p' "$note" | head -1; rm -f "$note")
   if [ "$rc" -eq 124 ]; then
     printf 'quota-axi read did not finish within the %ss budget\n' "$READ_TIMEOUT_SECS"
     return 1
   elif [ "$rc" -ne 0 ] || [ -z "$json" ]; then
-    printf 'quota-axi read failed\n'
+    printf 'quota-axi read failed%s\n' "${note:+: $note}"
     return 1
   fi
   if ! printf '%s\n' "$json" | fm_quota_json_valid; then

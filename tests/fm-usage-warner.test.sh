@@ -6,9 +6,9 @@
 # except at a genuine new threshold crossing, and never touches a real
 # account, a real Notification Center, or a real credential. quota-axi and
 # osascript are both fixtures under the test's own fakebin, and no case ever
-# passes --allow-keychain-prompt or any credential-refreshing flag - the
-# script itself never does either, which test_check_never_requests_a_refresh
-# verifies by capturing the exact quota-axi invocation.
+# passes --allow-keychain-prompt - every read answers from T3's saved readings
+# through bin/fm-quota.sh, which test_check_never_requests_a_refresh verifies
+# by capturing the exact quota-axi invocation.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -16,6 +16,8 @@ set -u
 
 WARNER="$ROOT/bin/fm-usage-warner.sh"
 TMP_ROOT=$(fm_test_tmproot fm-usage-warner)
+# fm-quota.sh reads T3 readings from here: none, so no real T3 folder is read.
+export T3CODE_HOME="$TMP_ROOT/no-t3"
 BASE_PATH=${FM_TEST_BASE_PATH:-/usr/bin:/bin:/usr/sbin:/sbin}
 
 # arm is macOS-only. Its threshold gate runs before any platform-specific file
@@ -47,6 +49,7 @@ fake_quota_axi() {
   cat > "$dir/quota-axi" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "\$QUOTA_AXI_ARGV_LOG"
+[ -z "\${QUOTA_AXI_SNAPSHOT:-}" ] || [ -z "\${QUOTA_AXI_ARGV_LOG:-}" ] || printf 'snapshot\n' >> "\$QUOTA_AXI_ARGV_LOG.snapshot"
 cat <<'JSON'
 {"generatedAt":"t","schemaVersion":5,"providers":[{"provider":"claude","label":"Claude","source":"oauth","plan":"team","account":{"accountId":"x","email":"a@b.c","organization":"o","identityStatus":"verified"},"windows":[$windows],"attempts":[],"state":{"status":"fresh","stale":false,"refreshedAt":"t","sourcesTried":[]},"quotaSemantics":{"status":"known","description":"d","effectiveAvailability":[{"scope":"all_models","status":"known","effectivePercentRemaining":0,"boundedBy":["five_hour"],"limitingWindowIds":["five_hour"],"runway":{"status":"through_reset"}}]}}]}
 JSON
@@ -310,8 +313,8 @@ test_check_never_requests_a_refresh() {
   : > "$fakebin/.argv-log"
   run_check "$home" "$fakebin" >/dev/null
   argv=$(cat "$fakebin/.argv-log")
-  assert_contains "$argv" "--no-credential-refresh" "every read passes --no-credential-refresh"
   assert_not_contains "$argv" "--allow-keychain-prompt" "the warner must never request a keychain prompt"
+  assert_grep "snapshot" "$fakebin/.argv-log.snapshot" "every read answers from T3's saved readings, never a vendor"
   pass "fm-usage-warner: the read is always strictly read-only"
 }
 

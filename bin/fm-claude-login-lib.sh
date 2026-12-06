@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # fm-claude-login-lib.sh - which Claude login folder a launch uses, and one
-# read-only quota-axi snapshot of that login.
+# quota-axi snapshot of that login, answered from T3's saved readings.
 #
 # Sourced by bin/fm-fable-floor.sh and bin/fm-size.sh, so the account a quota
 # check measures is resolved and read exactly one way. The caller sources
@@ -34,16 +34,16 @@
 #   A trailing slash dropped, and ~/.claude by name read as the ordinary login
 #   (empty), because a set CLAUDE_CONFIG_DIR names a different Keychain entry.
 #
-# fm_claude_login_read <root> <max-age> <seconds> <out-file>
+# fm_claude_login_read <t3-home-setting> <root> <seconds> <out-file>
 #   One bounded
-#     quota-axi --provider claude --json --no-credential-refresh --max-age <max-age>
-#   under that login (CLAUDE_CONFIG_DIR set, or unset for the ordinary login),
-#   with QUOTA_AXI_CLAUDE_PROFILES and QUOTA_AXI_SNAPSHOT removed so it reports
-#   that one account. It never refreshes or writes a credential and never
-#   prompts; --max-age reuses quota-axi's own cache so repeated reads do not
-#   hit the vendor's rate limit. Returns 0 when <out-file> holds a valid
-#   snapshot (a nonzero quota-axi exit that still prints one names the
-#   vendor's own state, such as a rate limit), 1 otherwise.
+#     bin/fm-quota.sh [--t3-home <setting>] --login claude:<root> --provider claude --json
+#   (empty <root> is the ordinary login): the reading T3 keeps for the T3
+#   instance whose login folder is <root>, as quota-axi's snapshot of that one
+#   account. Nothing asks the vendor; bin/fm-quota.sh owns the reading, its
+#   age limit, and why a login is unknown. fm-quota.sh's stderr (one line per
+#   reason the account is unknown) goes to <out-file>.note. Returns 0 when
+#   <out-file> holds a valid snapshot (a nonzero exit that still prints one
+#   reports the account unavailable), 1 otherwise.
 
 # fm_claude_login_expand_home <path>
 fm_claude_login_expand_home() {
@@ -119,13 +119,12 @@ fm_claude_login_t3_root() {  # <config-dir> <t3-home> <instance>
   return 0
 }
 
-fm_claude_login_read() {  # <root> <max-age> <seconds> <out-file>
-  local root=$1 max_age=$2 seconds=$3 out=$4
-  local -a read_env=(env -u QUOTA_AXI_CLAUDE_PROFILES -u QUOTA_AXI_SNAPSHOT)
+fm_claude_login_read() {  # <t3-home-setting> <root> <seconds> <out-file>
+  local t3_home=$1 root=$2 seconds=$3 out=$4
+  local -a args=()
   command -v quota-axi >/dev/null 2>&1 || return 1
-  if [ -n "$root" ]; then read_env+=(CLAUDE_CONFIG_DIR="$root"); else read_env+=(-u CLAUDE_CONFIG_DIR); fi
-  fm_run_timed "$seconds" "${read_env[@]}" \
-    quota-axi --provider claude --json --no-credential-refresh --max-age "$max_age" \
-    > "$out" 2>/dev/null </dev/null || :
+  [ -z "$t3_home" ] || args+=(--t3-home "$t3_home")
+  fm_run_timed "$seconds" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-quota.sh" ${args[@]+"${args[@]}"} \
+    --login "claude:$root" --provider claude --json > "$out" 2> "$out.note" </dev/null || :
   fm_quota_json_valid < "$out"
 }

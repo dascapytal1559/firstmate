@@ -10,6 +10,8 @@ FAKEBIN="$LAB/fakebin"
 NO_QUOTA_BIN="$LAB/no-quota-bin"
 COUNT="$LAB/count"
 VERSION_COUNT="$LAB/version-count"
+# fm-quota.sh reads T3 readings from here: none, so no real T3 folder is read.
+export T3CODE_HOME="$LAB/no-t3"
 
 cleanup() { rm -rf "$LAB"; }
 trap cleanup EXIT
