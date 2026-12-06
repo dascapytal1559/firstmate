@@ -9,6 +9,8 @@
 #   fm-job.sh stop <owner> <job>
 #   fm-job.sh follow <owner> <job> [--from-end]
 #   fm-job.sh now <owner>
+#   fm-job.sh locks
+#   fm-job.sh contention
 #   fm-job.sh detached
 #   fm-job.sh deliver
 #   fm-job.sh live
@@ -69,13 +71,35 @@
 #          FM_JOB_TAIL_LINES lines (default 20) instead of its start, so
 #          following the same job again does not repeat the output already
 #          shown.
-# now      Print one line per running job of <owner>: "job <n> running", or
-#          "job <n> waiting for its lock" while a lock wrapper in its
-#          command's process group (lockf or flock) has not started the
-#          command it guards yet, which shows as the wrapper having no child.
-#          bin/fm-crew-state.sh prints it beside a worker's paused line, whose
-#          words ("queued on the lock") go stale once the job gets the lock.
-#          Read-only; prints nothing when no job of the owner runs.
+# now      Print one line per running job of <owner>: "job <n> running", or,
+#          while a lock wrapper (lockf or flock) under its command has not
+#          started the command it guards yet, "job <n> waiting <time> for its
+#          lock <file>, held by <holder>" naming who holds that lock and for
+#          how long (see locks). bin/fm-crew-state.sh prints it beside a
+#          worker's paused line, whose words ("queued on the lock") go stale
+#          once the job gets the lock. Read-only; prints nothing when no job of
+#          the owner runs.
+# locks    Print every lock a running job of this home (a worker's or
+#          firstmate's) waits on or holds: who holds it and for how long, and
+#          each waiter with how long it has waited, whether or not the waiter
+#          is a job. A holder whose guarded command has been only a sleep or a
+#          cat (under at most shells) for FM_JOB_LOCK_IDLE_ALERT seconds
+#          (default 300) is marked an idle placeholder. One process-table read
+#          serves now, locks, and contention, so the three never disagree on
+#          who waits; lock_scan below owns how a wrapper, its lock file, and
+#          its owner are read. Read-only.
+# contention
+#          Firstmate's watcher runs this on every cycle while any job record
+#          exists. It raises a lock that blocks this home's work as a durable
+#          `check` wake, printed on stdout for the watcher to wake with: a job
+#          of this home that has waited FM_JOB_LOCK_WAIT_ALERT seconds (default
+#          900) for a lock, naming the holder, every waiter, and how long each
+#          has waited; and an idle placeholder (see locks) holding a lock, when
+#          the holder is a job of this home or a job of this home waits behind
+#          it. Each reason says what firstmate can do. Each is raised once
+#          while it lasts (remembered in state/.job-lock-alerts) and again only
+#          after it clears and recurs. A lock held or waited on only outside
+#          this home's jobs is never raised.
 # detached Exit 0 when the calling process runs inside a job this script
 #          started and is still running: the runner gives its command
 #          FM_JOB_RECORD, the absolute path of the job's record. Otherwise
@@ -158,7 +182,10 @@ FOLLOW_MAX=${FM_JOB_FOLLOW_MAX:-540}
 FOLLOW_BOUND_EXIT=75
 DELIVER_GRACE=${FM_JOB_DELIVER_GRACE:-5}
 KEEP=${FM_JOB_KEEP:-604800}
+LOCK_WAIT_ALERT=${FM_JOB_LOCK_WAIT_ALERT:-900}
+LOCK_IDLE_ALERT=${FM_JOB_LOCK_IDLE_ALERT:-300}
 FIRSTMATE_JOBS="$STATE/firstmate-jobs"
+LOCK_ALERTS="$STATE/.job-lock-alerts"
 
 # shellcheck source=bin/fm-pr-lib.sh
 . "$SCRIPT_DIR/fm-pr-lib.sh"
@@ -550,32 +577,271 @@ cmd_detached() {
   return 1
 }
 
-# lock_waiting <pgid>: a lockf or flock in the process group that has not
-# started the command it guards (it forks that command once it holds the lock).
-lock_waiting() {
-  local pid name
-  for pid in $(pgrep -g "$1" 2>/dev/null); do
-    name=$(ps -o comm= -p "$pid" 2>/dev/null) || continue
-    case "${name##*/}" in
-      lockf|flock) pgrep -P "$pid" >/dev/null 2>&1 || return 0 ;;
-    esac
+# lock_owners: "<leader-pid>\t<owner>" for every running job's command, the
+# owner reading "task <id> job <n>" or "firstmate job <n>". A job's command
+# leads its own process group, so its leader pid is its recorded command_pgid.
+lock_owners() {
+  local rec id
+  for rec in "$STATE"/*.jobs/*/record "$FIRSTMATE_JOBS"/*/record; do
+    [ -f "$rec" ] || continue
+    [ -z "$(job_get "$rec" outcome)" ] || continue
+    command_live "$rec" || continue
+    if [ "${rec%/*/record}" = "$FIRSTMATE_JOBS" ]; then
+      id=firstmate
+    else
+      id=${rec%/*/record}
+      id=${id##*/}
+      id="task ${id%.jobs}"
+    fi
+    printf '%s\t%s job %s\n' "$(job_get "$rec" command_pgid)" "$id" "$(job_get "$rec" job)"
   done
-  return 1
+}
+
+# lock_scan: one tab-separated row per lockf or flock wrapper on the host, read
+# from a single process-table snapshot:
+#   <role> <lock file> <seconds> <owner> <idle seconds> <holder id> <command>
+# role is `waiting` while the wrapper has not started the command it guards
+# (it forks that command once it holds the lock, so a waiting wrapper has no
+# child) and `holding` after; seconds is how long it has waited, or how long
+# its command has held the lock. owner is the job whose command the wrapper
+# runs under (lock_owners; any ancestor counts), or "pid <wrapper pid>" outside
+# every running job of this home. A holder's idle seconds are nonzero only
+# when everything it guards is a sleep or cat under at most shells (a
+# placeholder holding the lock while nothing runs): the age of its youngest
+# such process. holder id is "<wrapper pid>:<child pid>", empty for a waiter;
+# command is the guarded command, cut to 160 characters. The lock file is the
+# first operand after the wrapper's options, read from its space-joined
+# arguments, so a lock path holding a space is not read, and a relative one is
+# compared as written. flock's file-descriptor form names no file and is
+# skipped.
+lock_scan() {
+  local owners
+  owners=$(lock_owners)
+  # shellcheck disable=SC2016 # awk program, not shell.
+  ps -A -ww -o pid= -o ppid= -o etime= -o args= 2>/dev/null | FM_JOB_LOCK_OWNERS=$owners awk '
+    function secs(e,   d, n, p, s, i) {
+      d = 0
+      if (index(e, "-")) { d = substr(e, 1, index(e, "-") - 1); e = substr(e, index(e, "-") + 1) }
+      n = split(e, p, ":")
+      s = 0
+      for (i = 1; i <= n; i++) s = s * 60 + p[i]
+      return d * 86400 + s
+    }
+    function base(a) { sub(/^.*\//, "", a); sub(/^-/, "", a); return a }
+    function idle_of(p,   ks, i, n, r, m) {
+      if (!(p in nkids)) return (name[p] == "sleep" || name[p] == "cat") ? age[p] : 0
+      if (name[p] !~ /^(bash|sh|zsh|dash|ksh)$/) return 0
+      n = split(kids[p], ks, " ")
+      m = -1
+      for (i = 1; i <= n; i++) {
+        r = idle_of(ks[i])
+        if (r == 0) return 0
+        if (m < 0 || r < m) m = r
+      }
+      return m < 0 ? 0 : m
+    }
+    function owner_of(p,   i) {
+      for (i = 0; i < 64 && p + 0 > 1; i++) {
+        if (p in owner) return owner[p]
+        p = ppid[p]
+      }
+      return ""
+    }
+    function clean(s) { gsub(/[\t\r\n]/, " ", s); sub(/ +$/, "", s); return substr(s, 1, 160) }
+    BEGIN {
+      # BSD awk refuses a newline in a -v value, so the list comes through the environment.
+      n = split(ENVIRON["FM_JOB_LOCK_OWNERS"], o, "\n")
+      for (i = 1; i <= n; i++) {
+        if (split(o[i], f, "\t") == 2) owner[f[1]] = f[2]
+      }
+    }
+    {
+      if (!match($0, /^ *[0-9]+ +[0-9]+ +[0-9:-]+ */)) next
+      pid = $1
+      ppid[pid] = $2
+      age[pid] = secs($3)
+      args[pid] = substr($0, RLENGTH + 1)
+      split(args[pid], a, " ")
+      name[pid] = base(a[1])
+      kids[$2] = kids[$2] " " pid
+      nkids[$2]++
+    }
+    END {
+      for (pid in name) {
+        if (name[pid] != "lockf" && name[pid] != "flock") continue
+        n = split(args[pid], t, " ")
+        for (i = 2; i <= n; i++) {
+          if (t[i] == "--") { i++; break }
+          if (t[i] !~ /^-/) break
+          if (name[pid] == "lockf" && t[i] ~ /^-[A-Za-z]*t$/) i++
+          else if (name[pid] == "flock" && (t[i] ~ /^-[A-Za-z]*[wE]$/ || t[i] == "--wait" || t[i] == "--timeout" || t[i] == "--conflict-exit-code")) i++
+        }
+        if (i > n || t[i] ~ /^[0-9]+$/) continue
+        lock = t[i]
+        who = owner_of(pid)
+        if (who == "") who = "pid " pid
+        if (pid in nkids) {
+          split(kids[pid], ks, " ")
+          c = ks[1]
+          printf "holding\t%s\t%s\t%s\t%s\t%s:%s\t%s\n", lock, age[c], who, idle_of(c), pid, c, clean(args[c])
+        } else {
+          cmd = ""
+          for (j = i + 1; j <= n; j++) cmd = cmd (cmd == "" ? "" : " ") t[j]
+          printf "waiting\t%s\t%s\t%s\t0\t\t%s\n", lock, age[pid], who, clean(cmd)
+        }
+      }
+    }
+  '
+}
+
+# lock_report <mode> [<owner>]: read lock_scan rows on stdin. `locks` prints
+# each lock a job of this home waits on or holds, with its holders and waiters;
+# `now <owner>` prints "waiting <time> for its lock <lock>, held by <holders>"
+# for each lock <owner> ("task <id> job <n>" or "firstmate job <n>") waits on;
+# `alerts` prints "<key>\t<wake reason>" for each lock queue or idle holder
+# past its threshold (cmd_contention owns what happens to them).
+lock_report() {
+  # shellcheck disable=SC2016 # awk program, not shell.
+  awk -F '\t' -v mode="$1" -v who="${2-}" -v wait_alert="$LOCK_WAIT_ALERT" -v idle_alert="$LOCK_IDLE_ALERT" '
+    function dur(s) {
+      s += 0
+      if (s < 60) return s "s"
+      if (s < 3600) return int(s / 60) "m"
+      return int(s / 3600) "h" sprintf("%02d", int((s % 3600) / 60)) "m"
+    }
+    function ours(w) { return w !~ /^pid / }
+    function idle(x) { return R_idle[x] + 0 >= idle_alert }
+    function holder(x,   s) {
+      s = R_who[x] " for " dur(R_secs[x])
+      if (idle(x)) s = s ", only running `" R_cmd[x] "` for " dur(R_idle[x]) " (an idle placeholder)"
+      return s
+    }
+    function holders(l,   i, s) {
+      s = ""
+      for (i = 1; i <= nh[l]; i++) s = s (s == "" ? "" : "; ") holder(H[l, i])
+      if (s == "") s = "no lockf or flock wrapper (another process holds it, or it was just released)"
+      return s
+    }
+    function waiters(l,   i, s, x) {
+      s = ""
+      for (i = 1; i <= nw[l]; i++) {
+        x = W[l, i]
+        s = s (s == "" ? "" : ", ") R_who[x] " " dur(R_secs[x])
+      }
+      return s
+    }
+    NF >= 7 {
+      n++
+      R_secs[n] = $3; R_who[n] = $4; R_idle[n] = $5; R_id[n] = $6; R_cmd[n] = $7
+      if (!($2 in seen)) { seen[$2] = 1; order[++nl] = $2 }
+      if (ours($4)) mine[$2] = 1
+      if ($1 == "holding") H[$2, ++nh[$2]] = n
+      else W[$2, ++nw[$2]] = n
+    }
+    END {
+      for (k = 1; k <= nl; k++) {
+        l = order[k]
+        if (!(l in mine)) continue
+        if (mode == "locks") {
+          print l
+          for (i = 1; i <= nh[l]; i++) {
+            x = H[l, i]
+            printf "  held by %s: %s\n", holder(x), R_cmd[x]
+          }
+          if (!nh[l]) printf "  held by %s\n", holders(l)
+          for (i = 1; i <= nw[l]; i++) {
+            x = W[l, i]
+            printf "  waiting %s: %s: %s\n", dur(R_secs[x]), R_who[x], R_cmd[x]
+          }
+        } else if (mode == "now") {
+          for (i = 1; i <= nw[l]; i++) {
+            x = W[l, i]
+            if (R_who[x] == who) printf "waiting %s for its lock %s, held by %s\n", dur(R_secs[x]), l, holders(l)
+          }
+        } else if (mode == "alerts") {
+          longest = 0
+          ourwait = 0
+          for (i = 1; i <= nw[l]; i++) {
+            x = W[l, i]
+            if (!ours(R_who[x])) continue
+            ourwait++
+            if (R_secs[x] + 0 > longest) longest = R_secs[x] + 0
+          }
+          if (longest >= wait_alert)
+            printf "queue:%s\tcheck: workers are queued behind a shared lock: %s is held by %s; waiting: %s. Unblock them: ask the holder to finish or release it, or tell the waiters to stop waiting and come back later (bin/fm-job.sh locks shows the queue now)\n", l, l, holders(l), waiters(l)
+          for (i = 1; i <= nh[l]; i++) {
+            x = H[l, i]
+            # An idle holder outside this home matters only to a job of ours waiting behind it.
+            if (!idle(x) || (!ours(R_who[x]) && !ourwait)) continue
+            line = "idle:" R_id[x] ":" l "\tcheck: an idle placeholder holds a shared lock: " l " is held by " holder(x)
+            if (nw[l]) line = line "; waiting: " waiters(l)
+            if (ours(R_who[x])) {
+              split(R_who[x], wp, " ")
+              if (wp[1] == "task") line = line ". Steer that worker to stop it (bin/fm-job.sh stop " wp[2] " " wp[4] ") and take the lock only around its heavy run"
+              else line = line ". Stop your own placeholder (bin/fm-job.sh stop --firstmate " wp[3] ")"
+            } else {
+              line = line ". It runs outside this home'"'"'s jobs, so find who started that process before stopping anything"
+            }
+            print line
+          }
+        }
+      }
+    }
+  '
 }
 
 cmd_now() {
-  local rec state
+  local rec state rows='' scanned=0 who wait
   resolve_owner "${1-}"
   for rec in "$JOBS"/*/record; do
     [ -f "$rec" ] || continue
     [ -z "$(job_get "$rec" outcome)" ] || continue
     runner_live "$rec" || [ "$?" = 2 ] || continue
     state=running
-    if command_live "$rec" && lock_waiting "$(job_get "$rec" command_pgid)"; then
-      state='waiting for its lock'
+    if command_live "$rec"; then
+      [ "$scanned" = 1 ] || { rows=$(lock_scan); scanned=1; }
+      if [ "$OWNER" = firstmate ]; then who="firstmate job $(job_get "$rec" job)"; else who="task $OWNER job $(job_get "$rec" job)"; fi
+      wait=$(printf '%s\n' "$rows" | lock_report now "$who" | head -n 1)
+      [ -z "$wait" ] || state=$wait
     fi
     printf 'job %s %s\n' "$(job_get "$rec" job)" "$state"
   done
+}
+
+cmd_locks() {
+  [ -n "$(lock_owners)" ] || return 0
+  lock_scan | lock_report locks
+}
+
+# cmd_contention: queue one check wake per lock queue or idle holder that
+# lock_report alerts on, print its reason for the watcher, and remember its key
+# in LOCK_ALERTS while the condition lasts, so it is raised once per episode.
+cmd_contention() {
+  local alerts key reason active='' tmp
+  [ -d "$STATE" ] || return 2
+  if [ -z "$(lock_owners)" ]; then
+    rm -f -- "$LOCK_ALERTS"
+    return 0
+  fi
+  alerts=$(lock_scan | lock_report alerts)
+  [ -n "$alerts" ] || { rm -f -- "$LOCK_ALERTS"; return 0; }
+  touch "$LOCK_ALERTS" || return 2
+  while IFS=$'\t' read -r key reason; do
+    [ -n "$key" ] || continue
+    active="$active$key"$'\n'
+    ! grep -qxF -- "$key" "$LOCK_ALERTS" || continue
+    # An unqueued wake stays unremembered, so the next cycle raises it again.
+    fm_wake_append check "job-lock:$key" "$reason" || continue
+    printf '%s\n' "$key" >> "$LOCK_ALERTS"
+    printf '%s\n' "$reason"
+  done <<EOF
+$alerts
+EOF
+  # Forget an episode that ended, so its lock raises a fresh one next time.
+  tmp="$LOCK_ALERTS.$$"
+  printf '%s' "$active" | grep -xF -f "$LOCK_ALERTS" > "$tmp" || true
+  mv -f -- "$tmp" "$LOCK_ALERTS"
+  return 0
 }
 
 # clean_text: drop terminal escapes and control characters, cap each line.
@@ -702,6 +968,8 @@ case "${1-}" in
   deliver) shift; cmd_deliver ;;
   live) shift; cmd_live ;;
   now) shift; cmd_now "$@" ;;
+  locks) shift; cmd_locks ;;
+  contention) shift; cmd_contention ;;
   detached) shift; cmd_detached ;;
   reap) shift; cmd_reap "$@" ;;
   _run) shift; cmd_run "$@" ;;

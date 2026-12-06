@@ -39,6 +39,11 @@
 #  12. A delivered job of firstmate's is forgotten after FM_JOB_KEEP seconds
 #      (its --log file stays), job numbers still count up, and firstmate's
 #      jobs are never reaped.
+#  13. `now` names a waiting job's lock, its holder, and how long it waited;
+#      `locks` lists the holder and waiters of every lock a job of this home
+#      touches; `contention`, through the watcher's job tick, raises a queue
+#      past FM_JOB_LOCK_WAIT_ALERT and an idle placeholder holder as one check
+#      wake each, once per episode, and ignores locks outside this home's jobs.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -476,7 +481,9 @@ test_now_tells_a_job_waiting_for_its_lock_from_a_running_one() {
   done
   remember_runner "$r"
   sleep 0.5
-  assert_equals "job 1 waiting for its lock" "$(job "$h" now t1)" "a job whose lock wrapper has not started its command must read as waiting"
+  out=$(job "$h" now t1)
+  assert_contains "$out" "job 1 waiting " "a job whose lock wrapper has not started its command must read as waiting"
+  assert_contains "$out" " for its lock $lock, held by pid $holder for " "a waiting job names its lock and a holder outside every job by its pid"
   pkill -P "$holder" 2>/dev/null || true
   kill "$holder" 2>/dev/null || true
   wait "$holder" 2>/dev/null || true
@@ -490,6 +497,122 @@ test_now_tells_a_job_waiting_for_its_lock_from_a_running_one() {
   job "$h" stop t1 1 >/dev/null || fail "lock job did not stop"
   assert_equals "" "$(job "$h" now t1)" "an ended job must not be listed"
   pass "now: a job waiting for its lock reads as waiting, and as running once it takes the lock"
+}
+
+lock_wrapper() {  # -> the lock wrapper command words on this host, or nothing
+  if command -v lockf >/dev/null 2>&1; then printf 'lockf -k'
+  elif command -v flock >/dev/null 2>&1; then printf 'flock'
+  fi
+}
+
+wait_lock_child() {  # <record>: wait until the job's lock wrapper started its command
+  local i pgid
+  for ((i = 0; i < 50; i++)); do
+    pgid=$(field "$1" command_pgid)
+    [ -n "$pgid" ] && [ -n "$(pgrep -P "$pgid" 2>/dev/null)" ] && return 0
+    sleep 0.1
+  done
+  return 1
+}
+
+# A job queued behind another job's lock past FM_JOB_LOCK_WAIT_ALERT, and a
+# lock held by an idle placeholder (a job whose guarded command only sleeps),
+# reach firstmate as check wakes through the watcher's job tick, naming the
+# holder, the waiters, and how long each has waited; each is raised once while
+# it lasts, and forgotten once it clears.
+test_contention_wakes_firstmate_once_per_queue_and_idle_holder() {
+  local h wrap lock r1 r2 out queue i
+  wrap=$(lock_wrapper)
+  if [ -z "$wrap" ]; then
+    pass "contention: no lockf or flock on this host; lock contention is not exercised"
+    return 0
+  fi
+  h=$(new_home contention)
+  fm_write_meta "$h/state/t2.meta" "window=sess:fm-t2" "kind=ship" "harness=claude" "worktree=$h/wt"
+  lock="$h/heavy.lock"
+  # shellcheck disable=SC2086 # $wrap is the wrapper and its flag
+  job "$h" start t1 -- $wrap "$lock" sleep 30 >/dev/null || fail "holder job did not start"
+  r1=$(rec "$h" 1)
+  wait_lock_child "$r1" || fail "the holder job never took the lock"
+  remember_runner "$r1"
+  # shellcheck disable=SC2086
+  job "$h" start t2 -- $wrap "$lock" sleep 30 >/dev/null || fail "waiter job did not start"
+  r2="$h/state/t2.jobs/1/record"
+  for ((i = 0; i < 50; i++)); do
+    [ -n "$(field "$r2" command_pgid)" ] && break
+    sleep 0.1
+  done
+  remember_runner "$r2"
+  sleep 1.5
+  out=$(job "$h" now t2)
+  assert_contains "$out" "job 1 waiting " "the queued job reads as waiting"
+  assert_contains "$out" "for its lock $lock, held by task t1 job 1 for " "the queued job names the job that holds its lock"
+  out=$(job "$h" locks)
+  assert_contains "$out" "$lock" "locks names the lock"
+  assert_contains "$out" "held by task t1 job 1 for " "locks names the holder"
+  assert_contains "$out" ": task t2 job 1: sleep 30" "locks names each waiter and what it will run"
+  # shellcheck disable=SC2016 # Expanded by the inner shell.
+  out=$(env PATH="$FAKEBIN:$PATH" FM_HOME="$h" FM_STATE_OVERRIDE="$h/state" FM_JOB_LOCK_WAIT_ALERT=1 FM_JOB_LOCK_IDLE_ALERT=1 bash -eu -c '
+    . "$1/bin/fm-watch.sh"
+    wake() { printf "WOKE %s\n" "$1"; exit 0; }
+    detached_job_tick
+    echo NO-WAKE
+  ' _ "$ROOT") || fail "the watcher's job tick failed: $out"
+  assert_contains "$out" "WOKE check: workers are queued behind a shared lock: $lock is held by task t1 job 1 for " "the watcher wakes firstmate with the queue"
+  assert_contains "$out" "; waiting: task t2 job 1 " "the queue wake names each waiter with its wait"
+  queue="$h/state/.wake-queue"
+  assert_grep "an idle placeholder holds a shared lock: $lock is held by task t1 job 1 for " "$queue" "the idle holder is queued as its own wake"
+  # shellcheck disable=SC2016 # Literal backticks the wake reason carries.
+  assert_grep 'only running `sleep 30`' "$queue" "the idle wake names the placeholder command"
+  assert_grep "bin/fm-job.sh stop t1 1" "$queue" "the idle wake says how to stop the placeholder"
+  [ "$(awk -F '\t' '$3 == "check"' "$queue" | wc -l | tr -d ' ')" = 2 ] || fail "the queue and the idle holder are one check row each: $(cat "$queue")"
+  out=$(FM_JOB_LOCK_WAIT_ALERT=1 FM_JOB_LOCK_IDLE_ALERT=1 job "$h" contention) || fail "a second contention check failed"
+  assert_equals "" "$out" "a raised queue is not raised again while it lasts"
+  [ "$(wc -l < "$queue" | tr -d ' ')" = 2 ] || fail "a raised queue must not be queued twice"
+  out=$(job "$h" contention) || fail "a contention check under the default thresholds failed"
+  assert_equals "" "$out" "a wait under the threshold raises nothing"
+  [ ! -e "$h/state/.job-lock-alerts" ] || fail "an episode that cleared should be forgotten"
+  job "$h" stop t1 1 >/dev/null || fail "holder job did not stop"
+  job "$h" stop t2 1 >/dev/null || fail "waiter job did not stop"
+  pass "a queue behind a job's lock and an idle placeholder holding it wake firstmate once each, naming holder and waiters"
+}
+
+# A lock held and waited on only outside this home's jobs is not this home's to
+# coordinate: nothing is listed or raised for it.
+test_contention_ignores_locks_outside_this_homes_jobs() {
+  local h wrap lock holder waiter out i
+  wrap=$(lock_wrapper)
+  if [ -z "$wrap" ]; then
+    pass "contention: no lockf or flock on this host; foreign locks are not exercised"
+    return 0
+  fi
+  h=$(new_home contention-foreign)
+  lock="$h/other.lock"
+  job "$h" start t1 -- sleep 30 >/dev/null || fail "unrelated job did not start"
+  remember_runner "$(rec "$h" 1)"
+  # shellcheck disable=SC2086
+  $wrap "$lock" sleep 30 &
+  holder=$!
+  STARTED_PIDS+=("$holder")
+  for ((i = 0; i < 50; i++)); do
+    [ -n "$(pgrep -P "$holder" 2>/dev/null)" ] && break
+    sleep 0.1
+  done
+  # shellcheck disable=SC2086
+  $wrap "$lock" sleep 30 &
+  waiter=$!
+  STARTED_PIDS+=("$waiter")
+  sleep 1.5
+  assert_equals "" "$(job "$h" locks)" "a lock no job of this home touches is not listed"
+  out=$(FM_JOB_LOCK_WAIT_ALERT=1 FM_JOB_LOCK_IDLE_ALERT=1 job "$h" contention) || fail "contention failed"
+  assert_equals "" "$out" "a lock no job of this home touches raises nothing"
+  assert_equals "job 1 running" "$(job "$h" now t1)" "a job that waits on no lock reads as running"
+  pkill -P "$holder" 2>/dev/null || true
+  pkill -P "$waiter" 2>/dev/null || true
+  kill "$holder" "$waiter" 2>/dev/null || true
+  wait "$holder" "$waiter" 2>/dev/null || true
+  job "$h" stop t1 1 >/dev/null || fail "unrelated job did not stop"
+  pass "contention ignores a lock held and waited on only outside this home's jobs"
 }
 
 test_unknown_task_refused() {
@@ -678,6 +801,8 @@ test_follow_from_end_reattaches_at_the_last_lines
 test_deliver_waits_for_a_follower_to_take_the_result
 test_follow_ends_at_its_bound_and_leaves_the_result_for_deliver
 test_now_tells_a_job_waiting_for_its_lock_from_a_running_one
+test_contention_wakes_firstmate_once_per_queue_and_idle_holder
+test_contention_ignores_locks_outside_this_homes_jobs
 test_unknown_task_refused
 test_firstmate_job_runs_detached_with_a_named_log
 test_detached_guard_tells_a_job_from_a_session_shell

@@ -4075,13 +4075,19 @@ event_wait_or_sleep() {
 # worker's result goes through its steering inbox and is never a wake: the
 # worker, not firstmate, acts on it. Firstmate's own job (a build, a release,
 # an install) ends as a queued check wake, lost included, which deliver prints
-# and this tick wakes with. Off costs two globs.
+# and this tick wakes with. A job queued too long behind a shared lock, or a
+# lock held by an idle placeholder, is a queued check wake too (fm-job.sh
+# contention), because only firstmate can coordinate the holder and the
+# waiters. Off costs two globs.
 detached_job_tick() {
   local woke
   compgen -G "$STATE/*.jobs/*/record" >/dev/null \
     || compgen -G "$STATE/firstmate-jobs/*/record" >/dev/null || return 0
   woke=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-job.sh" deliver </dev/null 2>/dev/null) \
     || triage_log "detached-job result delivery unavailable"
+  [ -z "$woke" ] || wake "${woke%%$'\n'*}"
+  woke=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-job.sh" contention </dev/null 2>/dev/null) \
+    || triage_log "detached-job lock contention check unavailable"
   [ -z "$woke" ] || wake "${woke%%$'\n'*}"
 }
 

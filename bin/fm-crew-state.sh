@@ -220,9 +220,9 @@
 #      written a later event of its own (status_open_decision_newest), so a
 #      review board opened at round 0 reads at its current round. A paused
 #      declaration of a crew with a running detached job ends its detail with
-#      `now: job <n> running` or `now: job <n> waiting for its lock`
-#      (bin/fm-job.sh now), since a line written while the job queued on a
-#      lock goes stale once the job takes it.
+#      `now: job <n> running` or `now: job <n> waiting <time> for its lock
+#      <file>, held by <holder>` (bin/fm-job.sh now), since a line written
+#      while the job queued on a lock goes stale once the job takes it.
 #   5. Missing meta or torn-down worktree: report unknown · none. If no run is
 #      attributed to this crew, a dead endpoint also reports unknown · none rather
 #      than trusting a stale status log. On tmux, herdr, and rex, which own a
