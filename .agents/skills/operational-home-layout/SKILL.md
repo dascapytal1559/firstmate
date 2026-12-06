@@ -108,6 +108,7 @@ data/                personal fleet records; LOCAL, gitignored as a whole
   projects.md        thin fleet navigation registry recording each project's standing delivery posture and optional ship-branch prefix; firstmate-private, parsed by fm-project-mode.sh (section 6)
   secondmates.md      local and remote secondmate routing table; firstmate-private, maintained by the secondmate seed helpers (section 6)
   <id>/brief.md      per-task crewmate brief, or per-secondmate charter brief when kind=secondmate
+  <id>/launch-brief.md <id>/worker-rules.md  a ship or scout worker's launch instructions as bin/fm-spawn.sh last published them, and the worker-facing rules it was sent after them, bound to that launch; bin/fm-worker-rules.sh owns the record and compares both with the rules rendered now
   <id>/report.md     scout task deliverable, written by the crewmate; survives teardown
   <id>/status.log <id>/status.<N>.log <id>/children/<child>/...  optional teardown archives; see docs/architecture.md "Task status archives"
   pipeline-spend.jsonl  optional per-task no-mistakes pipeline spend, written only when config/pipeline-spend is present; bin/fm-pipeline-spend.sh owns the schema
@@ -181,6 +182,8 @@ state/               runtime records and signals; gitignored
   reconcile-requests/ private open obligations to re-check a captain call whose board selection was `reconcile`; written only by bin/fm-captain-hold.sh, retired by its verify-then-decide outcomes or a normal answer that settles the call (`process-event-sources` and `captain-hold-lifecycle` skills; docs/captain-hold-lifecycle.md)
   when/              private condition->action watch specs, their trust bindings, and single-fire markers; written only by bin/fm-procevent-when.sh (`process-event-sources` skill)
   <id>.jobs/ firstmate-jobs/  detached-job records, logs, and outcomes of a worker's jobs and of firstmate's own (builds, releases, installs); written only by bin/fm-job.sh, whose header owns the format; an undelivered firstmate job keeps supervision required
+  .job-lock-alerts   the lock queues and idle lock holders already raised as wakes, kept while each lasts; written only by bin/fm-job.sh contention, safe to delete (a lasting one is raised again)
+  .worker-rules-seen .worker-rules-unsent  digest of every input the last worker-rules sync compared, and the sends it reported failed; written only by bin/fm-worker-rules.sh, safe to delete (the next cycle compares again)
   inbox/             captain notes captured out of band by bin/fm-inbox.sh, including the voice handover's queued requests; each note appends one `check` wake and stays pending until acknowledged with `bin/fm-inbox.sh drain --ack <id>`, which moves it to inbox/handled/; request-id reservations, announcement markers, and primary replies live beside the notes (bin/fm-inbox.sh; docs/voice-relay.md)
   x-inbox/           generated Relay pending mention payloads; fmx-respond drains it (section 14)
   x-context/         generated Relay durable per-request reply context and one-wake offer markers, keyed by request_id; survives inbox cleanup and expires within seven days (section 14; bin/fm-x-lib.sh)

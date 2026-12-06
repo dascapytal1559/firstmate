@@ -2985,3 +2985,35 @@ The evidence:
 - Reading T3's saved files directly instead would cost about 89,000 tokens for every provider, or 17,000 for one Claude account, and would still lack the spend priority.
 - About 26 vendor requests an hour on an ordinary week of starts go away, and 4 more once the private hourly quota log moves to the new read.
 - New regression tests cover the mapping for each provider, the age and sign-out reasons, the Claude lanes, the one-account reads, and, where quota-axi is installed, that the real quota-axi reads the snapshot offline.
+
+## 109. Workers stuck on something only FirstMate can coordinate reach it (6 December 2026)
+
+![Before, a retired rule stayed in every running worker's instructions and six workers queued behind one lock with nobody told; after, each cycle sends running workers the changed rules, and a long lock queue or a sleeping lock holder wakes FirstMate naming everyone involved](media/workers-unblocked-by-coordination.svg)
+
+On the evening of 6 December the captain retired the Mac-wide heavy-test lock as a worker rule.
+The rule left the home's worker instructions at once, but every worker already running had been launched with the old text, so they kept taking the lock.
+One worker held it for 66 minutes with a test sweep while six others queued behind it for 18 to 59 minutes, some close to the hour after which their lock gives up and their run fails.
+The digest showed those workers as paused with "job 1 waiting for its lock", and nothing woke FirstMate; the captain found the queue himself.
+Once FirstMate looked, three messages cleared it within minutes.
+
+When FirstMate offered to make rule changes reach running workers automatically, the captain answered:
+
+> Yeah, I was hoping you would coordinate things like that. I mean your job as the coordinator who has understanding over all the workers is supposed to be, I guess, unblocking workers if they can be unblocked by your coordination.
+
+What was built:
+
+- Rules that change reach running workers.
+  `bin/fm-worker-rules.sh` compares every running worker's launch instructions with the worker-facing text rendered now: the shared preferences, the home's own additions, and the worker role contract.
+  It compares renderings rather than watching for edits, so no change can slip past, however it was made and whether it came before or after the worker started.
+  A worker carrying older text is sent the difference through its steering inbox, and FirstMate is woken once with the sections that changed and who was sent them.
+  A worker relaunched from its old brief is sent the change again; a send that fails is named with how to send it by hand.
+- A queue behind another worker's lock reaches FirstMate.
+  The job runner already noticed a job "waiting for its lock"; it now reads every lock wrapper on the Mac in one look and knows who holds each lock and who waits.
+  A job of this home that has waited 15 minutes, or a lock held by a placeholder that only sleeps, wakes FirstMate once, naming the holder, every waiter and how long each has waited, and saying what to do: ask the holder to finish or release it, tell the waiters to stop waiting, or stop the placeholder.
+  The digest's "waiting for its lock" now says for how long and who holds the lock.
+
+The evidence:
+
+- Run read-only against this home, the new check found the ten running workers still carrying the retired lock rule, and the change it would send each one shows the removed "Heavy test runs take turns" line and the new simulator rule.
+- The lock reading, on the same evening, showed one worker holding the heavy-test lock with its test run and another queued behind it.
+- New regression tests cover both: a retired rule reaching every running worker once, a relaunch, a failed send, a missing role contract, and the watcher's cycle; and a queue and a sleeping holder each waking FirstMate once, with locks outside this home's work left alone.

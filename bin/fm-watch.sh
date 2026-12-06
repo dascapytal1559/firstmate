@@ -4091,6 +4091,19 @@ detached_job_tick() {
   [ -z "$woke" ] || wake "${woke%%$'\n'*}"
 }
 
+# Worker-facing rules (bin/fm-worker-rules.sh): a worker reads its rules once,
+# at launch, so a rule changed while it runs reaches it only as a steer. Each
+# cycle sends every live worker whose instructions carry older worker-facing
+# text the change through its steering inbox, and wakes firstmate once with
+# who was sent what; an unchanged fleet and unchanged rules cost one digest.
+worker_rules_tick() {
+  local woke
+  compgen -G "$STATE/*.meta" >/dev/null || return 0
+  woke=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" "$SCRIPT_DIR/fm-worker-rules.sh" sync </dev/null 2>/dev/null) \
+    || triage_log "worker rules sync unavailable"
+  [ -z "$woke" ] || wake "${woke%%$'\n'*}"
+}
+
 # --- Main entry: the runtime below runs only when this file is executed as a
 # script. When sourced (unit tests loading the functions above), return here
 # before acquiring the singleton lock or entering the blocking loop.
@@ -4566,6 +4579,7 @@ while :; do
   watcher_checkpoint
 
   detached_job_tick
+  worker_rules_tick
 
   # The T3 crew cards' status (bin/fm-t3-crew-status.sh) and the Bridge's
   # feeds (bin/fm-t3-bridge.sh) are brought in line here every minute as the

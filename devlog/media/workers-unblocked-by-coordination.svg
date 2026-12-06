@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="400" viewBox="0 0 960 400" font-family="-apple-system, Helvetica, Arial, sans-serif">
+  <rect width="960" height="400" fill="#ffffff"/>
+  <text x="24" y="34" font-size="20" font-weight="600" fill="#1f2328">Workers stuck on something only FirstMate can coordinate</text>
+  <text x="24" y="58" font-size="14" fill="#57606a">A retired rule and a queue behind another worker's lock, before and after this change.</text>
+
+  <g font-size="13" fill="#1f2328">
+    <text x="24" y="98" font-weight="600">Before</text>
+    <rect x="24" y="108" width="280" height="90" rx="8" fill="#fff8c5" stroke="#d4a72c"/>
+    <text x="40" y="132">A rule is retired; every worker</text>
+    <text x="40" y="152">already running keeps the old text</text>
+    <text x="40" y="172">and keeps queuing on the old lock</text>
+    <rect x="330" y="108" width="280" height="90" rx="8" fill="#fff1f0" stroke="#ff8182"/>
+    <text x="346" y="132">Six workers wait 18 to 59 minutes</text>
+    <text x="346" y="152">behind one; the digest says only</text>
+    <text x="346" y="172">"job 1 waiting for its lock"</text>
+    <rect x="636" y="108" width="300" height="90" rx="8" fill="#fff1f0" stroke="#ff8182"/>
+    <text x="652" y="132">Nobody is told; the captain finds</text>
+    <text x="652" y="152">the queue himself, close to the</text>
+    <text x="652" y="172">waiters' one-hour give-up time</text>
+
+    <text x="24" y="238" font-weight="600">After</text>
+    <rect x="24" y="248" width="280" height="90" rx="8" fill="#ddf4ff" stroke="#54aeff"/>
+    <text x="40" y="272">Each cycle compares every worker's</text>
+    <text x="40" y="292">launch instructions with the rules</text>
+    <text x="40" y="312">rendered now and sends the change</text>
+    <rect x="330" y="248" width="280" height="90" rx="8" fill="#ddf4ff" stroke="#54aeff"/>
+    <text x="346" y="272">A wait past 15 minutes, or a lock</text>
+    <text x="346" y="292">held by a sleeping placeholder,</text>
+    <text x="346" y="312">wakes FirstMate once, naming all</text>
+    <rect x="636" y="248" width="300" height="90" rx="8" fill="#dafbe1" stroke="#4ac26b"/>
+    <text x="652" y="272">FirstMate steers the holder or the</text>
+    <text x="652" y="292">waiters; the digest shows who holds</text>
+    <text x="652" y="312">the lock and for how long</text>
+  </g>
+  <g stroke="#57606a" stroke-width="1.5" fill="none">
+    <path d="M304 153 L330 153"/>
+    <path d="M610 153 L636 153"/>
+    <path d="M304 293 L330 293"/>
+    <path d="M610 293 L636 293"/>
+  </g>
+</svg>

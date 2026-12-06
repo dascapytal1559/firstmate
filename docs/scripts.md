@@ -38,7 +38,8 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-brief.sh`            | Scaffold ship (explicit `--mode`, plus the project's registered `--forge` and `--pr`), scout, secondmate-charter, and Herdr-lab briefs, with Captain's intent and Firstmate spec subsections on ship/scout |
 | [`fm-dod-lib.sh`](../bin/fm-dod-lib.sh) | Own ship/scout worker role scope, ship definitions of done, the named-head reachability gate on ship `done:` acceptance, and the no-mistakes `--intent` contract |
 | `fm-brief-heading-lib.sh` | Single owner of reading a brief's sections, shared by the `--intent` contract, spawn and promotion validation, and `fm-dispatch-resolve.sh` |
-| `fm-brief-standing-lib.sh` | Single owner of the standing files every ship and scout brief carries (the shared preferences and the home's `config/brief-include.md`), read by `fm-brief.sh` and measured by `fm-startup-memory-budget.sh channels` |
+| `fm-brief-standing-lib.sh` | Single owner of the standing sections every ship and scout brief carries (the shared preferences and the home's `config/brief-include.md`) and how they render, used by `fm-brief.sh` and `fm-worker-rules.sh` and measured by `fm-startup-memory-budget.sh channels` |
+| `fm-worker-rules.sh`     | Send every live worker the worker-facing rules (standing sections, role contract) that changed after its instructions were written, through its steering inbox, and wake firstmate with who was sent what |
 | `fm-herdr-lab.sh`        | Provision and guardedly operate an isolated, never-default Herdr lab session         |
 | `fm-herdr-lab-viewer.py` | The pty engine behind `fm-herdr-lab.sh viewer`: one real foreground Herdr client on a non-zero window grid |
 | `fm-hc-lab.sh`           | Provision and guardedly operate an isolated, never-default herdr-core (`hc`) lab session with a fleet-state tripwire and a serve/hold daemon sweep |
@@ -122,7 +123,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-procevent-quota.sh`  | Wake Firstmate when tracked quota drops below a threshold, is exhausted, or cannot be polled |
 | `fm-procevent-when.sh`   | Fire a trust-bound deterministic action at most once when its registered condition holds, then wake with the outcome |
 | `fm-fleet-idle.sh`       | Exit 0 when no direct report of this home is mid-turn or running its own work, for a "do X when the fleet goes idle" watch |
-| `fm-job.sh`              | Run a worker's long command, or firstmate's own build, release or install, as a detached job that an app restart or a new session cannot stop, record it, deliver its result through the steering inbox (a worker's) or as a wake (firstmate's, a lost job included), and hold a plain cleanup until a worker's job ends |
+| `fm-job.sh`              | Run a worker's long command, or firstmate's own build, release or install, as a detached job that an app restart or a new session cannot stop, record it, deliver its result through the steering inbox (a worker's) or as a wake (firstmate's, a lost job included), hold a plain cleanup until a worker's job ends, and wake firstmate when a job is queued too long behind a shared lock or an idle placeholder holds one |
 | `fm-gate-refuse-lib.sh`  | Shared gate-context lifecycle boundary for real and lab homes                      |
 | `fm-watch-arm.sh`        | Verified home-scoped watcher arm wrapper with loud cycle endings and bounded lifecycle ledger |
 | `fm-agy-t3-ring.sh`      | Inside a T3 Code thread, take the Antigravity primary's watcher cycle out of its Stop hook into one detached waiter that rings the thread on a wake (fork) |

@@ -169,7 +169,9 @@
 # The code root's tracked preferences/crew.md and preferences/workers-howto.md,
 # when they exist, are appended the same way and under the same refusals as
 # "# Shared preferences", just before the home's own additions, which win where
-# the two conflict.
+# the two conflict. bin/fm-brief-standing-lib.sh renders both sections, and a
+# worker already running when either changes is sent the change by
+# bin/fm-worker-rules.sh.
 # Refuses to overwrite an existing brief.
 set -eu
 
@@ -447,83 +449,17 @@ if [ "$NO_PROJECTS" -eq 1 ] && [ "$KIND" != secondmate ]; then
   exit 1
 fi
 
-# Read one optional standing file into BRIEF_FILE_BODY. Every standing file is
-# read before anything is written, so an unusable one never leaves a partial
-# scaffold behind.
-read_brief_file() {
-  local path=$1
-  BRIEF_FILE_BODY=
-  { [ -e "$path" ] || [ -L "$path" ]; } || return 0
-  { [ -f "$path" ] && BRIEF_FILE_BODY=$(cat "$path" 2>/dev/null); } || {
-    echo "error: $path must be a readable regular file" >&2
-    exit 1
-  }
-  if printf '%s\n' "$BRIEF_FILE_BODY" | grep -q '^Delivery contract: mode='; then
-    echo "error: $path must not carry a 'Delivery contract: mode=' line; the delivery mode is a per-task --mode decision" >&2
-    exit 1
-  fi
-  [ -n "$(printf '%s' "$BRIEF_FILE_BODY" | tr -d '[:space:]')" ] || BRIEF_FILE_BODY=
-}
-
-# Push every ATX heading outside a fenced block one level down, reading fences
-# as bin/fm-brief-heading-lib.sh does, so a fenced '# comment' stays verbatim.
-shift_headings() {
-  awk '
-    {
-      scan = $0
-      spaces = 0
-      while (spaces < 3 && substr(scan, 1, 1) == " ") { scan = substr(scan, 2); spaces++ }
-      marker = substr(scan, 1, 1)
-      marker_len = 0
-      if (marker == "`" || marker == "~") {
-        while (substr(scan, marker_len + 1, 1) == marker) marker_len++
-      }
-      if (marker_len >= 3) {
-        rest = substr(scan, marker_len + 1)
-        if (!fenced) {
-          fenced = 1
-          fence_marker = marker
-          fence_len = marker_len
-        } else if (marker == fence_marker && marker_len >= fence_len && rest ~ /^[[:space:]]*$/) {
-          fenced = 0
-        }
-        print
-        next
-      }
-      if (!fenced && substr($0, 1, 1) == "#") $0 = "#" $0
-      print
-    }
-  '
-}
-
-PREFERENCES_BODY=
-BRIEF_INCLUDE_BODY=
+# The standing sections every ship or scout brief ends with, rendered by their
+# single owner (bin/fm-brief-standing-lib.sh) before anything is written, so a
+# refused standing file never leaves a partial scaffold behind.
+STANDING_TEXT=
 if [ "$KIND" != secondmate ]; then
-  while IFS= read -r preference; do
-    read_brief_file "$preference"
-    # Shift the file's own headings below the brief's: the brief's machine-read
-    # top-level headings stay its own.
-    [ -z "$BRIEF_FILE_BODY" ] \
-      || PREFERENCES_BODY="$PREFERENCES_BODY${PREFERENCES_BODY:+$'\n\n'}$(printf '%s\n' "$BRIEF_FILE_BODY" | shift_headings)"
-  done <<EOF
-$(fm_brief_preference_files "$FM_ROOT")
-EOF
-  read_brief_file "$(fm_brief_include_file "$CONFIG")"
-  BRIEF_INCLUDE_BODY=$BRIEF_FILE_BODY
+  STANDING_TEXT=$(fm_brief_standing_render "$FM_ROOT" "$CONFIG") || exit 1
 fi
 
-# Append the shared preferences, then the include as the last section of a ship
-# or scout scaffold.
+# Append the standing sections as the last sections of a ship or scout scaffold.
 append_brief_include() {
-  [ -z "$PREFERENCES_BODY" ] || printf '\n%s\n%s\n\n%s\n' \
-    '# Shared preferences' \
-    "These are the captain's standing preferences for every worker; every other section of this brief takes precedence over anything here that conflicts." \
-    "$PREFERENCES_BODY" >> "$BRIEF"
-  [ -n "$BRIEF_INCLUDE_BODY" ] || return 0
-  printf '\n%s\n%s\n%s\n' \
-    '# Home brief additions' \
-    "These are this home's standing additions; they win over Shared preferences, and every other section of this brief takes precedence over anything here that conflicts." \
-    "$BRIEF_INCLUDE_BODY" >> "$BRIEF"
+  [ -z "$STANDING_TEXT" ] || printf '%s\n' "$STANDING_TEXT" >> "$BRIEF"
 }
 
 BRIEF="$DATA/$ID/brief.md"
