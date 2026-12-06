@@ -456,9 +456,52 @@ test_a_run_from_another_project_refuses() {
   pass 'a run whose gate is not the project'"'"'s own is refused'
 }
 
+test_land_run_lands_an_unmarked_run_for_main_only() {
+  local f out rc record
+  # Last night's run finished before the line was switched on: no marked task
+  # record, and its reviewed commit already on main.
+  make_case land-run
+  f=$(work a.txt 'reviewed before the switch-on')
+  nm_run completed "$BASE" "$f" "$f" "$f|a.txt"
+  rm -f "$META"
+  git -C "$LAND" merge -q --ff-only fm/nightly
+  LANDING_BEFORE=$(landing_main)
+  rc=0; out=$(rl land-run proj "$RUN" 2>&1) || rc=$?
+  expect_code 2 "$rc" 'land-run with no approved commit'
+  rc=0; out=$(rl land-run proj "$RUN" --expected-head "$BASE" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "land-run moved to a commit the run did not end on: $out"
+  assert_contains "$out" 'not the approved' 'the refusal did not say the commit differs'
+  rc=0; out=$(FM_SUPERVISION_ACTOR=branch rl land-run proj "$RUN" --expected-head "$f" 2>&1) || rc=$?
+  expect_code 6 "$rc" 'land-run from the supervision branch'
+  [ "$(marker)" = "$BASE" ] || fail 'a refused land-run moved the line'
+  [ "$(cloud)" = "$BASE" ] || fail 'a refused land-run pushed'
+  [ "$(landing_main)" = "$LANDING_BEFORE" ] || fail 'a refused land-run moved main'
+  out=$(rl land-run proj "$RUN" --expected-head "$f" 2>&1) || fail "land-run refused a finished, fully read run: $out"
+  [ "$(marker)" = "$f" ] || fail 'land-run did not move the line to the run'"'"'s final commit'
+  [ "$(cloud)" = "$f" ] || fail 'land-run did not publish the line'
+  [ "$(landing_main)" = "$LANDING_BEFORE" ] || fail 'land-run moved a main that already held the reviewed commit'
+  assert_contains "$out" 'main contained' 'the outcome did not say main already held the commit'
+  record=$(cat "$HOME_DIR/data/reviewed-line.log")
+  assert_contains "$record" 'task=-' 'the record does not show the landing had no task'
+  assert_contains "$record" "run=$RUN" 'the record does not name the run'
+  # The same verification as land: an unread file holds it without his words.
+  make_case land-run-gap
+  work a.txt 'one, changed' >/dev/null
+  f=$(work b.txt 'two, changed')
+  nm_run completed "$BASE" "$f" "$f" "$f|a.txt"
+  rm -f "$META"
+  LANDING_BEFORE=$(landing_main)
+  rc=0; OUT=$(rl land-run proj "$RUN" --expected-head "$f" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "land-run passed an unread file: $OUT"
+  assert_contains "$OUT" 'b.txt' 'the refusal did not name the unread file'
+  assert_nothing_moved 'a land-run with an unread file'
+  pass 'land-run lands a finished run with no marked task, with the same checks, for main only and only on a named commit'
+}
+
 test_help_and_bad_requests() {
   local rc
   rl --help | grep -q 'fm-reviewed-line.sh land <task-id>' || fail 'help does not show usage'
+  rl --help | grep -q 'fm-reviewed-line.sh land-run <project> <run-id>' || fail 'help does not show land-run'
   rc=0; rl >/dev/null 2>&1 || rc=$?
   expect_code 2 "$rc" 'no subcommand'
   rc=0; rl land >/dev/null 2>&1 || rc=$?
@@ -484,4 +527,5 @@ fm_test_run test_a_clean_review_lands_and_publishes \
   test_the_supervisor_lands_a_finished_review_only_while_away \
   test_check_runs_the_tools_repair_first \
   test_a_run_from_another_project_refuses \
+  test_land_run_lands_an_unmarked_run_for_main_only \
   test_help_and_bad_requests

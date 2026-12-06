@@ -13,6 +13,7 @@
 #   fm-reviewed-line.sh init <project> [--at <commit>]
 #   fm-reviewed-line.sh check <project> <run-id> [--repair]
 #   fm-reviewed-line.sh land <task-id> [--expected-head <commit>] [--captain-accepts <words>]
+#   fm-reviewed-line.sh land-run <project> <run-id> --expected-head <commit> [--captain-accepts <words>]
 #   fm-reviewed-line.sh push <project>
 #   fm-reviewed-line.sh project <landing-dir>
 #   fm-reviewed-line.sh -h | --help
@@ -50,6 +51,13 @@
 #          done report (no question or blocker after it). --captain-accepts
 #          passes files the record shows were never read, only for main, only
 #          with the captain's own words, which the record keeps.
+# land-run Land a finished run that has no marked task record, such as a
+#          review that finished before its project's line was set up or before
+#          it was started with the mark: the same verification, join, move,
+#          publish and record as land, keyed by the run instead of a task.
+#          Main only, never the supervision branch (a run alone carries none of
+#          the away landing's evidence), and always with --expected-head naming
+#          the commit the run ended on.
 # push     Publish the reviewed line where it is ahead of the cloud (the retry
 #          after a failed push). Appends a record line.
 # project  Print the configured project whose landing copy is <landing-dir>,
@@ -512,8 +520,8 @@ cmd_check() {
 }
 
 cmd_land() {
-  local id=${1:-} expected='' words='' actor meta landing name newest hold_rc run_row reviewed final
-  local status_file line verb named accepted=0 join merge_commit before tree msg outcome
+  local id=${1:-} expected='' words='' actor meta landing name newest hold_rc run_row final
+  local status_file line verb named
   [ -n "$id" ] || { usage >&2; exit 2; }
   shift
   while [ "$#" -gt 0 ]; do
@@ -589,6 +597,13 @@ cmd_land() {
       ;;
   esac
 
+  land_final "$id" "$final" "$words"
+}
+
+# Verify run R_* against project P_*'s line, join main, move the line, publish
+# it and record the move: land's and land-run's shared steps.
+land_final() {  # <task-id or -> <final commit> <captain's words or empty>
+  local id=$1 final=$2 words=$3 reviewed accepted=0 join merge_commit before tree msg outcome
   # Preflight that needs no lock: the guard is installed before anything moves.
   guard_ok || die "the copy $P_COPY has no executable pre-push hook (its privacy guard); nothing moved"
 
@@ -667,6 +682,27 @@ It joins main by a merge so the reviewed commit keeps its identity."
   esac
 }
 
+cmd_land_run() {
+  local name=${1:-} run=${2:-} expected='' words=''
+  [ -n "$name" ] && [ -n "$run" ] || { usage >&2; exit 2; }
+  shift 2
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --expected-head) [ "$#" -ge 2 ] || die '--expected-head needs a commit' 2; expected=$2; shift 2 ;;
+      --captain-accepts) [ "$#" -ge 2 ] && [ -n "$2" ] || die '--captain-accepts needs his words' 2; words=$2; shift 2 ;;
+      *) die "unknown land-run argument '$1'" 2 ;;
+    esac
+  done
+  fm_lease_forbid_branch "landing a review run with no marked task (fm-reviewed-line land-run)"
+  [ -n "$expected" ] || die "land-run lands one approved commit: pass --expected-head <the commit the run ended on>" 2
+  load_project "$name"
+  load_run "$run"
+  run_finished || die "run $R_ID is $R_STATUS, not finished"
+  check_run_identity
+  [ "$expected" = "$R_HEAD" ] || die "the run ended on $R_HEAD, not the approved $expected"
+  land_final - "$R_HEAD" "$words"
+}
+
 cmd_push() {
   local name=${1:-} reviewed cloud outcome
   [ -n "$name" ] && [ "$#" -eq 1 ] || { usage >&2; exit 2; }
@@ -698,6 +734,7 @@ cmd_project() {
 case "${1:-}" in
   -h|--help) usage; exit 0 ;;
   status|init|check|land|push|project) ;;
+  land-run) set -- land_run "${@:2}" ;;
   *) usage >&2; exit 2 ;;
 esac
 { command -v jq >/dev/null 2>&1 && command -v sqlite3 >/dev/null 2>&1; } || die "jq and sqlite3 are required"

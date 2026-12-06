@@ -620,7 +620,7 @@ Each relocated script keeps its own gate, enforcing exactly what a script can ch
 | `bin/fm-spawn.sh` | Dispatches work the words explicitly call for from a queued backlog item (already queued, or filed by the branch for exactly that step), and a start main already decided that the spend cap deferred, run as recorded once a worker stops (`bin/fm-deferred-start.sh`); defers a fresh ordinary spawn for either actor once as many ordinary workers are working as the record's spend cap (relaunches and secondmates exempt). |
 | `bin/fm-send.sh --resolve-key` | Answers a decision the words pre-answer, or one `ask-user-authority`'s judgment (carried verbatim in the branch prompt) lets firstmate decide. |
 | `bin/fm-merge-local.sh` | Never relocated, except a nightly upstream merge marked at spawn (`--upstream-sync`), which the branch lands once the worker's ready report is its newest event, holding the record lock through the landing. |
-| `bin/fm-reviewed-line.sh land` | Relocated only for a nightly review marked at spawn (`--nightly-review`), which the branch lands and publishes once the worker's done report is its newest event; passing unread files on the captain's word stays main's. |
+| `bin/fm-reviewed-line.sh land` | Relocated only for a nightly review marked at spawn (`--nightly-review`), which the branch lands and publishes once the worker's done report is its newest event; passing unread files on the captain's word stays main's, and `land-run` (a run with no marked task) is never relocated. |
 
 The merge-authority record and the outcome row's summary are the audit trail.
 The return brief renders the words verbatim beside that account.
