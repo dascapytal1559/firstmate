@@ -50,7 +50,9 @@
 #          task carries the mark, and the worker's newest status event is its
 #          done report (no question or blocker after it). --captain-accepts
 #          passes files the record shows were never read, only for main, only
-#          with the captain's own words, which the record keeps.
+#          with the captain's own words, which the record keeps. The worker's
+#          newest ready report must declare its switch-ons, each one applied
+#          (bin/fm-switch-on-lib.sh).
 # land-run Land a finished run that has no marked task record, such as a
 #          review that finished before its project's line was set up or before
 #          it was started with the mark: the same verification, join, move,
@@ -521,8 +523,10 @@ cmd_check() {
 
 cmd_land() {
   local id=${1:-} expected='' words='' actor meta landing name newest hold_rc run_row final
-  local status_file line verb named
+  local status_file line verb named retry refusal
   [ -n "$id" ] || { usage >&2; exit 2; }
+  printf -v retry ' %q' "$@"
+  retry="bin/fm-reviewed-line.sh land$retry"
   shift
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -596,6 +600,10 @@ cmd_land() {
       case "$final" in "$named"*) ;; *) die "the newest ready report names $named, but the review run ended on $final; land what the review read" ;; esac
       ;;
   esac
+  # Nothing lands half done: the newest ready report declares its switch-ons and
+  # each one it names is already applied (bin/fm-switch-on-lib.sh).
+  [ -n "$line" ] || die "nightly review $id has no ready report in its status log, so its switch-ons are not declared; have the worker report ready with its switch-ons tag"
+  refusal=$(fm_switch_on_landing_gate "$id" "$line" "$landing" "$retry") || die "$refusal"
 
   land_final "$id" "$final" "$words"
 }

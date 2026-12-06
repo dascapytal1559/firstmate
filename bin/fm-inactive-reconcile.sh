@@ -430,7 +430,8 @@ terminal_outcome_corroborated() { # <state> <last-status-line> <state-line>
 # The task's delivered PR. Recorded meta pr= is authoritative; without one,
 # the fallback scrape accepts only a terminal line in a mode's ready-signal
 # shape (`done: PR <url>` or `done: PR <url> checks green`, optionally carrying
-# an emission-time tag this scrape steps over without reading), so a PR a
+# tags before the colon, such as the emission time and the switch-ons, that this
+# scrape steps over without reading), so a PR a
 # worker merely mentioned in prose is never claimed as the delivery.
 # With the home's config/pr-register-scan opt-in present, the terminal line
 # instead counts when its note is a ready report accepted by
@@ -444,9 +445,9 @@ pr_for_task() { # <meta> <terminal-line> <status-file>
   [ "$(meta_field "$meta" kind)" != scout ] || return 0
   value=$(meta_field "$meta" pr)
   if [ ! -e "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/pr-register-scan" ]; then
-    if [ -z "$value" ] && [ -n "$terminal" ]; then
-      value=$(printf '%s\n' "$terminal" \
-        | sed -nE 's|^done( \[at=[^]]*\])?: PR (https?://[^[:space:])"]+/pull/[0-9]+)( checks green)?$|\2|p' \
+    if [ -z "$value" ] && [ "$(status_line_verb "$terminal")" = "done" ]; then
+      value=$(status_line_note "$terminal" \
+        | sed -nE 's|^PR (https?://[^[:space:])"]+/pull/[0-9]+)( checks green)?$|\1|p' \
         | head -1 || true)
     fi
     clean_field "$value"

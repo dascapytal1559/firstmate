@@ -67,7 +67,7 @@ fi
 MODE=$(fm_dod_meta_value "$META" mode)
 WT=$(fm_dod_meta_value "$META" worktree)
 PROJECT=$(fm_dod_meta_value "$META" project)
-DONE_LINE="done: review $URL uploaded for review"
+DONE_LINE="done$(fm_switch_on_newest_tag "$STATE/$ID.status"): review $URL uploaded for review"
 # No remote-ref refresh here: a forge=external done is decided by
 # fm_dod_accept_external_review_done, whose optional backup-remote check reads
 # a push the worker made from this same copy.

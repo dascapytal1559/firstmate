@@ -52,7 +52,10 @@
 # fm_closes_valid refuses it outside a no-mistakes ship on no forge binding.
 # A ship done is also refused while its change touches a declared project's
 # phone screens without a complete screen check (fm_dod_screen_check_done;
-# bin/fm-screen-check-lib.sh owns that gate).
+# bin/fm-screen-check-lib.sh owns that gate), and while its ready report does
+# not declare its switch-ons, the rule-file changes it needs applied before it
+# lands (fm_switch_on_items; bin/fm-switch-on-lib.sh owns the declaration, and
+# every Definition of done closes with its instructions).
 # Callers of the gate are bin/fm-crew-state.sh (current-state done),
 # bin/fm-pr-check.sh (PR registration), and bin/fm-inactive-reconcile.sh
 # (secondmate ledger-first publish of a child done). A ship `done:` is not
@@ -171,6 +174,8 @@
 . "$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)/fm-external-review-lib.sh"
 # shellcheck source=bin/fm-screen-check-lib.sh
 . "$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)/fm-screen-check-lib.sh"
+# shellcheck source=bin/fm-switch-on-lib.sh
+. "$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)/fm-switch-on-lib.sh"
 
 fm_brief_worker_role() {  # <state-dir> <task-id> <code-root>
   local state=$1 task_id=$2 root=$3
@@ -540,7 +545,7 @@ Publish from this copy with \`gerrit-axi\`, never with \`git push\`:
    Never pass \`--stack\`: a stack of changes is not published from this fleet until it can be watched by its membership pinned when its watch is armed, and the watch follows exactly one change.
 3. Read the record it prints: \`ok\` must be \`true\`, and the one row of its \`changes\` table is your change. Its \`url\` is the change URL; when \`url\` is null, write \`https://<host>/c/<project>/+/<change>\` from your \`origin\` remote's host and that row's \`project\` and \`change\`.
    A failure prints a typed error record instead; fix what it names and publish again, which updates the same change rather than creating another.
-Then append \`done [at=<epoch>]: PR {change url} published for review\` to the status file and stop. You are finished.
+Then append \`done [at=<epoch>] [switch-ons=<none or files>]: PR {change url} published for review\` to the status file and stop. You are finished.
 That \`done:\` is accepted only when the change's current patch set on the server carries this copy's HEAD tree, so commit nothing after publishing; if you must change the work, commit it and publish again before reporting done.
 A \`done:\` whose URL is not the canonical \`https://<host>/c/<project>/+/<number>\` change URL is refused.
 There is no pull request, no \`gh-axi\` call, and no forge CI result to report: a human reviewer approves and submits the change on the server, and firstmate relays that outcome.
@@ -578,13 +583,20 @@ When the run's outcome is passed, passed-with-skips, or passed-with-override, wr
 4. Wait for the PR's checks with \`$forge_cli pr checks <number> --watch\`, under the ten-minute command limit as the driving block bounds its waits, and run the same command again whenever it returns with checks still pending. \`$forge_cli pr checks\` exits 1 when the project reports no checks at all: that is not a failed check and needs no fix. If a check fails, commit the fix, drive a new run with the same \`--skip pr,ci\`, and update the PR text if the change affects it.
 Then read the PR back from the forge and confirm it is not a draft $draft_check
 A draft cannot be merged, so a done report on one leaves the merge unasked.
-Then append \`done [at=<epoch>]: PR {url} checks green\` and stop. You are finished.
+Then append \`done [at=<epoch>] [switch-ons=<none or files>]: PR {url} checks green\` and stop. You are finished.
 That CI-ready \`done:\` is accepted only when this copy's HEAD - your latest commit - is one the /no-mistakes run pushed, so commit nothing after the last run; the check tests that commit, not merely that a branch moved.
 If you deliberately keep the PR a draft, append \`paused [at=<epoch>]: {why the draft is held}\` instead of done.
 EOF
 }
 
+# Every ship Definition of done closes with the switch-ons instructions
+# (bin/fm-switch-on-lib.sh owns them), after whichever mode block applies.
 fm_dod_block() {  # <mode> <task-id> [branch] [<forge>] [<base>] [<consent>] [<pr>] [<closes>]
+  _fm_dod_mode_block "$@" || return 1
+  fm_switch_on_dod_block "$2"
+}
+
+_fm_dod_mode_block() {  # <mode> <task-id> [branch] [<forge>] [<base>] [<consent>] [<pr>] [<closes>]
   local mode=$1 id=$2 forge=${4:-none} base=${5:-} consent=${6:-} pr=${7:-auto} closes=${8:-}
   local branch=${3:-fm/$id} pr_base='' nm_base='' nm_closes='' nm_closes_manual='' contract_closes='' base_q contract_forge='' contract_consent='' forge_cli=gh-axi draft_check adapter
   fm_forge_valid_for_mode "$forge" "$mode" fm_dod_block || return 1
@@ -681,7 +693,7 @@ EOF
       cat <<EOF
 Follow the review tool instructions below to validate, upload, and bring the review to the stopping point they name.
 Write the review title and description in plain English for a reviewer who lacks your context, with no direct address.
-Then append \`done [at=<epoch>]: review {url} uploaded for review\` to the status file and stop, with the review's full URL exactly as the tool printed it.
+Then append \`done [at=<epoch>] [switch-ons=<none or files>]: review {url} uploaded for review\` to the status file and stop, with the review's full URL exactly as the tool printed it.
 EOF
       if [ -n "$FM_REVIEW_BACKUP_REMOTE" ]; then
         printf '%s\n' "Commit nothing after uploading; if you must change the work, commit it, refresh the backup copy, and upload again before reporting done."
@@ -705,7 +717,7 @@ The task is complete only when committed on your branch.
 When it is implemented and committed, push your branch and open a PR with \`$forge_cli\` that is ready for review, not a draft$pr_base.
 Before you report done, read the PR back from the forge and confirm it is not a draft $draft_check
 A draft cannot be merged, so a done report on one leaves the merge unasked.
-Then append \`done [at=<epoch>]: PR {url}\` to the status file and stop.
+Then append \`done [at=<epoch>] [switch-ons=<none or files>]: PR {url}\` to the status file and stop.
 That \`done:\` is accepted only when this copy's HEAD - your latest commit - is pushed to your PR branch; the check tests that commit, not merely that a branch moved.
 If you deliberately keep the PR a draft, append \`paused [at=<epoch>]: {why the draft is held}\` instead of done.
 Do NOT run /no-mistakes. The configured merge authority decides whether to merge the PR; firstmate relays the outcome.
@@ -720,7 +732,7 @@ This task ships **local-only**: no remote, no PR, no pipeline.
 The task is complete only when committed on your branch \`$branch\`. Do NOT push, do NOT open a PR, do NOT merge.
 A \`done:\` is accepted when it names its commit and that commit is on this project's shared local branch, not only on a detached copy; exactly the named commit lands, and a commit no report names never lands.
 Keep your branch a clean fast-forward onto the current default branch - if \`main\` has advanced, rebase onto it so the eventual merge stays a fast-forward.
-When it is implemented and committed, append \`done [at=<epoch>]: ready in branch $branch at <commit id>\` to the status file and stop, where the commit id is what \`git rev-parse HEAD\` prints on your committed branch; any further words go after the commit id.
+When it is implemented and committed, append \`done [at=<epoch>] [switch-ons=<none or files>]: ready in branch $branch at <commit id>\` to the status file and stop, where the commit id is what \`git rev-parse HEAD\` prints on your committed branch; any further words go after the commit id.
 Whenever the commit to land changes afterwards - a rebase, a revision, the next stage of a long task - append a fresh ready report naming the new commit.
 The configured merge authority approves the ready branch, then firstmate merges it into local \`main\` through the guarded fast-forward path.
 EOF
@@ -747,7 +759,7 @@ EOF
 
 After /no-mistakes reports CI green (the CI-ready return point - do not wait for it to keep monitoring in the background until merge), read the PR back from the forge and confirm it is not a draft $draft_check
 A draft cannot be merged, so a done report on one leaves the merge unasked.
-Then append \`done [at=<epoch>]: PR {url} checks green\` and stop. You are finished.
+Then append \`done [at=<epoch>] [switch-ons=<none or files>]: PR {url} checks green\` and stop. You are finished.
 That CI-ready \`done:\` is accepted only when this copy's HEAD - your latest commit - is one the /no-mistakes run pushed, so commit nothing after the run; the check tests that commit, not merely that a branch moved.
 If you deliberately keep the PR a draft, append \`paused [at=<epoch>]: {why the draft is held}\` instead of done.
 EOF
@@ -934,11 +946,11 @@ fm_dod_local_ready_head() {  # <project> <line> [<task-branch>]
   esac
   case "$branch" in *[[:space:]]*) branch='' ;; esac
   if [ -z "$branch" ] || [ "${#id}" -lt 7 ] || [ "${#id}" -gt 64 ]; then
-    printf '%s\n' "the ready report does not name its commit; append \`done [at=<epoch>]: ready in branch ${want:-<branch>} at <commit id>\`, where the commit id is what \`git rev-parse HEAD\` prints on the committed branch"
+    printf '%s\n' "the ready report does not name its commit; append \`done [at=<epoch>] [switch-ons=<none or files>]: ready in branch ${want:-<branch>} at <commit id>\`, where the commit id is what \`git rev-parse HEAD\` prints on the committed branch"
     return 1
   fi
   if [ -n "$want" ] && [ "$branch" != "$want" ]; then
-    printf '%s\n' "the ready report names branch $branch, not the task's branch $want; append \`done [at=<epoch>]: ready in branch $want at <commit id>\`, where the commit id is what \`git rev-parse HEAD\` prints on $want"
+    printf '%s\n' "the ready report names branch $branch, not the task's branch $want; append \`done [at=<epoch>] [switch-ons=<none or files>]: ready in branch $want at <commit id>\`, where the commit id is what \`git rev-parse HEAD\` prints on $want"
     return 1
   fi
   sha=$(git -C "$project" rev-parse --verify --quiet "$id^{commit}" 2>/dev/null) || sha=''
@@ -1286,10 +1298,15 @@ fm_dod_named_head_reachable_outside_worktree() {  # <worktree> <project> <mode> 
 # output. <state> <id> <meta> supply pr=,
 # pr_head=, and the merge-notified marker; <meta> may be a captured copy
 # (bin/fm-fleet-snapshot.sh), so the marker is read from <state>.
+# An accepted head is then also refused while the change needs a screen check
+# it lacks, or while <line> does not declare its switch-ons, whose proposal
+# files are read from <id>'s private folder.
 fm_dod_accept_ship_done() {  # <kind> <mode> <worktree> <project> <line> [<state> <id> <meta>]
+  local switch_ons
   fm_dod_should_gate_ship_done "$1" "$2" "$5" || return 0
   fm_dod_accept_named_head "$@" || return 1
-  fm_dod_screen_check_done "$2" "$3" "$4" "${7:-}" "$FM_DOD_ACCEPTED_HEAD"
+  fm_dod_screen_check_done "$2" "$3" "$4" "${7:-}" "$FM_DOD_ACCEPTED_HEAD" || return 1
+  switch_ons=$(fm_switch_on_items "$5" "${7:-}" "$4") || { printf '%s\n' "$switch_ons"; return 1; }
 }
 
 # The phone screen-check half of a ship done (bin/fm-screen-check-lib.sh owns

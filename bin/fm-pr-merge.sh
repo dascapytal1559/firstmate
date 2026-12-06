@@ -221,6 +221,10 @@
 # explicit captain instruction and never skips the live green check, the
 # away-record read, or a captain hold.
 #
+# The worker's newest ready report must declare its switch-ons, and every one it
+# names must already be applied, before any forge write; the refusal names each
+# unapplied item and this exact command to run again (bin/fm-switch-on-lib.sh).
+#
 # Usage: fm-pr-merge.sh <task-id> <pr-url> [--attended-override] [--update-branch] [--expected-head <full-sha>] [--allow-red <check-name>] [--allow-missing <check-name>] [--allow-no-pipeline] [-- <extra forge merge args>]
 #
 # On GitLab, this script confirms the MR is actually merged before reporting it;
@@ -257,6 +261,8 @@ STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 . "$SCRIPT_DIR/fm-merge-authority-lib.sh"
 # shellcheck source=bin/fm-afk-contract.sh
 . "$SCRIPT_DIR/fm-afk-contract.sh"
+# shellcheck source=bin/fm-dod-lib.sh
+. "$SCRIPT_DIR/fm-dod-lib.sh"
 
 if [ "$#" -lt 2 ]; then
   echo "error: invalid PR merge request" >&2
@@ -264,6 +270,9 @@ if [ "$#" -lt 2 ]; then
 fi
 ID=$1
 RAW_URL=$2
+# The exact request, so a refusal can name the command to run again.
+printf -v FM_PR_MERGE_RETRY ' %q' "$@"
+FM_PR_MERGE_RETRY="bin/fm-pr-merge.sh$FM_PR_MERGE_RETRY"
 if ! fm_pr_task_id_valid "$ID" || ! fm_pr_url_parse "$RAW_URL"; then
   echo "error: invalid PR merge request" >&2
   exit 2
@@ -1498,6 +1507,22 @@ require_released_captain_hold() {
   esac
 }
 
+# Nothing lands half done: the worker's newest ready report must declare its
+# switch-ons, and each one it names must already be applied
+# (bin/fm-switch-on-lib.sh owns the declaration and the test).
+require_switch_ons_applied() {
+  local line refusal
+  line=$(fm_dod_local_newest_ready "$STATE/$ID.status") || {
+    echo "error: task $ID has no ready report in its status log, so its switch-ons are not declared; have the worker report ready with its switch-ons tag before this PR merges" >&2
+    return 1
+  }
+  refusal=$(fm_switch_on_landing_gate "$ID" "$line" "$(grep '^project=' "$META" 2>/dev/null | tail -1 | cut -d= -f2-)" \
+    "$FM_PR_MERGE_RETRY") || {
+    echo "error: $refusal" >&2
+    return 1
+  }
+}
+
 FM_PR_MERGE_AUTHORITY=
 # The authority read. bin/fm-merge-authority-lib.sh owns what the away-posture
 # record's presence means; this function owns what a merge run may do about it,
@@ -1768,6 +1793,7 @@ require_current_away_authority || away_status=$?
 require_recorded_pr_identity || exit 1
 record_pr_metadata || exit 1
 require_released_captain_hold || exit 1
+require_switch_ons_applied || exit 1
 
 # Accepted confused-agent-grade limitation, as in bin/fm-lease-lib.sh, not an
 # oversight: if this lock-owning shell dies while its gh or glab child lives,

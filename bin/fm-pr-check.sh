@@ -363,12 +363,14 @@ fi
 
 MODE=$(grep '^mode=' "$META" | tail -1 | cut -d= -f2- || true)
 PROJECT=$(grep '^project=' "$META" | tail -1 | cut -d= -f2- || true)
-# The gate is asked about the ready report this task's worker was told to give;
+# The gate is asked about the ready report this task's worker was told to give,
+# carrying the switch-ons its newest done line declares;
 # on a Gerrit change both publishing modes report the same published line.
+SWITCH_ONS=$(fm_switch_on_newest_tag "$STATE/$ID.status")
 case "$PROVIDER:$MODE" in
-  gerrit:*) DONE_LINE="done: PR $URL published for review" ;;
-  *:no-mistakes|*:) DONE_LINE="done: PR $URL checks green" ;;
-  *) DONE_LINE="done: PR $URL" ;;
+  gerrit:*) DONE_LINE="done$SWITCH_ONS: PR $URL published for review" ;;
+  *:no-mistakes|*:) DONE_LINE="done$SWITCH_ONS: PR $URL checks green" ;;
+  *) DONE_LINE="done$SWITCH_ONS: PR $URL" ;;
 esac
 FM_DOD_REFRESH_REMOTES=1
 if { [ -z "$PR_HEAD" ] || ! fm_dod_forge_head_is_named_head "$MODE"; } \
@@ -630,7 +632,8 @@ fm_pr_check_ready_line_waits_for_green() {
   case "$PROVIDER:$PR_MODE" in
     gerrit:*|*:direct-PR|*:local-only) return 1 ;;
   esac
-  note=$(grep -E '^done( \[at=[^]]*\])?: ' "$STATE/$ID.status" 2>/dev/null | tail -1 | sed -E 's/^done( \[at=[^]]*\])?: //' || true)
+  note=$(fm_dod_local_newest_ready "$STATE/$ID.status") || note=
+  note=$(status_line_note "$note")
   fm_dod_note_reports_ci_ready "$note" || return 0
   case " $note " in
     *"$URL"[^[:alnum:]]*) return 1 ;;

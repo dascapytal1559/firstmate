@@ -747,6 +747,23 @@ Details: [Rule files](docs/configuration.md#rule-files-configrule-files).
 
 Upstream: none.
 
+### Switch-ons land with the work
+
+A rule change that comes with a worker's work is in force when the work lands: landing waits until every rule-file change the worker proposed is applied.
+A worker cannot edit the captain's private rule files, because they are not in its copy, so it proposes the text under `data/<task>/private/` for FirstMate to apply when the work lands.
+Nothing made the landing wait for that: on 5 December the reviewed line landed with its rule changes left on a to-do row, and that night's reviews ran the old way, by rule text that still described it.
+This fork changes three things:
+
+- **Every ready report names its switch-ons.** A ship's ready line carries a `[switch-ons=...]` tag before its colon, `none` or the worker's proposal files, so a proposal cannot be left out of the report; a ready line without the tag, or with a proposal file it does not name, reads as not ready, as an unreachable named commit does.
+- **One proposal format.** Each switch-on is one file naming its target and registry label, with the text the target contains once applied and any text it retires, and the proposed registry row and log entry beside them.
+- **Landing waits.** The local landing, the PR merge and the reviewed-line landing refuse while a named switch-on's text is not in its target, or while the home's own check (`config/switch-on-check`; in the captain's home the registry row, the log entry and the rules intake check) does not pass, naming each unapplied item and the command to run again.
+
+Upstream keeps the captain's preference files for FirstMate alone to write and has no way for a worker's work to hand it rule text, so it has nothing to switch on when work lands.
+Asked for by the captain on 2026-12-06 ("the core of it is to make sure rules proposed by a worker are switched on when that work lands").
+Details: [Switch-on check](docs/configuration.md#switch-on-check-configswitch-on-check) and [`fm-switch-on-lib.sh`](bin/fm-switch-on-lib.sh).
+
+Upstream: none.
+
 ### The reviewed line
 
 Work lands on main at once and reaches the cloud only after a review, and one script is the only thing that marks work reviewed and publishes it.

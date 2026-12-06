@@ -10,7 +10,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | Firstmate's code, private files, or project location | [FM_HOME](#fm_home) and [operational home layout](#operational-home-layout-and-state) |
 | Task windows and worker tools | [Runtime backend](#runtime-backend-configbackend--fm_backend) and [harness support](#harness-support) |
 | Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [several Codex accounts](#several-codex-accounts-configcodex-accounts), [Fable quota floor](#fable-quota-floor-configfable-quota-floor), [worker sizing](#worker-sizing-configworker-sizingjson), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
-| Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), [stow guard](#stow-guard-configstow-guard), [rule files](#rule-files-configrule-files), and [turn-end home check](#turn-end-home-check-configturnend-check) |
+| Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), [stow guard](#stow-guard-configstow-guard), [rule files](#rule-files-configrule-files), [turn-end home check](#turn-end-home-check-configturnend-check), and [switch-on check](#switch-on-check-configswitch-on-check) |
 | Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [away worker limit](#away-worker-limit-configaway-worker-limit), [reviewed line](#reviewed-line-configreviewed-line), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), and [Calm preference](#calm-preference-configcalm) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
 | Review bots on owned GitHub pull requests | [Contribution review bots](#contribution-review-bots-configcontribution-review-bots) |
@@ -1632,6 +1632,17 @@ It stays silent in a crew worktree, in a marked secondmate home, and for the sup
 The file is per home and is not inherited.
 Remove it to turn the check off.
 The script header owns the check's contract, the bounds, the state file, and the block message.
+
+## Switch-on check (config/switch-on-check)
+
+Every ship ready report names its switch-ons (this fork): the changes to rule files outside the worker's copy that its work needs, each proposed as one file under `data/<task>/private/`, or `none`.
+Landing through `bin/fm-merge-local.sh`, `bin/fm-pr-merge.sh`, or `bin/fm-reviewed-line.sh land` is refused until each named switch-on is applied, which means its target file contains the proposed text and no longer contains any text it retires.
+`config/switch-on-check` is an optional local, gitignored executable that adds what only the home can confirm, such as a registry row, a log entry, or a passing rules check.
+It reads one `<label>`, `<target path>`, `present|retired` line per switch-on, tab-separated, on standard input, runs in the home with `FM_HOME` set, exits 0 to pass, and exits 3 with one line per unapplied item to refuse; any other exit refuses as a check that could not run.
+A home that keeps a rules runbook (`.agents/skills/captain-rules/SKILL.md`) needs the file: without it every switch-on is refused, so its landings never fall back to the text test alone.
+A ready report of `none` never runs it.
+The file is per home and is not inherited.
+[`bin/fm-switch-on-lib.sh`](../bin/fm-switch-on-lib.sh) owns the tag, the proposal format, and the full contract, and [FORK.md](../FORK.md#switch-ons-land-with-the-work) says why this fork departs from upstream.
 
 ## Self-update source (config/self-update-source)
 

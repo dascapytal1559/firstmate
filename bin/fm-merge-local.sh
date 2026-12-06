@@ -50,6 +50,9 @@
 # A change that touches a declared project's phone screens is refused until
 # its screen check in data/<task-id>/screens/ is complete, and its landing is
 # recorded for the nightly screen check (bin/fm-screen-check-lib.sh).
+# A ready report that does not declare its switch-ons, or names one that is not
+# yet applied, is refused with each unapplied item and the command to run
+# again (bin/fm-switch-on-lib.sh).
 # tests/fm-merge-local.test.sh covers reported-commit landing, successive
 # reports, refusals, the approved-commit check, and race refusals.
 set -eu
@@ -227,6 +230,13 @@ fi
 # complete screen check (bin/fm-screen-check-lib.sh owns the gate).
 if ! screen_refusal=$(fm_screen_check_gate "$(basename "$PROJ")" "$PROJ" "$before" "$MERGE_HEAD" "$ID"); then
   echo "error: task $ID is not landed: $screen_refusal" >&2
+  exit 1
+fi
+# Nothing lands half done: every switch-on the ready report names must already
+# be applied (bin/fm-switch-on-lib.sh owns the declaration and the test).
+if ! switch_on_refusal=$(fm_switch_on_landing_gate "$ID" "$READY_LINE" "$PROJ" \
+  "bin/fm-merge-local.sh $ID${EXPECTED_HEAD:+ --expected-head $EXPECTED_HEAD}"); then
+  echo "error: $switch_on_refusal" >&2
   exit 1
 fi
 SCREEN_CHECK_APPLIED=0

@@ -3453,12 +3453,12 @@ test_secondmate_pr_ready_line_waits_for_green_when_opted_in() {
   ! grep -q '^actionable:' "$case_dir/pr-check.err" \
     || fail "mate-pr-ready-green: a withheld ready line was reported as a channel problem"
 
-  printf 'done [at=2]: PR %s checks green\n' "$other" >> "$case_dir/state/task-x1.status"
+  printf 'done [at=2] [switch-ons=none]: PR %s checks green\n' "$other" >> "$case_dir/state/task-x1.status"
   run
   [ ! -e "$channel" ] || ! grep -q 'child-pr-task-x1' "$channel" \
     || fail "mate-pr-ready-green: another PR's checks-green report released this PR's ready line"
 
-  printf 'done [at=3]: PR %s checks green\n' "$url" >> "$case_dir/state/task-x1.status"
+  printf 'done [at=3] [switch-ons=none]: PR %s checks green\n' "$url" >> "$case_dir/state/task-x1.status"
   run
   assert_grep "done [key=child-pr-task-x1]: child task-x1 PR ready: $url mode=no-mistakes" <(sed -E 's/ \[at=[0-9]+\]//' "$channel") \
     "mate-pr-ready-green: the ready line did not follow the checks-green report"
@@ -3493,12 +3493,12 @@ test_secondmate_pr_ready_line_follows_green_report_with_trailing_text() {
       || fail "mate-pr-ready-green-text: fm-pr-check failed: $(cat "$case_dir/pr-check.err")"
   }
 
-  printf 'done [at=1]: PR %s0 checks green, held for captain merge\n' "$url" > "$case_dir/state/task-x1.status"
+  printf 'done [at=1] [switch-ons=none]: PR %s0 checks green, held for captain merge\n' "$url" > "$case_dir/state/task-x1.status"
   run
   [ ! -e "$channel" ] || ! grep -q 'child-pr-task-x1' "$channel" \
     || fail "mate-pr-ready-green-text: a report naming PR 70 released PR 7's ready line"
 
-  printf 'done [at=2]: PR %s checks green, held for captain merge.\n' "$url" >> "$case_dir/state/task-x1.status"
+  printf 'done [at=2] [switch-ons=none]: PR %s checks green, held for captain merge.\n' "$url" >> "$case_dir/state/task-x1.status"
   run
   assert_grep "done [key=child-pr-task-x1]: child task-x1 PR ready: $url mode=no-mistakes" <(sed -E 's/ \[at=[0-9]+\]//' "$channel") \
     "mate-pr-ready-green-text: a checks-green report with trailing text did not release the ready line"
@@ -3522,7 +3522,7 @@ test_secondmate_home_teardown_delivers_final_line_or_refuses() {
   wt_commit "$case_dir" "merged work"
   wt_head=$(git -C "$case_dir/wt" rev-parse HEAD)
   git -C "$case_dir/project" update-ref refs/heads/main "$wt_head"
-  printf 'working: shipping\ndone: ready in branch fm/task-x1 at %s\n' "$wt_head" \
+  printf 'working: shipping\ndone [switch-ons=none]: ready in branch fm/task-x1 at %s\n' "$wt_head" \
     > "$case_dir/state/task-x1.status"
   set +e
   FM_HOME="$case_dir/home" run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr"
@@ -3546,7 +3546,7 @@ test_secondmate_home_teardown_delivers_final_line_or_refuses() {
   wt_commit "$case_dir" "merged work"
   wt_head=$(git -C "$case_dir/wt" rev-parse HEAD)
   git -C "$case_dir/project" update-ref refs/heads/main "$wt_head"
-  printf 'done: ready in branch fm/task-x1 at %s\n' "$wt_head" > "$case_dir/state/task-x1.status"
+  printf 'done [switch-ons=none]: ready in branch fm/task-x1 at %s\n' "$wt_head" > "$case_dir/state/task-x1.status"
   set +e
   FM_HOME="$case_dir/home" run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr"
   rc=$?

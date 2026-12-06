@@ -167,7 +167,7 @@ reap() { kill "$1" 2>/dev/null || true; wait "$1" 2>/dev/null || true; }
 # is handled and acknowledged.
 test_main_direct_terminal_presentation_receipt() {
   local err seq generation
-  make_world main-direct; write_child "$MAIN" child 'done: PR https://example.test/owner/repo/pull/1 checks green'
+  make_world main-direct; write_child "$MAIN" child 'done [switch-ons=none]: PR https://example.test/owner/repo/pull/1 checks green'
   FM_FAKE_CREW_STATE='done' run_reconcile "$MAIN" --startup
   [ "$(wake_count "$MAIN" 'inactive-outcome:')" = 1 ] || fail "main did not queue terminal presentation"
   [ "$(outcome_count "$MAIN" pending)" = 1 ] || fail "main did not retain presentation receipt"
@@ -231,7 +231,7 @@ test_idle_agent_with_rewritten_meta_keeps_terminal_outcome() {
 }
 
 test_dead_agent_keeps_terminal_outcome() {
-  make_world dead-agent; write_child "$MAIN" child 'done: PR https://example.test/owner/repo/pull/1 checks green'
+  make_world dead-agent; write_child "$MAIN" child 'done [switch-ons=none]: PR https://example.test/owner/repo/pull/1 checks green'
   FM_FAKE_CREW_STATE='done' FM_FAKE_PANE_CMD=zsh FM_FAKE_TASK_ID=child run_reconcile "$MAIN" --startup
   [ "$(outcome_count "$MAIN" pending)" = 1 ] || fail "dead agent lost its terminal outcome"
   [ "$(wake_count "$MAIN" 'inactive-outcome:')" = 1 ] || fail "dead agent did not wake the supervisor"
@@ -246,7 +246,7 @@ test_dead_agent_keeps_terminal_outcome() {
 test_branch_ack_retires_inactive_outcome_receipt() {
   local err seq generation
   make_world branch-ack
-  write_child "$MAIN" child 'done: PR https://example.test/owner/repo/pull/1 checks green'
+  write_child "$MAIN" child 'done [switch-ons=none]: PR https://example.test/owner/repo/pull/1 checks green'
   FM_FAKE_CREW_STATE='done' run_reconcile "$MAIN" --startup
   [ "$(wake_count "$MAIN" 'inactive-outcome:')" = 1 ] || fail "scan did not queue the terminal presentation"
   [ "$(outcome_count "$MAIN" pending)" = 1 ] || fail "scan did not retain a presentation receipt"
@@ -293,7 +293,7 @@ test_branch_ack_retires_inactive_outcome_receipt() {
 # gate tests the worker copy's HEAD.
 test_unpushed_ci_ready_done_is_not_published() {
   make_world unpushed-ready; bind_secondmate local
-  write_child "$MATE" child 'done: PR https://example.test/owner/repo/pull/1 checks green, risk low'
+  write_child "$MATE" child 'done [switch-ons=none]: PR https://example.test/owner/repo/pull/1 checks green, risk low'
   git -C "$MATE/projects/child" commit -q --allow-empty -m 'only in the copy'
   grep -v '^pr=\|^pr_head=' "$MATE/state/child.meta" > "$MATE/state/child.meta.tmp"
   mv "$MATE/state/child.meta.tmp" "$MATE/state/child.meta"
@@ -320,7 +320,7 @@ test_local_ready_reports_reach_the_parent_once_each() {
   printf 'done: approved local work\n' > "$MATE/state/child.status"
   FM_FAKE_CREW_STATE=busy run_reconcile "$MATE"
   [ "$(outcome_count "$MATE" reported)" = 0 ] || fail 'a done line naming no commit was delivered as a ready report'
-  printf 'done: ready in branch fm/child at %s\n' "$sha" >> "$MATE/state/child.status"
+  printf 'done [switch-ons=none]: ready in branch fm/child at %s\n' "$sha" >> "$MATE/state/child.status"
   FM_FAKE_CREW_STATE=busy run_reconcile "$MATE"
   [ "$(outcome_count "$MATE" reported)" = 1 ] || fail 'local ready report was not delivered'
   grep -Fq "child child done: ready in branch fm/child at $sha" "$MAIN/state/mate.status" \
@@ -329,7 +329,7 @@ test_local_ready_reports_reach_the_parent_once_each() {
   [ "$(outcome_count "$MATE" reported)" = 1 ] || fail 'the same ready report was delivered twice'
   git -C "$worker" commit -q --allow-empty -m later
   later=$(git -C "$worker" rev-parse HEAD)
-  printf 'done: ready in branch fm/child at %s\n' "$later" >> "$MATE/state/child.status"
+  printf 'done [switch-ons=none]: ready in branch fm/child at %s\n' "$later" >> "$MATE/state/child.status"
   FM_FAKE_CREW_STATE=busy run_reconcile "$MATE"
   [ "$(outcome_count "$MATE" reported)" = 2 ] || fail "the next stage's ready report was not delivered"
   grep -Fq "child child done: ready in branch fm/child at $later" "$MAIN/state/mate.status" \
@@ -342,7 +342,7 @@ test_local_ready_reports_reach_the_parent_once_each() {
 test_delivered_ledger_done_skips_git_gate() {
   local real_git
   make_world gate-once; bind_secondmate local
-  write_child "$MATE" child 'done: PR https://example.test/owner/repo/pull/2 checks green'
+  write_child "$MATE" child 'done [switch-ons=none]: PR https://example.test/owner/repo/pull/2 checks green'
   real_git=$(command -v git)
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\nexec %q "$@"\n' \
     "$WORLD/git.log" "$real_git" > "$WORLD/fakebin/git"
@@ -367,7 +367,7 @@ test_delivered_ledger_done_skips_git_gate() {
 test_local_secondmate_delivers_terminal_ledger_line() {
   local expected key
   make_world local; bind_secondmate local
-  write_child "$MATE" child 'done: PR https://example.test/owner/repo/pull/1 checks green'
+  write_child "$MATE" child 'done [switch-ons=none]: PR https://example.test/owner/repo/pull/1 checks green'
   FM_FAKE_CREW_STATE='unknown' run_reconcile "$MATE"
   key=$(reported_outcome_key "$MATE" child 'done') || fail "ledger receipt did not retain its collision-resistant key"
   expected="done [key=$key]: child child done: PR https://example.test/owner/repo/pull/1 checks green pr=https://example.test/owner/repo/pull/1 mode=no-mistakes yolo=off"
@@ -471,8 +471,8 @@ test_inactive_receipt_ignores_later_status_prose() {
 test_busy_child_does_not_starve_later_ledger_outcomes() {
   local holder i delivered=0
   make_world busy-ledger; bind_secondmate local
-  write_child "$MATE" a-busy 'done: busy child finished'
-  write_child "$MATE" b-ready 'done: later child finished'
+  write_child "$MATE" a-busy 'done [switch-ons=none]: busy child finished'
+  write_child "$MATE" b-ready 'done [switch-ons=none]: later child finished'
   printf 'epoch=%s\ncursor=\n' "$(date +%s)" > "$MATE/state/.inactive-outcome-reconcile"
   FM_HOME="$MATE" FM_STATE_OVERRIDE="$MATE/state" bash -c '
     . "$1/bin/fm-wake-lib.sh"
@@ -505,11 +505,11 @@ test_busy_child_does_not_starve_later_ledger_outcomes() {
 test_secondmate_ledger_delivery_carries_report_and_failure() {
   local scout_key boom_key replaced_key
   make_world ledger-shapes; bind_secondmate local
-  write_child "$MATE" scout 'done: report written'
+  write_child "$MATE" scout 'done [switch-ons=none]: report written'
   mkdir -p "$MATE/data/scout"
   printf '# findings\n' > "$MATE/data/scout/report.md"
   write_child "$MATE" boom 'failed: build broke'
-  write_child "$MATE" replaced-pr $'working: old PR https://example.test/owner/repo/pull/11\ndone: PR https://example.test/owner/repo/pull/22'
+  write_child "$MATE" replaced-pr $'working: old PR https://example.test/owner/repo/pull/11\ndone [switch-ons=none]: PR https://example.test/owner/repo/pull/22'
   awk '$0 !~ /^pr=/' "$MATE/state/replaced-pr.meta" > "$MATE/state/replaced-pr.meta.tmp"
   mv "$MATE/state/replaced-pr.meta.tmp" "$MATE/state/replaced-pr.meta"
   FM_FAKE_CREW_STATE='unknown' run_reconcile "$MATE"
@@ -522,7 +522,7 @@ test_secondmate_ledger_delivery_carries_report_and_failure() {
     || fail "failed line was not delivered under the failed verb: $(cat "$MAIN/state/mate.status")"
   sed -E 's/ \[at=[0-9]+\]//' "$MAIN/state/mate.status" | grep -Fxq "done [key=$replaced_key]: child replaced-pr done: PR https://example.test/owner/repo/pull/22 pr=https://example.test/owner/repo/pull/22 mode=no-mistakes yolo=off" \
     || fail "ledger fallback did not prefer the terminal ready line PR: $(cat "$MAIN/state/mate.status")"
-  printf 'working: retrying\ndone: fixed on retry\n' >> "$MATE/state/boom.status"
+  printf 'working: retrying\ndone [switch-ons=none]: fixed on retry\n' >> "$MATE/state/boom.status"
   FM_FAKE_CREW_STATE='unknown' run_reconcile "$MATE"
   boom_key=$(reported_outcome_key "$MATE" boom 'done') || fail "recovered receipt key missing"
   sed -E 's/ \[at=[0-9]+\]//' "$MAIN/state/mate.status" | grep -Fq "done [key=$boom_key]: child boom done: fixed on retry" \
@@ -537,10 +537,10 @@ test_secondmate_ledger_delivery_carries_report_and_failure() {
 # recorded PR the log never named, a GitLab ready line after one naming the
 # recorded PR, and a GitLab ready line with no PR recorded.
 write_replacement_children() {
-  write_child "$MATE" replaced $'done: PR https://example.test/owner/repo/pull/1 checks green\nworking: reopening\ndone: PR https://example.test/owner/repo/pull/22 checks green'
-  write_child "$MATE" kept 'done: PR https://example.test/owner/repo/pull/23 checks green'
-  write_child "$MATE" gitlab $'done: PR https://example.test/owner/repo/pull/1 checks green\ndone: PR https://gitlab.example/group/sub/project/-/merge_requests/8 checks green'
-  write_child "$MATE" unrecorded 'done: PR https://gitlab.example/group/sub/project/-/merge_requests/9 checks green'
+  write_child "$MATE" replaced $'done [switch-ons=none]: PR https://example.test/owner/repo/pull/1 checks green\nworking: reopening\ndone [switch-ons=none]: PR https://example.test/owner/repo/pull/22 checks green'
+  write_child "$MATE" kept 'done [switch-ons=none]: PR https://example.test/owner/repo/pull/23 checks green'
+  write_child "$MATE" gitlab $'done [switch-ons=none]: PR https://example.test/owner/repo/pull/1 checks green\ndone [switch-ons=none]: PR https://gitlab.example/group/sub/project/-/merge_requests/8 checks green'
+  write_child "$MATE" unrecorded 'done [switch-ons=none]: PR https://gitlab.example/group/sub/project/-/merge_requests/9 checks green'
   awk '$0 !~ /^pr=/' "$MATE/state/unrecorded.meta" > "$MATE/state/unrecorded.meta.tmp"
   mv "$MATE/state/unrecorded.meta.tmp" "$MATE/state/unrecorded.meta"
 }
@@ -597,11 +597,11 @@ test_ledger_report_without_scan_opt_in_keeps_recorded_pr() {
 test_pr_field_requires_recorded_pr_or_ready_signal_line() {
   local id prose_key ready_key stamped_key placeholder_key scout_key
   make_world pr-provenance; bind_secondmate local
-  write_child "$MATE" prose $'working: context in https://example.test/other/repo/pull/33\ndone: cleanup finished'
-  write_child "$MATE" ready 'done: PR https://example.test/owner/repo/pull/44 checks green'
-  write_child "$MATE" stamped 'done [at=1788576000]: PR https://example.test/owner/repo/pull/66 checks green'
-  write_child "$MATE" placeholder 'done [at=<epoch>]: PR https://example.test/owner/repo/pull/77 checks green'
-  write_child "$MATE" lookout 'done: PR https://example.test/owner/repo/pull/55'
+  write_child "$MATE" prose $'working: context in https://example.test/other/repo/pull/33\ndone [switch-ons=none]: cleanup finished'
+  write_child "$MATE" ready 'done [switch-ons=none]: PR https://example.test/owner/repo/pull/44 checks green'
+  write_child "$MATE" stamped 'done [at=1788576000] [switch-ons=none]: PR https://example.test/owner/repo/pull/66 checks green'
+  write_child "$MATE" placeholder 'done [at=<epoch>] [switch-ons=none]: PR https://example.test/owner/repo/pull/77 checks green'
+  write_child "$MATE" lookout 'done [switch-ons=none]: PR https://example.test/owner/repo/pull/55'
   for id in prose ready stamped placeholder; do
     awk '$0 !~ /^pr=/' "$MATE/state/$id.meta" > "$MATE/state/$id.meta.tmp"
     mv "$MATE/state/$id.meta.tmp" "$MATE/state/$id.meta"
@@ -670,7 +670,7 @@ test_terminal_line_after_inactive_delivery_is_not_reported_twice() {
   [ "$(outcome_count "$MATE" reported)" = 2 ] \
     || fail "the raced ledger event was not durably reconciled with the fallback receipt"
 
-  printf 'working: retrying after completion\ndone: completed again\n' >> "$MATE/state/child.status"
+  printf 'working: retrying after completion\ndone [switch-ons=none]: completed again\n' >> "$MATE/state/child.status"
   FM_FAKE_CREW_STATE='done' run_reconcile "$MATE"
   [ "$(wc -l < "$MAIN/state/mate.status" | tr -d ' ')" = 2 ] \
     || fail "the inactive claim suppressed a later same-state terminal event: $(cat "$MAIN/state/mate.status")"
@@ -685,7 +685,7 @@ test_progress_after_inactive_delivery_starts_a_new_event() {
   make_world inactive-recovery; bind_secondmate local
   write_child "$MATE" child 'working: first attempt finishing'
   FM_FAKE_CREW_STATE='done' run_reconcile "$MATE" --startup
-  printf 'working: retry started\ndone: retry completed\n' >> "$MATE/state/child.status"
+  printf 'working: retry started\ndone [switch-ons=none]: retry completed\n' >> "$MATE/state/child.status"
   FM_FAKE_CREW_STATE='done' run_reconcile "$MATE"
   [ "$(wc -l < "$MAIN/state/mate.status" | tr -d ' ')" = 2 ] \
     || fail "an intervening progress event did not separate two completions: $(cat "$MAIN/state/mate.status")"
@@ -736,7 +736,7 @@ test_secondmate_partial_ledger_line_waits_for_newline() {
 # input, once.
 test_secondmate_remote_route_ledger_delivery() {
   make_world remote-ledger; bind_secondmate remote
-  write_child "$MATE" child 'done: PR https://example.test/owner/repo/pull/1 checks green'
+  write_child "$MATE" child 'done [switch-ons=none]: PR https://example.test/owner/repo/pull/1 checks green'
   FM_FAKE_CREW_STATE='unknown' run_reconcile "$MATE"
   FM_FAKE_CREW_STATE='unknown' run_reconcile "$MATE"
   [ "$(grep -c 'child-outcome-child-done' "$MATE/state/parent-replies.status")" = 1 ] \
@@ -750,7 +750,7 @@ test_secondmate_remote_route_ledger_delivery() {
 test_pending_ledger_done_is_delivered_after_worktree_removal() {
   local key
   make_world pending-retry; bind_secondmate local
-  write_child "$MATE" child 'done: PR https://example.test/owner/repo/pull/2 checks green'
+  write_child "$MATE" child 'done [switch-ons=none]: PR https://example.test/owner/repo/pull/2 checks green'
   cp "$MATE/.fm-secondmate-parent" "$WORLD/parent-binding"
   printf 'schema=fm-secondmate-parent.v1\nroute=invalid\n' > "$MATE/.fm-secondmate-parent"
   FM_FAKE_CREW_STATE='unknown' run_reconcile "$MATE"
@@ -769,7 +769,7 @@ test_pending_ledger_done_is_delivered_after_worktree_removal() {
 test_report_subcommand_delivers_and_refuses() {
   local rc key
   make_world report; bind_secondmate local
-  write_child "$MATE" child 'done: final word'
+  write_child "$MATE" child 'done [switch-ons=none]: final word'
   run_report "$MATE" child || fail "report refused a deliverable ledger line"
   key=$(reported_outcome_key "$MATE" child 'done') || fail "report receipt key missing"
   sed -E 's/ \[at=[0-9]+\]//' "$MAIN/state/mate.status" | grep -Fq "done [key=$key]: child child done: final word" \
@@ -783,7 +783,7 @@ test_report_subcommand_delivers_and_refuses() {
   run_report "$MATE" stuck >/dev/null || rc=$?
   [ "$rc" -ne 0 ] || fail "report claimed delivery through an unusable parent binding"
   [ "$(wake_count "$MATE" 'inactive-reconcile:')" = 1 ] || fail "undeliverable report did not queue its notice"
-  write_child "$MAIN" child 'done: main home child'
+  write_child "$MAIN" child 'done [switch-ons=none]: main home child'
   run_report "$MAIN" child || fail "report failed in a main home"
   [ ! -e "$MAIN/state/parent-replies.status" ] || fail "a main home wrote a parent reply"
   pass "report delivers a child's final line, owes nothing twice, and refuses only an unwritable channel"
@@ -795,7 +795,7 @@ test_report_subcommand_delivers_and_refuses() {
 test_report_avoids_scan_meta_lock_inversion() {
   local holder scan_pid report_pid i completed=0
   make_world report-lock-order; bind_secondmate local
-  write_child "$MATE" child 'done: final word'
+  write_child "$MATE" child 'done [switch-ons=none]: final word'
   FM_HOME="$MATE" FM_STATE_OVERRIDE="$MATE/state" bash -c '
     . "$1/bin/fm-wake-lib.sh"
     lock=$(fm_meta_lock_path "$FM_STATE_OVERRIDE/child.meta")
@@ -979,7 +979,7 @@ SH
 
 # Heartbeat backoff state is deliberately irrelevant to the independent cadence.
 test_heartbeat_cap_does_not_delay_reconciliation() {
-  make_world heartbeat; write_child "$MAIN" child 'done: PR https://example.test/owner/repo/pull/1 checks green'
+  make_world heartbeat; write_child "$MAIN" child 'done [switch-ons=none]: PR https://example.test/owner/repo/pull/1 checks green'
   printf '12\n' > "$MAIN/state/.heartbeat-streak"
   : > "$MAIN/state/.last-heartbeat"
   FM_FAKE_CREW_STATE='done' run_reconcile "$MAIN" --startup
@@ -989,7 +989,7 @@ test_heartbeat_cap_does_not_delay_reconciliation() {
 
 # Only authoritative terminal states qualify. A captain-held item is excluded too.
 test_scan_marker_replaces_symlink_safely() {
-  make_world marker; write_child "$MAIN" child 'done: green'
+  make_world marker; write_child "$MAIN" child 'done [switch-ons=none]: green'
   printf 'preserve me\n' > "$MAIN/state/marker-target"
   ln -s marker-target "$MAIN/state/.inactive-outcome-reconcile"
   FM_FAKE_CREW_STATE='done' run_reconcile "$MAIN" --startup
@@ -1017,7 +1017,7 @@ test_nonterminal_and_captain_held_states_do_not_report() {
 # exempt from wedge escalation and emits no false wake.
 test_watcher_hook_and_idle_secondmate_exemption() {
   local out pid i
-  make_world watcher; write_child "$MAIN" child 'done: green'; prime_seen "$MAIN/state" "$MAIN/state/child.status"
+  make_world watcher; write_child "$MAIN" child 'done [switch-ons=none]: green'; prime_seen "$MAIN/state" "$MAIN/state/child.status"
   out="$WORLD/watch.out"
   PATH="$WORLD/fakebin:$PATH" FM_HOME="$MAIN" FM_STATE_OVERRIDE="$MAIN/state" \
     FM_INACTIVE_RECONCILE_SECS=60 FM_INACTIVE_CREW_STATE_BIN="$WORLD/fakebin/fm-crew-state.sh" \
@@ -1049,7 +1049,7 @@ test_watcher_hook_and_idle_secondmate_exemption() {
 test_watcher_poll_delivers_child_ledger_line_to_parent() {
   local pid i key
   make_world watcher-ledger; bind_secondmate local
-  write_child "$MATE" child 'done: PR https://example.test/owner/repo/pull/1 checks green'
+  write_child "$MATE" child 'done [switch-ons=none]: PR https://example.test/owner/repo/pull/1 checks green'
   prime_seen "$MATE/state" "$MATE/state/child.status"
   PATH="$WORLD/fakebin:$PATH" FM_HOME="$MATE" FM_STATE_OVERRIDE="$MATE/state" FM_DATA_OVERRIDE="$MATE/data" \
     FM_CONFIG_OVERRIDE="$MATE/config" FM_INACTIVE_RECONCILE_SECS=60 \
@@ -1093,7 +1093,7 @@ SH
   elapsed=$(( $(date +%s) - started ))
   [ "$elapsed" -le 3 ] || fail "stalled state read exceeded aggregate scan budget (${elapsed}s)"
 
-  write_child "$MAIN" b 'done: green'
+  write_child "$MAIN" b 'done [switch-ons=none]: green'
   FM_INACTIVE_RECONCILE_BUDGET_SECS=1 run_reconcile "$MAIN" --startup
   grep -Fq 'child=b state=done' "$MAIN/state/.wake-queue" \
     || fail "next bounded scan did not resume with the following child"
@@ -1127,7 +1127,7 @@ SH
   [ "$elapsed" -le 4 ] || fail "stalled liveness read exceeded aggregate scan budget (${elapsed}s)"
 
   rm -f "$WORLD/fakebin/stall"
-  write_child "$MAIN" b 'done: green'
+  write_child "$MAIN" b 'done [switch-ons=none]: green'
   FM_INACTIVE_RECONCILE_BUDGET_SECS=2 run_reconcile "$MAIN" --startup
   grep -Fq 'child=b state=done' "$MAIN/state/.wake-queue" \
     || fail "next bounded scan did not resume with the following child"
@@ -1136,7 +1136,7 @@ SH
 
 test_full_scan_budget_includes_wake_lock_wait() {
   local holder started elapsed i
-  make_world wake-lock; write_child "$MAIN" child 'done: green'
+  make_world wake-lock; write_child "$MAIN" child 'done [switch-ons=none]: green'
   FM_HOME="$MAIN" FM_STATE_OVERRIDE="$MAIN/state" bash -c '
     . "$1/bin/fm-wake-lib.sh"
     fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK"
@@ -1167,7 +1167,7 @@ test_missing_parent_binding_names_itself() {
   local out
   make_world missing-binding
   printf 'mate\n' > "$MATE/.fm-secondmate-home"
-  write_child "$MATE" child 'done: PR merged'
+  write_child "$MATE" child 'done [switch-ons=none]: PR merged'
   write_child "$MATE" quiet 'working: quiet since'
   out=$(FM_FAKE_CREW_STATE='done' run_reconcile "$MATE" --startup)
   case "$out" in
@@ -1265,7 +1265,7 @@ test_terminal_outcome_takes_the_pr_its_run_opened() {
 test_status_log_sourced_outcome_keeps_its_own_pr() {
   local payload
   make_world outcome-pr-log
-  write_child "$MAIN" child 'done: PR https://github.com/owner/repo/pull/7 checks green'
+  write_child "$MAIN" child 'done [switch-ons=none]: PR https://github.com/owner/repo/pull/7 checks green'
   FM_FAKE_CREW_STATE='done' FM_FAKE_CREW_SOURCE='status-log' \
     FM_FAKE_CREW_DETAIL='PR https://github.com/owner/repo/pull/7 checks green' \
     run_reconcile "$MAIN" --startup
@@ -1329,7 +1329,7 @@ test_status_log_outcome_never_borrows_an_earlier_pr() {
 test_status_log_outcome_never_borrows_the_fresh_last_line_pr() {
   local payload
   make_world outcome-pr-log-fresh-line
-  write_child "$MAIN" child 'done: implementation complete'
+  write_child "$MAIN" child 'done [switch-ons=none]: implementation complete'
   printf 'working: PR https://example.test/owner/repo/pull/55 resumed\n' >> "$MAIN/state/child.status"
   age "$MAIN/state/child.status"
   FM_FAKE_CREW_STATE='done' FM_FAKE_CREW_SOURCE='status-log' \
@@ -1366,7 +1366,7 @@ test_status_log_outcome_never_claims_a_mentioned_pr() {
 test_scout_outcome_carries_no_pull_request() {
   local payload
   make_world outcome-scout-pr
-  write_child "$MAIN" child 'done: PR https://example.test/owner/repo/pull/7 checks green'
+  write_child "$MAIN" child 'done [switch-ons=none]: PR https://example.test/owner/repo/pull/7 checks green'
   awk '{ sub(/^kind=ship$/, "kind=scout"); print }' "$MAIN/state/child.meta" \
     > "$MAIN/state/child.meta.tmp" && mv "$MAIN/state/child.meta.tmp" "$MAIN/state/child.meta"
   age "$MAIN/state/child.meta"
@@ -1389,7 +1389,7 @@ test_scout_outcome_carries_no_pull_request() {
 # longer answers to the crew's prose.
 test_contradicted_failure_is_not_promoted_for_presentation() {
   make_world outcome-contradicted
-  write_child "$MAIN" child 'done: PR https://example.test/owner/repo/pull/1 checks green'
+  write_child "$MAIN" child 'done [switch-ons=none]: PR https://example.test/owner/repo/pull/1 checks green'
   FM_FAKE_CREW_STATE='failed' FM_FAKE_CREW_SOURCE='status-log' FM_FAKE_CREW_DETAIL='the build broke' \
     run_reconcile "$MAIN" --startup
   assert_nothing_queued "$MAIN" 'inactive-outcome:' "a contradicted failure was queued for the captain"
@@ -1421,7 +1421,7 @@ test_contradicted_success_is_not_promoted_for_presentation() {
 test_run_step_failure_is_not_suppressed_by_the_crews_own_word() {
   local payload
   make_world outcome-mid-run-done
-  write_child "$MAIN" child 'done: implementation complete'
+  write_child "$MAIN" child 'done [switch-ons=none]: implementation complete'
   FM_FAKE_CREW_STATE='failed' FM_FAKE_CREW_SOURCE='run-step' FM_FAKE_CREW_DETAIL='run failed' \
     run_reconcile "$MAIN" --startup
   payload=$(queued_payload "$MAIN" 'inactive-outcome:')
@@ -1459,7 +1459,7 @@ test_uncontradicted_failure_is_still_presented() {
 # Forge command shims fail loudly. A successful scan proves this path never uses
 # them while reconciling a local terminal outcome.
 test_reconciliation_never_calls_forge() {
-  make_world forge; write_child "$MAIN" child 'done: green'
+  make_world forge; write_child "$MAIN" child 'done [switch-ons=none]: green'
   FM_FAKE_CREW_STATE='done' run_reconcile "$MAIN" --startup
   [ ! -s "$WORLD/forge.log" ] || fail "reconciliation invoked a forge command: $(cat "$WORLD/forge.log")"
   pass "reconciliation makes zero forge or PR API calls"

@@ -712,9 +712,9 @@ test_return_brief_lists_landed_work_awaiting_cleanup() {
   # through its own marker writer, while nothing durable proves the second
   # landed, so the brief must list exactly the first.
   printf 'window=synthetic:fm-landed\nbackend=tmux\nkind=ship\npr=https://github.com/example/landed/pull/7\n' > "$dir/home/state/landed.meta"
-  printf 'done [at=1]: PR https://github.com/example/landed/pull/7\n' > "$dir/home/state/landed.status"
+  printf 'done [at=1] [switch-ons=none]: PR https://github.com/example/landed/pull/7\n' > "$dir/home/state/landed.status"
   printf 'window=synthetic:fm-open\nbackend=tmux\nkind=ship\npr=https://github.com/example/open/pull/8\n' > "$dir/home/state/open.meta"
-  printf 'done [at=1]: PR https://github.com/example/open/pull/8\n' > "$dir/home/state/open.status"
+  printf 'done [at=1] [switch-ons=none]: PR https://github.com/example/open/pull/8\n' > "$dir/home/state/open.status"
   # The 2026-09-25 supervision-host window: a persistent secondmate's record
   # carried a relayed child's pr= and the same merged marker, and the brief
   # offered the mate itself for teardown. Identical merge evidence must still

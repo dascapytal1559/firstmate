@@ -301,7 +301,7 @@ test_retained_row_artifacts_survive_captain_answers() {
     "window=firstmate:fm-$approved_id" "endpoint_task_id=$approved_id" "worktree=$wt" \
     "project=$repo" "harness=codex" "kind=ship" "mode=no-mistakes" \
     "pr=$approved_pr" "spawn_gen=fixture-$approved_id"
-  printf 'done: PR %s merged\n' "$approved_pr" > "$home/state/$approved_id.status"
+  printf 'done [switch-ons=none]: PR %s merged\n' "$approved_pr" > "$home/state/$approved_id.status"
   run_captain "$home" hold "$approved_id" --reason "captain merge approval pending" \
     --new-question "a different pull request from the rejected one" \
     >/dev/null || fail "could not hold the approved merge"
@@ -329,7 +329,7 @@ test_retained_row_artifacts_survive_captain_answers() {
     "window=firstmate:fm-$local_id" "endpoint_task_id=$local_id" "worktree=$local_wt" \
     "project=$local_repo" "harness=codex" "kind=ship" "mode=local-only" \
     "spawn_gen=fixture-$local_id"
-  printf 'done: ready in branch fm/%s at %s\n' "$local_id" "$(git -C "$local_wt" rev-parse HEAD)" \
+  printf 'done [switch-ons=none]: ready in branch fm/%s at %s\n' "$local_id" "$(git -C "$local_wt" rev-parse HEAD)" \
     > "$home/state/$local_id.status"
   run_captain "$home" hold "$local_id" --reason "captain local merge approval pending" \
     --new-question "a different local change from the rejected one" \
@@ -946,7 +946,7 @@ test_merge_approval_releases_before_zero_done_retention() {
     "window=firstmate:fm-$id" "endpoint_task_id=$id" "worktree=$wt" \
     "project=$repo" "harness=codex" "kind=ship" "mode=no-mistakes" \
     "pr=$pr" "spawn_gen=fixture-$id"
-  printf 'done: merge ready\n' > "$home/state/$id.status"
+  printf 'done [switch-ons=none]: merge ready\n' > "$home/state/$id.status"
   run_captain "$home" hold "$id" --reason "captain merge approval pending" >/dev/null \
     || fail "could not hold the zero-retention merge"
   printf 'Merge the approved change.\n' > "$home/merge-answer.txt"
@@ -1024,7 +1024,7 @@ test_local_merge_entrypoint_refuses_a_captain_held_task() {
     "window=firstmate:fm-$local_id" "endpoint_task_id=$local_id" "worktree=$local_wt" \
     "project=$local_repo" "harness=codex" "kind=ship" "mode=local-only" \
     "spawn_gen=fixture-$local_id"
-  printf 'done: ready in branch fm/%s at %s\n' "$local_id" "$(git -C "$local_wt" rev-parse HEAD)" \
+  printf 'done [switch-ons=none]: ready in branch fm/%s at %s\n' "$local_id" "$(git -C "$local_wt" rev-parse HEAD)" \
     > "$home/state/$local_id.status"
   run_captain "$home" hold "$local_id" --reason "captain local merge approval pending" \
     >/dev/null || fail "could not hold the local entrypoint fixture"
@@ -1056,6 +1056,7 @@ test_pr_merge_entrypoint_separates_an_unreadable_record_from_an_absent_one() {
   id=sample-missing-pr-authority
   pr=https://github.com/sample/sample/pull/43
   write_origin_meta "$home" "$id" ship
+  printf 'done [switch-ons=none]: PR %s checks green\n' "$pr" > "$home/state/$id.status"
 
   # A backlog that exists but cannot be read may hide a live captain hold, so
   # the merge must refuse without reaching the forge.
@@ -1096,7 +1097,7 @@ test_local_merge_entrypoint_separates_an_unreadable_record_from_an_absent_one() 
     "window=firstmate:fm-$id" "endpoint_task_id=$id" "worktree=$wt" \
     "project=$repo" "harness=codex" "kind=ship" "mode=local-only" \
     "spawn_gen=fixture-$id"
-  printf 'done: ready in branch fm/%s at %s\n' "$id" "$(git -C "$wt" rev-parse HEAD)" \
+  printf 'done [switch-ons=none]: ready in branch fm/%s at %s\n' "$id" "$(git -C "$wt" rev-parse HEAD)" \
     > "$home/state/$id.status"
   before=$(git -C "$repo" rev-parse main)
 
@@ -1211,7 +1212,7 @@ test_merge_entrypoints_refuse_a_reused_task_incarnation() {
     "window=firstmate:fm-$id" "endpoint_task_id=$id" "worktree=$old_wt" \
     "project=$old_repo" "harness=codex" "kind=ship" "mode=no-mistakes" \
     "spawn_gen=original-$id"
-  printf 'done: merge ready\n' > "$home/state/$id.status"
+  printf 'done [switch-ons=none]: merge ready\n' > "$home/state/$id.status"
 
   teardown_ready="$home/reuse-teardown-ready"
   teardown_release="$home/reuse-teardown-release"
@@ -1301,7 +1302,7 @@ test_merge_entrypoints_refuse_a_reused_task_incarnation() {
     "window=firstmate:fm-$local_id" "endpoint_task_id=$local_id" \
     "worktree=$local_old_wt" "project=$local_old_repo" "harness=codex" \
     "kind=ship" "mode=local-only" "spawn_gen=original-$local_id"
-  printf 'done: ready in branch fm/%s at %s\n' "$local_id" "$(git -C "$local_old_wt" rev-parse HEAD)" \
+  printf 'done [switch-ons=none]: ready in branch fm/%s at %s\n' "$local_id" "$(git -C "$local_old_wt" rev-parse HEAD)" \
     > "$local_home/state/$local_id.status"
 
   local_teardown_ready="$local_home/reuse-teardown-ready"
@@ -1409,7 +1410,7 @@ test_merge_entrypoints_serialize_forced_teardown_before_task_reads() {
     "window=firstmate:fm-$id" "endpoint_task_id=$id" "worktree=$wt" \
     "project=$repo" "harness=codex" "kind=ship" "mode=no-mistakes" \
     "spawn_gen=fixture-$id"
-  printf 'done: merge ready\n' > "$home/state/$id.status"
+  printf 'done [switch-ons=none]: merge ready\n' > "$home/state/$id.status"
   run_captain "$home" hold "$id" --reason "captain merge approval pending" >/dev/null \
     || fail "could not hold the PR teardown-race fixture"
   printf 'Merge the released pull request.\n' > "$home/race-answer.txt"
@@ -1486,7 +1487,7 @@ SH
     "window=firstmate:fm-$local_id" "endpoint_task_id=$local_id" "worktree=$local_wt" \
     "project=$local_repo" "harness=codex" "kind=ship" "mode=local-only" \
     "spawn_gen=fixture-$local_id"
-  printf 'done: ready in branch fm/%s at %s\n' "$local_id" "$(git -C "$local_wt" rev-parse HEAD)" \
+  printf 'done [switch-ons=none]: ready in branch fm/%s at %s\n' "$local_id" "$(git -C "$local_wt" rev-parse HEAD)" \
     > "$local_home/state/$local_id.status"
   run_captain "$local_home" hold "$local_id" \
     --reason "captain local merge approval pending" >/dev/null \
@@ -1579,7 +1580,7 @@ test_released_merge_passes_the_entrypoint_and_lands() {
     "window=firstmate:fm-$id" "endpoint_task_id=$id" "worktree=$wt" \
     "project=$repo" "harness=codex" "kind=ship" "mode=no-mistakes" \
     "pr=$pr" "spawn_gen=fixture-$id"
-  printf 'done: merge ready\n' > "$home/state/$id.status"
+  printf 'done [switch-ons=none]: merge ready\n' > "$home/state/$id.status"
   run_captain "$home" hold "$id" --reason "captain merge approval pending" >/dev/null \
     || fail "could not hold the released merge fixture"
   printf 'Merge the approved pull request.\n' > "$home/merge-answer.txt"
@@ -1616,7 +1617,7 @@ test_teardown_refuses_a_ship_when_the_captain_hold_cannot_be_read() {
     "window=firstmate:fm-$id" "worktree=$home/projects/missing-$id" \
     "project=$home/projects/sample" "harness=codex" "kind=ship" "mode=direct-PR" \
     "spawn_gen=fixture-$id"
-  printf 'done: PR https://github.com/sample/sample/pull/7\n' > "$home/state/$id.status"
+  printf 'done [switch-ons=none]: PR https://github.com/sample/sample/pull/7\n' > "$home/state/$id.status"
   run_captain "$home" hold "$id" --reason "captain must approve the sample change" >/dev/null \
     || fail "could not hold the ship fixture for the captain"
   cat > "$home/fakebin/tasks-axi" <<'SH'

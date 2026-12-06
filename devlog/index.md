@@ -3047,3 +3047,34 @@ The choices made:
 - The startup list sits only in the short summary this home's sessions receive, which stays well under the size at which a session gets only a preview.
 
 The evidence is three new tests in the captain-hold suite (a reworded repeat refused with his words, an unrelated question let through, a stated difference recorded, a repeat under an archived record's name refused; the search finding an archived answer and the later answer that names it; the recent list's window, order and cap), and the startup-summary budget test, which now carries eight long answers and measured 4,551 characters.
+
+## 111. A worker's rule proposals are switched on before its work lands (6 December 2026)
+
+![A worker's ready report names its switch-ons; FirstMate applies each one in the landing turn; only then does the work land, and a skipped one refuses the landing](media/switch-ons-land-with-the-work.svg)
+
+The captain's ask:
+
+> Aligned on the switch-on rule: the core of it is to make sure rules proposed by a worker are switched on when that work lands. Go and action it now.
+>
+> (6 December 2026)
+
+On 5 December the reviewed line landed in the afternoon, and its switch-on (a set-up file and new rule text) was left on a plain to-do row.
+Five fresh sessions later, the bedtime turn found the new tool, saw it had no set-up, and ran the night's reviews the old way, which is what its rules still said.
+A worker cannot edit the captain's private rule files, so it proposes the text for FirstMate to apply when the work lands, and nothing made the landing wait for that.
+
+What was built:
+
+- Every ship ready report now names its switch-ons in a `[switch-ons=...]` tag before its colon: `none`, or the worker's proposal files under `data/<task>/private/`.
+  A ready report without the tag, or with a proposal file in that folder it does not name, reads as not ready, the same way an unreachable named commit does, so a proposal cannot be quietly left out.
+  The tag sits beside the time tag, so every reader of the report's text is unchanged.
+- Each proposal is one file in a fixed shape: the target rule file, its registry label, the text the file contains once applied, any text it retires, and the proposed registry row and log entry.
+- The local landing, the PR merge and the reviewed-line landing all refuse while a named switch-on is not applied, naming each item and the exact command to run again.
+  Applied means the text is in the target and the home's own check passes; in the captain's home that check confirms the registry row, the log entry naming the label, and the rules intake check.
+  A home with a rules runbook but no such check refuses every switch-on, so the gate never quietly drops to the text test alone.
+- A rule file the worker's own copy tracks (a FirstMate preference) is not a switch-on: the worker changes it on its branch and it lands with the work.
+
+Choices: the declaration is a bracketed tag rather than words after the report, because several readers take the report's text as exact (the PR URL forms especially), and a tag before the colon leaves all of them untouched.
+There is no override flag; a landing that must go ahead without a switch-on still needs the captain's own explicit word, as for any other refusal.
+
+The evidence: new cases in the local-landing suite (a report with no tag refused as not ready, `none` landing, an unapplied item refused and named with the command to run again, an applied one landing, and the declarations that are not ready), and in the PR-merge, reviewed-line and worker-state suites for the same refusals.
+The landing, PR-merge, PR-registration, ready-report, review, cleanup, delivery, session-start and away suites now write the tagged report and pass, apart from two failures that come from where they ran, not from this change: the fleet-ledger suite's cleanup case fails the same way on the code before it when run inside a T3 Code worker, and the away-launch suite's Herdr case needs a running Herdr session.

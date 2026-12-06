@@ -94,7 +94,7 @@ run_lifecycle() {
   git -C "$WT_DIR" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' \
     commit -qm 'landed'
   LANDED=$(git -C "$WT_DIR" rev-parse HEAD)
-  printf ' finished\ndone: ready in branch fm/%s at %s\n' "$TASK" "$LANDED" >> "$HOME_DIR/state/$TASK.status"
+  printf ' finished\ndone [switch-ons=none]: ready in branch fm/%s at %s\n' "$TASK" "$LANDED" >> "$HOME_DIR/state/$TASK.status"
   out=$(in_home "$ROOT/bin/fm-merge-local.sh" "$TASK" --expected-head "$LANDED" 2>&1) || fail "local merge failed: $out"
   out=$(in_home "$ROOT/bin/fm-teardown.sh" "$TASK" 2>&1) || fail "teardown failed: $out"
 }
@@ -133,7 +133,7 @@ test_flag_on_records_a_pr_merge_once() {
   local pr_url=https://github.com/acme/sample/pull/7 rows
   make_case on-pr on
   mkdir -p "$HOME_DIR/state"
-  printf 'done: PR %s checks green\n' "$pr_url" > "$HOME_DIR/state/$TASK.status"
+  printf 'done [switch-ons=none]: PR %s checks green\n' "$pr_url" > "$HOME_DIR/state/$TASK.status"
   (
     # shellcheck source=bin/fm-merge-outcome-lib.sh
     . "$ROOT/bin/fm-merge-outcome-lib.sh"
@@ -159,7 +159,7 @@ test_flag_on_records_a_pr_registration() {
   chmod +x "$FAKEBIN/gh"
   out=$(in_home "$ROOT/bin/fm-spawn.sh" "$TASK" "$PROJ_DIR" --mode direct-PR --yolo off 2>&1) \
     || fail "spawn failed: $out"
-  printf 'done: PR %s\n' "$pr_url" >> "$HOME_DIR/state/$TASK.status"
+  printf 'done [switch-ons=none]: PR %s\n' "$pr_url" >> "$HOME_DIR/state/$TASK.status"
   out=$(in_home "$ROOT/bin/fm-pr-check.sh" "$TASK" "$pr_url" 2>&1) || fail "PR registration failed: $out"
   out=$(in_home env FM_PR_CHECK_MERGE=1 "$ROOT/bin/fm-pr-check.sh" "$TASK" "$pr_url" 2>&1) \
     || fail "merge-time PR re-record failed: $out"

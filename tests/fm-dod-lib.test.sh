@@ -12,8 +12,16 @@ set -u
 TMP_ROOT=$(fm_test_tmproot fm-dod-lib)
 fm_git_identity fmtest fmtest@example.invalid
 
+# A line that declares no switch-ons is given `[switch-ons=none]`, so these
+# named-head cases read a ready report that is otherwise complete; the
+# switch-ons cases below pass their own tag.
 accept_done() {  # <kind> <mode> <worktree> <project> <line> [<state> <id> <meta>]
-  fm_dod_accept_ship_done "$@"
+  local line=$5
+  case "$line" in
+    *'[switch-ons='*) ;;
+    done:*|'done ['*) line="done [switch-ons=none]${line#done}" ;;
+  esac
+  fm_dod_accept_ship_done "$1" "$2" "$3" "$4" "$line" "${@:6}"
 }
 
 write_merge_marker() {  # <state> <id> <provider> <host> <path> <number>
@@ -347,7 +355,7 @@ test_local_only_report_names_its_commit() {
   reason=$(accept_done ship local-only "$wt" "$repo" "done: ready in branch fm/named") \
     && fail "a local-only report naming no commit was accepted"
   # shellcheck disable=SC2016 # The backticks are part of the line the refusal quotes.
-  assert_contains "$reason" 'append `done [at=<epoch>]: ready in branch <branch> at <commit id>`' \
+  assert_contains "$reason" 'append `done [at=<epoch>] [switch-ons=<none or files>]: ready in branch <branch> at <commit id>`' \
     "the refusal did not give the line to write"
   reason=$(accept_done ship local-only "$wt" "$repo" "done: ready in branch fm/named, committed as $sha") \
     && fail "a commit id elsewhere in the note was taken as the reported commit"
@@ -791,7 +799,7 @@ test_external_dod_renders_the_adapter() {
   local dod out
   dod=$(CONFIG=$EXT_CFG fm_dod_block direct-PR t1 fm/t1 external) || fail "external DoD did not render"
   assert_contains "$dod" "Delivery contract: mode=direct-PR forge=external" "external DoD lacks its contract line"
-  assert_contains "$dod" "done [at=<epoch>]: review {url} uploaded for review" "external DoD lacks the ready grammar"
+  assert_contains "$dod" "done [at=<epoch>] [switch-ons=<none or files>]: review {url} uploaded for review" "external DoD lacks the ready grammar"
   assert_contains "$dod" "## Review tool instructions (home configuration)" "external DoD lacks the adapter section"
   assert_contains "$dod" "review-tool upload --draft" "external DoD lacks the adapter body"
   assert_not_contains "$dod" "push your branch and open a PR" "external DoD still asks for a pushed PR"
@@ -818,7 +826,7 @@ external_fixture() {  # <name> [backup]
 }
 
 ext_accept() {  # <line>
-  CONFIG=$EXT_CFG fm_dod_accept_ship_done ship direct-PR "$EXT_WT" "$EXT_REPO" "$1" "$TMP_ROOT" ext "$EXT_META"
+  CONFIG=$EXT_CFG accept_done ship direct-PR "$EXT_WT" "$EXT_REPO" "$1" "$TMP_ROOT" ext "$EXT_META"
 }
 
 test_external_review_done_without_backup_is_accepted_on_the_url() {

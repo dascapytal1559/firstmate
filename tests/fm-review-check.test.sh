@@ -27,6 +27,8 @@ fixture() {
   META="$HOME_DIR/state/t1.meta"
   fm_write_meta "$META" window=fm-t1 "worktree=$WT" "project=$REPO" kind=ship mode=direct-PR yolo=off \
     branch=fm/t1 unrelated=kept "$@"
+  # The worker's ready report, declaring no switch-ons.
+  printf 'done [switch-ons=none]: review %s uploaded for review\n' "$URL" > "$HOME_DIR/state/t1.status"
 }
 
 run_check() {  # <args...>; sets OUT and RC
@@ -60,6 +62,11 @@ test_records_one_review_and_no_watch() {
 
 test_refusals() {
   fixture refusals forge=external
+  printf 'done: review %s uploaded for review\n' "$URL" > "$HOME_DIR/state/t1.status"
+  run_check t1 "$URL"
+  [ "$RC" -ne 0 ] || fail "a review whose ready report declares no switch-ons was recorded"
+  assert_contains "$OUT" 'does not declare its switch-ons' "the refusal did not say the report is not ready"
+  printf 'done [switch-ons=none]: review %s uploaded for review\n' "$URL" > "$HOME_DIR/state/t1.status"
   run_check t1 'https://github.com/o/r/pull/1'
   [ "$RC" -ne 0 ] || fail "a forge PR URL was recorded as a review"
   run_check t1 'http://review.example.test/r/1'

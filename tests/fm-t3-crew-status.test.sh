@@ -563,7 +563,7 @@ test_declared_states_label_between_turns() {
   assert_equals "" "$(card_of)" "a worker at work shows T3's own Working"
   turn_is settled
   mkdir -p "$HOME_DIR/data/w1" && printf 'report\n' > "$HOME_DIR/data/w1/report.md"
-  declares 'done [at=1700000000]: report ready'
+  declares 'done [at=1700000000] [switch-ons=none]: report ready'
   cards sync || fail "the pass should pass"
   assert_equals "Queued" "$(card_of)" "finished work reads Queued"
   inbox_message >/dev/null || fail "could not write an inbox message"
@@ -618,7 +618,7 @@ test_waiting_is_a_wait_that_ends_by_itself() {
   job_runs
   cards sync || fail "the pass should pass"
   assert_equals "Waiting" "$(card_of)" "a running job of the worker's own reads Waiting, whatever its pause says"
-  declares 'done [at=1700000000]: report ready'
+  declares 'done [at=1700000000] [switch-ons=none]: report ready'
   mkdir -p "$HOME_DIR/data/w1" && printf 'report\n' > "$HOME_DIR/data/w1/report.md"
   cards sync || fail "the pass should pass"
   assert_equals "Waiting" "$(card_of)" "the job still runs, so the card still waits on it"
@@ -720,7 +720,7 @@ test_a_waiting_thread_keeps_the_captains_move() {
   git -C "$HOME_DIR/copy" commit -q --allow-empty -m work
   head=$(git -C "$HOME_DIR/copy" rev-parse HEAD)
   worker_meta w1 ship t3code "project=$HOME_DIR/copy" mode=local-only yolo=off
-  declares "done [at=1700000000]: ready in branch fm/w1 at $head"
+  declares "done [at=1700000000] [switch-ons=none]: ready in branch fm/w1 at $head"
   turn_is waiting
   cards sync || fail "the pass should pass"
   assert_equals "$WAITING" "$(card_of)" "a finished ship needing the captain's word waits on him though T3 holds the thread waiting"
@@ -740,7 +740,7 @@ test_a_waiting_thread_follows_crew_states_reading() {
   git -C "$HOME_DIR/copy" symbolic-ref HEAD refs/heads/main
   git -C "$HOME_DIR/copy" commit -q --allow-empty -m init
   worker_meta w1 ship t3code "project=$HOME_DIR/copy" mode=local-only yolo=off
-  declares 'done [at=1700000000]: ready in branch fm/w1 at 0123456789abcdef0123456789abcdef01234567'
+  declares 'done [at=1700000000] [switch-ons=none]: ready in branch fm/w1 at 0123456789abcdef0123456789abcdef01234567'
   home_env "$ROOT/bin/fm-crew-state.sh" w1 > "$HOME_DIR/crew-state"
   assert_grep "state: blocked · source: status-log" "$HOME_DIR/crew-state" "this case must be a done the completion check refuses"
   cards sync || fail "the pass should pass"
@@ -866,7 +866,7 @@ finished_scout() {  # <home-name>
   make_home "$1"
   worker_meta w1 scout
   mkdir -p "$HOME_DIR/data/w1" && printf 'report\n' > "$HOME_DIR/data/w1/report.md"
-  declares 'done [at=1700000000]: report ready on the board'
+  declares 'done [at=1700000000] [switch-ons=none]: report ready on the board'
 }
 
 test_open_board_is_the_captains_move() {
@@ -983,7 +983,7 @@ test_finished_ship_follows_its_merge_posture() {
   git -C "$HOME_DIR/copy" commit -q --allow-empty -m work
   head=$(git -C "$HOME_DIR/copy" rev-parse HEAD)
   worker_meta w1 ship t3code "project=$HOME_DIR/copy" mode=local-only yolo=off
-  declares "done [at=1700000000]: ready in branch fm/w1 at $head"
+  declares "done [at=1700000000] [switch-ons=none]: ready in branch fm/w1 at $head"
   cards sync || fail "the pass should pass"
   assert_equals "$WAITING" "$(card_of)" "a finished ship with yolo off needs the captain's approval"
   worker_meta w1 ship t3code "project=$HOME_DIR/copy" mode=local-only
@@ -1035,7 +1035,7 @@ test_merged_direct_pr_no_longer_waits_for_the_captain() {
   git -C "$HOME_DIR/copy" checkout -q -b fm/w1
   git -C "$HOME_DIR/copy" update-ref refs/remotes/origin/fm/w1 HEAD
   worker_meta w1 ship t3code "project=$HOME_DIR/copy" mode=direct-PR yolo=off "pr=$pr"
-  declares "done [at=1700000000]: PR $pr"
+  declares "done [at=1700000000] [switch-ons=none]: PR $pr"
   cards sync || fail "the pass should pass"
   assert_equals "$WAITING" "$(card_of)" "an unmerged direct PR with yolo off waits for the captain"
   merge_poll_recorded 'https://github.com/acme/widgets/pull/8'
@@ -1058,7 +1058,7 @@ finished_unlanded_ship() {
   git -C "$HOME_DIR/copy" commit -q --allow-empty -m work
   head=$(git -C "$HOME_DIR/copy" rev-parse HEAD)
   worker_meta w1 ship t3code "project=$HOME_DIR/copy" mode=local-only yolo=off
-  declares "done [at=1700000000]: ready in branch fm/w1 at $head"
+  declares "done [at=1700000000] [switch-ons=none]: ready in branch fm/w1 at $head"
 }
 
 test_future_and_parked_holds() {
@@ -1151,7 +1151,7 @@ test_a_date_this_year_shows_no_year() {
 
 test_a_call_behind_unfinished_work_is_not_due() {
   make_home behind
-  declares 'done [at=1700000000]: report ready'
+  declares 'done [at=1700000000] [switch-ons=none]: report ready'
   mkdir -p "$HOME_DIR/data/w1" && printf 'report\n' > "$HOME_DIR/data/w1/report.md"
   worker_meta w1 scout
   (cd "$HOME_DIR" && tasks-axi add fix "the fix it waits for" --repo sample) >/dev/null || fail "could not add the blocker"
@@ -1185,7 +1185,7 @@ test_bedtime_hold_reads_scheduled() {
   assert_equals "" "$(card_of)" "a worker at work shows T3's own Working"
   turn_is settled
   mkdir -p "$HOME_DIR/data/w1" && printf 'report\n' > "$HOME_DIR/data/w1/report.md"
-  declares 'done [at=1700000000]: report ready'
+  declares 'done [at=1700000000] [switch-ons=none]: report ready'
   cards sync || fail "the pass should pass"
   assert_equals "$bedtime" "$(card_of)" "a finished worker held for bedtime reads Scheduled"
   declares 'blocked [at=1700000000]: the fixture repository is missing'
@@ -1236,7 +1236,7 @@ test_bedtime_hold_reads_scheduled() {
   head=$(git -C "$HOME_DIR/copy" rev-parse HEAD)
   worker_meta w1 ship t3code "project=$HOME_DIR/copy" mode=local-only yolo=off
   future_hold w1 "At bedtime: run the move"
-  declares "done [at=1700000000]: ready in branch fm/w1 at $head"
+  declares "done [at=1700000000] [switch-ons=none]: ready in branch fm/w1 at $head"
   cards sync || fail "the pass should pass"
   assert_equals "$WAITING" "$(card_of)" "a landing that needs the captain outranks bedtime"
   pass "fm-t3-crew-status: a bedtime hold reads Scheduled for a settled worker and never hides a broken one"

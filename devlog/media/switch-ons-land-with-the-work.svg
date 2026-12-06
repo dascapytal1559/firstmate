@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="270" viewBox="0 0 760 270" font-family="Helvetica, Arial, sans-serif" font-size="13">
+  <rect width="760" height="270" fill="#ffffff"/>
+  <text x="20" y="28" font-size="15" font-weight="bold" fill="#222">A worker's rule proposals are switched on before its work lands</text>
+  <rect x="20" y="50" width="220" height="92" rx="8" fill="#f4f4f4" stroke="#888"/>
+  <text x="34" y="74" font-weight="bold" fill="#222">Worker's ready report</text>
+  <text x="34" y="96" fill="#555" font-family="Menlo, monospace" font-size="11">done [switch-ons=</text>
+  <text x="34" y="112" fill="#555" font-family="Menlo, monospace" font-size="11">  captain-rules.md]: ready</text>
+  <text x="34" y="130" fill="#888" font-size="12">none, or each proposal file</text>
+  <path d="M240 96 L 280 96" stroke="#888" stroke-width="2"/><path d="M280 96 l -8 -5 v 10 z" fill="#888"/>
+  <rect x="284" y="50" width="220" height="92" rx="8" fill="#eef8f1" stroke="#2a7"/>
+  <text x="298" y="74" font-weight="bold" fill="#222">FirstMate applies it</text>
+  <text x="298" y="96" fill="#555" font-size="12">the text into the rule file,</text>
+  <text x="298" y="113" fill="#555" font-size="12">its registry row, its log entry,</text>
+  <text x="298" y="130" fill="#555" font-size="12">the rules check, in that turn</text>
+  <path d="M504 96 L 544 96" stroke="#2a7" stroke-width="2"/><path d="M544 96 l -8 -5 v 10 z" fill="#2a7"/>
+  <rect x="548" y="50" width="192" height="92" rx="8" fill="#f4f4f4" stroke="#888"/>
+  <text x="562" y="74" font-weight="bold" fill="#222">The work lands</text>
+  <text x="562" y="96" fill="#555" font-size="12">and the next session's</text>
+  <text x="562" y="113" fill="#555" font-size="12">rules already say the</text>
+  <text x="562" y="130" fill="#555" font-size="12">new way</text>
+  <path d="M394 142 C 394 190, 640 190, 640 150" fill="none" stroke="#c33" stroke-width="2" stroke-dasharray="5 4"/>
+  <text x="300" y="214" fill="#c33">skipped: the landing is refused, naming each item not yet applied</text>
+  <text x="300" y="232" fill="#c33">and the command to run again</text>
+  <text x="20" y="214" fill="#c33">no tag: not ready</text>
+</svg>

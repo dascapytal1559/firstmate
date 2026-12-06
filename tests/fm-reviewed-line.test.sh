@@ -101,6 +101,8 @@ nm_run() {  # <status> <base> <final> <approved|-> <round>...
     sqlite3 "$NM/state.sqlite" "insert into step_rounds values('$sid-$n','$sid',$n,'auto_fix','${json//\'/\'\'}','$head',1,1);"
   done
   RUN=$rid
+  # The worker reports its run done; land reads that report's switch-ons.
+  say "done [switch-ons=none]: review run $rid ended"
 }
 
 say() {  # <status line after the stamp>
@@ -135,7 +137,7 @@ test_a_clean_review_lands_and_publishes() {
   work a.txt 'one, reviewed' >/dev/null
   f=$(work b.txt 'two, reviewed')
   nm_run completed "$BASE" "$f" "$f" "$f|a.txt,b.txt"
-  say "done: ready in branch fm/nightly at $f"
+  say "done [switch-ons=none]: ready in branch fm/nightly at $f"
   out=$(rl land "$TASK" 2>&1) || fail "a clean review was refused: $out"
   [ "$(marker)" = "$f" ] || fail 'the line did not move to the run'"'"'s final commit'
   [ "$(cloud)" = "$f" ] || fail 'the line was not pushed'
@@ -150,6 +152,27 @@ test_a_clean_review_lands_and_publishes() {
   assert_contains "$out" 'published (origin/main matches)' 'status did not show the line published'
   assert_contains "$out" 'main is 0 commit(s), 0 file(s) ahead of it' 'status did not show main level with the line'
   pass 'a finished review with every file read lands, moves the line to its final commit, publishes it and records one line'
+}
+
+test_a_review_lands_only_with_its_switch_ons_applied() {
+  local f out
+  make_case switch-ons
+  f=$(work a.txt 'one, reviewed')
+  nm_run completed "$BASE" "$f" "$f" "$f|a.txt"
+  say "done: ready in branch fm/nightly at $f"
+  expect_refused 'an undeclared report'
+  assert_contains "$OUT" 'does not declare its switch-ons' 'the refusal did not say the report is not ready'
+  mkdir -p "$HOME_DIR/data/$TASK/private"
+  printf '%s\n' '- the old rule' > "$HOME_DIR/data/rules.md"
+  printf '%s\n' 'target: data/rules.md' 'label: rules.new' '--- present' '- the new rule' > "$HOME_DIR/data/$TASK/private/rules.md"
+  say "done [switch-ons=rules.md]: ready in branch fm/nightly at $f"
+  expect_refused 'an unapplied switch-on'
+  assert_contains "$OUT" 'rules.md: data/rules.md does not contain its present text yet' 'the refusal did not name the switch-on'
+  assert_contains "$OUT" "run again: bin/fm-reviewed-line.sh land $TASK" 'the refusal did not give the command to run again'
+  printf '%s\n' '- the new rule' > "$HOME_DIR/data/rules.md"
+  out=$(rl land "$TASK" 2>&1) || fail "a review with its switch-on applied was refused: $out"
+  [ "$(marker)" = "$f" ] || fail 'the line did not move once the switch-on was applied'
+  pass 'a nightly review lands only once its ready report declares its switch-ons and each one is applied'
 }
 
 test_daytime_work_joins_by_a_merge_and_keeps_the_reviewed_commit() {
@@ -309,7 +332,7 @@ test_unfinished_or_mismatched_runs_refuse() {
   h=$(work a.txt 'reviewed')
   nm_run completed "$BASE" "$h" "$h" "$h|a.txt"
   f=$(work z.txt 'more work after the run')
-  say "done: ready in branch fm/nightly at $f"
+  say "done [switch-ons=none]: ready in branch fm/nightly at $f"
   expect_refused 'a ready report naming another commit'
   assert_contains "$OUT" 'land what the review read' 'the refusal did not say why'
   make_case unmarked
@@ -392,7 +415,7 @@ test_the_supervisor_lands_a_finished_review_only_while_away() {
   make_case away
   f=$(work a.txt 'reviewed')
   nm_run completed "$BASE" "$f" "$f" "$f|a.txt"
-  say "done: ready in branch fm/nightly at $f"
+  say "done [switch-ons=none]: ready in branch fm/nightly at $f"
   LANDING_BEFORE=$(landing_main)
   out=$(away_land 2>&1) || rc=$?
   [ "$rc" -eq 6 ] || fail "the supervisor landed while the captain was present (exit $rc): $out"
@@ -403,7 +426,7 @@ test_the_supervisor_lands_a_finished_review_only_while_away() {
   out=$(away_land 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "a review with a question for the captain landed while away: $out"
   assert_nothing_moved 'a landing with a question open'
-  say "done: ready in branch fm/nightly at $f"
+  say "done [switch-ons=none]: ready in branch fm/nightly at $f"
   rc=0
   out=$(away_land --captain-accepts 'anything' 2>&1) || rc=$?
   [ "$rc" -eq 6 ] || fail "the supervisor passed unread files (exit $rc): $out"
@@ -528,4 +551,5 @@ fm_test_run test_a_clean_review_lands_and_publishes \
   test_check_runs_the_tools_repair_first \
   test_a_run_from_another_project_refuses \
   test_land_run_lands_an_unmarked_run_for_main_only \
-  test_help_and_bad_requests
+  test_help_and_bad_requests \
+  test_a_review_lands_only_with_its_switch_ons_applied

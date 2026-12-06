@@ -2840,7 +2840,7 @@ SH
     printf 'kind=ship\nwindow=fm-sess:%s\nbackend=tmux\n' "$id" > "$home/state/$id.meta"
     case "$i" in
       01|02) printf 'working: building the change for %s\n' "$id" > "$home/state/$id.status" ;;
-      03|04|05|06|07|08|09) printf 'working: started\ndone: ready in branch fm/%s at abc1234\n' "$id" > "$home/state/$id.status" ;;
+      03|04|05|06|07|08|09) printf 'working: started\ndone [switch-ons=none]: ready in branch fm/%s at abc1234\n' "$id" > "$home/state/$id.status" ;;
       10) printf 'needs-decision [key=board-review]: round 0 board live for %s\nnote: round 3 boards live\n' "$id" > "$home/state/$id.status" ;;
       11|12|13) printf 'needs-decision [key=pick]: choose the layout for %s\n' "$id" > "$home/state/$id.status" ;;
       14) ;;

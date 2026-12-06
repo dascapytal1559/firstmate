@@ -413,7 +413,7 @@ unit_per_task_markers_session_scoped() {
   now=$(date +%s)
   # One finished ship task, as the audit's scratch home: a terminal status and
   # a meta that still maps its window.
-  printf 'done [at=%s]: PR https://example.test/o/r/pull/1 checks green\n' "$now" > "$state/demo.status"
+  printf 'done [at=%s] [switch-ons=none]: PR https://example.test/o/r/pull/1 checks green\n' "$now" > "$state/demo.status"
   printf 'window=%s\nbackend=tmux\nharness=claude\n' 'fmaudit-none:fm-demo' > "$state/demo.meta"
   printf '0:fixture\n' > "$state/.subsuper-seen-status-demo"
   printf '%s\n' "$now" > "$state/.subsuper-last-scan"

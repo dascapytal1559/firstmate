@@ -43,7 +43,7 @@ commit_file() {  # <path>: the worker commits one made-up file and prints the co
 }
 
 report() {
-  printf 'done [at=1790000001]: ready in branch fm/%s at %s\n' "$ID" "$(git -C "$WT" rev-parse HEAD)" \
+  printf 'done [at=1790000001] [switch-ons=none]: ready in branch fm/%s at %s\n' "$ID" "$(git -C "$WT" rev-parse HEAD)" \
     >> "$STATE_DIR/$ID.status"
 }
 

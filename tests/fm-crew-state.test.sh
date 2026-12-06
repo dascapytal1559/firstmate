@@ -1304,7 +1304,7 @@ test_ci_ready_done_log_beats_monitoring_run() {
   make_repo_on_branch "$d/wt" fm/feat-ci
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-ci.meta" "window=fm:fm-feat-ci" "worktree=$d/wt" "kind=ship"
-  printf 'done: PR https://github.com/o/r/pull/2 checks green\n' > "$d/state/feat-ci.status"
+  printf 'done [switch-ons=none]: PR https://github.com/o/r/pull/2 checks green\n' > "$d/state/feat-ci.status"
   FM_FAKE_AXI_STATUS="$(run_ci_monitoring fm/feat-ci)"
   local out; out=$(run_crew_state "$d" feat-ci)
   assert_contains "$out" "state: done" "ci-ready status log -> done"
@@ -1312,6 +1312,23 @@ test_ci_ready_done_log_beats_monitoring_run() {
   assert_contains "$out" "checks green" "ci-ready detail preserves the report"
   assert_not_contains "$out" "state: working" "ci-ready is not hidden by monitoring run"
   pass "ci-ready status log beats monitoring run"
+}
+
+# A ready report that does not declare its switch-ons is not ready: it reads
+# blocked with the line to write, as an unreachable named head does.
+test_ready_report_without_switch_ons_is_blocked() {
+  reset_fakes
+  local d; d=$(new_case no-switch-ons)
+  make_repo_on_branch "$d/wt" fm/feat-noso
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/feat-noso.meta" "window=fm:fm-feat-noso" "worktree=$d/wt" "kind=ship"
+  printf 'done: PR https://github.com/o/r/pull/2 checks green\n' > "$d/state/feat-noso.status"
+  FM_FAKE_AXI_STATUS="$(run_ci_monitoring fm/feat-noso)"
+  local out; out=$(run_crew_state "$d" feat-noso)
+  assert_contains "$out" "state: blocked" "a ready report with no switch-ons must read blocked"
+  assert_contains "$out" "does not declare its switch-ons" "the blocked reading must say what is missing"
+  assert_not_contains "$out" "state: done" "a ready report with no switch-ons must not read done"
+  pass "a ready report that does not declare its switch-ons reads blocked"
 }
 
 # Regression for the PR #252 incident: the crew's own status log never got a
@@ -1379,7 +1396,7 @@ test_ci_no_checks_status_log_override_stays_working() {
   make_repo_on_branch "$d/wt" fm/feat-cinocheckssl
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-cinocheckssl.meta" "window=fm:fm-feat-cinocheckssl" "worktree=$d/wt" "kind=ship"
-  printf 'done: PR https://github.com/o/r/pull/2 checks green\n' > "$d/state/feat-cinocheckssl.status"
+  printf 'done [switch-ons=none]: PR https://github.com/o/r/pull/2 checks green\n' > "$d/state/feat-cinocheckssl.status"
   FM_FAKE_AXI_STATUS="$(run_ci_monitoring fm/feat-cinocheckssl)"
   FM_FAKE_CI_LOGS="no CI checks reported - still monitoring until merged or closed"
   local out; out=$(run_crew_state "$d" feat-cinocheckssl)
@@ -1465,7 +1482,7 @@ test_ci_no_ci_status_log_override_stays_working() {
   make_repo_on_branch "$d/wt" fm/feat-cinocisl
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-cinocisl.meta" "window=fm:fm-feat-cinocisl" "worktree=$d/wt" "kind=ship"
-  printf 'done: PR https://github.com/o/r/pull/2 checks green\n' > "$d/state/feat-cinocisl.status"
+  printf 'done [switch-ons=none]: PR https://github.com/o/r/pull/2 checks green\n' > "$d/state/feat-cinocisl.status"
   FM_FAKE_AXI_STATUS="$(run_ci_monitoring fm/feat-cinocisl)"
   FM_FAKE_CI_LOGS="$NO_CI_SENTENCE"
   local out; out=$(run_crew_state "$d" feat-cinocisl)
@@ -1480,7 +1497,7 @@ test_ci_no_ci_then_red_marker_is_not_ready() {
   make_repo_on_branch "$d/wt" fm/feat-cinocired
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-cinocired.meta" "window=fm:fm-feat-cinocired" "worktree=$d/wt" "kind=ship"
-  printf 'done: PR https://github.com/o/r/pull/2 checks green\n' > "$d/state/feat-cinocired.status"
+  printf 'done [switch-ons=none]: PR https://github.com/o/r/pull/2 checks green\n' > "$d/state/feat-cinocired.status"
   FM_FAKE_AXI_STATUS="$(run_ci_monitoring fm/feat-cinocired)"
   FM_FAKE_CI_LOGS=$(printf '%s\nCI checks failed: build\n' "$NO_CI_SENTENCE")
   local out; out=$(run_crew_state "$d" feat-cinocired)
@@ -1551,7 +1568,7 @@ test_ci_ready_done_log_relapse_stays_working() {
   make_repo_on_branch "$d/wt" fm/feat-cireadyrelapse
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-cireadyrelapse.meta" "window=fm:fm-feat-cireadyrelapse" "worktree=$d/wt" "kind=ship"
-  printf 'done: PR https://github.com/o/r/pull/2 checks green\n' > "$d/state/feat-cireadyrelapse.status"
+  printf 'done [switch-ons=none]: PR https://github.com/o/r/pull/2 checks green\n' > "$d/state/feat-cireadyrelapse.status"
   FM_FAKE_AXI_STATUS="$(run_ci_monitoring fm/feat-cireadyrelapse)"
   FM_FAKE_CI_LOGS=$(cat <<'EOF'
 all CI checks passed - still monitoring until merged or closed
@@ -1572,7 +1589,7 @@ test_ci_fixing_after_green_stays_working() {
   make_repo_on_branch "$d/wt" fm/feat-cifixing
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-cifixing.meta" "window=fm:fm-feat-cifixing" "worktree=$d/wt" "kind=ship"
-  printf 'done: PR https://github.com/o/r/pull/2 checks green\n' > "$d/state/feat-cifixing.status"
+  printf 'done [switch-ons=none]: PR https://github.com/o/r/pull/2 checks green\n' > "$d/state/feat-cifixing.status"
   FM_FAKE_AXI_STATUS="$(run_ci_fixing fm/feat-cifixing)"
   FM_FAKE_CI_LOGS="all CI checks passed - still monitoring until merged or closed"
   local out; out=$(run_crew_state "$d" feat-cifixing)
@@ -1604,7 +1621,7 @@ test_top_level_fixing_done_log_stays_working() {
   make_repo_on_branch "$d/wt" fm/feat-topfixing
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-topfixing.meta" "window=fm:fm-feat-topfixing" "worktree=$d/wt" "kind=ship"
-  printf 'done: PR https://github.com/o/r/pull/2 checks green\n' > "$d/state/feat-topfixing.status"
+  printf 'done [switch-ons=none]: PR https://github.com/o/r/pull/2 checks green\n' > "$d/state/feat-topfixing.status"
   FM_FAKE_AXI_STATUS="$(run_fixing fm/feat-topfixing)"
   FM_FAKE_CI_LOGS="all CI checks passed - still monitoring until merged or closed"
   local out; out=$(run_crew_state "$d" feat-topfixing)
@@ -2551,7 +2568,7 @@ test_coarse_run_does_not_probe_other_branch_ci_log_for_ready_status() {
   short=$(git -C "$d/wt" rev-parse --short=7 HEAD)
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-coarseready.meta" "window=fm:fm-feat-coarseready" "worktree=$d/wt" "kind=ship"
-  printf 'done: PR https://github.com/o/r/pull/4 checks green\n' > "$d/state/feat-coarseready.status"
+  printf 'done [switch-ons=none]: PR https://github.com/o/r/pull/4 checks green\n' > "$d/state/feat-coarseready.status"
   FM_FAKE_AXI_STATUS="$(run_ci_monitoring fm/other-crew)"
   FM_FAKE_RUNS_LIST="$(cat <<EOF
   running    fm/other-crew aaaaaaa  2026-07-02 22:10
@@ -2574,7 +2591,7 @@ test_other_branch_run_ignored() {
   make_repo_on_branch "$d/wt" fm/feat-g
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-g.meta" "window=fm:fm-feat-g" "worktree=$d/wt" "kind=ship" "harness=claude"
-  printf 'done: implemented, ready to validate\n' > "$d/state/feat-g.status"
+  printf 'done [switch-ons=none]: implemented, ready to validate\n' > "$d/state/feat-g.status"
   FM_FAKE_AXI_STATUS="$(run_running fm/some-other)"
   FM_FAKE_RUNS_LIST="$(cat <<'EOF'
   running    fm/some-other aaaaaaa  2026-07-02 22:10
@@ -2603,7 +2620,7 @@ test_unpushed_ship_done_is_blocked() {
   fm_write_meta "$d/state/unpushed.meta" \
     "window=fm:fm-unpushed" "worktree=$d/wt" "project=$d/wt" \
     "kind=ship" "mode=no-mistakes" "harness=claude"
-  printf 'done: PR https://example.test/o/r/pull/9 checks green\n' \
+  printf 'done [switch-ons=none]: PR https://example.test/o/r/pull/9 checks green\n' \
     > "$d/state/unpushed.status"
   FM_FAKE_AXI_STATUS=""
   FM_FAKE_RUNS_LIST=""
@@ -2634,7 +2651,7 @@ test_merged_pr_reads_done_under_captured_meta() {
   printf '%s\n' fm-pr-poll-merge-notified-v1 github github.com o/r 7 \
     > "$d/state/merged.pr-poll-merge-notified"
   chmod 600 "$d/state/merged.pr-poll-merge-notified"
-  printf 'done: PR https://github.com/o/r/pull/7\n' > "$d/state/merged.status"
+  printf 'done [switch-ons=none]: PR https://github.com/o/r/pull/7\n' > "$d/state/merged.status"
   mkdir -p "$d/captured"
   cp "$d/state/merged.meta" "$d/captured/merged.meta"
   FM_FAKE_AXI_STATUS=""
@@ -2660,7 +2677,7 @@ test_landed_local_only_done_says_it_landed() {
   fm_write_meta "$d/state/landed.meta" \
     "window=fm:fm-landed" "worktree=$d/wt" "project=$d/wt" "branch=fm/landed" \
     "kind=ship" "mode=local-only" "harness=claude"
-  printf 'done: ready in branch fm/landed at %s\n' "$sha" > "$d/state/landed.status"
+  printf 'done [switch-ons=none]: ready in branch fm/landed at %s\n' "$sha" > "$d/state/landed.status"
   FM_FAKE_AXI_STATUS=""
   FM_FAKE_RUNS_LIST=""
   FM_FAKE_BUSY=0
@@ -2691,7 +2708,7 @@ test_no_mistakes_prevalidation_done_stays_done() {
   fm_write_meta "$d/state/preval.meta" \
     "window=fm:fm-preval" "worktree=$d/wt" "project=$d/wt" \
     "kind=ship" "mode=no-mistakes" "harness=claude"
-  printf 'done: implementation complete\n' > "$d/state/preval.status"
+  printf 'done [switch-ons=none]: implementation complete\n' > "$d/state/preval.status"
   FM_FAKE_AXI_STATUS=""
   FM_FAKE_RUNS_LIST=""
   FM_FAKE_BUSY=0
@@ -2715,7 +2732,7 @@ test_moved_remote_branch_without_named_head_is_blocked() {
   fm_write_meta "$d/state/moved.meta" \
     "window=fm:fm-moved" "worktree=$d/wt" "project=$d/wt" \
     "kind=ship" "mode=direct-PR" "harness=claude"
-  printf 'done: PR https://example.test/o/r/pull/8\n' > "$d/state/moved.status"
+  printf 'done [switch-ons=none]: PR https://example.test/o/r/pull/8\n' > "$d/state/moved.status"
   FM_FAKE_AXI_STATUS=""
   FM_FAKE_RUNS_LIST=""
   FM_FAKE_BUSY=0
@@ -2741,14 +2758,14 @@ test_external_review_done_reads_ready() {
   fm_write_meta "$d/state/ext.meta" \
     "window=fm:fm-ext" "worktree=$d/wt" "project=$d/wt" \
     "kind=ship" "mode=direct-PR" "forge=external" "harness=claude"
-  printf 'done: review https://review.example.test/r/5 uploaded for review\n' > "$d/state/ext.status"
+  printf 'done [switch-ons=none]: review https://review.example.test/r/5 uploaded for review\n' > "$d/state/ext.status"
   FM_FAKE_AXI_STATUS=""
   FM_FAKE_RUNS_LIST=""
   FM_FAKE_BUSY=0
   arm_idle_record "$d/state" ext
   out=$(FM_CONFIG_OVERRIDE="$d/config" run_crew_state "$d" ext)
   assert_contains "$out" "state: done" "an uploaded external review must read as done"
-  printf 'done: PR https://github.com/o/r/pull/9\n' > "$d/state/ext.status"
+  printf 'done [switch-ons=none]: PR https://github.com/o/r/pull/9\n' > "$d/state/ext.status"
   out=$(FM_CONFIG_OVERRIDE="$d/config" run_crew_state "$d" ext)
   assert_contains "$out" "state: blocked" "a PR report on an external project must read as blocked"
   assert_contains "$out" "never a PR" "the blocked read must carry the gate's reason"
@@ -2883,7 +2900,7 @@ test_no_run_footer_text_alone_is_not_working() {
   FM_FAKE_AXI_STATUS=""
   FM_FAKE_RUNS_LIST=""
   FM_FAKE_BUSY=1
-  printf 'done: stale completion event\n' > "$d/state/feat-h2.status"
+  printf 'done [switch-ons=none]: stale completion event\n' > "$d/state/feat-h2.status"
   local out; out=$(run_crew_state "$d" feat-h2)
   assert_not_contains "$out" "state: working" "a footer alone must not read working for a converted adapter"
   assert_contains "$out" "state: unknown" "no semantic record -> unknown"
@@ -3439,7 +3456,7 @@ test_dead_window_ignores_stale_status_log() {
   make_repo_on_branch "$d/wt" fm/feat-dead
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-dead.meta" "window=fm:fm-feat-dead" "worktree=$d/wt" "kind=ship"
-  printf 'done: old completion event\n' > "$d/state/feat-dead.status"
+  printf 'done [switch-ons=none]: old completion event\n' > "$d/state/feat-dead.status"
   FM_FAKE_AXI_STATUS=""
   FM_FAKE_RUNS_LIST=""
   FM_FAKE_TMUX_MISSING=1
@@ -3486,7 +3503,7 @@ test_no_run_tmux_unreadable_reads_unreachable_not_gone() {
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-tmux-unread.meta" "window=fm:fm-feat-tmux-unread" \
     "worktree=$d/wt" "kind=ship"
-  printf 'done: old completion event\n' > "$d/state/feat-tmux-unread.status"
+  printf 'done [switch-ons=none]: old completion event\n' > "$d/state/feat-tmux-unread.status"
   FM_FAKE_AXI_STATUS=""
   FM_FAKE_RUNS_LIST=""
   FM_FAKE_TMUX_UNREADABLE=1
@@ -3508,7 +3525,7 @@ test_dead_window_still_reports_terminal_run_step() {
   make_repo_on_branch "$d/wt" fm/feat-dead-done
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-dead-done.meta" "window=fm:fm-feat-dead-done" "worktree=$d/wt" "kind=ship"
-  printf 'done: PR https://github.com/o/r/pull/3 checks green\n' > "$d/state/feat-dead-done.status"
+  printf 'done [switch-ons=none]: PR https://github.com/o/r/pull/3 checks green\n' > "$d/state/feat-dead-done.status"
   FM_FAKE_AXI_STATUS="$(run_passed fm/feat-dead-done)"
   FM_FAKE_TMUX_MISSING=1   # the crew's window has closed
   local out; out=$(run_crew_state "$d" feat-dead-done)
@@ -4068,7 +4085,7 @@ test_later_completed_run_leaves_the_failure_unprovable() {
   short=$(git -C "$d/wt" rev-parse --short=8 HEAD)
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-s2.meta" "window=fm:fm-feat-s2" "worktree=$d/wt" "kind=ship"
-  printf 'done: PR https://github.com/o/r/pull/2890 merged\n' > "$d/state/feat-s2.status"
+  printf 'done [switch-ons=none]: PR https://github.com/o/r/pull/2890 merged\n' > "$d/state/feat-s2.status"
   FM_FAKE_AXI_STATUS="$(run_failed fm/feat-s2)"
   FM_FAKE_RUNS_LIST="$(cat <<EOF
   completed  fm/feat-s2 f0f0f0f0  $(ledger_stamp_minutes_ago 30)  https://github.com/o/r/pull/2890
@@ -4434,7 +4451,7 @@ test_later_declared_done_leaves_the_failure_unprovable() {
   make_repo_on_branch "$d/wt" fm/feat-s5
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-s5.meta" "window=fm:fm-feat-s5" "worktree=$d/wt" "kind=ship"
-  printf 'done: PR https://github.com/o/r/pull/2890 merged\n' > "$d/state/feat-s5.status"
+  printf 'done [switch-ons=none]: PR https://github.com/o/r/pull/2890 merged\n' > "$d/state/feat-s5.status"
   FM_FAKE_AXI_STATUS="$(run_failed fm/feat-s5)"
   FM_FAKE_RUNS_LIST="  failed     fm/feat-s5 f0f0f0f0  $(ledger_stamp_minutes_ago 60)"
   local out; out=$(run_crew_state "$d" feat-s5)
@@ -4455,7 +4472,7 @@ test_live_replacement_run_outranks_a_status_log_done() {
   make_repo_on_branch "$d/wt" fm/feat-s5d
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-s5d.meta" "window=fm:fm-feat-s5d" "worktree=$d/wt" "kind=ship"
-  printf 'done: implementation complete\n' > "$d/state/feat-s5d.status"
+  printf 'done [switch-ons=none]: implementation complete\n' > "$d/state/feat-s5d.status"
   FM_FAKE_AXI_STATUS="$(run_failed fm/feat-s5d)"
   FM_FAKE_RUNS_LIST="  running    fm/feat-s5d f0f0f0f0  $(ledger_stamp_minutes_ago 60)"
   local out; out=$(run_crew_state "$d" feat-s5d)
@@ -4497,7 +4514,7 @@ test_mid_run_done_log_does_not_mask_current_run_failure() {
   make_repo_on_branch "$d/wt" fm/feat-s5c
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-s5c.meta" "window=fm:fm-feat-s5c" "worktree=$d/wt" "kind=ship"
-  printf 'done: implementation complete\n' > "$d/state/feat-s5c.status"
+  printf 'done [switch-ons=none]: implementation complete\n' > "$d/state/feat-s5c.status"
   FM_FAKE_AXI_STATUS="$(run_failed fm/feat-s5c)"
   local short; short=$(git -C "$d/wt" rev-parse --short=8 HEAD)
   FM_FAKE_RUNS_LIST="  failed     fm/feat-s5c ${short}  $(ledger_stamp_minutes_ago 60)"
@@ -4519,7 +4536,7 @@ test_pre_run_done_log_does_not_mask_failed_run() {
   short=$(git -C "$d/wt" rev-parse --short=8 HEAD)
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-s6.meta" "window=fm:fm-feat-s6" "worktree=$d/wt" "kind=ship"
-  printf 'done: implementation complete\n' > "$d/state/feat-s6.status"
+  printf 'done [switch-ons=none]: implementation complete\n' > "$d/state/feat-s6.status"
   FM_FAKE_AXI_STATUS="$(run_failed fm/feat-s6)"
   FM_FAKE_RUNS_LIST="  failed     fm/feat-s6 ${short}  $(ledger_stamp_minutes_ago 60)"
   local out; out=$(run_crew_state "$d" feat-s6)
@@ -6483,7 +6500,7 @@ test_competing_live_runs_report_unknown_with_both_ids() {
   local d=$TMP_ROOT/ambiguous-runs out
   FM_FAKE_AXI_STATUS="$(run_running fm/competing | sed 's/01RUN/01OLD/')"
   FM_FAKE_AXI_STATUS_RUN="$(run_parked fm/competing | sed 's/01RUN/01NEW/')"
-  printf 'done: old completion event\n' > "$d/state/competing.status"
+  printf 'done [switch-ons=none]: old completion event\n' > "$d/state/competing.status"
   out=$(run_crew_state "$d" competing)
   assert_contains "$out" 'state: unknown' 'two live runs cannot establish exclusive authority'
   assert_contains "$out" '01NEW' 'ambiguity names the newer candidate'
@@ -6955,6 +6972,7 @@ test_parked_human_gate_carries_a_findings_checksum
 test_scalar_gate_parked_not_superseded
 test_gate_block_parked_not_superseded
 test_ci_ready_done_log_beats_monitoring_run
+test_ready_report_without_switch_ons_is_blocked
 test_ci_monitoring_checks_green_surfaces_done
 test_top_level_ci_checks_green_surfaces_done
 test_ci_monitoring_no_checks_stays_working

@@ -49,7 +49,7 @@ say() {  # <whole status line after the stamp>: the worker appends one status li
 
 # The worker's ready report, naming the commit its copy is on.
 report() {  # [<words after the commit id>]
-  say "done: ready in branch fm/local-task at $(git -C "$WT" rev-parse HEAD)${1:+$1}"
+  say "done [switch-ons=none]: ready in branch fm/local-task at $(git -C "$WT" rev-parse HEAD)${1:+$1}"
 }
 
 # What every reader of the task does with a done line: ask the gate.
@@ -222,7 +222,7 @@ test_reports_that_name_no_commit_refuse() {
     case "$label" in
       old-form|no-report-words|prose-first|other-branch|too-short|expression)
         # shellcheck disable=SC2016 # The backticks are part of the line the refusal quotes.
-        assert_contains "$REFUSAL" 'append `done [at=<epoch>]: ready in branch fm/local-task at <commit id>`' \
+        assert_contains "$REFUSAL" 'append `done [at=<epoch>] [switch-ons=<none or files>]: ready in branch fm/local-task at <commit id>`' \
           "$label: the refusal did not give the exact line to write"
         if [ "$label" = other-branch ]; then
           assert_contains "$REFUSAL" "names branch fm/another-task, not the task's branch fm/local-task" \
@@ -233,22 +233,22 @@ test_reports_that_name_no_commit_refuse() {
       *) assert_contains "$REFUSAL" 'not one commit in the project clone' "$label: the refusal did not explain the id" ;;
     esac
   done 3<<'CASES'
-old-form|done: ready in branch fm/local-task
+old-form|done [switch-ons=none]: ready in branch fm/local-task
 no-report-words|done: finished, committed and tested
-prose-first|done: stage one ready in branch fm/local-task at @X@
-other-branch|done: ready in branch fm/another-task at @X@
-too-short|done: ready in branch fm/local-task at @SHORT@
-expression|done: ready in branch fm/local-task at HEAD
-unknown-id|done: ready in branch fm/local-task at 0123456789abcdef0123456789abcdef01234567
-not-a-commit|done: ready in branch fm/local-task at 4b825dc642cb6eb9a060e54bf8d69288fbee4904
+prose-first|done [switch-ons=none]: stage one ready in branch fm/local-task at @X@
+other-branch|done [switch-ons=none]: ready in branch fm/another-task at @X@
+too-short|done [switch-ons=none]: ready in branch fm/local-task at @SHORT@
+expression|done [switch-ons=none]: ready in branch fm/local-task at HEAD
+unknown-id|done [switch-ons=none]: ready in branch fm/local-task at 0123456789abcdef0123456789abcdef01234567
+not-a-commit|done [switch-ons=none]: ready in branch fm/local-task at 4b825dc642cb6eb9a060e54bf8d69288fbee4904
 CASES
   make_case named
-  for line in "done: ready in branch fm/local-task at $X" \
-    "done: ready in branch fm/local-task at ${X:0:10}, rebased onto main" \
-    "done [key=ready]: ready in branch fm/local-task at $X; all checks pass"; do
+  for line in "done [switch-ons=none]: ready in branch fm/local-task at $X" \
+    "done [switch-ons=none]: ready in branch fm/local-task at ${X:0:10}, rebased onto main" \
+    "done [key=ready] [switch-ons=none]: ready in branch fm/local-task at $X; all checks pass"; do
     accept_line "$line" || fail "an accepted spelling was refused: $line"
   done
-  say "done: ready in branch fm/local-task at ${X:0:10} = the head I tested"
+  say "done [switch-ons=none]: ready in branch fm/local-task at ${X:0:10} = the head I tested"
   assert_landed "$X" 'a report naming a short unique id'
   pass 'a report that names no usable commit refuses with the line to write, and the accepted spellings land'
 }
@@ -260,7 +260,7 @@ test_report_naming_a_commit_off_the_branch_refuses() {
   local stray
   make_case off-branch
   stray=$(printf 'stray\n' | git -C "$PROJ" commit-tree "$X^{tree}" -p "$BASE")
-  say "done: ready in branch fm/local-task at $stray"
+  say "done [switch-ons=none]: ready in branch fm/local-task at $stray"
   accept_line "$(tail -1 "$STATUS")" >/dev/null && fail 'a commit no branch holds was accepted'
   assert_refused
   assert_contains "$REFUSAL" 'no branch of the project clone holds' 'the refusal did not say the commit is on no branch'
@@ -598,7 +598,7 @@ test_change_during_approval_check_refuses() {
 if [ "$RACE_MODE" = branch ]; then
   git -C "$RACE_PROJ" update-ref refs/heads/fm/local-task "$RACE_Y"
 else
-  printf 'done [at=1790009999]: ready in branch fm/local-task at %s; reported again\n' "$RACE_X" >> "$RACE_STATUS"
+  printf 'done [at=1790009999] [switch-ons=none]: ready in branch fm/local-task at %s; reported again\n' "$RACE_X" >> "$RACE_STATUS"
 fi
 exit 3
 SH
@@ -620,7 +620,7 @@ test_two_tasks_cannot_undo_a_same_tree_landing() {
   git -C "$PROJ" update-ref refs/heads/fm/other-task "$other"
   printf 'kind=ship\nmode=local-only\nyolo=on\nbranch=fm/other-task\nproject=%s\nspawn_gen=fixture-2\n' \
     "$PROJ" > "$HOME_DIR/state/other-task.meta"
-  printf 'done [at=1790000001]: ready in branch fm/other-task at %s\n' "$other" > "$HOME_DIR/state/other-task.status"
+  printf 'done [at=1790000001] [switch-ons=none]: ready in branch fm/other-task at %s\n' "$other" > "$HOME_DIR/state/other-task.status"
   [ "$other" != "$X" ] || fail 'same-tree commits were not distinct'
   [ "$(git -C "$PROJ" rev-parse "$other^{tree}")" = "$(git -C "$PROJ" rev-parse "$X^{tree}")" ] \
     || fail 'the two reported commits have different trees'
@@ -805,6 +805,121 @@ test_a_nightly_review_lands_only_through_its_reviewed_line() {
   pass 'a nightly review is refused here and pointed at the reviewed-line landing'
 }
 
+# Switch-ons. A home rule file the worker cannot reach, with the old rule in it,
+# and the worker's proposal to replace that rule.
+switch_on_fixture() {
+  mkdir -p "$HOME_DIR/data/local-task/private"
+  printf '# Rules\n\n- The old rule, which the work\n  replaces.\n' > "$HOME_DIR/data/rules.md"
+  printf '%s\n' 'target: data/rules.md' 'label: rules.new-rule' '--- present' \
+    '- The new rule, which the work' 'brings in.' '--- absent' '- The old rule,' \
+    '--- log' '- the entry firstmate writes' > "$HOME_DIR/data/local-task/private/rules.md"
+}
+
+# The worker's ready report names its switch-ons, and nothing lands without it.
+test_a_report_without_switch_ons_is_not_ready() {
+  make_case no-switch-ons
+  say "done: ready in branch fm/local-task at $X"
+  REFUSAL=$(accept_line "$(tail -1 "$STATUS")") && fail 'a ready report with no switch-ons was accepted'
+  assert_contains "$REFUSAL" 'does not declare its switch-ons' 'the reader did not say what is missing'
+  assert_contains "$REFUSAL" '[switch-ons=none]' 'the reader did not give the tag to write'
+  assert_refused
+  assert_contains "$REFUSAL" 'task local-task is not ready' 'the landing did not refuse it as not ready'
+  assert_contains "$REFUSAL" 'does not declare its switch-ons' 'the landing did not say what is missing'
+  pass 'a ready report that does not declare its switch-ons is not ready and does not land'
+}
+
+test_a_report_of_no_switch_ons_lands() {
+  make_case none-switch-ons
+  say "done [switch-ons=none]: ready in branch fm/local-task at $X"
+  accept_line "$(tail -1 "$STATUS")" >/dev/null || fail 'a ready report of no switch-ons was not accepted'
+  assert_landed "$X" 'no switch-ons'
+  pass 'a ready report that declares no switch-ons lands'
+}
+
+test_an_unapplied_switch_on_refuses_naming_it() {
+  local check
+  make_case unapplied
+  switch_on_fixture
+  say "done [switch-ons=rules.md]: ready in branch fm/local-task at $X"
+  accept_line "$(tail -1 "$STATUS")" >/dev/null || fail 'a ready report naming a proposal file was not accepted'
+  assert_refused
+  assert_contains "$REFUSAL" 'names switch-ons that are not applied' 'the refusal did not say why'
+  assert_contains "$REFUSAL" 'rules.md: data/rules.md does not contain its present text yet' 'the refusal did not name the missing text'
+  assert_contains "$REFUSAL" 'rules.md: data/rules.md still contains its absent text' 'the refusal did not name the text still there'
+  assert_contains "$REFUSAL" 'run again: bin/fm-merge-local.sh local-task' 'the refusal did not give the command to run again'
+  # The text is in place, but the home's own check says the record is not.
+  printf '# Rules\n\n- The new rule, which the work brings in.\n' > "$HOME_DIR/data/rules.md"
+  check="$HOME_DIR/config/switch-on-check"
+  cat > "$check" <<'SH'
+#!/bin/sh
+tab=$(printf '\t')
+while IFS=$tab read -r label target kind; do
+  grep -qx "$label" registry.txt 2>/dev/null || { echo "$label has no registry row"; bad=1; }
+done
+[ -z "${bad:-}" ] || exit 3
+SH
+  chmod +x "$check"
+  assert_refused
+  assert_contains "$REFUSAL" 'rules.new-rule has no registry row' 'the refusal did not carry the home check'"'"'s line'
+  assert_not_contains "$REFUSAL" 'present text' 'applied text was still reported missing'
+  printf '#!/bin/sh\nexit 3\n' > "$check"
+  assert_refused
+  assert_contains "$REFUSAL" 'refused without naming an item' 'a silent refusal of the home check was let through'
+  # A home that keeps a rules runbook never drops to the text test alone.
+  rm -f "$check"
+  mkdir -p "$HOME_DIR/.agents/skills/captain-rules"
+  printf '# runbook\n' > "$HOME_DIR/.agents/skills/captain-rules/SKILL.md"
+  assert_refused
+  assert_contains "$REFUSAL" 'keeps a rules runbook but no executable' 'a runbook home without its check was not refused'
+  pass 'a switch-on that is not applied refuses the landing, naming each unapplied part and the command to run again'
+}
+
+test_an_applied_switch_on_lands() {
+  make_case applied
+  switch_on_fixture
+  say "done [switch-ons=rules.md]: ready in branch fm/local-task at $X"
+  printf '# Rules\n\n- The new rule, which the work brings in.\n' > "$HOME_DIR/data/rules.md"
+  printf 'rules.new-rule\n' > "$HOME_DIR/registry.txt"
+  cat > "$HOME_DIR/config/switch-on-check" <<'SH'
+#!/bin/sh
+tab=$(printf '\t')
+while IFS=$tab read -r label target kind; do
+  grep -qx "$label" registry.txt || exit 3
+done
+SH
+  chmod +x "$HOME_DIR/config/switch-on-check"
+  assert_landed "$X" 'applied switch-on'
+  pass 'a switch-on that is applied, its home check passing, lands'
+}
+
+# A proposal the report does not name, a malformed one, or one for a file the
+# task's own project tracks makes the report not ready.
+test_switch_on_declarations_that_are_not_ready() {
+  local line
+  make_case switch-on-declarations
+  switch_on_fixture
+  for line in "done [switch-ons=none]: ready in branch fm/local-task at $X|is not named in the ready report's switch-ons tag" \
+    "done [switch-ons=rules.md,rules.md]: ready in branch fm/local-task at $X|names rules.md twice" \
+    "done [switch-ons=../rules.md]: ready in branch fm/local-task at $X|is not none or a comma-separated list" \
+    "done [switch-ons=rules.md] [switch-ons=none]: ready in branch fm/local-task at $X|repeated or unterminated" \
+    "done [switch-ons=rules.md,gone.md]: ready in branch fm/local-task at $X|gone.md is not a proposal file: it is missing"; do
+    REFUSAL=$(accept_line "${line%|*}") && fail "a not-ready declaration was accepted: ${line%|*}"
+    assert_contains "$REFUSAL" "${line#*|}" "the reader gave the wrong reason for: ${line%|*}"
+  done
+  printf 'target: data/rules.md\nlabel: x.y\n--- present\nthe old rule, kept\n--- absent\nthe old rule\n' > "$HOME_DIR/data/local-task/private/rules.md"
+  REFUSAL=$(accept_line "done [switch-ons=rules.md]: ready in branch fm/local-task at $X") && fail 'a proposal that can never be applied was accepted'
+  assert_contains "$REFUSAL" 'its absent text is part of its present text' 'the reader did not say why it can never apply'
+  printf 'target: data/rules.md\n--- present\nx\n' > "$HOME_DIR/data/local-task/private/rules.md"
+  REFUSAL=$(accept_line "done [switch-ons=rules.md]: ready in branch fm/local-task at $X") && fail 'a proposal with no label was accepted'
+  assert_contains "$REFUSAL" 'it names no label' 'the reader did not say the label is missing'
+  printf 'target: README.md\nlabel: x.tracked\n--- present\nproject\n' > "$HOME_DIR/data/local-task/private/rules.md"
+  REFUSAL=$(FM_HOME="$PROJ" FM_DATA_OVERRIDE="$HOME_DIR/data" fm_dod_accept_ship_done ship local-only "$WT" "$PROJ" \
+    "done [switch-ons=rules.md]: ready in branch fm/local-task at $X" "$HOME_DIR/state" local-task "$META") \
+    && fail 'a switch-on for a file the project tracks was accepted'
+  assert_contains "$REFUSAL" 'which this task'"'"'s project tracks' 'the reader did not send a tracked file to the branch'
+  pass 'an unnamed, repeated, malformed or tracked-file switch-on makes the ready report not ready'
+}
+
 fm_test_run test_two_tasks_cannot_undo_a_same_tree_landing \
   test_unreported_commits_after_a_landing_do_not_land \
   test_a_caller_built_done_line_cannot_attach_unreported_commits \
@@ -822,4 +937,7 @@ fm_test_run test_two_tasks_cannot_undo_a_same_tree_landing \
   test_change_during_approval_check_refuses \
   test_a_nightly_upstream_merge_lands_while_away test_away_landing_needs_passed_checks \
   test_an_ordinary_landing_still_waits_while_away \
-  test_a_nightly_review_lands_only_through_its_reviewed_line
+  test_a_nightly_review_lands_only_through_its_reviewed_line \
+  test_a_report_without_switch_ons_is_not_ready test_a_report_of_no_switch_ons_lands \
+  test_an_unapplied_switch_on_refuses_naming_it test_an_applied_switch_on_lands \
+  test_switch_on_declarations_that_are_not_ready

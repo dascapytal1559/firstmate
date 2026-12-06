@@ -75,6 +75,9 @@ make_case() {
     "project=$case_dir/project" \
     "kind=ship" \
     "mode=no-mistakes"
+  # The worker's ready report, declaring no switch-ons, which every merge reads.
+  printf '%s\n' 'done [at=1790000000] [switch-ons=none]: PR https://github.com/o/r/pull/1 checks green' \
+    > "$case_dir/state/task-x1.status"
   printf '%s\n' \
     'state=MERGED' \
     'merged=true' \
@@ -909,6 +912,51 @@ test_github_merged_outcome_is_verified() {
   assert_grep 'api graphql' "$case_dir/gh.log" \
     "github-verified-merged: the PR outcome was not read back after merging"
   pass "fm-pr-merge verifies a genuinely merged GitHub pull request"
+}
+
+# Nothing lands half done: the worker's ready report declares its switch-ons,
+# and each one it names is applied, before any forge write.
+test_github_merge_waits_for_switch_ons() {
+  local case_dir rc home
+  case_dir=$(make_case github-switch-ons)
+  home="$case_dir/home"
+  mkdir -p "$case_dir/wt" "$home/data/task-x1/private"
+  add_gh_mocks "$case_dir" 1212121212121212121212121212121212121212
+  : > "$case_dir/gh-axi.log"
+  printf '%s\n' 'done [at=1790000001]: PR https://github.com/example/repo/pull/52 checks green' >> "$case_dir/state/task-x1.status"
+
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/52 > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 1 "$rc" "github-switch-ons: a ready report with no switch-ons must not merge"
+  assert_grep 'task task-x1 is not ready: the ready report does not declare its switch-ons' "$case_dir/stderr" \
+    "github-switch-ons: the refusal did not say the report is not ready"
+  assert_absent "$case_dir/github-merge-args" "github-switch-ons: the undeclared report reached the merge command"
+
+  printf '%s\n' '- the old rule' > "$home/data/rules.md"
+  printf '%s\n' 'target: data/rules.md' 'label: rules.new' '--- present' '- the new rule' > "$home/data/task-x1/private/rules.md"
+  printf '%s\n' 'done [at=1790000002] [switch-ons=rules.md]: PR https://github.com/example/repo/pull/52 checks green' >> "$case_dir/state/task-x1.status"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/52 > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 1 "$rc" "github-switch-ons: an unapplied switch-on must not merge"
+  assert_grep 'rules.md: data/rules.md does not contain its present text yet' "$case_dir/stderr" \
+    "github-switch-ons: the refusal did not name the unapplied switch-on"
+  assert_grep 'run again: bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/52' "$case_dir/stderr" \
+    "github-switch-ons: the refusal did not give the command to run again"
+  assert_absent "$case_dir/github-merge-args" "github-switch-ons: the unapplied switch-on reached the merge command"
+
+  printf '%s\n' '- the new rule' > "$home/data/rules.md"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/52 > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 0 "$rc" "github-switch-ons: an applied switch-on should merge"
+  assert_grep 'verified: https://github.com/example/repo/pull/52 is merged' "$case_dir/stdout" \
+    "github-switch-ons: the applied switch-on did not merge"
+  pass "fm-pr-merge merges only once the ready report declares its switch-ons and each one is applied"
 }
 
 test_github_verified_merge_requires_poll_recording() {
@@ -3578,6 +3626,7 @@ test_pr_metadata_is_recorded_before_the_forge_call
 test_merge_failure_propagates_after_recording
 test_github_open_unqueued_outcome_refuses
 test_github_mergeable_unknown_retries_then_succeeds
+test_github_merge_waits_for_switch_ons
 test_github_mergeable_unknown_exhausts_bound_and_reports_pending
 test_github_mergeable_unknown_retry_rechecks_checks
 test_github_mergeable_conflicting_is_not_retried
