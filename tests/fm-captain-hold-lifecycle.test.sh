@@ -3371,7 +3371,27 @@ test_a_call_on_another_pull_request_is_not_his_answer() {
     --reason "captain merge approval pending" --repo sample 2>&1) || rc=$?
   [ "$rc" = 3 ] || fail "the same pull request asked again as #22 was not refused (exit $rc): $out"
   assert_contains "$out" "sample-merge-22 (answered " "the #22 refusal did not name his answer on that pull request"
-  pass "his answer on one pull request does not refuse a call on another, and refuses it asked again by URL or #number"
+
+  rc=0
+  out=$(run_captain "$home" hold other-merge-22 \
+    --title "Decide whether https://github.com/sample/other/pull/22 may merge" \
+    --reason "captain merge approval pending" --repo sample 2>&1) || rc=$?
+  [ "$rc" = 0 ] || fail "another repository's pull request 22 was refused with his answer on this one's (exit $rc): $out"
+
+  run_captain "$home" hold sample-mr-30 --title "Decide whether https://gitlab.com/sample/lab/-/merge_requests/30 may merge" \
+    --reason "captain merge approval pending" --repo sample >/dev/null || fail "could not hold the merge request"
+  run_captain "$home" answer sample-mr-30 --decision-file "$home/decision.txt" >/dev/null \
+    || fail "could not answer the merge request"
+  rc=0
+  out=$(run_captain "$home" hold sample-issue-30-b --title "Decide whether sample lab merge requests #30 may merge" \
+    --reason "captain merge approval pending" --repo sample 2>&1) || rc=$?
+  [ "$rc" = 0 ] || fail "GitLab issue #30 was refused with his answer on merge request !30 (exit $rc): $out"
+  rc=0
+  out=$(run_captain "$home" hold sample-mr-30-b --title "Decide whether sample lab merge requests !30 may merge" \
+    --reason "captain merge approval pending" --repo sample 2>&1) || rc=$?
+  [ "$rc" = 3 ] || fail "merge request !30 asked again was not refused (exit $rc): $out"
+  assert_contains "$out" "sample-mr-30 (answered " "the !30 refusal did not name his answer on that merge request"
+  pass "his answer on one pull request does not refuse a call on another, in this or another repository, and refuses it asked again by URL or shorthand"
 }
 
 # --until is the captain's put-off to a date still ahead; a date that has come

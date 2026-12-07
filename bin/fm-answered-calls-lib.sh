@@ -25,8 +25,10 @@
 # ln(1 + N / (df + 1)) over every captain-call row (kind captain, a hold
 # reason, a hold origin or a resolution record), and compared by cosine. A
 # call that names a URL or a #number is never a repeat of one that names
-# others and not one of its own: pull/22 and pull/23 are different questions
-# however alike their words.
+# others and not one of its own: pull/22 and pull/23, or one repository's
+# pull/22 and another's, are different questions however alike their words.
+# A URL and its shorthand (#22, or !22 for a GitLab merge request) are the
+# same item.
 #
 # fm_answered_calls <mode> <backlog-file> <backlog-label> <archive-file|''> <archive-label>
 #   Reads the mode's inputs from the environment and prints to stdout:
@@ -206,21 +208,29 @@ if ($mode eq 'match') {
     my %seen;
     $df{$_}++ for grep { !$seen{$_}++ } @d;
   }
-  # The URLs and #numbers a text names, each as one key. A forge URL is kept
-  # up to its /pull/N, /merge_requests/N or /issues/N and also keyed #N, so it
-  # and the #N shorthand for the same item overlap.
+  # The URLs and shorthands (#N, or !N for a GitLab merge request) a text
+  # names. A forge URL is kept up to its /pull/N, /merge_requests/N or
+  # /issues/N, and its shorthand is kept apart: it meets only a bare shorthand
+  # on the other side, so a URL and the shorthand for it are one item while two
+  # URLs are one item only when they match.
   my $refs = sub {
-    my %r;
-    for my $u (lc(shift) =~ m{(https?://[^\s<>()\[\]"']+|#\d+)}g) {
-      $u =~ s{[/.,;:!?]+$}{};
-      if ($u =~ m{^(https?://.+?/(?:pull|merge_requests|issues)/(\d+))(?:[/?#]|$)}) {
-        $r{$1} = 1;
-        $r{"#$2"} = 1;
+    my (%named, %short);
+    for my $u (lc(shift) =~ m{(https?://[^\s<>()\[\]"']+|[#!]\d+)}g) {
+      $u =~ s{[/.,;:!?]+$}{} if $u =~ /^h/;
+      if ($u =~ m{^(https?://.+?/(pull|merge_requests|issues)/(\d+))(?:[/?#]|$)}) {
+        $named{$1} = 1;
+        $short{($2 eq 'merge_requests' ? '!' : '#') . $3} = 1;
       } else {
-        $r{$u} = 1;
+        $named{$u} = 1;
       }
     }
-    return \%r;
+    return { named => \%named, short => \%short };
+  };
+  my $meets = sub {
+    my ($x, $y) = @_;
+    for (keys %{ $x->{named} }) { return 1 if $y->{named}{$_} || $y->{short}{$_} }
+    for (keys %{ $y->{named} }) { return 1 if $x->{short}{$_} }
+    return 0;
   };
   my %refs = map { $_ => $refs->("$calls[$_]{title} $calls[$_]{reason}") } 0 .. $#calls;
   my $n = @calls || 1;
@@ -245,7 +255,7 @@ if ($mode eq 'match') {
       push @hits, [1, $r] if $reason ne '' && grep { $squash->($_) eq $reason } @{ $r->{asked} };
       next;
     }
-    next if %$qrefs && %{ $refs{$i} } && !grep { $qrefs->{$_} } keys %{ $refs{$i} };
+    next if %{ $qrefs->{named} } && %{ $refs{$i}{named} } && !$meets->($qrefs, $refs{$i});
     my $v = $vec->($docs{$i});
     my $s = 0;
     $s += $q->{$_} * ($v->{$_} // 0) for keys %$q;
