@@ -3365,7 +3365,13 @@ test_a_call_on_another_pull_request_is_not_his_answer() {
     --reason "captain merge approval pending" --repo sample 2>&1) || rc=$?
   [ "$rc" = 3 ] || fail "the same pull request asked again was not refused (exit $rc): $out"
   assert_contains "$out" "sample-merge-22 (answered " "the refusal did not name his answer on that pull request"
-  pass "his answer on one pull request does not refuse a call on another"
+
+  rc=0
+  out=$(run_captain "$home" hold sample-merge-22-short --title "Decide whether PR #22 may merge" \
+    --reason "captain merge approval pending" --repo sample 2>&1) || rc=$?
+  [ "$rc" = 3 ] || fail "the same pull request asked again as #22 was not refused (exit $rc): $out"
+  assert_contains "$out" "sample-merge-22 (answered " "the #22 refusal did not name his answer on that pull request"
+  pass "his answer on one pull request does not refuse a call on another, and refuses it asked again by URL or #number"
 }
 
 # --until is the captain's put-off to a date still ahead; a date that has come

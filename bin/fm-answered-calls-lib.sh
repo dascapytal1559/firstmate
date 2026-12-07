@@ -206,10 +206,20 @@ if ($mode eq 'match') {
     my %seen;
     $df{$_}++ for grep { !$seen{$_}++ } @d;
   }
-  # The URLs and #numbers a text names, each as one token.
+  # The URLs and #numbers a text names, each as one key. A forge URL is kept
+  # up to its /pull/N, /merge_requests/N or /issues/N and also keyed #N, so it
+  # and the #N shorthand for the same item overlap.
   my $refs = sub {
     my %r;
-    for my $u (lc(shift) =~ m{(https?://[^\s<>()\[\]"']+|#\d+)}g) { $u =~ s{[/.,;:!?]+$}{}; $r{$u} = 1 }
+    for my $u (lc(shift) =~ m{(https?://[^\s<>()\[\]"']+|#\d+)}g) {
+      $u =~ s{[/.,;:!?]+$}{};
+      if ($u =~ m{^(https?://.+?/(?:pull|merge_requests|issues)/(\d+))(?:[/?#]|$)}) {
+        $r{$1} = 1;
+        $r{"#$2"} = 1;
+      } else {
+        $r{$u} = 1;
+      }
+    }
     return \%r;
   };
   my %refs = map { $_ => $refs->("$calls[$_]{title} $calls[$_]{reason}") } 0 .. $#calls;
