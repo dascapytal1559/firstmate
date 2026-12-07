@@ -3391,7 +3391,21 @@ test_a_call_on_another_pull_request_is_not_his_answer() {
     --reason "captain merge approval pending" --repo sample 2>&1) || rc=$?
   [ "$rc" = 3 ] || fail "merge request !30 asked again was not refused (exit $rc): $out"
   assert_contains "$out" "sample-mr-30 (answered " "the !30 refusal did not name his answer on that merge request"
-  pass "his answer on one pull request does not refuse a call on another, in this or another repository, and refuses it asked again by URL or shorthand"
+
+  run_captain "$home" hold approve-pr-22 --title "Approve merging PR 22 into main" \
+    --reason "captain merge approval pending" --repo sample >/dev/null || fail "could not hold the written PR 22 call"
+  run_captain "$home" answer approve-pr-22 --decision-file "$home/decision.txt" >/dev/null \
+    || fail "could not answer the written PR 22 call"
+  rc=0
+  out=$(run_captain "$home" hold approve-pr-23 --title "Approve merging PR 23 into main" \
+    --reason "captain merge approval pending" --repo sample 2>&1) || rc=$?
+  [ "$rc" = 0 ] || fail "a call on PR 23 was refused with his answer on PR 22 (exit $rc): $out"
+  rc=0
+  out=$(run_captain "$home" hold approve-pr-22-b --title "Approve merging PR #22 into main" \
+    --reason "captain merge approval pending" --repo sample 2>&1) || rc=$?
+  [ "$rc" = 3 ] || fail "PR #22 asked again was not refused (exit $rc): $out"
+  assert_contains "$out" "approve-pr-22 (answered " "the PR #22 refusal did not name his answer on PR 22"
+  pass "his answer on one pull request does not refuse a call on another, in this or another repository or by written number, and refuses it asked again by URL or shorthand"
 }
 
 # --until is the captain's put-off to a date still ahead; a date that has come

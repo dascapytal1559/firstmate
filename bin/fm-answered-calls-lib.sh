@@ -28,7 +28,7 @@
 # others and not one of its own: pull/22 and pull/23, or one repository's
 # pull/22 and another's, are different questions however alike their words.
 # A URL and its shorthand (#22, or !22 for a GitLab merge request) are the
-# same item.
+# same item, and a written "PR 22" or "MR 22" is that shorthand.
 #
 # fm_answered_calls <mode> <backlog-file> <backlog-label> <archive-file|''> <archive-label>
 #   Reads the mode's inputs from the environment and prints to stdout:
@@ -209,19 +209,27 @@ if ($mode eq 'match') {
     $df{$_}++ for grep { !$seen{$_}++ } @d;
   }
   # The URLs and shorthands (#N, or !N for a GitLab merge request) a text
-  # names. A forge URL is kept up to its /pull/N, /merge_requests/N or
-  # /issues/N, and its shorthand is kept apart: it meets only a bare shorthand
-  # on the other side, so a URL and the shorthand for it are one item while two
-  # URLs are one item only when they match.
+  # names; a written "PR 22", "pull request 22" or "issue 22" is #22, and
+  # "MR 30" or "merge request 30" is !30. A forge URL is kept up to its
+  # /pull/N, /merge_requests/N or /issues/N, and its shorthand is kept apart:
+  # it meets only a bare shorthand on the other side, so a URL and the
+  # shorthand for it are one item while two URLs are one item only when they
+  # match.
   my $refs = sub {
     my (%named, %short);
-    for my $u (lc(shift) =~ m{(https?://[^\s<>()\[\]"']+|[#!]\d+)}g) {
-      $u =~ s{[/.,;:!?]+$}{} if $u =~ /^h/;
-      if ($u =~ m{^(https?://.+?/(pull|merge_requests|issues)/(\d+))(?:[/?#]|$)}) {
-        $named{$1} = 1;
-        $short{($2 eq 'merge_requests' ? '!' : '#') . $3} = 1;
-      } else {
+    for my $u (lc(shift) =~ m{(https?://[^\s<>()\[\]"']+|\b(?:pr|pull request|issue|mr|merge request)\s*#?\d+|[#!]\d+)}g) {
+      if ($u =~ m{^https?://}) {
+        $u =~ s{[/.,;:!?]+$}{};
+        if ($u =~ m{^(https?://.+?/(pull|merge_requests|issues)/(\d+))(?:[/?#]|$)}) {
+          $named{$1} = 1;
+          $short{($2 eq 'merge_requests' ? '!' : '#') . $3} = 1;
+        } else {
+          $named{$u} = 1;
+        }
+      } elsif ($u =~ /^[#!]\d+$/) {
         $named{$u} = 1;
+      } elsif ($u =~ /^(\D+?)\s*#?(\d+)$/) {
+        $named{($1 eq 'mr' || $1 eq 'merge request' ? '!' : '#') . $2} = 1;
       }
     }
     return { named => \%named, short => \%short };
