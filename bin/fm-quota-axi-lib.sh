@@ -58,6 +58,9 @@ FM_QUOTA_ROW_JQ='
 #                               null for none.
 #   quota_planned_reset($marks; $row; $ids)
 #                               the standing mark for row $row, or null.
+#   quota_account_mark($marks; $ids)
+#                               the mark naming an account that has no row to
+#                               check it against (no current reading), or null.
 #
 # Per weekly window, read from a --full --json snapshot's pace figures:
 #   d     = days to the window's reset (timeRemainingPercent of cycleSeconds)
@@ -109,7 +112,10 @@ FM_QUOTA_ROW_JQ='
 # within an hour of the reset the mark was set against; once that reset moves
 # (the reset was applied or the week rolled over) the mark no longer matches,
 # so it ends by itself with no timer. fm_planned_resets_json leaves out a
-# mark past its banked reset's expiry or whose banked reset was applied.
+# mark past its banked reset's expiry, whose banked reset was applied, or
+# whose week has rolled over, so quota_account_mark (the same match by name
+# alone) still holds for an account no reading can be had for: a picker that
+# falls back to unmeasured accounts takes a marked one first.
 # shellcheck disable=SC2016,SC2034  # jq program text, not shell expansion; read by the sourcing consumers
 FM_QUOTA_WEEKLY_JQ='
   def quota_epoch:
@@ -124,11 +130,14 @@ FM_QUOTA_WEEKLY_JQ='
         end
       end
     end;
+  def quota_marks_naming($marks; $ids):
+    [($marks // [])[] | select(any(.ids[]?; . as $id | ($ids | index($id)) != null))];
+  def quota_account_mark($marks; $ids): quota_marks_naming($marks; $ids) | first // null;
   def quota_planned_reset($marks; $row; $ids):
     if ($row.provider // "") != "claude" then null else
       (([$row.windows[]? | select(type == "object" and .id == "seven_day")] | first // {}) | .resetsAt | quota_epoch) as $reset |
       if $reset == null then null else
-        ([($marks // [])[] | select(any(.ids[]?; . as $id | ($ids | index($id)) != null))
+        ([quota_marks_naming($marks; $ids)[]
           | select((.reset | quota_epoch) as $at | $at != null and ($at - $reset | fabs) <= 3600)] | first) // null
       end
     end;

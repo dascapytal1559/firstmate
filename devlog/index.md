@@ -3162,3 +3162,28 @@ The choices made:
 - The test browser that vanished mid-night was Playwright's own clean-up: any `playwright install` deletes cached browsers no surviving installing copy uses, and pooled worker copies come and go. The fix is Playwright's switch for that clean-up, `PLAYWRIGHT_SKIP_BROWSER_GC=1`, set once for the Mac in `~/.zshenv` beside the Playwright browser setting already there, rather than a per-worker setting in FirstMate's spawn, which would be a fork change for one host's tool.
 
 The evidence: the reviewed-line suite gains the pull-request run (it lands; CI not ready, another commit, a closed pull request or another open step refuse) and the away landing past housekeeping lines (a blocker left open or a later failed report refuse); the brief and spawn suites gain the self-starting nightly instructions and their agreement check; the sizing suite replays 7 December (readings an hour old, the recent pick out of its week: the rerun goes to the other account), and fails on the old picker.
+
+## 115. A planned reset holds even when no reading can be had (7 December 2026)
+
+His marks from the same afternoon put accounts one and two first, so their allowance is used before the banked resets he plans to apply:
+
+> I intend to use the 2 resets on account one and account two. And so, they need to be maximally used and not considered to be on pace.
+>
+> (7 December 2026)
+
+That evening he asked whether that went in, since account three was still getting work.
+It had, but only where a usage reading could be had.
+At one start T3 had just restarted to install a new build and every saved reading was 11 minutes old, past the 10 minute limit, so no account could be measured; the picker then took the first unmeasured account in the sizing file's order, account three, and never looked at the marks.
+
+What was built:
+
+- **The unmeasured fallback takes a marked account first.** When no measured account fits, the start goes to an account that could not be measured with a warning as before, but one a standing planned reset names comes first, the soonest planned reset first; the account line and decision line say so, and the record names each account's mark.
+- **Every other picker does the same.** A start the sizing cannot run for at all (its lock held, its step failing) still goes to the soonest marked account rather than wherever the spawn would default. The no-mistakes review picker, when no reading can be read even from the saved ones, takes the marked account before staying on its most recent pick, and finds the mark by name when no sizing pass ran.
+- **A mark knows its own week has ended without a reading.** A mark already ended at its banked reset's expiry or once the reset was applied; the third end, the week rolling over, was only checked against a reading. It is now checked from the recorded reset time itself, so a mark judged with no reading never outlives its week.
+
+The choices made:
+
+- A mark on an account that cannot be measured is matched by name alone, since there is no reading to confirm its week; the ended checks above keep that safe. Where some accounts are measured and one fits, it still starts there before an unmeasured marked account: a mark changes the order, never starts work where nothing shows it fits ahead of an account known to fit.
+- Why the readings were stale, and getting a fresh one before deciding, moved to a separate design investigation of usage readings; the findings from this work went to it.
+
+The evidence: the sizing suite replays the 7 December start (three accounts in the file's order, every reading 11 minutes old): with no mark it goes to account three, with his two marks to account one, the soonest, and once account one's week has rolled over to account two; a start the sizing cannot run for goes to the marked account; a review run goes to the marked account on stale readings, with no readings over its most recent pick, and with no sizing pass at all. The planned-reset suite checks a mark with no reading ends when its week rolls over.

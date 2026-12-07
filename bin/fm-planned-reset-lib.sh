@@ -21,9 +21,11 @@
 #     so the allowance is no longer going to be thrown away);
 #   - T3's reading shows fewer banked weekly resets than credits= (one was
 #     applied);
+#   - now is at or past reset= (the week rolled over);
 #   - the account's weekly reset no longer matches reset= (a fresh week
-#     started: applied, or rolled over). quota_planned_reset checks this one
-#     against each quota row; the first two are checked here.
+#     started early: the reset was applied). quota_planned_reset checks this
+#     one against each quota row; the first three are checked here, so they
+#     hold for an account with no current reading too.
 #
 # fm_planned_reset_lines <config-dir>
 #   Prints each mark as `<instance>\t<reset>\t<expires>\t<credits>\t<set>\t<words>`.
@@ -39,9 +41,9 @@
 #   has already checked <t3-home> is the signed-in server's
 #   (fm_claude_login_t3_root does).
 #
-# fm_planned_reset_ended <expires> <credits> <banked-count|''> <now>
+# fm_planned_reset_ended <reset> <expires> <credits> <banked-count|''> <now>
 #   Prints why the mark has ended (one phrase) and returns 0, or returns 1
-#   while it still stands on these two checks.
+#   while it still stands on these three checks.
 #
 # fm_planned_resets_json <config-dir> [t3-home-setting]
 #   The marks that have not ended as the JSON array quota_planned_reset reads:
@@ -120,15 +122,20 @@ fm_planned_reset_banked() {  # <t3-home> <instance>
     "$1/caches/$2.json" 2>/dev/null
 }
 
-fm_planned_reset_ended() {  # <expires> <credits> <banked-count|''> <now>
+fm_planned_reset_ended() {  # <reset> <expires> <credits> <banked-count|''> <now>
   local at
-  at=$(fm_planned_reset_epoch "$1")
-  if [ -n "$at" ] && [ "$4" -ge "$at" ]; then
-    printf 'its banked reset expired at %s' "$1"
+  at=$(fm_planned_reset_epoch "$2")
+  if [ -n "$at" ] && [ "$5" -ge "$at" ]; then
+    printf 'its banked reset expired at %s' "$2"
     return 0
   fi
-  if [ "$2" != - ] && [ -n "$3" ] && [ "$3" -lt "$2" ]; then
-    printf 'a banked reset was applied (%s left of %s)' "$3" "$2"
+  if [ "$3" != - ] && [ -n "$4" ] && [ "$4" -lt "$3" ]; then
+    printf 'a banked reset was applied (%s left of %s)' "$4" "$3"
+    return 0
+  fi
+  at=$(fm_planned_reset_epoch "$1")
+  if [ -n "$at" ] && [ "$5" -ge "$at" ]; then
+    printf 'its week rolled over'
     return 0
   fi
   return 1
@@ -163,7 +170,7 @@ fm_planned_resets_json() {  # <config-dir> [t3-home-setting]
         count=0
       fi
     fi
-    ! fm_planned_reset_ended "$expires" "$credits" "$count" "$now" >/dev/null || continue
+    ! fm_planned_reset_ended "$reset" "$expires" "$credits" "$count" "$now" >/dev/null || continue
     json=$(jq -c --arg i "$instance" --arg r "$reset" --arg e "$expires" --arg s "$set" --arg w "$words" \
       --arg standing "$standing" --argjson root "$root" '
       . + [{instance: $i, reset: $r, expires: $e, set: $s, words: $w,

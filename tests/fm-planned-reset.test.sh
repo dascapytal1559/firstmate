@@ -143,7 +143,7 @@ test_set_refuses_without_an_instance_a_reset_or_an_expiry() {
 }
 
 test_a_mark_ends_by_itself() {
-  local out
+  local out rolled
   new_case expiry
   instance claudeAgent
   reading claudeAgent "$RESET_A" 1 "$EXPIRY"
@@ -172,7 +172,15 @@ test_a_mark_ends_by_itself() {
   # No reading: nothing inflates until one matches.
   rm "$T3/caches/claudeAgent.json"
   assert_contains "$(run_tool list)" "claudeAgent state=unread reset=$RESET_A now=- " "no reading is unread"
-  pass "a mark ends by itself at the banked reset's expiry, when the reset is applied, or when the week moves on"
+  assert_equals '["claudeAgent"]' "$(marks_json)" "with no reading the mark still stands for a pick that falls back to unmeasured accounts"
+  # Still no reading, but the week it was set against has rolled over.
+  rolled=$(( $(jq -nr --arg e "$RESET_A" '$e | sub("\\.[0-9]+"; "") | fromdateiso8601') + 1 ))
+  out=$(AT=$rolled run_tool list)
+  assert_contains "$out" "claudeAgent state=ended reset=$RESET_A now=- " "past its week's reset the mark has ended, reading or not"
+  assert_contains "$out" "why=its week rolled over" "and says why"
+  assert_equals '[]' "$(AT=$rolled marks_json)" \
+    "the ranking reads no mark past its week's reset, even with no reading to match it against"
+  pass "a mark ends by itself at the banked reset's expiry, when the reset is applied, or when the week moves on, read or not"
 }
 
 test_a_malformed_file_is_refused_by_the_command() {

@@ -29,8 +29,10 @@
 #   standing: inflated now; ended: the banked reset expired or was applied,
 #   or the week moved on (bin/fm-planned-reset-lib.sh says when a mark ends),
 #   so the mark is ignored and may be cleared; unread: T3 has no current
-#   reading, so nothing is inflated until one matches. quota_planned_reset in
-#   bin/fm-quota-axi-lib.sh owns the weekly reset match.
+#   reading, so nothing is inflated until one matches, though a pick that
+#   falls back to accounts it cannot measure still takes the marked one first
+#   (bin/fm-size.sh). quota_planned_reset in bin/fm-quota-axi-lib.sh owns the
+#   weekly reset match.
 # clear removes the account's mark, and the file with its last mark.
 # digest prints the one session-start line naming the marked accounts, until
 #   when each reads inflated, and why, or nothing when no mark is recorded.
@@ -158,13 +160,12 @@ states() {  # <t3-home>
     current=$(current_reset "$instance" "$t3_home")
     count=$(banked "$instance" "$t3_home")
     count=${count#*	}
-    why=$(fm_planned_reset_ended "$expires" "$credits" "$count" "$t") || why=''
+    why=$(fm_planned_reset_ended "$reset" "$expires" "$credits" "$count" "$t") || why=''
     jq -cn --argjson t "$t" --arg i "$instance" --arg r "$reset" --arg e "$expires" --arg s "$set" --arg w "$words" \
       --arg c "$current" --arg why "$why" "$FM_QUOTA_WEEKLY_JQ"'
       {instance: $i, reset: $r, expires: $e, set: $s, words: $w, now: (if $c == "" then null else $c end),
        why: (if $why == "" then null else $why end)} |
       if .why != null then .state = "ended"
-      elif ($r | quota_epoch) <= $t then .state = "ended" | .why = "its week rolled over"
       elif .now == null then .state = "unread"
       elif quota_planned_reset([{ids: [$i], reset: $r}]; {provider: "claude", windows: [{id: "seven_day", resetsAt: .now}]}; [$i]) != null
       then .state = "standing"
@@ -213,8 +214,8 @@ case "$MODE" in
       expires=$EXPIRES
       source="given by hand: T3's reading names no banked weekly reset"
     fi
-    if fm_planned_reset_ended "$expires" "$credits" "$credits" "$(fm_planned_reset_now)" >/dev/null; then
-      die "$instance's banked reset expired at $expires; nothing to mark" 1
+    if ended=$(fm_planned_reset_ended "$reset" "$expires" "$credits" "$credits" "$(fm_planned_reset_now)"); then
+      die "$instance: $ended; nothing to mark" 1
     fi
     rest=$(lines_without "$instance")
     write_lines "${rest:+$rest

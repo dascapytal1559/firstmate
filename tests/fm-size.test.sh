@@ -102,8 +102,11 @@ account() {
     "$([ "$dir" = "$CASE/ordinary" ] || printf '%s' "$dir")" "$CASE/t3-map" "$dir"
 }
 
+# RUN_TMPDIR, when set, is the tool's TMPDIR: a folder that does not exist
+# leaves the sizing pass no scratch folder, so it cannot run.
 run_tool() {
-  env -i HOME="$USER_HOME" PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" FM_SIZE_NOW="${SIZE_NOW:-$NOW}" "$TOOL" "$@"
+  env -i HOME="$USER_HOME" PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" FM_SIZE_NOW="${SIZE_NOW:-$NOW}" \
+    FM_PLANNED_RESET_NOW="${SIZE_NOW:-$NOW}" ${RUN_TMPDIR:+TMPDIR="$RUN_TMPDIR"} "$TOOL" "$@"
 }
 pick() {  # <task> [args...]: stdout and stderr together
   local task=$1
@@ -504,6 +507,71 @@ test_unmeasured_account_proceeds_with_a_warning() {
   pass "when no measured account fits, an account that could not be measured is used with a warning"
 }
 
+# all_stale_case <name>: the start of 7 Dec (la-review-fixes-1207) as a
+# fixture: three accounts in the file's order claudeThird, claudeSecond,
+# claudeAgent, each with room, and every T3 reading 11 minutes old, so none
+# can be measured.
+all_stale_case() {
+  new_case "$1"
+  sizing_config "[{\"id\":\"$CASE/claudeThird\",\"plan\":\"big\"},{\"id\":\"$CASE/claudeSecond\",\"plan\":\"big\"},{\"id\":\"$CASE/claudeAgent\",\"plan\":\"big\"}]"
+  account "$CASE/claudeThird" - 0 90 120
+  account "$CASE/claudeSecond" - 0 60 71
+  account "$CASE/claudeAgent" - 0 40 47
+  stale_readings 660
+}
+
+test_no_account_measured_still_honours_planned_resets() {
+  local out rc
+  all_stale_case unmeasured-marked
+  # With no mark the file's order decides, as it did on 7 Dec.
+  out=$(run_tool pick --task stale-0 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "an unmeasured start does not block: $(cat "$CASE/err")"
+  assert_contains "$(cat "$CASE/err")" "sizing: $CASE/claudeThird (big) | not measured: claude on T3 instance claudeThird: T3 reading is 11m old, over the 10m limit; reported unknown" "each account names the stale reading"
+  assert_equals "$CASE/claudeThird" "$out" "with no mark, the first account in the file"
+
+  # The captain's marks on accounts one and two: the soonest planned reset
+  # (claudeAgent's week resets first) gets the start, never claudeThird.
+  mark claudeSecond 71
+  mark claudeAgent 47
+  out=$(run_tool pick --task stale-1 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "an unmeasured start does not block: $(cat "$CASE/err")"
+  assert_equals "$CASE/claudeAgent" "$out" "the start went to an unmarked account while marks stand"
+  assert_contains "$(cat "$CASE/err")" "sizing: $CASE/claudeSecond (big) | not measured: claude on T3 instance claudeSecond: T3 reading is 11m old, over the 10m limit; reported unknown | planned reset standing, its week resets" "a marked account's line names its mark"
+  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/claudeAgent - no measured account fits; $CASE/claudeAgent could not be measured, starting there with a warning; a standing planned reset puts it first of the accounts that could not be measured (the soonest: its week resets $(jq -nr --argjson t "$((NOW + 47 * 3600))" '$t | todate'); bin/fm-planned-reset.sh list)" "the decision line says the mark chose it"
+  [ "$(last_record | jq -r '[.decision, .warning, (.why | test("standing planned reset"))] | join(" ")')" = "start true true" ] ||
+    fail "the record keeps the start, the warning and why: $(last_record | jq -c '{decision, warning, why}')"
+  [ "$(last_record | jq -c '[.accounts[] | .planned_reset.instance]')" = '[null,"claudeSecond","claudeAgent"]' ] ||
+    fail "the record names each account's standing mark: $(last_record | jq -c '[.accounts[] | {id, planned_reset}]')"
+
+  # claudeAgent's week has rolled over, so its mark has ended; claudeSecond's stands.
+  out=$(SIZE_NOW=$((NOW + 48 * 3600)) run_tool pick --task stale-2 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err")
+  assert_equals "$CASE/claudeSecond" "$out" "an ended mark still ranked first, or a standing one was ignored: $(cat "$CASE/err")"
+  pass "when no account can be measured, the start goes to the account with the soonest standing planned reset, and the line and record say so"
+}
+
+test_a_start_sizing_cannot_run_for_still_honours_planned_resets() {
+  local out rc
+  all_stale_case unsized-marked
+  out=$(RUN_TMPDIR="$CASE/no-such-folder" run_tool pick --task unsized-0 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "a skipped sizing never blocks: $(cat "$CASE/err")"
+  assert_equals "" "$out" "with no mark, a skipped sizing picks nothing"
+  assert_contains "$(cat "$CASE/err")" "warning: worker sizing skipped: no scratch directory" "the warning names why"
+
+  mark claudeSecond 71
+  mark claudeAgent 47
+  out=$(RUN_TMPDIR="$CASE/no-such-folder" run_tool pick --task unsized-1 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "a skipped sizing never blocks: $(cat "$CASE/err")"
+  assert_equals "$CASE/claudeAgent" "$out" "a skipped sizing left the start to the standing account, not the soonest marked one"
+  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/claudeAgent - sizing skipped (no scratch directory); a standing planned reset puts $CASE/claudeAgent first (the soonest; bin/fm-planned-reset.sh list), starting there with a warning" "the line says why"
+  [ "$(last_record | jq -r '[.task, .account, .warning, .skipped] | join(" ")')" = "unsized-1 $CASE/claudeAgent true true" ] ||
+    fail "the skipped start is recorded, so the next pick counts it: $(last_record)"
+
+  # An explicit choice still wins, and nothing is picked for it.
+  out=$(RUN_TMPDIR="$CASE/no-such-folder" run_tool pick --task unsized-2 --kind ship --model claude-opus-5-5 --effort high --backend tmux --account "$CASE/claudeThird" 2>"$CASE/err")
+  assert_equals "" "$out" "an explicit start had an account picked over it"
+  pass "a start sizing cannot run for still goes to the account with the soonest standing planned reset"
+}
+
 test_explicit_account_wins_and_is_recorded() {
   local out rc
   new_case explicit
@@ -735,7 +803,8 @@ launch() {
   shift
   ( cd "$dir" && env -i HOME="$USER_HOME" PATH="$LAUNCH_PATH" NM_HOME="$CASE/nm" FM_HOME=/nonexistent \
       FM_STATE_OVERRIDE="$HOME_DIR/state" FM_DATA_OVERRIDE="$HOME_DIR/data" FM_CONFIG_OVERRIDE="$HOME_DIR/config" \
-      FM_SIZE_NOW="${SIZE_NOW:-$NOW}" "$ROOT/bin/fm-nm-claude.sh" "$@" )
+      FM_SIZE_NOW="${SIZE_NOW:-$NOW}" FM_PLANNED_RESET_NOW="${SIZE_NOW:-$NOW}" ${RUN_TMPDIR:+TMPDIR="$RUN_TMPDIR"} \
+      "$ROOT/bin/fm-nm-claude.sh" "$@" )
 }
 pipeline_records() { jq -c 'select(.event == "pipeline")' "$HOME_DIR/data/worker-sizing/records.jsonl" 2>/dev/null; }
 reads() { wc -l < "$CASE/reads" 2>/dev/null | tr -d ' '; }
@@ -820,11 +889,12 @@ test_pipeline_falls_back_and_never_stops_a_review() {
   pass "a review never waits or stops: no room runs on the highest-ranked account, unreadable quota stays on the most recent pick"
 }
 
-# stale_readings: age every saved T3 reading in the case by an hour, past
-# bin/fm-quota.sh's limit, as on 7 Dec when the readings were hours old.
+# stale_readings [seconds]: age every saved T3 reading in the case by that
+# many seconds (default an hour), past bin/fm-quota.sh's limit, as on 7 Dec
+# when the readings were hours old.
 stale_readings() {
   local f at
-  at=$(jq -nr 'now - 3600 | strftime("%Y-%m-%dT%H:%M:%S.000Z")')
+  at=$(jq -nr --argjson s "${1:-3600}" 'now - $s | strftime("%Y-%m-%dT%H:%M:%S.000Z")')
   for f in "$T3_FIX"/caches/*.json; do
     jq --arg at "$at" '.usageLimits.checkedAt = $at' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
   done
@@ -879,6 +949,43 @@ test_pipeline_fallback_never_lands_on_an_account_known_out() {
   pass "a review's fallback sizes on saved readings when fresh ones are too old and never lands on an account they show out while another is not"
 }
 
+test_pipeline_fallback_honours_planned_resets() {
+  local rec
+  pipeline_case pipeline-marked
+  # Unmarked, a1 (90% left, 2 days) outscores a2 (30%, 1 day).
+  account "$CASE/a1" 90 300 90 48
+  account "$CASE/a2" - 0 30 24
+  launch "$CASE/nm/worktrees/repo/01RUNA"
+  assert_equals "a1 " "$(tail -1 "$CASE/launched")" "the first run picks a1"
+
+  # Every reading 11 minutes old, as on 7 Dec, and a2 marked: sized on the
+  # saved readings, the mark ranks a2 first.
+  mark a2 24
+  stale_readings 660
+  launch "$CASE/nm/worktrees/repo/01RUNB"
+  assert_equals "a2 " "$(tail -1 "$CASE/launched")" "on stale readings a review ignored the standing mark"
+  assert_contains "$(pipeline_records | tail -1 | jq -r .why)" "on saved readings up to a week old, fits; highest weekly score of the accounts that fit" "the record does not say it sized on the saved readings"
+  assert_contains "$(pipeline_records | tail -1 | jq -r .why)" "inflated by a planned reset" "the record does not name the mark"
+
+  # No reading at all, fresh or saved: the marked account goes before the
+  # most recent pick.
+  printf '01RUNA\n' > "$HOME_DIR/state/worker-sizing/pipeline/.last"
+  rm -f "$CASE/a1/quota.json" "$CASE/a2/quota.json"
+  launch "$CASE/nm/worktrees/repo/01RUNC"
+  assert_equals "a2 " "$(tail -1 "$CASE/launched")" "with no reading a review stayed on the most recent pick over a standing mark"
+  rec=$(pipeline_records | tail -1)
+  assert_contains "$(printf '%s' "$rec" | jq -r .why)" "quota could not be read" "the record does not say quota could not be read"
+  assert_contains "$(printf '%s' "$rec" | jq -r .why)" "a standing planned reset puts $CASE/a2 first (the soonest; bin/fm-planned-reset.sh list)" "the record does not say the mark chose it"
+  [ "$(printf '%s' "$rec" | jq -r .fallback)" = true ] || fail "the record does not mark the fallback: $rec"
+
+  # No sizing pass at all: the mark is still found by name.
+  mkdir -p "$CASE/nm/worktrees/repo/01RUND"
+  RUN_TMPDIR="$CASE/no-such-folder" launch "$CASE/nm/worktrees/repo/01RUND"
+  assert_equals "a2 " "$(tail -1 "$CASE/launched")" "with no sizing pass a review ignored the standing mark"
+  assert_contains "$(pipeline_records | tail -1 | jq -r .why)" "no scratch directory" "the record does not say sizing could not run"
+  pass "a review's fallbacks put an account with a standing planned reset first, with stale readings, no readings, or no sizing pass"
+}
+
 test_pipeline_runs_count_on_their_own_pick() {
   local out
   pipeline_case pipeline-count
@@ -927,9 +1034,12 @@ test_pipeline_runs_count_on_the_launchers_account
 test_pipeline_run_picks_once_and_keeps_its_account
 test_pipeline_falls_back_and_never_stops_a_review
 test_pipeline_fallback_never_lands_on_an_account_known_out
+test_pipeline_fallback_honours_planned_resets
 test_pipeline_runs_count_on_their_own_pick
 test_fable_allowance_is_checked
 test_unmeasured_account_proceeds_with_a_warning
+test_no_account_measured_still_honours_planned_resets
+test_a_start_sizing_cannot_run_for_still_honours_planned_resets
 test_explicit_account_wins_and_is_recorded
 test_a_malformed_config_is_an_error
 test_t3_accounts_are_instances_with_their_own_login_folders

@@ -70,7 +70,10 @@
 #      which account ranks first, never whether a job fits. An account with no
 #      known weekly score (an unmeasurable week) ranks after every known one,
 #      and a tie goes to the soonest weekly reset. Else an account that could
-#      not be measured (with a warning); else the start is
+#      not be measured (with a warning): first one a standing planned-reset
+#      mark names (quota_account_mark, by name, as no reading can confirm
+#      it; the soonest planned reset first), then the file's order, the
+#      decision line saying when a mark chose it; else the start is
 #      queued: exit 76, naming the soonest time an account's 5-hour (or weekly)
 #      reset would let it fit, a state/worker-sizing/queue/<task> entry, and
 #      state/worker-sizing-retry.check.sh, registered with the watcher while
@@ -78,6 +81,10 @@
 #      A wait over queue_notice_minutes says to tell the captain.
 #   --account <id> is firstmate's explicit choice: that account is sized and
 #   started on whether or not it fits, and the record says so.
+#   When sizing cannot run (the lock is held 120 s, or the sizing step
+#   fails) the start goes, with no explicit choice, to the account with the
+#   soonest standing planned-reset mark, with a warning line and a start
+#   record marked skipped; with no mark it prints a warning and no account.
 #   stderr: one line per account (with its weekly score and limiting scope)
 #   and one decision line, each `sizing: ...`.
 #   stdout: the picked account id, nothing else.
@@ -97,7 +104,9 @@
 #   weekly score. When no account's quota could be read or the sizing step
 #   fails, it sizes again on each account's newest saved reading however old
 #   (up to a week; a window whose reset has passed counts as full) and starts
-#   where that pass would. Failing that it stays on the most recent pick of
+#   where that pass would. Failing that it takes the account naming a
+#   launcher with the soonest standing planned-reset mark (as that pass read
+#   it, else by name when no pass ran), else stays on the most recent pick of
 #   any run, else takes that ranking's first account, else the first account
 #   naming a launcher; another pass holding the sizing lock for 30 s skips
 #   the saved pass. None of these fallbacks lands on an account whose reading
@@ -117,7 +126,8 @@
 # Records: every pick appends one JSON line to data/worker-sizing/records.jsonl
 # (event start or queue: task, kind, model, effort, the class used, account,
 # why, the weekly score and scope the pick used, the estimate, every account's
-# reading, weekly score and held amount, the running work
+# reading, weekly score, standing planned-reset mark (planned_reset) and held
+# amount, skipped true for a start sizing could not run for, the running work
 # counted, and the sizing step's own time and printed lines; event pipeline:
 # the run, account, launcher, why, fallback true when quota could not be
 # read, and the same sizing fields when a pass ran). finish, which
@@ -272,13 +282,22 @@ JQ_CONFIG="$JQ_DEFS"'
     } end
   end'
 
+# A planned-reset mark as sizing records it (mark_record), and the standing
+# mark naming an account by name alone (mark), for an account with no reading
+# to match it against; quota_account_mark in bin/fm-quota-axi-lib.sh owns the
+# match. Prepend FM_QUOTA_WEEKLY_JQ.
+# shellcheck disable=SC2016  # jq program text: its $names are jq variables.
+JQ_MARK='
+  def mark_record: if . == null then null else {instance, reset, set, words} end;
+  def mark($marks; $ids): quota_account_mark($marks; $ids) | mark_record;'
+
 # A quota-axi snapshot reduced to what sizing reads. $marks is
 # fm_planned_resets_json and $ids the names this account is known by (its id
 # and `root:<login folder>`): a standing planned-reset mark inflates the
 # weekly scores (quota_weekly owns how) and is kept as planned_reset, while
 # five, week and fable stay the real figures every fit check reads.
 # shellcheck disable=SC2016  # jq program text: its $names are jq variables.
-JQ_READING="$JQ_DEFS$FM_QUOTA_ROW_JQ$FM_QUOTA_WEEKLY_JQ"'
+JQ_READING="$JQ_DEFS$FM_QUOTA_ROW_JQ$FM_QUOTA_WEEKLY_JQ$JQ_MARK"'
   def left($w):
     if ($w.percentRemaining | type) == "number" then $w.percentRemaining
     elif ($w.percentUsed | type) == "number" then 100 - $w.percentUsed
@@ -298,7 +317,7 @@ JQ_READING="$JQ_DEFS$FM_QUOTA_ROW_JQ$FM_QUOTA_WEEKLY_JQ"'
      fable: win($row; "model:fable"; ($gone | index("model:fable")) != null),
      weekly: ([$row.quotaSemantics.effectiveAvailability[]? | select(type == "object" and (.scope | type) == "string")
        | {key: .scope, value: quota_weekly($row; .; $mark).value}] | from_entries),
-     planned_reset: (if $mark == null then null else $mark | {instance, reset, set, words} end)} |
+     planned_reset: ($mark | mark_record)} |
     if .week == null then {measured: false, why: "no weekly window reported"} else . end
   end'
 
@@ -367,11 +386,14 @@ JQ_DECIDE="$JQ_DEFS"'
     ($r.planned_reset != null) as $inflated |
     if $m != null then {scope: $m.key, value: $m.value, inflated: $inflated}
     else {scope: (if ($s | length) > 0 then ([$s[].key] | join(",")) else null end), value: null, inflated: false} end;
+  # planned_reset: the standing planned-reset mark of the account - for a measured
+  # account the one its reading matched (quota_planned_reset), for one that
+  # could not be measured the one naming it (quota_account_mark, size_job).
   def evaluate($a):
-    if ($a.reading.measured | not) then $a + {measured: false, fits: null, running: (held($a) | length)}
+    if ($a.reading.measured | not) then $a + {measured: false, fits: null, running: (held($a) | length), planned_reset: $a.mark}
     else [check($a; $a.reading; $now)] as $ch |
       $a + {measured: true, checks: $ch, fits: ($ch | all(.ok)), running: (held($a) | length), held_work: held($a),
-            weekly: weekly($a.reading)} end;
+            weekly: weekly($a.reading), planned_reset: $a.reading.planned_reset} end;
   def sp: if .value == null then "unknown" else "\(.value)" end;
   # The reading a reset at $t would leave.
   def after($r; $t):
@@ -381,7 +403,8 @@ JQ_DECIDE="$JQ_DEFS"'
   def fits_at($a; $t): [check($a; after($a.reading; $t); $t)] | all(.ok);
   def line($e):
     "sizing: \($e.id) (\($e.plan))" +
-    (if $e.measured | not then " | not measured: \($e.reading.why)"
+    (if $e.measured | not then " | not measured: \($e.reading.why)" +
+       (if $e.planned_reset then " | planned reset standing, its week resets \($e.planned_reset.reset)" else "" end)
      else ([$e.checks[] |
         if .unsized then " | \(.limit) \(.left | r1)% left, unsized"
         else " | \(.limit) \(.left | r1)-\(.held | r1) held-\(.reserve) reserve, needs \(.need | r1)\(if .rate == "weekly" then " (weekly rate)" else "" end): \(if .ok then "ok" else "short" end)" end] | join("")) +
@@ -394,7 +417,10 @@ JQ_DECIDE="$JQ_DEFS"'
   # soonest weekly reset.
   ($ev | map(select(.measured))
        | sort_by([(if .weekly.value == null then 1 else 0 end), -(.weekly.value // 0), (.reading.week.reset // 9999999999)])) as $measured |
-  ($ev | map(select(.measured | not))) as $unmeasured |
+  # Accounts that could not be measured: a standing planned-reset mark first,
+  # the soonest planned reset first, then the rest in the order of the file.
+  ($ev | map(select(.measured | not))
+       | sort_by([(if .planned_reset == null then 1 else 0 end), (.planned_reset.reset | ep // 9999999999)])) as $unmeasured |
   ($measured + $unmeasured) as $ordered |
   (if $explicit != "" then
      (([$ordered[] | select(.id == $explicit)] | first) // null) as $e |
@@ -412,7 +438,11 @@ JQ_DECIDE="$JQ_DEFS"'
            + (if $fit[0].weekly.inflated then ", inflated by a planned reset (bin/fm-planned-reset.sh list)" else "" end) end) +
         (if $fit[0].weekly.value != null and ($fit | length) > 1 and $fit[1].weekly.value == $fit[0].weekly.value then "; tied, soonest weekly reset" else "" end))}
    elif ($unmeasured | length) > 0 then
-     {decision: "start", account: $unmeasured[0].id, why: "no measured account fits; \($unmeasured[0].id) could not be measured, starting there with a warning", warning: true}
+     {decision: "start", account: $unmeasured[0].id, warning: true,
+      why: ("no measured account fits; \($unmeasured[0].id) could not be measured, starting there with a warning" +
+        (if $unmeasured[0].planned_reset then
+           "; a standing planned reset puts it first of the accounts that could not be measured (the soonest: its week resets \($unmeasured[0].planned_reset.reset); bin/fm-planned-reset.sh list)"
+         else "" end))}
    else
      ([$measured[] | . as $a |
         ([$a.reading.five.reset, $a.reading.week.reset, $a.reading.fable.reset] | map(select(. != null and . > $now)) | unique) as $ts |
@@ -433,7 +463,7 @@ JQ_DECIDE="$JQ_DEFS"'
       else "sizing: \(if $d.decision == "explicit" then "explicit" else "start" end) \($d.account) - \($d.why) (\($req.kind) \($req.family) \($req.effort) sized as \($c.kind) \($c.model) \($c.effort), \($c.match))" end] +
      [if $d.decision == "queue" and (($d.at - $now) / 60) > $cfg.queue_notice_minutes then
         "sizing: the wait passes \($cfg.queue_notice_minutes) minutes - tell the captain" else empty end]),
-   accounts: [$ev[] | {id, plan, measured, fits, running, weekly: (.weekly // null), reading, checks: (.checks // null)}],
+   accounts: [$ev[] | {id, plan, measured, fits, running, weekly: (.weekly // null), reading, checks: (.checks // null), planned_reset}],
    ranked: [$ordered[].id],
    running: $run}'
 
@@ -521,6 +551,35 @@ family_of() {  # <model>
 }
 effort_of() {  # <effort>
   case "$1" in ''|default) cfg '.default_effort' ;; *) printf '%s' "$1" ;; esac
+}
+
+# mark_names <id> [login-folder]: every name a planned-reset mark may know
+# account <id> by, as a JSON array: its id, and `root:<login folder>` when the
+# folder is known.
+mark_names() {
+  if [ "$#" -ge 2 ]; then
+    jq -cn --arg id "$1" --arg root "$2" '[$id, "root:" + $root]'
+  else
+    jq -cn --arg id "$1" '[$id]'
+  fi
+}
+
+# marked_accounts <backend> <accounts-filter>: the accounts the jq filter keeps
+# that a standing planned-reset mark names, the soonest planned reset first,
+# one per line: the order a pick made with no sizing pass to rank by takes.
+marked_accounts() {
+  local marks id ids rows=''
+  marks=$(fm_planned_resets_json "$CONFIG" "$(cfg '.t3_home')") || :
+  [ -n "$marks" ] && [ "$marks" != '[]' ] || return 0
+  while IFS= read -r id; do
+    [ -n "$id" ] || continue
+    if account_root "$1" "$id"; then ids=$(mark_names "$id" "$ACCT_ROOT"); else ids=$(mark_names "$id"); fi
+    rows+=$(jq -cn --arg id "$id" --argjson marks "$marks" --argjson ids "$ids" \
+      "$FM_QUOTA_WEEKLY_JQ$JQ_MARK"'mark($marks; $ids) | select(. != null) | {id: $id, reset}')$'\n'
+  done <<EOF
+$(cfg ".accounts[] | select($2) | .id")
+EOF
+  printf '%s' "$rows" | jq -rs "$JQ_DEFS"'sort_by(.reset | ep // 9999999999) | .[].id'
 }
 
 append_record() {  # <json>
@@ -733,7 +792,7 @@ ensure_check_script() {
 # and SIZE_MS its time; else SIZE_WHY is one line and it returns 1.
 size_job() {
   local backend=$1 task=$2 kind=$3 model=$4 family=$5 eff=$6 explicit=$7 filter=$8
-  local t0 started work sel n i id plan root reading accounts out rc marks
+  local t0 started work sel n i id plan root reading accounts out rc marks ids
   SIZE_OUT=
   SIZE_WHY=
   SIZE_MS=0
@@ -767,11 +826,13 @@ size_job() {
     plan=$(printf '%s' "$sel" | jq -r ".[$i].plan")
     root=''
     if [ -f "$work/why.$i" ]; then
+      ids=$(mark_names "$id")
       reading=$(jq -c -n --arg w "$(cat "$work/why.$i")" '{measured: false, why: $w}')
     else
       root=$(cat "$work/root.$i")
+      ids=$(mark_names "$id" "$root")
       if [ -s "$work/q.$i.json" ] && fm_quota_json_valid < "$work/q.$i.json" 2>/dev/null; then
-        reading=$(jq -c --argjson marks "${marks:-[]}" --argjson ids "$(jq -cn --arg id "$id" --arg root "$root" '[$id, "root:" + $root]')" \
+        reading=$(jq -c --argjson marks "${marks:-[]}" --argjson ids "$ids" \
           "$JQ_READING" "$work/q.$i.json" 2>/dev/null) ||
           reading='{"measured":false,"why":"cannot read the quota-axi snapshot"}'
       elif command -v quota-axi >/dev/null 2>&1; then
@@ -782,7 +843,8 @@ size_job() {
       reading=$(with_note "$reading" "$work/q.$i.json.note")
     fi
     jq -c -n --arg id "$id" --arg plan "$plan" --arg root "$root" --argjson r "$reading" \
-      '{id: $id, plan: $plan, root: $root, reading: $r}' >> "$work/accounts.jsonl"
+      --argjson marks "${marks:-[]}" --argjson ids "$ids" "$FM_QUOTA_WEEKLY_JQ$JQ_MARK"'
+      {id: $id, plan: $plan, root: $root, reading: $r, mark: mark($marks; $ids)}' >> "$work/accounts.jsonl"
     i=$((i + 1))
   done
   accounts=$(jq -c -s '.' "$work/accounts.jsonl")
@@ -807,9 +869,30 @@ size_job() {
 # shellcheck disable=SC2016  # jq program text: its $names are jq variables.
 JQ_SIZED='
   class: (.class | {kind, model, effort, match, p75, p90, busy_p90}),
-  accounts: [.accounts[] | {id, plan, measured, fits, running, weekly, reading, checks}],
+  accounts: [.accounts[] | {id, plan, measured, fits, running, weekly, reading, checks, planned_reset}],
   running: [.running[] | {task, run, account, kind, family, effort, spent, source, assumed} | with_entries(select(.value != null))],
   sizing_ms: $ms'
+
+# A start sizing could not run for: with no ranking to go by, an account a
+# standing planned-reset mark names (the soonest planned reset) still gets it,
+# with a warning and a record; else nothing is printed and the start goes
+# where it would without the file.
+pick_unsized() {  # <why> <task> <kind> <model> <family> <effort> <backend> <explicit>
+  local account='' why
+  [ -n "$8" ] || account=$(marked_accounts "$7" true | head -1)
+  if [ -z "$account" ]; then
+    printf 'warning: worker sizing skipped: %s\n' "$1" >&2
+    return 0
+  fi
+  why="sizing skipped ($1); a standing planned reset puts $account first (the soonest; bin/fm-planned-reset.sh list), starting there with a warning"
+  printf 'sizing: start %s - %s\n' "$account" "$why" >&2
+  append_record "$(jq -cn --argjson ts "$(now)" --arg task "$2" --arg kind "$3" --arg model "$4" --arg family "$5" \
+    --arg effort "$6" --arg backend "$7" --arg account "$account" --arg why "$why" '
+    {event: "start", ts: $ts, task: $task, kind: $kind, model: $model, family: $family, effort: $effort, backend: $backend,
+     decision: "start", account: $account, why: $why, weekly: null, warning: true, skipped: true, at: null, estimate: null, lines: 1}')" ||
+    echo "warning: could not append the worker sizing record to $RECORDS" >&2
+  printf '%s\n' "$account"
+}
 
 cmd_pick() {
   local task='' kind='' model='' effort='' backend='' explicit=''
@@ -836,10 +919,15 @@ cmd_pick() {
   mkdir -p "$(dirname "$LOCK")"
   # shellcheck source=bin/fm-wake-lib.sh
   . "$SCRIPT_DIR/fm-wake-lib.sh"
-  fm_lock_acquire_wait_max "$LOCK" 120 || { echo "warning: worker sizing skipped: another start held the sizing lock for 120 s" >&2; return 0; }
-  if ! size_job "$backend" "$task" "$kind" "$model" "$family" "$eff" "$explicit" true; then
+  local skipped=''
+  if ! fm_lock_acquire_wait_max "$LOCK" 120; then
+    skipped="another start held the sizing lock for 120 s"
+  elif ! size_job "$backend" "$task" "$kind" "$model" "$family" "$eff" "$explicit" true; then
     fm_lock_release "$LOCK"
-    echo "warning: worker sizing skipped: $SIZE_WHY" >&2
+    skipped=$SIZE_WHY
+  fi
+  if [ -n "$skipped" ]; then
+    pick_unsized "$skipped" "$task" "$kind" "$model" "$family" "$eff" "$backend" "$explicit"
     return 0
   fi
   lines=$(printf '%s' "$SIZE_OUT" | jq -r '.lines[]')
@@ -956,6 +1044,28 @@ EOF
   return 0
 }
 
+# The first account naming a launcher that a standing planned-reset mark
+# names, the soonest planned reset first, and that sized_out_accounts does not
+# list: from the last sizing pass when one ran (<sized> 1), else by name.
+first_marked() {  # <sized>
+  local out candidate
+  out=$(sized_out_accounts)
+  while IFS= read -r candidate; do
+    [ -n "$candidate" ] || continue
+    ! printf '%s\n' "$out" | grep -Fqx -- "$candidate" || continue
+    printf '%s\n' "$candidate"
+    return 0
+  done <<EOF
+$(if [ "$1" = 1 ]; then
+    printf '%s' "$SIZE_OUT" | jq -r "$JQ_DEFS"'[.accounts[] | select(.planned_reset != null)]
+      | sort_by(.planned_reset.reset | ep // 9999999999) | .[].id' 2>/dev/null
+  else
+    marked_accounts "$(pipeline_backend)" '.pipeline_launcher != null'
+  fi)
+EOF
+  return 0
+}
+
 # Print <run>'s launcher.
 run_launcher() {  # <run>
   printf '%s\n' "$(meta_get "$PIPELINE_DIR/$1" launcher)"
@@ -1049,6 +1159,9 @@ cmd_pipeline() {
     fi
     if [ -n "$account" ]; then
       :
+    elif candidate=$(first_marked "$sized") && [ -n "$candidate" ]; then
+      account=$candidate
+      why="$why; a standing planned reset puts $account first (the soonest; bin/fm-planned-reset.sh list)"
     elif [ -z "$no_recent" ] && [ -n "$(launcher_of "$RECENT_ACCOUNT")" ] \
       && { [ "$saved" = 0 ] || ! sized_out_accounts | grep -Fqx -- "$RECENT_ACCOUNT"; }; then
       account=$RECENT_ACCOUNT
@@ -1116,7 +1229,7 @@ cmd_finish() {
     if [ -n "$work" ]; then
       if fm_claude_login_read "$(cfg '.t3_home // ""')" "$root" 15 "$work/q.json"; then
         reading=$(jq -c --argjson marks "$(fm_planned_resets_json "$CONFIG" "$(cfg '.t3_home // ""')" 2>/dev/null)" \
-          --argjson ids "$(jq -cn --arg id "$account" --arg root "$root" '[$id, "root:" + $root]')" \
+          --argjson ids "$(mark_names "$account" "$root")" \
           "$JQ_READING" "$work/q.json" 2>/dev/null) || reading='{"measured":false,"why":"cannot read the snapshot"}'
       else
         reading='{"measured":false,"why":"quota-axi could not measure it"}'
@@ -1202,7 +1315,7 @@ cmd_report() {
     "worker sizing since \(if $since == 0 then "the first record" else ($since | iso) end):",
     "  starts \($starts | length) (\($starts | map(select(.decision == "explicit")) | length) explicit, \($starts | map(select(.warning)) | length) on an unmeasured account), queued \($queues | length), finished \($fin | length)",
     ($r | map(select(.event == "pipeline"))) as $runs |
-    "  review runs \($runs | length) picked (\($runs | map(select(.fallback)) | length) on the most recent pick, quota unread)\(if ($runs | length) > 0 then ": " + ($runs | group_by(.account) | map("\(.[0].account) \(length)") | join(", ")) else "" end)",
+    "  review runs \($runs | length) picked (\($runs | map(select(.fallback)) | length) fell back, quota unread now)\(if ($runs | length) > 0 then ": " + ($runs | group_by(.account) | map("\(.[0].account) \(length)") | join(", ")) else "" end)",
     ($r | map(select(.sizing_ms != null))) as $sized |
     "  sizing step: median \(($sized | map(.sizing_ms) | pct(0.5) // 0) | round) ms, max \($sized | map(.sizing_ms) | max // 0) ms, median \(($sized | map(.lines) | pct(0.5) // 0) | round) lines printed",
     "  cut off by a usage limit: \($pairs | map(select(.cut)) | length) of \($pairs | length) finished\(if ($pairs | map(select(.cut)) | length) > 0 then " (" + ($pairs | map(select(.cut)) | map(.cls) | join(", ")) + ")" else "" end)",
