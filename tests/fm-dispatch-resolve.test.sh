@@ -187,14 +187,17 @@ printf '%s\n' "$*" >> "${QUOTA_AXI_CALLS:?}"
 [ "${FAKE_QUOTA_FAIL:-0}" = 1 ] && exit 1
 [ "${1:-} ${2:-}" = '--full --json' ] || exit 2
 # A fixture scope with no boundedBy states its weekly score as its selection's
-# spendPriority; publish it as one weekly window whose pace gives that score
-# under quota-axi's per-window formula (a non-numeric one gets no pace, so it
-# is unknown). A scope with boundedBy keeps its fixture windows as written.
+# spendPriority; publish it as one weekly window that gives that score under
+# quota_weekly: a whole week left (weight 1) and the score's share of it
+# remaining (a non-numeric one gets no pace, so it is unknown). A scope with
+# boundedBy keeps its fixture windows as written.
 jq '.providers[] |= (
   .windows = ((.windows // []) + [.quotaSemantics.effectiveAvailability[]? | select(has("boundedBy") | not) |
-    {id: "week:\(.scope)", kind: "weekly", percentRemaining: 50,
-     pace: (if (.selection.spendPriority | type) == "number"
-            then {status: "behind", timeRemainingPercent: 50, cycleSeconds: 604800, burnMultiple: (1 - .selection.spendPriority)}
+    (.selection.spendPriority | type) as $t |
+    {id: "week:\(.scope)", kind: "weekly",
+     percentRemaining: (if $t == "number" then .selection.spendPriority * 100 else 50 end),
+     pace: (if $t == "number"
+            then {status: "behind", timeRemainingPercent: 100, cycleSeconds: 604800}
             else {status: "unknown"} end)}])
   | .quotaSemantics.effectiveAvailability |= map(if has("boundedBy") then . else . + {boundedBy: ["week:\(.scope)"]} end))' "${QUOTA_AXI_FIXTURE:?}"
 SH
@@ -1719,7 +1722,8 @@ reset_log
 FIVE_HOUR="$TMP_ROOT/five-hour.json"
 # As on 7 Dec: cursor's 5-hour window is untouched, so quota-axi's own
 # spendPriority, averaging it in, is a perfect 1 against claude's 0.82, while
-# claude's week projects more allowance unused (0.85 against 0.2).
+# claude's week holds more of its allowance for the time left (79% with half
+# the week to go scores 2.5017; 91% with 70% to go scores 1.755).
 jq '(.providers[] | select(.provider == "claude")) |= (
       .windows = [{id: "five_hour", kind: "session", percentRemaining: 40,
                    pace: {status: "ahead", timeRemainingPercent: 50, cycleSeconds: 18000, burnMultiple: 1.2}},
@@ -1735,10 +1739,27 @@ jq '(.providers[] | select(.provider == "claude")) |= (
   "$QUOTA" > "$FIVE_HOUR"
 write_response "$RESPONSE" default 0.88
 TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$FIVE_HOUR" run code out err "$BRIEF"
-assert_contains "$out" 'candidate: claude:opus  provider=claude  scope=all_models  remaining=79%  weeklyScore=0.85  runway=projected_exhaustion  -> eligible' "claude ranks by its week"
-assert_contains "$out" 'candidate: cursor:cursor-grok-4.6-high  provider=cursor  scope=all_models  remaining=91%  weeklyScore=0.2  runway=through_reset  -> eligible' "cursor ranks by its week, not its untouched 5-hour window"
+assert_contains "$out" 'candidate: claude:opus  provider=claude  scope=all_models  remaining=79%  weeklyScore=2.5017  runway=projected_exhaustion  -> eligible' "claude ranks by its week"
+assert_contains "$out" 'candidate: cursor:cursor-grok-4.6-high  provider=cursor  scope=all_models  remaining=91%  weeklyScore=1.755  runway=through_reset  -> eligible' "cursor ranks by its week, not its untouched 5-hour window"
 assert_contains "$out" "  profile: --harness 'claude' --model 'opus'" "the higher weekly score wins"
 pass "an untouched 5-hour window does not outrank a candidate whose weekly score is higher"
+
+# --- a planned reset inflates the ranking and says so -------------------------------
+reset_log
+PLANNED="$TMP_ROOT/planned.json"
+# The same week, now with its reset time: the standing Claude account (the
+# default lane) carries a planned-reset mark set against that reset.
+jq '(.providers[] | select(.provider == "claude") | .windows[] | select(.id == "seven_day")) |= (.resetsAt = "2026-12-09T01:59:59.771Z")' \
+  "$FIVE_HOUR" > "$PLANNED"
+mkdir -p "$HOME_DIR/config"
+printf 'claude=claudeX\n' > "$HOME_DIR/config/t3code-instances"
+printf 'claudeX reset=2026-12-09T02:00:00Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-07T04:00:00Z words=use it before the reset\n' > "$HOME_DIR/config/claude-planned-resets"
+write_response "$RESPONSE" default 0.88
+TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$PLANNED" run code out err "$BRIEF"
+rm -f "$HOME_DIR/config/t3code-instances" "$HOME_DIR/config/claude-planned-resets"
+assert_contains "$out" 'candidate: claude:opus  provider=claude  scope=all_models  remaining=79%  weeklyScore=5.6683  runway=projected_exhaustion  inflated=planned-reset  -> eligible' "the marked account counts an extra week (179 / 50 x 1.58), its remaining figure real"
+assert_contains "$out" 'candidate: cursor:cursor-grok-4.6-high  provider=cursor  scope=all_models  remaining=91%  weeklyScore=1.755  runway=through_reset  -> eligible' "another provider is never inflated"
+pass "a planned reset inflates the marked Claude account's weekly score and names it"
 
 # --- genuine tie escalates ---------------------------------------------------------
 reset_log

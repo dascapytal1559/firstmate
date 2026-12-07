@@ -3108,3 +3108,34 @@ The choices made:
 - No end-of-week switch or urgency modifier was added.
 
 The evidence: the sizing suite gains the 7 December case (an untouched 5-hour window no longer outranks an account whose week scores higher) and an account near its reset outranking one with the same leftover further from it; the resolver suite gains the same 7 December case across providers; the quota-reading suite checks the weekly view against a fixture and against the installed quota-axi; and the per-account, Fable-floor, sizing and resolver suites pass.
+
+## 113. Accounts about to lose their allowance take work first (7 December 2026)
+
+![The reset weight: 1 at a fresh week, 2 a day out, 10 in the last 24 hours; and the three accounts' scores on 7 December, with and without a planned-reset mark](media/weekly-score-reset-weight.svg)
+
+He holds banked weekly resets for two Claude accounts and wanted the ranking to know it:
+
+> I need a way to convey to you and for you to remember that I intend to use the 2 resets on account one and account two. And so, they need to be maximally used and not considered to be on pace.
+
+> Just make a note of why the bars are being inflated. So if you get a new session and you're like, oh, the bars are wrong, there should be a note that tells you, no, the bars are being inflated.
+
+> operate as if I can get a new subscription at any time, or I can always apply a reset at any time, so your job is to just select the account that's most appropriate.
+
+Two changes came out of it.
+
+The weekly score itself changed.
+It used to subtract the allowance already burnt at the current pace, so a lightly used fresh week outranked two accounts holding 38% and 60% of their weeks with two and three days to go.
+What an account spent so far says nothing about whether what is left will be used; only where work goes from now on decides that.
+The score is now the share of the week's allowance left over the share of the week left, times a weight that grows toward the reset and jumps to 10 inside the last 24 hours.
+On that day's figures accounts 1 and 2 score 2.48 and 2.24 against the fresh account's 1.0, with no marks at all.
+The last day's weight never piles more work on an account than it holds: a job still starts only where it fits on the real figures, counting what its running workers still need and a reserve, and a test pins that.
+
+A planned-reset mark says an account's allowance is about to be thrown away.
+`bin/fm-planned-reset.sh set <account> --words <his words>` records it against the account's current weekly reset, and while it stands the account's weekly windows count a full extra week, so it ranks first.
+He then asked for it to stop on its own:
+
+> set it to auto expire at the banked reset expiry. so past that time we go back to normal mode automatically
+
+Each mark takes the banked reset's expiry and count from the reading T3 already saves (the same data behind T3's "Weekly reset · 1 left · expires in 3d 17h" card), and ends by itself at that expiry, when the banked count drops because he applied it, or when a fresh week starts.
+Everywhere an inflated figure shows says so (`inflated=planned-reset`, "inflated by a planned reset" in the sizing lines), the config file opens with a note saying the figures are high on purpose, and a new session's digest prints one `PLANNED RESETS:` line.
+Fit checks never see the inflation, so a marked account that is really out gets no job.

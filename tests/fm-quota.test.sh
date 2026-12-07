@@ -210,8 +210,8 @@ test_weekly_prints_the_weeks_score_of_every_scope() {
   new_case weekly
   reading claudeAgent claudeAgent a@example.test "$(ago 60)" "$CLAUDE_W"
   # quota-axi's --full --json report: claude's all_models scope is bounded by a
-  # 5-hour window burning fast and a week projecting 10 points unused with 40%
-  # of it left; agy's Gemini week is untouched.
+  # 5-hour window burning fast and a week with half its allowance left and
+  # 40% of it (2.8 days) to go; agy's Gemini week is untouched.
   cat > "$CASE/report.json" <<'JSON'
 {"schemaVersion": 5, "providers": [
   {"provider": "claude", "windows": [
@@ -237,11 +237,48 @@ SH
   expect_code 0 "$rc" "weekly passes quota-axi's exit status"
   assert_grep 'args=--full --json --provider claude' "$CASE/calls" "weekly reads quota-axi's full report once, for the providers T3 reads"
   assert_equals "weekly:
-  provider=claude scope=all_models weeklyScore=0.25 windows=seven_day
-  provider=agy account=default scope=gemini weeklyScore=unknown windows=gemini_weekly why=untouched" "$out" \
-    "each scope's score is its week's alone, and an untouched week is unknown"
+  provider=claude scope=all_models weeklyScore=2.125 windows=seven_day
+  provider=agy account=default scope=gemini weeklyScore=1 windows=gemini_weekly" "$out" \
+    "each scope's score is its week's alone (50 / 40 x a weight of 1.7 at 2.8 days), and an untouched week is measured"
   out=$(run_tool weekly --provider claude 2>&1); expect_code 2 "$?" "weekly takes no quota-axi arguments"
   pass "weekly prints each scope's weekly score, leaving out the 5-hour window"
+}
+
+test_weekly_marks_a_planned_reset() {
+  local out
+  new_case weekly-planned
+  instance claudeAgent claudeAgent
+  instance claudeSecond claudeAgent
+  printf 'claude=claudeSecond\n' > "$HOME_DIR/config/t3code-instances"
+  reading claudeAgent claudeAgent a@example.test "$(ago 60)" "$CLAUDE_W"
+  # Two Claude lanes, each with half its week left and the whole week to go
+  # (score 0.5): claudeagent and the standing account (default).
+  cat > "$CASE/report.json" <<'JSON'
+{"schemaVersion": 6, "providers": [
+  {"provider": "claude", "accountKey": "claudeagent", "windows": [
+     {"id": "seven_day", "kind": "weekly", "percentRemaining": 50, "resetsAt": "2026-12-09T01:59:59.771Z",
+      "pace": {"status": "behind", "timeRemainingPercent": 100, "cycleSeconds": 604800}}],
+   "quotaSemantics": {"status": "known", "effectiveAvailability": [
+     {"scope": "all_models", "status": "known", "boundedBy": ["seven_day"], "selection": {"status": "known", "spendPriority": 0}}]}},
+  {"provider": "claude", "accountKey": "default", "windows": [
+     {"id": "seven_day", "kind": "weekly", "percentRemaining": 50, "resetsAt": "2026-12-10T06:00:00.080Z",
+      "pace": {"status": "behind", "timeRemainingPercent": 100, "cycleSeconds": 604800}}],
+   "quotaSemantics": {"status": "known", "effectiveAvailability": [
+     {"scope": "all_models", "status": "known", "boundedBy": ["seven_day"], "selection": {"status": "known", "spendPriority": 0}}]}}]}
+JSON
+  cat > "$FAKEBIN/quota-axi" <<SH
+#!/usr/bin/env bash
+cat '$CASE/report.json'
+SH
+  printf '%s\n%s\n' \
+    'claudeAgent reset=2026-12-09T02:00:00Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-07T04:00:00Z words=use account 1 first' \
+    'claudeSecond reset=2026-12-03T06:00:00Z expires=2099-01-01T00:00:00Z credits=- set=2026-11-28T04:00:00Z words=an old week' > "$HOME_DIR/config/claude-planned-resets"
+  out=$(run_tool weekly 2>/dev/null)
+  assert_equals "weekly:
+  provider=claude account=claudeagent scope=all_models weeklyScore=1.5 windows=seven_day inflated=planned-reset
+  provider=claude account=default scope=all_models weeklyScore=0.5 windows=seven_day" "$out" \
+    "the marked lane counts an extra week and says so; a mark set against an older reset counts nothing"
+  pass "weekly marks a planned-reset account's inflated score"
 }
 
 test_another_t3_environment_is_never_read() {
@@ -298,6 +335,7 @@ test_claude_accounts_are_lanes_with_the_standing_one_default
 test_one_account_is_selected_by_instance_or_login
 test_quota_axi_answers_from_the_snapshot_alone
 test_weekly_prints_the_weeks_score_of_every_scope
+test_weekly_marks_a_planned_reset
 test_another_t3_environment_is_never_read
 test_real_quota_axi_reads_the_snapshot
 

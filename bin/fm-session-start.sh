@@ -55,7 +55,9 @@
 #   6. fleet digest   - a compact data/backlog.md identity/metadata listing,
 #                       every state/*.meta, a bounded state/*.status tail,
 #                       the away posture (state/.afk-contract and the legacy
-#                       state/.afk daemon flag), and a cheap per-task
+#                       state/.afk daemon flag), one line naming any
+#                       planned-reset accounts (bin/fm-planned-reset.sh
+#                       digest), and a cheap per-task
 #                       endpoint-liveness read, each bounded and crash-
 #                       isolated so one task's read can never abort the
 #                       digest: read-only, always runs. The per-task reads
@@ -1874,6 +1876,13 @@ done
 
 subsection "AFK"
 print_away_posture
+
+# One line naming the Claude accounts whose weekly scores read inflated on
+# purpose (config/claude-planned-resets), so a new session never mistakes the
+# high figures for a bug; nothing when no mark is recorded. Local reads only.
+PLANNED_RESETS=$(fm_run_timed "$ENDPOINT_TIMEOUT" env FM_HOME="$FM_HOME" FM_CONFIG_OVERRIDE="$CONFIG" \
+  "$SCRIPT_DIR/fm-planned-reset.sh" digest 2>&1) || PLANNED_RESETS="PLANNED RESETS: could not read config/claude-planned-resets: ${PLANNED_RESETS:-no reason given}"
+[ -z "$PLANNED_RESETS" ] || printf '\n%s\n' "$PLANNED_RESETS"
 
 print_public_commitments
 

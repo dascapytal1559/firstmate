@@ -93,10 +93,12 @@
 # the quota-array-dispatch skill ranks candidates by, from one
 # `quota-axi --full --json` run on the same snapshot:
 #   weekly:
-#     provider=<p> [account=<key>] scope=<scope> weeklyScore=<n|unknown> windows=<ids> [why=<reason>]
+#     provider=<p> [account=<key>] scope=<scope> weeklyScore=<n|unknown> windows=<ids> [inflated=planned-reset] [why=<reason>]
 # account= is the row's accountKey when the snapshot names one. quota_weekly
-# in bin/fm-quota-axi-lib.sh owns the score; a provider quota-axi could not
-# answer prints no line, and the exit status is quota-axi's.
+# in bin/fm-quota-axi-lib.sh owns the score; inflated=planned-reset marks a
+# score counting an extra week for a standing planned-reset mark
+# (bin/fm-planned-reset.sh). A provider quota-axi could not answer prints no
+# line, and the exit status is quota-axi's.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -108,6 +110,8 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 . "$SCRIPT_DIR/fm-claude-login-lib.sh"
 # shellcheck source=bin/fm-quota-axi-lib.sh
 . "$SCRIPT_DIR/fm-quota-axi-lib.sh"
+# shellcheck source=bin/fm-planned-reset-lib.sh
+. "$SCRIPT_DIR/fm-planned-reset-lib.sh"
 
 die() { printf 'error: %s\n' "$1" >&2; exit 2; }
 usage() {
@@ -370,13 +374,20 @@ if [ "$MODE" = run ]; then
 fi
 REPORT=$(env -u QUOTA_AXI_CLAUDE_PROFILES -u QUOTA_AXI_CODEX_HOMES -u QUOTA_AXI_CLAUDE_SWAP \
   -u CLAUDE_CONFIG_DIR -u CODEX_HOME QUOTA_AXI_SNAPSHOT="$SNAPSHOT" quota-axi "$@") || rc=$?
-printf '%s\n' "$REPORT" | jq -r "$FM_QUOTA_WEEKLY_JQ"'
+MARKS=$(fm_planned_resets_json "$CONFIG" "$T3_HOME_SETTING") || :
+printf '%s\n' "$REPORT" | jq -r --argjson marks "${MARKS:-[]}" --argjson select "$SELECT" "$FM_QUOTA_WEEKLY_JQ"'
   def flat: tostring | gsub("[\t\r\n ]"; "_");
+  # The names this row'"'"'s account is known by: the instance a selected read
+  # answers, else the lane key of the full snapshot.
+  def ids($row): if $select == null then [$row.accountKey // "default"]
+    else [$select.instance // empty] + ($select.instances // []) end;
   "weekly:",
-  (.providers[]? as $row | $row.quotaSemantics.effectiveAvailability[]? | quota_weekly($row; .) as $w |
+  (.providers[]? as $row | quota_planned_reset($marks; $row; ids($row)) as $mark |
+    $row.quotaSemantics.effectiveAvailability[]? | quota_weekly($row; .; $mark) as $w |
     "  provider=\($row.provider | flat)\(if $row.accountKey then " account=\($row.accountKey | flat)" else "" end)"
     + " scope=\(.scope | flat) weeklyScore=\($w.value // "unknown")"
     + " windows=\(if ($w.windows | length) > 0 then ($w.windows | map(flat) | join(",")) else "-" end)"
+    + (if $w.inflated then " inflated=planned-reset" else "" end)
     + (if $w.why then " why=\($w.why | flat)" else "" end))' ||
   { printf 'error: cannot read quota-axi'"'"'s report\n' >&2; exit 2; }
 exit "$rc"

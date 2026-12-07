@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # fm-nm-claude.sh - the claude launcher for no-mistakes review runs: each run
-# runs claude on the most under-paced Claude account where a review fits.
+# runs claude on the highest-ranked Claude account where a review fits.
 #
 # Usage, as no-mistakes' agent_path_override.claude:
 #   fm-nm-claude.sh [claude args...]

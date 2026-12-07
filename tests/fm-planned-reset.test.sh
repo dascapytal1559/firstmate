@@ -1,0 +1,223 @@
+#!/usr/bin/env bash
+# Behavior tests for bin/fm-planned-reset.sh and the weekly score's planned-reset
+# inflation (quota_weekly and quota_planned_reset in bin/fm-quota-axi-lib.sh):
+# a mark is set against the account's current weekly reset and its banked
+# reset's expiry from T3's reading, listed as standing, ended or unread,
+# cleared, and named in one digest line; while it stands the account's weekly
+# score counts an extra week, and it ends by itself at the expiry, when the
+# banked reset is applied, or when the week moves on.
+#
+# Each case writes a fake T3 data folder (userdata/settings.json and
+# caches/<instance>.json, the shapes T3 saves). No real account is read.
+set -u
+
+# shellcheck source=tests/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+TMP_ROOT=$(fm_test_tmproot fm-planned-reset)
+TOOL="$ROOT/bin/fm-planned-reset.sh"
+NOW=1796600000
+RESET_A=2026-12-09T01:59:59.771Z
+RESET_B=2026-12-10T06:00:00.080Z
+EXPIRY=2026-12-10T22:00:00.000Z
+
+# new_case <name> -> sets CASE T3 HOME_DIR
+new_case() {
+  CASE="$TMP_ROOT/$1"
+  T3="$CASE/t3"
+  HOME_DIR="$CASE/home"
+  mkdir -p "$T3/userdata" "$T3/caches" "$HOME_DIR/config" "$CASE/user-home"
+  printf '{"providerInstances":{}}\n' > "$T3/userdata/settings.json"
+}
+
+# instance <id> [homePath]: a Claude instance in T3's settings.
+instance() {
+  local s="$T3/userdata/settings.json"
+  jq --arg i "$1" --arg h "${2-}" '.providerInstances[$i] = {driver: "claudeAgent", enabled: true, config: {homePath: $h}}' \
+    "$s" > "$s.tmp" && mv "$s.tmp" "$s"
+}
+
+# reading <id> <weekly-reset> [weekly-resets-banked expiry]: a fresh T3
+# reading of that instance, with its banked resets as T3 saves them (a Fable
+# reset always banked beside; no weekly one when the count is 0 or absent).
+reading() {
+  jq -n --arg i "$1" --arg r "$2" --arg n "${3-}" --arg e "${4-}" --arg at "$(jq -nr --argjson t "$((NOW - 60))" '$t | todate')" '
+    ([if ($n != "" and ($n | tonumber) > 0) then {creditId: "full-reset-2611", kind: "weekly", label: "Weekly reset",
+        availableCount: ($n | tonumber), expiresAt: $e} else empty end]
+     + [{creditId: "launch-2610-fable", kind: "fable", label: "Fable reset", availableCount: 3, expiresAt: "2027-03-09T07:59:00.000Z"}]) as $o |
+    {instanceId: $i, driver: "claudeAgent", enabled: true, auth: {email: "\($i)@example.test"},
+     usageLimits: ({checkedAt: $at, windows: [
+       {id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 62, windowDurationMins: 10080, resetsAt: $r}]}
+       + (if $n == "" then {} else {resetCredits: {availableCount: ([$o[].availableCount] | add), options: $o}} end))}' \
+    > "$T3/caches/$1.json"
+}
+
+run_tool() {
+  env -i HOME="$CASE/user-home" PATH="$PATH" FM_HOME="$HOME_DIR" FM_PLANNED_RESET_NOW="${AT:-$NOW}" FM_QUOTA_NOW="$NOW" \
+    "$TOOL" "$@" --t3-home "$T3"
+}
+run_clear() {
+  env -i HOME="$CASE/user-home" PATH="$PATH" FM_HOME="$HOME_DIR" FM_PLANNED_RESET_NOW="$NOW" "$TOOL" clear "$@"
+}
+# marks_json: the marks the ranking reads now (fm_planned_resets_json).
+marks_json() {
+  env -i HOME="$CASE/user-home" PATH="$PATH" FM_PLANNED_RESET_NOW="${AT:-$NOW}" \
+    bash -c '. "$1/bin/fm-planned-reset-lib.sh"; fm_planned_resets_json "$2" "$3"' _ "$ROOT" "$HOME_DIR/config" "$T3" |
+    jq -c '[.[].instance]'
+}
+
+test_set_list_digest_and_clear() {
+  local out rc file
+  new_case basic
+  file="$HOME_DIR/config/claude-planned-resets"
+  instance claudeAgent "$CASE/one"
+  instance claudeSecond
+  reading claudeAgent "$RESET_A" 1 "$EXPIRY"
+  reading claudeSecond "$RESET_B" 1 "$EXPIRY"
+  printf 'claude=claudeSecond\n' > "$HOME_DIR/config/t3code-instances"
+
+  out=$(run_tool digest); rc=$?
+  expect_code 0 "$rc" "digest with no marks succeeds"
+  assert_equals "" "$out" "digest prints nothing with no marks"
+
+  out=$(run_tool set claudeagent --words "use account 1 before I apply its reset" 2>&1); rc=$?
+  expect_code 0 "$rc" "set succeeds: $out"
+  assert_contains "$out" "claudeAgent marked against its weekly reset $RESET_A; it reads inflated until $EXPIRY (from T3's reading of its banked weekly reset)" \
+    "set names the reset it was set against and the banked reset's expiry from T3"
+  assert_contains "$(head -1 "$file")" "read inflated ON PURPOSE" "the file opens with the note saying why"
+  assert_grep "# claudeAgent reads inflated until $EXPIRY, or until its banked reset is applied." "$file" "the note names the expiry"
+  assert_grep "claudeAgent reset=$RESET_A expires=$EXPIRY credits=1 set=2026-12-06T23:33:20Z words=use account 1 before I apply its reset" "$file" \
+    "the mark records instance, reset, expiry, banked count, time and words"
+
+  out=$(run_tool set default --words "and account 2" 2>&1); rc=$?
+  expect_code 0 "$rc" "default names the standing instance: $out"
+  assert_grep "claudeSecond reset=$RESET_B expires=$EXPIRY " "$file" "the standing instance is marked"
+
+  out=$(run_tool set claudeAgent --words "account 1, again" 2>&1)
+  [ "$(grep -c '^claudeAgent ' "$file")" = 1 ] || fail "setting again replaces the mark: $(cat "$file")"
+  assert_grep " words=account 1, again" "$file" "the new words are kept"
+
+  out=$(run_tool list)
+  assert_contains "$out" "claudeAgent state=standing reset=$RESET_A now=$RESET_A expires=$EXPIRY " "a matching reset stands"
+  assert_contains "$out" "claudeSecond state=standing reset=$RESET_B now=$RESET_B " "both stand"
+  assert_equals '["claudeSecond","claudeAgent"]' "$(marks_json)" "the ranking reads both marks"
+
+  out=$(run_tool digest)
+  assert_equals "PLANNED RESETS: claudeSecond (inflated until $EXPIRY), claudeAgent (inflated until $EXPIRY) - these Claude accounts' weekly scores read inflated ON PURPOSE: the captain plans to apply a banked weekly reset on each before it expires, so their allowance left this week would be thrown away. Not a bug; fit checks still use real figures. bin/fm-planned-reset.sh list" \
+    "$out" "digest prints one line naming each marked account, until when, and why"
+
+  out=$(run_clear claudeAgent); rc=$?
+  expect_code 0 "$rc" "clear succeeds"
+  assert_not_contains "$(cat "$file")" "claudeAgent reset=" "the mark is gone"
+  out=$(run_clear claudeAgent 2>&1); rc=$?
+  expect_code 1 "$rc" "clearing an unmarked account is refused"
+  run_clear claudeSecond >/dev/null
+  assert_absent "$file" "clearing the last mark removes the file"
+  pass "set records a mark against the current reset and the banked reset's expiry, list and digest show it, clear removes it"
+}
+
+test_set_refuses_without_an_instance_a_reset_or_an_expiry() {
+  local out rc file
+  new_case refuse
+  file="$HOME_DIR/config/claude-planned-resets"
+  instance claudeAgent
+  out=$(run_tool set claudeNope --words x 2>&1); rc=$?
+  expect_code 1 "$rc" "an unknown instance is refused"
+  assert_contains "$out" "claudeNope is not a Claude instance" "the refusal names the account"
+  out=$(run_tool set claudeAgent --words x 2>&1); rc=$?
+  expect_code 1 "$rc" "no reading means no known reset, so set is refused"
+  assert_contains "$out" "T3 has no current weekly reset for claudeAgent" "the refusal says why"
+  out=$(run_tool set claudeAgent 2>&1); rc=$?
+  expect_code 2 "$rc" "the captain's words are required"
+  # T3 reads the week but names no banked weekly reset: the expiry must be given.
+  reading claudeAgent "$RESET_A" 0
+  out=$(run_tool set claudeAgent --words x 2>&1); rc=$?
+  expect_code 1 "$rc" "no known expiry is refused"
+  assert_contains "$out" "names no banked weekly reset for claudeAgent, so its expiry is unknown; give it with --expires" "the refusal says how to give it"
+  assert_absent "$file" "a refused set writes nothing"
+  out=$(run_tool set claudeAgent --words x --expires 2026-12-10T22:00:00Z 2>&1); rc=$?
+  expect_code 0 "$rc" "a hand-given expiry is accepted: $out"
+  assert_contains "$out" "until 2026-12-10T22:00:00Z (given by hand: T3's reading names no banked weekly reset)" "set says the expiry was given by hand"
+  assert_grep "claudeAgent reset=$RESET_A expires=2026-12-10T22:00:00Z credits=0 " "$file" "the hand-given expiry is recorded"
+  pass "set refuses an unknown account, reset, or expiry, and takes a hand-given expiry only when T3 names none"
+}
+
+test_a_mark_ends_by_itself() {
+  local out
+  new_case expiry
+  instance claudeAgent
+  reading claudeAgent "$RESET_A" 1 "$EXPIRY"
+  run_tool set claudeAgent --words "use it" >/dev/null 2>&1
+  # A slightly different reading of the same reset still matches.
+  reading claudeAgent 2026-12-09T02:00:30Z 1 "$EXPIRY"
+  assert_contains "$(run_tool list)" "claudeAgent state=standing" "the same reset read seconds apart still stands"
+
+  # Past the banked reset's expiry, routing is back to normal with no one
+  # touching anything.
+  out=$(AT=$(( $(jq -nr --arg e "$EXPIRY" '$e | sub("\\.[0-9]+"; "") | fromdateiso8601') + 1 )) run_tool list)
+  assert_contains "$out" "claudeAgent state=ended" "past its expiry the mark has ended"
+  assert_contains "$out" "why=its banked reset expired at $EXPIRY" "and says why"
+  assert_equals '[]' "$(AT=1797000000 marks_json)" "the ranking reads no mark past the expiry"
+  assert_equals '["claudeAgent"]' "$(marks_json)" "before it, the ranking reads the mark"
+
+  # The captain applied the banked reset: T3 shows none left, before the
+  # fresh week is even read.
+  reading claudeAgent "$RESET_A" 0
+  assert_contains "$(run_tool list)" "why=a banked reset was applied (0 left of 1)" "a dropped banked count ends the mark"
+  assert_equals '[]' "$(marks_json)" "the ranking reads no mark once the reset is applied"
+
+  # A fresh week started.
+  reading claudeAgent 2026-12-13T05:00:00Z 1 "$EXPIRY"
+  assert_contains "$(run_tool list)" "claudeAgent state=ended reset=$RESET_A now=2026-12-13T05:00:00Z expires=$EXPIRY" "a moved reset ends the mark"
+  # No reading: nothing inflates until one matches.
+  rm "$T3/caches/claudeAgent.json"
+  assert_contains "$(run_tool list)" "claudeAgent state=unread reset=$RESET_A now=- " "no reading is unread"
+  pass "a mark ends by itself at the banked reset's expiry, when the reset is applied, or when the week moves on"
+}
+
+test_a_malformed_file_is_refused_by_the_command() {
+  local out rc
+  new_case malformed
+  printf 'claudeAgent reset=soon expires=2026-12-10T22:00:00Z credits=1 set=now words=x\n' > "$HOME_DIR/config/claude-planned-resets"
+  out=$(run_tool list 2>&1); rc=$?
+  expect_code 2 "$rc" "a malformed file is an error"
+  assert_contains "$out" "line 1: reset=, expires= and set= must be ISO times" "the line and problem are named"
+  printf 'claudeAgent reset=2026-12-09T02:00:00Z set=2026-12-07T00:00:00Z words=x\n' > "$HOME_DIR/config/claude-planned-resets"
+  out=$(run_tool list 2>&1); rc=$?
+  expect_code 2 "$rc" "a mark without an expiry is an error"
+  assert_contains "$out" "expected expires= next" "the missing expiry is named"
+  printf 'claudeAgent reset=2026-12-09T02:00:00Z expires=2026-12-10T22:00:00Z credits=1 set=2026-12-07T00:00:00Z\n' > "$HOME_DIR/config/claude-planned-resets"
+  out=$(run_tool list 2>&1); rc=$?
+  expect_code 2 "$rc" "a mark without the captain's words is an error"
+  assert_contains "$out" "no words=" "the missing words are named"
+  pass "a malformed planned-reset file is refused with its line and problem"
+}
+
+test_the_score_counts_an_extra_week_while_a_mark_stands() {
+  local out
+  # One weekly window: 30% left with 2 days (28.57% of the week) to go,
+  # weight 1 + 5/6. Unmarked 30 / 28.57 x 1.8333 = 1.925; marked, 130%.
+  out=$(bash -c '. "$1/bin/fm-quota-axi-lib.sh"; jq -nc "$FM_QUOTA_WEEKLY_JQ"'"'"'
+    {provider: "claude", accountKey: "claudeagent",
+     windows: [{id: "five_hour", kind: "session", percentRemaining: 1},
+               {id: "seven_day", kind: "weekly", percentRemaining: 30, resetsAt: "2026-12-09T01:59:59.771+00:00",
+                pace: {timeRemainingPercent: (200 / 7), cycleSeconds: 604800}}]} as $row |
+    {boundedBy: ["five_hour", "seven_day"]} as $e |
+    [{instance: "claudeAgent", ids: ["claudeAgent", "claudeagent"], reset: "2026-12-09T02:00:00Z"}] as $marks |
+    [quota_weekly($row; $e),
+     quota_weekly($row; $e; quota_planned_reset($marks; $row; ["claudeagent"])),
+     quota_planned_reset($marks; $row; ["default"]),
+     quota_planned_reset($marks; $row | .windows[1].resetsAt = "2026-12-16T02:00:00Z"; ["claudeagent"]),
+     quota_planned_reset($marks; $row | .provider = "codex"; ["claudeagent"])]'"'"'' _ "$ROOT")
+  assert_equals '[{"value":1.925,"windows":["seven_day"],"why":null,"inflated":false},{"value":8.3417,"windows":["seven_day"],"why":null,"inflated":true},null,null,null]' \
+    "$out" "a standing mark adds 100 to the week; another account, a moved reset, or another provider gets none"
+  pass "quota_weekly counts an extra week only for the marked Claude account while its reset matches"
+}
+
+test_set_list_digest_and_clear
+test_set_refuses_without_an_instance_a_reset_or_an_expiry
+test_a_mark_ends_by_itself
+test_a_malformed_file_is_refused_by_the_command
+test_the_score_counts_an_extra_week_while_a_mark_stands
+
+echo "# all fm-planned-reset tests passed"

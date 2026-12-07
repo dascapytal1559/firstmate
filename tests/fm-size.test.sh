@@ -69,30 +69,28 @@ sizing_config() {
   }' > "$HOME_DIR/config/worker-sizing.json"
 }
 
-# account <dir> <five|-> <five-reset-min> <week> <week-reset-hours> [fable|-] [weekly|unknown|bm=<burn>] [spendPriority]
+# account <dir> <five|-> <five-reset-min> <week> <week-reset-hours> [fable|-] [-|unknown] [spendPriority]
 # The all_models scope is bounded by the 5-hour window (when given) and the
-# week. Its weekly score defaults to 1: the week's burn multiple is solved for
-# that score (so it can come out unphysical; only the score matters), bm=<burn>
-# gives the burn multiple itself, and unknown leaves the week with no pace.
-# The 5-hour window carries no pace, and quota-axi's own spendPriority (the
-# last argument, else the weekly score) is published beside them unused, so
-# only the week can rank. <dir> is a login folder, $CASE/ordinary standing for
+# week. The week's pace is its real share of time left, so its weekly score
+# follows from <week> and <week-reset-hours> as quota_weekly computes it
+# (<week> / share of the week left x the reset weight, 10 in the last day);
+# unknown leaves the week with no pace. The 5-hour window carries no pace, and
+# quota-axi's own spendPriority (the last argument, else 1) is published
+# beside them unused, so only the week can rank. <dir> is a login folder, $CASE/ordinary standing for
 # the ordinary login; T3_FIX gets an instance named after it that reads that
 # login.
 account() {
-  local dir=$1 five=$2 five_min=$3 week=$4 week_h=$5 fable=${6:--} weekly=${7:-1} spend=${8:-}
+  local dir=$1 five=$2 five_min=$3 week=$4 week_h=$5 fable=${6:--} weekly=${7:--} spend=${8:-1}
   mkdir -p "$dir"
   jq -n --arg five "$five" --argjson five_at "$((NOW + five_min * 60))" --arg week "$week" \
     --argjson week_at "$((NOW + week_h * 3600))" --argjson week_h "$week_h" --arg fable "$fable" \
-    --arg weekly "$weekly" --arg spend "${spend:-$weekly}" '
+    --arg weekly "$weekly" --arg spend "$spend" '
     def at($at): $at | todate | sub("Z$"; ".123456+00:00");
     def win($id; $kind; $pct; $at): if $pct == "-" then [] else [{id: $id, kind: $kind, percentRemaining: ($pct | tonumber), resetsAt: at($at)}] end;
     (100 * $week_h * 3600 / 604800) as $left_time |
     ($week | tonumber) as $w |
     (if $weekly == "unknown" then {status: "unknown", reason: "missing_usage"}
-     else {status: "behind", timeRemainingPercent: $left_time, cycleSeconds: 604800,
-       burnMultiple: (if ($weekly | startswith("bm=")) then ($weekly | ltrimstr("bm=") | tonumber)
-                      else $w / $left_time - ($weekly | tonumber) end)} end) as $pace |
+     else {status: "behind", timeRemainingPercent: $left_time, cycleSeconds: 604800, burnMultiple: 1} end) as $pace |
     {schemaVersion: 5, providers: [{provider: "claude", state: {status: "fresh"},
       windows: (win("five_hour"; "session"; $five; $five_at) + [win("seven_day"; "weekly"; $week; $week_at)[] | . + {pace: $pace}]
         + win("model:fable"; "model"; $fable; $week_at)),
@@ -131,17 +129,19 @@ test_fit_picks_the_highest_weekly_score() {
   local out rc
   new_case fit
   sizing_config
-  account "$CASE/a1" 50 300 50 48 - 0.4
-  account "$CASE/a2" - 0 50 24 - -0.3
+  # a1 holds 80% of its week with two days to go (80 / 28.57 x 1.83 = 5.1333);
+  # a2 resets a day sooner but holds only 10% (10 / 14.29 x 2 = 1.4).
+  account "$CASE/a1" 50 300 80 48
+  account "$CASE/a2" - 0 10 24
   out=$(run_tool pick --task fit-1 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
   expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
-  assert_equals "$CASE/a1" "$out" "stdout is the under-paced account, though the over-paced one resets sooner"
-  assert_contains "$(cat "$CASE/err")" "sizing: $CASE/a1 (small) | 5h 50-0 held-10 reserve, needs 8: ok | week 50-0 held-2 reserve, needs 0.8: ok | 0 running | weekly score 0.4 (all_models)" "one line per account, with its weekly score"
-  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/a1 - fits; highest weekly score of the accounts that fit, 0.4 on all_models" "the decision line names the pick and its weekly score"
+  assert_equals "$CASE/a1" "$out" "stdout is the account holding more of its week, though the other resets sooner"
+  assert_contains "$(cat "$CASE/err")" "sizing: $CASE/a1 (small) | 5h 50-0 held-10 reserve, needs 8: ok | week 80-0 held-2 reserve, needs 0.8: ok | 0 running | weekly score 5.1333 (all_models)" "one line per account, with its weekly score"
+  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/a1 - fits; highest weekly score of the accounts that fit, 5.1333 on all_models" "the decision line names the pick and its weekly score"
   [ "$(wc -l < "$CASE/err" | tr -d ' ')" = 3 ] || fail "two accounts print three lines: $(cat "$CASE/err")"
-  [ "$(last_record | jq -r '[.event, .decision, .account, .class.match, .lines, .weekly.value, .weekly.scope] | join(" ")')" = "start start $CASE/a1 exact 3 0.4 all_models" ] ||
+  [ "$(last_record | jq -r '[.event, .decision, .account, .class.match, .lines, .weekly.value, .weekly.scope] | join(" ")')" = "start start $CASE/a1 exact 3 5.1333 all_models" ] ||
     fail "the start record names the decision, the account, the class and the weekly score used: $(last_record)"
-  [ "$(last_record | jq -c '[.accounts[].weekly.value]')" = "[0.4,-0.3]" ] || fail "the record keeps every account's weekly score: $(last_record)"
+  [ "$(last_record | jq -c '[.accounts[].weekly.value]')" = "[5.1333,1.4]" ] || fail "the record keeps every account's weekly score: $(last_record)"
   [ "$(last_record | jq '.accounts | length')" = 2 ] || fail "the record keeps every account's reading"
   assert_grep "$CASE/a1|--provider claude --full --json" "$CASE/reads" "each account is read once, from T3's reading of its login"
   pass "a job that fits starts on the fitting account with the highest weekly score, not the soonest reset, and the pick is recorded"
@@ -151,11 +151,11 @@ test_fit_ranks_unknown_weekly_score_last() {
   local out rc
   new_case fit-unknown
   sizing_config
-  account "$CASE/a1" 50 300 50 48 - -0.5
+  account "$CASE/a1" 50 300 3 48
   account "$CASE/a2" - 0 50 24 - unknown
   out=$(run_tool pick --task fit-2 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
   expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
-  assert_equals "$CASE/a1" "$out" "a measured weekly score, even overdrawn, ranks before an unknown one"
+  assert_equals "$CASE/a1" "$out" "a measured weekly score, even a low one, ranks before an unknown one"
   assert_contains "$(cat "$CASE/err")" "| weekly score unknown (all_models)" "the unknown weekly score is shown, not hidden"
   pass "an account whose weekly score is unknown ranks after every measured one"
 }
@@ -167,12 +167,12 @@ test_an_untouched_five_hour_window_does_not_outrank_the_week() {
   # As on 7 Dec: a1's 5-hour window is untouched and quota-axi's spendPriority,
   # averaging it in, scores a1 a perfect 1; a2's week projects more allowance
   # unused, but its spendPriority is lower.
-  account "$CASE/a1" 100 300 90 48 - 0.2 1
-  account "$CASE/a2" 50 300 50 24 - 0.85 0.82
+  account "$CASE/a1" 100 300 90 48 - - 1
+  account "$CASE/a2" 50 300 50 24 - - 0.82
   out=$(run_tool pick --task fit-5 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
   expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
   assert_equals "$CASE/a2" "$out" "the higher weekly score wins over a perfect 5-hour window"
-  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/a2 - fits; highest weekly score of the accounts that fit, 0.85 on all_models" "the decision names the weekly score"
+  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/a2 - fits; highest weekly score of the accounts that fit, 7 on all_models" "the decision names the weekly score"
   pass "an untouched 5-hour window does not outrank an account whose weekly score is higher"
 }
 
@@ -180,29 +180,159 @@ test_an_account_near_its_weekly_reset_outranks_the_same_leftover() {
   local out rc
   new_case fit-reset
   sizing_config
-  # Both weeks project 6 points to reach reset unused at a burn multiple of
-  # 0.98 (13 - 0.98 x 7.14 and 62 - 0.98 x 57.14); a1 resets in 12 hours, a2
-  # in 96.
-  account "$CASE/a1" - 0 13 12 - bm=0.98
-  account "$CASE/a2" - 0 62 96 - bm=0.98
+  # The same share of each week left for the time left (1.4), but a1 resets
+  # in 12 hours, inside its last day, and a2 in 96: the reset weight is 10
+  # against 1.5.
+  account "$CASE/a1" - 0 10 12
+  account "$CASE/a2" - 0 80 96
   out=$(run_tool pick --task fit-6 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
   expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
-  assert_equals "$CASE/a1" "$out" "the same leftover with less of the week to spend it scores higher"
-  assert_contains "$(cat "$CASE/err")" "| weekly score 0.84 (all_models)" "the near-reset account's score"
-  assert_contains "$(cat "$CASE/err")" "| weekly score 0.105 (all_models)" "the far-from-reset account's score"
-  pass "an account near its weekly reset outranks one with the same projected leftover further from reset"
+  assert_equals "$CASE/a1" "$out" "the same pace with less of the week to spend it scores higher"
+  assert_contains "$(cat "$CASE/err")" "| weekly score 14 (all_models)" "the near-reset account's score: 10 / 7.14 x 10"
+  assert_contains "$(cat "$CASE/err")" "| weekly score 2.1 (all_models)" "the far-from-reset account's score: 80 / 57.14 x 1.5"
+  pass "an account near its weekly reset outranks one with the same pace further from reset"
+}
+
+test_the_last_day_is_a_cliff() {
+  local out rc
+  new_case fit-cliff
+  sizing_config
+  # 20% left on both: a1 resets in 25 hours (weight just under 2), a2 in 23
+  # (inside the last 24 hours, weight 10). Two hours apart, five times the score.
+  account "$CASE/a1" - 0 20 25
+  account "$CASE/a2" - 0 20 23
+  out=$(run_tool pick --task fit-7 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
+  assert_equals "$CASE/a2" "$out" "the account in its last day outranks one just outside it"
+  assert_contains "$(cat "$CASE/err")" "sizing: $CASE/a1 (small) | week 20-0 held-2 reserve, needs 0.8: ok | 0 running | weekly score 2.6787 (all_models)" "a day and an hour out: 20 / 14.88 x 1.99"
+  assert_contains "$(cat "$CASE/err")" "| weekly score 14.6087 (all_models)" "23 hours out: 20 / 13.69 x 10"
+  pass "the reset weight jumps to 10 inside an account's last 24 hours"
+}
+
+test_todays_accounts_rank_before_a_fresh_week() {
+  local out rc
+  new_case fit-today
+  sizing_config "[{\"id\":\"$CASE/a1\",\"plan\":\"big\"},{\"id\":\"$CASE/a2\",\"plan\":\"big\"},{\"id\":\"$CASE/a3\",\"plan\":\"big\"}]"
+  # The captain's three accounts on 7 Dec: account 1 with 38% left and 1.97
+  # days to go, account 2 with 60% and 3.1 days, and account 3 a fresh week.
+  # The burn-based score ranked the fresh week first; with no planned resets
+  # set, the two older weeks must now rank first.
+  account "$CASE/a1" - 0 38 47
+  account "$CASE/a2" - 0 60 74
+  account "$CASE/a3" - 0 100 168
+  out=$(run_tool pick --task fit-8 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
+  assert_equals "$CASE/a1" "$out" "account 1 ranks first"
+  assert_contains "$(cat "$CASE/err")" "| weekly score 2.4996 (all_models)" "account 1: 38 / 27.98 x 1.84"
+  assert_contains "$(cat "$CASE/err")" "| weekly score 2.2514 (all_models)" "account 2: 60 / 44.05 x 1.65"
+  assert_contains "$(cat "$CASE/err")" "sizing: $CASE/a3 (big) | week 100-0 held-2 reserve, needs 0.6: ok | 0 running | weekly score 1 (all_models)" "a fresh week is measured at about 1, not unknown"
+  [ "$(last_record | jq -c '[.accounts[] | .weekly.value] | . == (sort | reverse) and .[2] < .[1]')" = true ] ||
+    fail "accounts 1 and 2 score above the fresh week: $(last_record | jq -c '[.accounts[] | .weekly.value]')"
+  pass "today's figures rank accounts 1 and 2 above the fresh account 3 with no planned reset set"
+}
+
+test_the_last_day_never_piles_work_past_what_fits() {
+  local out rc
+  new_case fit-lastday
+  sizing_config "[{\"id\":\"$CASE/a1\",\"plan\":\"big\"},{\"id\":\"$CASE/a2\",\"plan\":\"big\"}]"
+  # a1 is in its last day (weight 10) with 6% left; a2 is mid-week. a1 ranks
+  # far first, but two ships already running there hold 2 x 5 x 0.07 = 0.7
+  # points, so 6 - 0.7 - 2 reserve leaves 3.3, enough for one more (0.56).
+  account "$CASE/a1" - 0 6 20
+  account "$CASE/a2" - 0 60 96
+  running_ship r1 "$CASE/a1" claude-opus-5-5 0
+  running_ship r2 "$CASE/a1" claude-opus-5-5 0
+  out=$(run_tool pick --task last-1 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
+  assert_equals "$CASE/a1" "$out" "the last-day account takes work while it fits"
+  # Now the real week holds only 3% left, and the start just picked there is
+  # held too: 3 - 1.05 held - 2 reserve is less than the job's 0.56, so a1's
+  # top score (3 / 11.9 x 10 = 2.52) does not start it there.
+  account "$CASE/a1" - 0 3 20
+  out=$(run_tool pick --task last-2 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "the job starts elsewhere: $(cat "$CASE/err")"
+  assert_contains "$(cat "$CASE/err")" "sizing: $CASE/a1 (big) | week 3-1.1 held-2 reserve, needs 0.6: short | 3 running | weekly score 2.52 (all_models)" "the last-day account is short on its real figures, counting its running work"
+  assert_equals "$CASE/a2" "$out" "a top-ranked account in its last day gets no more work than its real allowance holds"
+  pass "the last day's weight changes which account ranks first, never whether a job fits on real figures and running work"
+}
+
+# mark <instance> <week-reset-hours>: a planned-reset mark for that T3
+# instance, set against a weekly reset that many hours after NOW.
+mark() {
+  printf '# Planned resets - test marks.\n%s reset=%s expires=2099-01-01T00:00:00Z credits=- set=%s words=use it before the reset\n' \
+    "$1" "$(jq -nr --argjson t "$((NOW + $2 * 3600))" '$t | todate')" "$(jq -nr --argjson t "$NOW" '$t | todate')" \
+    >> "$HOME_DIR/config/claude-planned-resets"
+}
+
+test_a_planned_reset_inflates_the_ranking_not_the_fit() {
+  local out rc
+  new_case planned
+  sizing_config "[{\"id\":\"$CASE/a1\",\"plan\":\"big\"},{\"id\":\"$CASE/a2\",\"plan\":\"big\"}]"
+  # Unmarked, a1 (60% left, 3.1 days) outscores a2 (30%, 1.97 days).
+  account "$CASE/a1" - 0 60 74
+  account "$CASE/a2" - 0 30 47
+  out=$(run_tool pick --task pr-1 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
+  assert_equals "$CASE/a1" "$out" "without a mark the real figures rank a1 first"
+  assert_contains "$(cat "$CASE/err")" "| weekly score 1.9734 (all_models)" "a2's real score"
+  assert_not_contains "$(cat "$CASE/err")" "planned reset" "no mark, no inflation named"
+
+  # The captain plans to reset a2: its week counts 130%, so it ranks first,
+  # and every line that shows the figure says why it is high.
+  mark a2 47
+  out=$(run_tool pick --task pr-2 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
+  assert_equals "$CASE/a2" "$out" "a standing mark ranks the account first"
+  assert_contains "$(cat "$CASE/err")" "sizing: $CASE/a2 (big) | week 30-0 held-2 reserve, needs 0.6: ok | 0 running | weekly score 8.5514 (all_models), inflated by a planned reset" "the account line names the inflation, the fit still on the real 30%"
+  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/a2 - fits; highest weekly score of the accounts that fit, 8.5514 on all_models, inflated by a planned reset (bin/fm-planned-reset.sh list)" "the account choice names it"
+  [ "$(last_record | jq -r '.accounts[] | select(.id | endswith("/a2")) | .reading.planned_reset.instance')" = a2 ] ||
+    fail "the record keeps the mark: $(last_record | jq -c '.accounts')"
+  [ "$(last_record | jq -r '.accounts[] | select(.id | endswith("/a2")) | .reading.week.left')" = 30 ] ||
+    fail "the record keeps the real week: $(last_record | jq -c '.accounts')"
+
+  # On its real figures a2 is out: the mark never starts a job there.
+  account "$CASE/a2" - 0 2 47
+  out=$(run_tool pick --task pr-3 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "the job starts elsewhere: $(cat "$CASE/err")"
+  assert_contains "$(cat "$CASE/err")" "week 2-0.4 held-2 reserve, needs 0.6: short | 1 running | weekly score 6.7096 (all_models), inflated by a planned reset" "the fit check reads the real 2%, though the score is inflated"
+  assert_equals "$CASE/a1" "$out" "an inflated account that does not fit on real figures gets no job"
+
+  # The reset was applied: a2's week now resets a week out, so the mark no
+  # longer matches and ends by itself.
+  account "$CASE/a2" - 0 100 168
+  out=$(run_tool pick --task pr-4 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
+  assert_not_contains "$(cat "$CASE/err")" "planned reset" "an expired mark inflates nothing"
+  assert_equals "$CASE/a1" "$out" "after the reset the real figures rank again"
+  pass "a planned reset changes which account ranks first, never whether a job fits, and ends when the reset moves"
+}
+
+test_a_malformed_planned_reset_file_ranks_on_real_figures() {
+  local out rc
+  new_case planned-bad
+  sizing_config "[{\"id\":\"$CASE/a1\",\"plan\":\"big\"},{\"id\":\"$CASE/a2\",\"plan\":\"big\"}]"
+  account "$CASE/a1" - 0 60 74
+  account "$CASE/a2" - 0 30 47
+  printf 'a2 not a mark\n' > "$HOME_DIR/config/claude-planned-resets"
+  out=$(run_tool pick --task bad-1 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "a malformed file never stops a start: $(cat "$CASE/err")"
+  assert_equals "$CASE/a1" "$out" "the real figures rank"
+  assert_contains "$(cat "$CASE/err")" "warning: planned resets ignored, ranking on real figures:" "the problem is named"
+  pass "a malformed planned-reset file is ignored with a warning"
 }
 
 test_fit_tie_picks_the_soonest_weekly_reset() {
   local out rc
   new_case fit-tie
   sizing_config
-  account "$CASE/a1" 50 300 50 48
-  account "$CASE/a2" - 0 50 24
+  # 48% with two days left and 22% with one score alike: 48 / 28.57 x 1.83 =
+  # 22 / 14.29 x 2 = 3.08.
+  account "$CASE/a1" 50 300 48 48
+  account "$CASE/a2" - 0 22 24
   out=$(run_tool pick --task fit-3 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
   expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
   assert_equals "$CASE/a2" "$out" "a weekly score tie goes to the soonest weekly reset"
-  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/a2 - fits; highest weekly score of the accounts that fit, 1 on all_models; tied, soonest weekly reset" "the decision line names the tie"
+  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/a2 - fits; highest weekly score of the accounts that fit, 3.08 on all_models; tied, soonest weekly reset" "the decision line names the tie"
   pass "a weekly score tie among fitting accounts goes to the soonest weekly reset"
 }
 
@@ -594,20 +724,20 @@ test_pipeline_run_picks_once_and_keeps_its_account() {
   if env PATH="$LAUNCH_PATH" bash -c 'command -v quota-axi' >/dev/null 2>&1; then
     fail "the launch PATH must lack quota-axi for this test to prove quota_axi_path"
   fi
-  account "$CASE/a1" 90 300 90 48 - 0.2
-  account "$CASE/a2" - 0 90 24 - 0.6
+  account "$CASE/a1" 90 300 90 48
+  account "$CASE/a2" - 0 90 24
   launch "$CASE/nm/worktrees/repo/01RUNA/sub" -p "review this" --model opus; rc=$?
   expect_code 0 "$rc" "the launcher returns the agent's own status"
-  assert_equals "a2 -p review this --model opus" "$(cat "$CASE/launched")" "the run starts on the most under-paced account where a review fits, arguments untouched"
+  assert_equals "a2 -p review this --model opus" "$(cat "$CASE/launched")" "the run starts on the highest-ranked account where a review fits, arguments untouched"
   rec=$(pipeline_records | tail -1)
   [ "$(printf '%s' "$rec" | jq -r '[.run, .account, .launcher, .fallback, .class.kind, (.accounts | length)] | join(" ")')" = "01RUNA $CASE/a2 $CASE/launch-a2 false pipeline 2" ] ||
     fail "the pick is recorded with its run, account, launcher and the pipeline class: $rec"
-  assert_contains "$(printf '%s' "$rec" | jq -r .why)" "highest weekly score of the accounts that fit, 0.6 on all_models" "the record says why"
+  assert_contains "$(printf '%s' "$rec" | jq -r .why)" "highest weekly score of the accounts that fit, 12.6 on all_models" "the record says why"
   assert_grep "account=$CASE/a2" "$HOME_DIR/state/worker-sizing/pipeline/01RUNA" "the run's pick is kept for its later starts"
   n=$(reads)
 
-  # Mid-run the other account becomes the more under-paced one: the run stays.
-  account "$CASE/a1" 90 300 90 48 - 0.9
+  # Mid-run the other account becomes the higher-scoring one: the run stays.
+  account "$CASE/a1" 90 300 90 12
   launch "$CASE/nm/worktrees/repo/01RUNA" --resume x
   assert_equals "a2 --resume x" "$(tail -1 "$CASE/launched")" "a later start of the same run stays on its account"
   assert_equals "$n" "$(reads)" "a later start reads no quota"
@@ -624,20 +754,20 @@ test_pipeline_run_picks_once_and_keeps_its_account() {
   [ "$(grep -E ' (one|two)$' "$CASE/launched" | cut -d' ' -f1 | sort -u | wc -l | tr -d ' ')" = 1 ] ||
     fail "simultaneous first starts of one run split across accounts: $(cat "$CASE/launched")"
   assert_equals 1 "$(pipeline_records | jq -r 'select(.run == "01RUNC") | .run' | wc -l | tr -d ' ')" "one pick is recorded for the run"
-  pass "a review run picks the most under-paced account where it fits at its first claude start and keeps it for the whole run"
+  pass "a review run picks the highest-ranked account where it fits at its first claude start and keeps it for the whole run"
 }
 
 test_pipeline_falls_back_and_never_stops_a_review() {
   local rec rc
   pipeline_case pipeline-fallback
-  # Both accounts are short: a review cannot wait, so the most under-paced one.
-  account "$CASE/a1" 12 300 90 48 - 0.1
-  account "$CASE/a2" - 0 3 24 - 0.5
+  # Both accounts are short: a review cannot wait, so the highest-ranked one.
+  account "$CASE/a1" 12 300 5 48
+  account "$CASE/a2" - 0 3 24
   launch "$CASE/nm/worktrees/repo/01RUNA"
-  assert_equals "a2 " "$(tail -1 "$CASE/launched")" "with no room anywhere the review runs on the most under-paced account"
+  assert_equals "a2 " "$(tail -1 "$CASE/launched")" "with no room anywhere the review runs on the highest-ranked account"
   rec=$(pipeline_records | tail -1)
   [ "$(printf '%s' "$rec" | jq -r '[.decision, .fallback] | join(" ")')" = "queue false" ] || fail "the record keeps the would-be queue: $rec"
-  assert_contains "$(printf '%s' "$rec" | jq -r .why)" "no account fits now and a review cannot wait, so the most under-paced account, weekly score 0.5 on all_models" "the record says why"
+  assert_contains "$(printf '%s' "$rec" | jq -r .why)" "no account fits now and a review cannot wait, so the highest-ranked account, weekly score 0.42 on all_models" "the record says why"
 
   # No quota can be read: stay on the most recent pick, and say so.
   rm -f "$CASE/a1/quota.json" "$CASE/a2/quota.json"
@@ -665,14 +795,14 @@ test_pipeline_falls_back_and_never_stops_a_review() {
   launch "$CASE/nm/worktrees/repo/01RUNA/sub" -p x; rc=$?
   expect_code 0 "$rc" "claude still starts"
   assert_grep "CLAUDE_CONFIG_DIR=unset" "$CASE/claude-worker" "with no launcher to name, claude on PATH runs"
-  pass "a review never waits or stops: no room runs on the most under-paced account, unreadable quota stays on the most recent pick"
+  pass "a review never waits or stops: no room runs on the highest-ranked account, unreadable quota stays on the most recent pick"
 }
 
 test_pipeline_runs_count_on_their_own_pick() {
   local out
   pipeline_case pipeline-count
-  account "$CASE/a1" 90 300 90 24 - 0.2
-  account "$CASE/a2" - 0 90 48 - 0.6
+  account "$CASE/a1" 90 300 90 48
+  account "$CASE/a2" - 0 90 24
   running_ship gated "$CASE/a1" claude-opus-5-5 0
   printf 'mode=no-mistakes\nbranch=fm/gated\n' >> "$HOME_DIR/state/gated.meta"
   cat > "$FAKEBIN/no-mistakes" <<'SH'
@@ -685,7 +815,7 @@ SH
   out=$(pick cnt-1 2>&1)
   assert_contains "$out" "sizing: no-mistakes run of gated not counted: it has not picked its account yet" "a run before its first claude start is not placed"
   launch "$CASE/nm/worktrees/repo/01RUNA"
-  assert_equals "a2 " "$(tail -1 "$CASE/launched")" "the run picked the under-paced account"
+  assert_equals "a2 " "$(tail -1 "$CASE/launched")" "the run picked the highest-ranked account"
   pick cnt-2 >/dev/null 2>&1
   assert_equals "$CASE/a2" "$(pipeline_record_account)" "the executing run is held on the account it picked, not one the config names"
   [ "$(last_record | jq -r '.running[] | select(.source == "pipeline") | .run')" = 01RUNA ] || fail "the held run is named: $(last_record | jq -c .running)"
@@ -697,6 +827,11 @@ test_fit_picks_the_highest_weekly_score
 test_fit_ranks_unknown_weekly_score_last
 test_an_untouched_five_hour_window_does_not_outrank_the_week
 test_an_account_near_its_weekly_reset_outranks_the_same_leftover
+test_the_last_day_is_a_cliff
+test_todays_accounts_rank_before_a_fresh_week
+test_the_last_day_never_piles_work_past_what_fits
+test_a_planned_reset_inflates_the_ranking_not_the_fit
+test_a_malformed_planned_reset_file_ranks_on_real_figures
 test_fit_tie_picks_the_soonest_weekly_reset
 test_no_fit_queues_until_the_soonest_reset
 test_running_work_is_counted

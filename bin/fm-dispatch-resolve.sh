@@ -100,7 +100,9 @@
 #     fallback: <runner-up rule taken when the picked rule missed its own floor>
 #     reason: <why the status is not clear>
 #     preferred_provider: <family and preference or fallback decision, when applied>
-#     candidate: <harness>:<model> provider=.. scope=.. remaining=..% weeklyScore=.. runway=.. -> eligible | eligible, unranked: <reason> | not eligible: <reason>
+#     candidate: <harness>:<model> provider=.. scope=.. remaining=..% weeklyScore=.. runway=.. [inflated=planned-reset] -> eligible | eligible, unranked: <reason> | not eligible: <reason>
+#        (inflated=planned-reset: the score counts an extra week for a standing
+#        planned-reset mark, bin/fm-planned-reset.sh; quota_weekly owns it)
 #        (with the shared-quota opt-out: <harness>:<model> provider=.. -> eligible (quota ranking off: home declares a single shared quota))
 #     profile: --harness <h> [--model <m>] [--effort <e>]     (status clear only)
 #   Task record: for <data>/<id>/brief.md, where <data> is FM_DATA_OVERRIDE,
@@ -151,6 +153,8 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 
 # shellcheck source=bin/fm-quota-axi-lib.sh
 . "$SCRIPT_DIR/fm-quota-axi-lib.sh"
+# shellcheck source=bin/fm-planned-reset-lib.sh
+. "$SCRIPT_DIR/fm-planned-reset-lib.sh"
 # shellcheck source=bin/fm-control-lib.sh
 . "$SCRIPT_DIR/fm-control-lib.sh"
 # shellcheck source=bin/fm-env-lib.sh
@@ -646,8 +650,10 @@ else
 fi
 
 # ---- resolution: declared gates + quota evidence + argmax, all in jq ------------
+MARKS='[]'
+[ "$SQ" = true ] || MARKS=$(fm_planned_resets_json "$CONFIG") || :
 RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg none_criterion "$DEFAULT_WHEN" --argjson pmap "$PMAP" --argjson sq "$SQ" \
-  --slurpfile resp "$RESP_FILE" --slurpfile rules "$RULES" --slurpfile quota "$QUOTA" "$FM_QUOTA_ROW_JQ$FM_QUOTA_WEEKLY_JQ"'
+  --argjson marks "${MARKS:-[]}" --slurpfile resp "$RESP_FILE" --slurpfile rules "$RULES" --slurpfile quota "$QUOTA" "$FM_QUOTA_ROW_JQ$FM_QUOTA_WEEKLY_JQ"'
   ($resp[0]) as $r | ($rules[0]) as $cfg | ($quota[0]) as $q | ($r.answers.rule) as $a |
   def profiles($v): if ($v | type) == "array" then $v elif ($v | type) == "object" then [$v] else [] end;
   def prov($p; $lane): quota_row($q; $p; $lane);
@@ -674,7 +680,8 @@ RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg non
         end
     end;
   def evidence($rows):
-    $rows | map({scope, status, pct: (.effectivePercentRemaining // null), runway: (.runway.status // null), weeklyScore: .weekly.value});
+    $rows | map({scope, status, pct: (.effectivePercentRemaining // null), runway: (.runway.status // null), weeklyScore: .weekly.value}
+      + (if .weekly.inflated then {inflated: "planned-reset"} else {} end));
   def evaluate($c):
     (provider_of($c)) as $p | (lane_of($c)) as $lane |
     if $sq then
@@ -687,7 +694,8 @@ RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg non
                 else "provider \($p) not in the quota snapshot" end)}
     else
       (prov($p; $lane)) as $prow |
-      (applicable($p; $lane; ($c.model // ""); ($c.quota_scope // null)) | map(. + {weekly: quota_weekly($prow; .)})) as $rows |
+      quota_planned_reset($marks; $prow; [$prow.accountKey // "default"]) as $mark |
+      (applicable($p; $lane; ($c.model // ""); ($c.quota_scope // null)) | map(. + {weekly: quota_weekly($prow; .; $mark)})) as $rows |
       (evidence($rows)) as $bounds |
       (floor_state($c.floor; $p; $lane)) as $profile_floor_state |
       if any($rows[]; (.runway.status // "") == "exhausted_now") then
@@ -722,6 +730,7 @@ RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg non
         ($rows | min_by(.weekly.value)) as $limiting |
         {profile: $c, provider: $p, bounds: $bounds, scope: $limiting.scope, pct: $limiting.effectivePercentRemaining,
          weeklyScore: $limiting.weekly.value, runway: $limiting.runway.status, eligible: true, reason: "ok"}
+        + (if $limiting.weekly.inflated then {inflated: "planned-reset"} else {} end)
       end
     end;
   def rule_at($c):
@@ -824,6 +833,7 @@ TEXT=$(jq -r '
   (.candidates[]? | "  candidate: \(.profile.harness | flat):\(show(.profile.model))"
       + (if .provider then "  provider=\(.provider | flat)" else "" end)
       + (if .scope then "  scope=\(.scope | flat)  remaining=\(show(.pct))%  weeklyScore=\(show(.weeklyScore))  runway=\(show(.runway))" else "" end)
+      + (if .inflated then "  inflated=\(.inflated | flat)" else "" end)
       + (if (.bounds // [] | length) > 1 then "  bounds=" + ([.bounds[] | "\(.scope | flat):\(show(.pct))%/\((.runway // .status) | flat)"] | join(",")) else "" end)
       + "  -> " + (if .unranked then "eligible, unranked: \(.reason | flat): disclosed uncertainty" elif .sq then "eligible (quota ranking off: home declares a single shared quota)" elif .eligible then "eligible" else "not eligible: \(.reason | flat)" end)),
   (if .chosen then "  profile: --harness \(.chosen.profile.harness | shell_arg)"

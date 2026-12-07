@@ -50,55 +50,112 @@ FM_QUOTA_ROW_JQ='
 # per-account readings of bin/fm-account-quota-lib.sh, and bin/fm-quota.sh
 # weekly for the quota-array-dispatch skill). Prepend it to a consumer's
 # program:
-#   quota_weekly($row; $entry)  {value, windows, why} for one
+#   quota_weekly($row; $entry)  {value, windows, why, inflated} for one
 #                               quotaSemantics.effectiveAvailability entry of
 #                               provider row $row; value is a number or null.
-# It is quota-axi's own per-window formula (README "Per-scope selection
-# signal"), read from a --full --json snapshot's per-window pace figures:
-#   S_w   = percentRemaining - burnMultiple * timeRemainingPercent
-#   gap_w = S_w / timeRemainingPercent
-#   value = SUM(gap_w * cycleSeconds) / SUM(cycleSeconds), clamped to
-#           [-100, 100] and rounded to 4 places as quota-axi rounds it
-# over the scope's bounding windows, with two departures from upstream, which
-# ranks by quota-axi's spendPriority over every bounding window:
+#   quota_weekly($row; $entry; $mark)
+#                               the same with a planned-reset mark (below), or
+#                               null for none.
+#   quota_planned_reset($marks; $row; $ids)
+#                               the standing mark for row $row, or null.
+#
+# Per weekly window, read from a --full --json snapshot's pace figures:
+#   d     = days to the window's reset (timeRemainingPercent of cycleSeconds)
+#   w(d)  = 1 + (7 - d) / 6 for 1 <= d <= 7 (1 at a fresh week, 2 a day
+#           out), 1 above 7, and 10 inside the last 24 hours
+#   score = percentRemaining / timeRemainingPercent * w(d)
+#   value = the lowest score of the scope's bounding weekly windows, rounded
+#           to 4 places: a scope is only as usable as its tightest window, so
+#           a Fable scope whose all-models week is empty scores 0 however
+#           much Fable allowance is left.
+# 1 means the allowance left matches the
+# share of the week left; the weight pushes work toward an account whose
+# allowance is about to be thrown away at its reset, and the cliff at one day
+# makes an account's last day outrank everything else.
+# This departs from upstream, which ranks by quota-axi's spendPriority
+# ((percentRemaining - burnMultiple * timeRemainingPercent) /
+# timeRemainingPercent, averaged over every bounding window), in four ways:
 #   - A 5-hour (kind session) window is left out. It caps a short burst and
 #     stays only a yes/no check on whether a job fits now (bin/fm-size.sh
 #     sizes it); the week is the scarce allowance, so it alone ranks. On
 #     7 Dec an untouched 5-hour window's perfect score routed a worker to an
 #     account whose week went overdrawn minutes later.
-#   - A window with nothing used (100% left) is untouched: it is left out
-#     rather than counted as a perfect burn-free score, so a scope whose
-#     only weekly windows are untouched is unknown. Upstream leaves out only
-#     an untriggered one (no reset time).
-# A window with no pace, no time left in its cycle, or no remaining figure,
-# and a disclosed boundConflict, make the scope unknown, as upstream does.
+#   - The past burn is not subtracted: what an account spent so far says
+#     nothing about whether its remaining allowance will be used, which is
+#     only up to how work is routed from now on. On 7 Dec the burn term ranked
+#     a fresh week above two accounts holding 38% and 60% of their weeks with
+#     two and three days to go.
+#   - The reset weight w(d) above, so allowance that is about to expire
+#     ranks first. A job is still started only where it fits on the REAL
+#     figures (bin/fm-size.sh's fit check counts the job, what the account's
+#     running workers still need, and a reserve), so the last-day cliff never
+#     piles more work on an account than its last day holds.
+#   - The tightest window, not the average: averaging let a Fable allowance
+#     with an hour to go outscore an all-models week already at 0%.
+# An untouched week (100% left) is measured like any other (about 1 x w);
+# a window with no time left in its cycle, no cycle length or no remaining
+# figure, and a disclosed boundConflict, make the scope unknown.
+#
+# Planned resets (docs/configuration.md "Planned resets"): when the captain
+# plans to apply a banked weekly reset on an account, everything it has left
+# this week would be thrown away, so while its mark stands every weekly window
+# of that account counts a full extra week as remaining (percentRemaining +
+# 100) in the score, and the result says inflated: true. Only the ranking
+# changes: every fit check reads the real percentRemaining, never this score.
+# $marks is bin/fm-planned-reset-lib.sh's fm_planned_resets_json array, and
+# $ids every name the consumer knows the row's account by (a T3 instance id,
+# quota-axi's accountKey, or `root:<login folder>`). A mark stands for a
+# claude row when one of its ids is in $ids and the row's seven_day reset is
+# within an hour of the reset the mark was set against; once that reset moves
+# (the reset was applied or the week rolled over) the mark no longer matches,
+# so it ends by itself with no timer. fm_planned_resets_json leaves out a
+# mark past its banked reset's expiry or whose banked reset was applied.
 # shellcheck disable=SC2016,SC2034  # jq program text, not shell expansion; read by the sourcing consumers
 FM_QUOTA_WEEKLY_JQ='
-  def quota_weekly($row; $entry):
+  def quota_epoch:
+    if type != "string" then null else
+      (capture("^(?<d>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\\.[0-9]+)?(?<z>Z|[+-][0-9]{2}:?[0-9]{2})$") // null) as $m |
+      if $m == null then null else
+        ($m.d + "Z" | fromdateiso8601) as $t |
+        if $m.z == "Z" then $t else
+          ($m.z | gsub(":"; "")) as $o |
+          (($o[1:3] | tonumber) * 3600 + ($o[3:5] | tonumber) * 60) as $s |
+          if $o[0:1] == "+" then $t - $s else $t + $s end
+        end
+      end
+    end;
+  def quota_planned_reset($marks; $row; $ids):
+    if ($row.provider // "") != "claude" then null else
+      (([$row.windows[]? | select(type == "object" and .id == "seven_day")] | first // {}) | .resetsAt | quota_epoch) as $reset |
+      if $reset == null then null else
+        ([($marks // [])[] | select(any(.ids[]?; . as $id | ($ids | index($id)) != null))
+          | select((.reset | quota_epoch) as $at | $at != null and ($at - $reset | fabs) <= 3600)] | first) // null
+      end
+    end;
+  def quota_weekly($row; $entry; $mark):
+    (if $mark != null then 100 else 0 end) as $extra |
     def left:
       if (.percentRemaining | type) == "number" then .percentRemaining
       elif (.percentUsed | type) == "number" then 100 - .percentUsed
       else null end;
     def paced:
-      (.pace.status // "unknown") != "unknown" and
-      (.pace.burnMultiple | type) == "number" and
       (.pace.timeRemainingPercent | type) == "number" and .pace.timeRemainingPercent > 0 and
       (.pace.cycleSeconds | type) == "number" and .pace.cycleSeconds > 0;
+    def weight:
+      (.pace.timeRemainingPercent * .pace.cycleSeconds / 100 / 86400) as $d |
+      if $d < 1 then 10 elif $d >= 7 then 1 else 1 + (7 - $d) / 6 end;
     [($entry.boundedBy // [])[] as $id |
       (([$row.windows[]? | select(type == "object" and .id == $id)] | first) // {id: $id})
       | select(.kind != "session")] as $weekly |
-    [$weekly[] | select(left != 100)] as $used |
-    ([$used[] | select((left == null) or (paced | not))] | first) as $blocked |
-    if $entry.boundConflict != null then {value: null, windows: [$weekly[].id], why: "bound conflict"}
-    elif ($weekly | length) == 0 then {value: null, windows: [], why: "no weekly bound"}
-    elif $blocked != null then {value: null, windows: [$weekly[].id], why: "\($blocked.id) unmeasurable"}
-    elif ($used | length) == 0 then {value: null, windows: [$weekly[].id], why: "untouched"}
+    ([$weekly[] | select((left == null) or (paced | not))] | first) as $blocked |
+    if $entry.boundConflict != null then {value: null, windows: [$weekly[].id], why: "bound conflict", inflated: false}
+    elif ($weekly | length) == 0 then {value: null, windows: [], why: "no weekly bound", inflated: false}
+    elif $blocked != null then {value: null, windows: [$weekly[].id], why: "\($blocked.id) unmeasurable", inflated: false}
     else
-      (([$used[] | ((left - .pace.burnMultiple * .pace.timeRemainingPercent) / .pace.timeRemainingPercent) * .pace.cycleSeconds] | add)
-        / ([$used[].pace.cycleSeconds] | add)) as $v |
-      {value: ((if $v > 100 then 100 elif $v < -100 then -100 else $v end) * 10000 | round / 10000),
-       windows: [$used[].id], why: null}
+      ([$weekly[] | ((left + $extra) / .pace.timeRemainingPercent) * weight] | min) as $v |
+      {value: ($v * 10000 | round / 10000), windows: [$weekly[].id], why: null, inflated: ($mark != null)}
     end;
+  def quota_weekly($row; $entry): quota_weekly($row; $entry; null);
 '
 
 # fm_quota_axi_version_compatible <version-output>

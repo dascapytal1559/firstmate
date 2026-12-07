@@ -35,8 +35,9 @@ t3_login() {
 }
 
 # WITH_WEEKS: each scope's selection spendPriority is the weekly score the
-# test states; publish it as a weekly window whose pace gives that score under
-# quota-axi's per-window formula, beside an untouched 5-hour window bounding
+# test states; publish it as a weekly window that gives that score under
+# quota_weekly (a whole week left, weight 1, and the score's share of it
+# remaining), beside an untouched 5-hour window bounding
 # every scope, and set quota-axi's own spendPriority to the perfect 1 that
 # untouched window would earn, so a row shows the week's score alone.
 # shellcheck disable=SC2016  # jq program text: its $names are jq variables.
@@ -44,8 +45,8 @@ WITH_WEEKS='
   def with_weeks:
     .providers[] |= (
       .windows = ([{id: "five_hour", kind: "session", percentRemaining: 100}] +
-        [.quotaSemantics.effectiveAvailability[] | {id: "week:\(.scope)", kind: "weekly", percentRemaining: 50,
-          pace: {status: "behind", timeRemainingPercent: 50, cycleSeconds: 604800, burnMultiple: (1 - .selection.spendPriority)}}])
+        [.quotaSemantics.effectiveAvailability[] | {id: "week:\(.scope)", kind: "weekly", percentRemaining: (.selection.spendPriority * 100),
+          pace: {status: "behind", timeRemainingPercent: 100, cycleSeconds: 604800}}])
       | .quotaSemantics.effectiveAvailability |= map(. + {boundedBy: ["five_hour", "week:\(.scope)"], selection: {status: "known", spendPriority: 1}}));
 '
 

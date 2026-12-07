@@ -586,9 +586,9 @@ Upstream: partly ([#8121](https://github.com/kunchenguid/firstmate/pull/8121), m
 
 ### Sized worker starts
 
-Each Claude worker is sized against every account's quota before it starts, and starts on the account where it fits that is most under-paced, or waits for the soonest reset where it fits.
+Each Claude worker is sized against every account's quota before it starts, and starts on the account where it fits whose allowance is most at risk of going unused, or waits for the soonest reset where it fits.
 With `config/worker-sizing.json` set, every Claude ship or scout is sized against each account's 5-hour window, its week, and for Fable work its Fable allowance, counting what the workers and pipeline runs already on that account are still expected to spend.
-Among the accounts where it fits, the pick is the highest weekly score ([ranking by the week](#ranking-by-the-week)), quota-axi's measure of allowance on pace to reach its reset unused, taken over the week alone, while enough is kept back that a worker is rarely cut off midway.
+Among the accounts where it fits, the pick is the highest weekly score ([ranking by the week](#ranking-by-the-week)), taken over the week alone, while enough is kept back that a worker is rarely cut off midway.
 When no account has room, the start waits for the soonest reset where it fits and FirstMate is woken then; a wait over about an hour is reported to the captain.
 The sizing is a script inside the start, printing one short line per account, so it costs FirstMate almost nothing however many workers start in a day.
 Review runs follow the same rule: the review pipeline starts claude through a launcher that sizes each run at its first start and keeps that account for the whole run, so reviews follow the pace through the week instead of sitting on one configured account.
@@ -603,14 +603,18 @@ Upstream: partly ([#8121](https://github.com/kunchenguid/firstmate/pull/8121), t
 
 ### Ranking by the week
 
-When several accounts or models could take a worker, the pick is the one whose weekly allowance is most on track to go unused, never one that only looks fresh because its 5-hour window is untouched.
-Every ranking at a worker's start compares the weekly score: quota-axi's own per-window pace formula (the allowance projected to reach reset unused, divided by the share of the week left) applied to the week alone.
+When several accounts or models could take a worker, the pick is the one whose weekly allowance is most at risk of being thrown away at its reset, never one that only looks fresh because its 5-hour window is untouched.
+Every ranking at a worker's start compares the weekly score: the share of the week's allowance left over the share of the week left, times a weight that grows toward the reset (1 at a fresh week, 2 with a day to go, 10 inside the last 24 hours), over the week alone.
 That covers the Claude account pick in [sized worker starts](#sized-worker-starts), the typed dispatch resolver, and the choice among profiles and declared accounts in the `quota-array-dispatch` skill, which reads the score from `bin/fm-quota.sh weekly`.
 The 5-hour window stays a yes/no check on whether a job fits now: it caps a short burst, while the week is the scarce allowance.
-A week with nothing used yet is unknown rather than a perfect score, and ranks after every measured one.
-An account near its weekly reset already scores higher for the same projected leftover, so there is no separate end-of-week push.
-Upstream ranks by quota-axi's `spendPriority`, which averages every bounding window of a scope, 5-hour windows included; the fork changes only which windows count, and keeps quota-axi's formula and quota-axi itself as they are.
+A fresh, untouched week is measured like any other, about 1.
+The last day's weight never piles more work on an account than it holds, because a job still starts only where it fits on the real figures, counting what the account's running workers still need and a reserve.
+Upstream ranks by quota-axi's `spendPriority`, which subtracts the allowance already burnt at the current pace and averages every bounding window of a scope, 5-hour windows included.
+The fork leaves the 5-hour window out, drops the past-burn term, adds the reset weight, and takes a scope's tightest window rather than the average; quota-axi itself is unchanged.
+What an account spent so far says nothing about whether its remaining allowance will be used, which depends only on where work goes from now on.
 On 7 Dec a worker went to a Gemini model instead of a Claude account because Gemini's untouched 5-hour window scored a perfect 1.00 against the Claude account's 0.82, and Gemini's score went negative within minutes of that one worker starting.
+The same day the burn term ranked a fresh Claude week above two accounts holding 38% and 60% of their weeks with two and three days to go.
+A [planned reset](docs/configuration.md#planned-resets-configclaude-planned-resets) lets the captain mark an account whose allowance he will throw away by applying a banked weekly reset: while the mark stands its score counts a full extra week, so it takes work first, and every place that shows the figure says it is inflated; whether a job fits still reads the real figures, and the mark ends by itself when the banked reset expires or is applied.
 Approved by the captain on 2026-12-07.
 Details: [`quota_weekly`](bin/fm-quota-axi-lib.sh) and [Worker sizing](docs/configuration.md#worker-sizing-configworker-sizingjson).
 

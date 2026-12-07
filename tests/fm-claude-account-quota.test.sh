@@ -35,8 +35,9 @@ t3_login() {
 }
 
 # WITH_WEEKS: each scope's selection spendPriority is the weekly score the
-# test states; publish it as a weekly window whose pace gives that score under
-# quota-axi's per-window formula, beside an untouched 5-hour window bounding
+# test states; publish it as a weekly window that gives that score under
+# quota_weekly (a whole week left, weight 1, and the score's share of it
+# remaining), beside an untouched 5-hour window bounding
 # every scope, and set quota-axi's own spendPriority to the perfect 1 that
 # untouched window would earn, so a row shows the week's score alone.
 # shellcheck disable=SC2016  # jq program text: its $names are jq variables.
@@ -44,8 +45,8 @@ WITH_WEEKS='
   def with_weeks:
     .providers[] |= (
       .windows = ([{id: "five_hour", kind: "session", percentRemaining: 100}] +
-        [.quotaSemantics.effectiveAvailability[] | {id: "week:\(.scope)", kind: "weekly", percentRemaining: 50,
-          pace: {status: "behind", timeRemainingPercent: 50, cycleSeconds: 604800, burnMultiple: (1 - .selection.spendPriority)}}])
+        [.quotaSemantics.effectiveAvailability[] | {id: "week:\(.scope)", kind: "weekly", percentRemaining: (.selection.spendPriority * 100),
+          pace: {status: "behind", timeRemainingPercent: 100, cycleSeconds: 604800}}])
       | .quotaSemantics.effectiveAvailability |= map(. + {boundedBy: ["five_hour", "week:\(.scope)"], selection: {status: "known", spendPriority: 1}}));
 '
 
@@ -207,6 +208,32 @@ test_ordinary_is_measured_from_the_default_root() {
   pass "ordinary is measured from the default ~/.claude root"
 }
 
+test_a_planned_reset_reads_inflated() {
+  local out reset
+  new_case planned
+  account "$CASE/a" 70 0.2
+  account "$CASE/b" 60 0.5
+  # Give each account a real weekly window with a reset time, the week a
+  # planned-reset mark is set against.
+  reset=2026-12-09T02:00:00Z
+  for d in "$CASE/a" "$CASE/b"; do
+    jq --arg r "$reset" '.providers[0] |= (.windows |= map(if .id == "week:all_models" then .id = "seven_day" | .resetsAt = $r else . end)
+      | .quotaSemantics.effectiveAvailability |= map(if .scope == "all_models" then .boundedBy = ["five_hour", "seven_day"] else . end))' \
+      "$d/quota.json" > "$d/quota.json.tmp" && mv "$d/quota.json.tmp" "$d/quota.json"
+  done
+  printf '%s\n%s\n' "$CASE/a" "$CASE/b" > "$HOME_DIR/config/claude-accounts"
+  printf 'a reset=2026-12-09T01:59:59.771Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-07T04:00:00Z words=use a before its reset\n' > "$HOME_DIR/config/claude-planned-resets"
+  out=$(run_tool)
+  assert_contains "$out" "row: $CASE/a  root=$CASE/a  scope=all_models  status=known  remaining=70%  weeklyScore=1.2  inflated=planned-reset  runway=through_reset" \
+    "the marked account's score counts an extra week and says so, its remaining figure real"
+  assert_contains "$out" "row: $CASE/b  root=$CASE/b  scope=all_models  status=known  remaining=60%  weeklyScore=0.5  runway=through_reset" "an unmarked account is unchanged"
+  # The reset moved (applied, or the week rolled over): the mark ends by itself.
+  printf 'a reset=2026-12-02T02:00:00Z expires=2099-01-01T00:00:00Z credits=- set=2026-11-30T04:00:00Z words=use a before its reset\n' > "$HOME_DIR/config/claude-planned-resets"
+  out=$(run_tool)
+  assert_contains "$out" "row: $CASE/a  root=$CASE/a  scope=all_models  status=known  remaining=70%  weeklyScore=0.2  runway=through_reset" "an expired mark inflates nothing"
+  pass "a planned-reset account reads inflated, named as such, until its weekly reset moves"
+}
+
 test_absent_or_malformed_lists_refuse() {
   local out rc
   new_case refuse
@@ -229,5 +256,6 @@ test_projected_runway_prints_its_seconds
 test_a_rate_limited_account_names_the_vendor_reason
 test_ordinary_is_measured_from_the_default_root
 test_absent_or_malformed_lists_refuse
+test_a_planned_reset_reads_inflated
 
 echo "# all fm-claude-account-quota tests passed"

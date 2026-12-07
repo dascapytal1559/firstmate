@@ -799,6 +799,32 @@ write_omp_loaded_markers() {
 
 # --- context digest: absent vs empty vs present -----------------------------
 
+test_planned_resets_add_one_digest_line() {
+  local rec root home fakebin holder_pid without with line
+  rec=$(new_world planned-resets)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  sleep 300 &
+  holder_pid=$!
+  printf '%s\n' "$holder_pid" > "$home/state/.lock"
+
+  without=$(run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  printf '# note\nfmTestNoSuchInstance reset=2099-01-01T00:00:00Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-07T04:00:00Z words=use it before the reset\n' \
+    > "$home/config/claude-planned-resets"
+  with=$(run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  kill "$holder_pid" 2>/dev/null || true
+  wait "$holder_pid" 2>/dev/null || true
+
+  assert_not_contains "$without" "PLANNED RESETS" "a home with no marks gained a planned-reset line"
+  line="PLANNED RESETS: fmTestNoSuchInstance (no current reading; marked until 2099-01-01T00:00:00Z) - these Claude accounts' weekly scores read inflated ON PURPOSE: the captain plans to apply a banked weekly reset on each before it expires, so their allowance left this week would be thrown away. Not a bug; fit checks still use real figures. bin/fm-planned-reset.sh list"
+  assert_contains "$with" "$line" "a marked account is not named in the digest"
+  [ "$(printf '%s\n' "$with" | grep -Fxc "$line")" = 1 ] || fail 'the planned-reset line was repeated'
+  pass 'planned resets add one digest line naming the marked accounts and why they read high'
+}
+
 test_pr_follow_guidance_is_opt_in() {
   local rec root home fakebin holder_pid disabled enabled restored guidance
   rec=$(new_world pr-follow-guidance)
@@ -4334,6 +4360,7 @@ EOF
   pass "session start settles nothing while away, under the daemon flag, after an unfinished preview, or read-only, and settles under a quiet record"
 }
 
+test_planned_resets_add_one_digest_line
 test_pr_follow_guidance_is_opt_in
 test_context_digest_absent_empty_present
 test_context_digest_prints_shared_preferences

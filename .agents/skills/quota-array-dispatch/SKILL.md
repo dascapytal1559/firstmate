@@ -148,11 +148,9 @@ Do not invent a generic percentage floor, and honor an explicit captain floor fo
 ## Rank by weekly score
 
 A candidate's weekly score is the weekly score of its limiting (lowest) applicable scope.
-It is quota-axi's own per-window formula applied to the scope's weekly windows alone; `quota_weekly` in [`bin/fm-quota-axi-lib.sh`](../../../bin/fm-quota-axi-lib.sh) owns it.
-Upstream ranks by quota-axi's `spendPriority`, which averages every bounding window of a scope, 5-hour windows included.
-This fork leaves the 5-hour window out of the ranking: the week is the scarce allowance, and the 5-hour window only caps a short burst, so it stays a yes/no check through the gates above (and through sizing for Claude).
-On 7 Dec an untouched 5-hour window's perfect score routed a worker to an account whose week went overdrawn within minutes.
-An account near its weekly reset already scores higher for the same projected leftover, so no extra urgency rule applies.
+It is the share of the week's allowance left over the share of the week left, weighted toward the reset (10 inside the last 24 hours), over the scope's weekly windows alone; `quota_weekly` in [`bin/fm-quota-axi-lib.sh`](../../../bin/fm-quota-axi-lib.sh) owns it and why it departs from quota-axi's `spendPriority`.
+The 5-hour window stays out of the ranking: the week is the scarce allowance, and the 5-hour window only caps a short burst, so it stays a yes/no check through the gates above (and through sizing for Claude).
+A score printed with `inflated=planned-reset` counts an extra week on purpose, because the captain plans to apply a banked weekly reset on that account ([Planned resets](../../../docs/configuration.md#planned-resets-configclaude-planned-resets)); rank by it as printed, and judge the gates on the real remaining figures beside it.
 
 Among candidates that pass all three gates, first apply the optional top-level `preferred_provider` from `config/crew-dispatch.json`.
 Its schema is owned by [Crew dispatch profiles](../../../docs/configuration.md#crew-dispatch-profiles-configcrew-dispatchjson).
@@ -166,10 +164,10 @@ With the field absent, keep the existing candidate set unchanged.
 Print the preferred-family decision, including the reason for any fallback.
 
 Within the resulting candidate set, pick the highest known weekly score.
-A higher known scalar is better: positive means paid allowance is on track to reach reset unused, `0` is exact utilization, and negative means overdrawn against the reset clock.
+A higher known scalar is better: it grows with the allowance left for the time left and with nearness to the reset, and `0` means nothing is left.
 Rank only from comparable known scalars.
-Never treat an absent, `unknown`, or unmeasurable weekly score as zero or as healthy; `0` means exact utilization, a different claim from unknown.
-An untouched week is unknown, never a perfect score.
+Never treat an absent, `unknown`, or unmeasurable weekly score as zero or as healthy; `0` means nothing is left, a different claim from unknown.
+An untouched week is measured, about 1.
 An unknown weekly score keeps the candidate eligible with disclosed uncertainty.
 Prefer known viable evidence when otherwise comparable.
 After the permitted TOON-to-JSON fallback, escalate to Firstmate instead of routing if no candidate can be ranked or runway uncertainty prevents proving the feasibility floor for any candidate that could be selected.
