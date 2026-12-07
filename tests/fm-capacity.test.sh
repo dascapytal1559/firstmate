@@ -506,6 +506,15 @@ SH
   doc=$(capacity_doc "$home" "$fakebin")
   assert_equals 'present|{"provider":"claude","runway":"projected_exhaustion"}' \
     "$(printf '%s\n' "$doc" | jq -c -r '"\(.captain)|\(.quota | tojson)"')" "recent input must read present, quota its all-models runway"
+  # Several Claude accounts: another account's lane row sorts first, but the
+  # published runway is the standing account's, the default row.
+  cat > "$fakebin/quota-axi" <<'SH'
+#!/usr/bin/env bash
+echo '{"schemaVersion":6,"providers":[{"provider":"claude","accountKey":"claudesecond","quotaSemantics":{"effectiveAvailability":[{"scope":"all_models","runway":{"status":"exhausted_now"}}]}},{"provider":"claude","accountKey":"default","quotaSemantics":{"effectiveAvailability":[{"scope":"all_models","runway":{"status":"through_reset"}}]}}]}'
+SH
+  doc=$(capacity_doc "$home" "$fakebin")
+  assert_equals 'through_reset' "$(printf '%s\n' "$doc" | jq -r '.quota.runway')" \
+    "the standing account's runway is published, not another account's lane"
   printf '%s\n' 900000000000 > "$fakebin/idle-ns"
   doc=$(capacity_doc "$home" "$fakebin")
   assert_equals idle "$(printf '%s\n' "$doc" | jq -r .captain)" "old input must read idle"

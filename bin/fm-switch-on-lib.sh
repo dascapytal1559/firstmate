@@ -249,8 +249,8 @@ fm_switch_on_items() {  # <line> <task-id> [<project>]
   if [ -d "$dir" ]; then
     for file in "$dir"/*; do
       [ -f "$file" ] && [ ! -L "$file" ] || continue
-      first=$(head -n 1 "$file" 2>/dev/null) || continue
-      case "$first" in target:*) ;; *) continue ;; esac
+      first=$(awk '{ sub(/\r$/, "") } /^[[:space:]]*$/ { next } { print; exit }' "$file" 2>/dev/null) || continue
+      case "$first" in target:*|label:*) ;; *) continue ;; esac
       case "$seen" in
         *",$(basename "$file"),"*) ;;
         *)

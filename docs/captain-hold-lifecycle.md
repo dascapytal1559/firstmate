@@ -70,7 +70,7 @@ Repeat and edge cases:
 - Retries of an active hold preserve its hold-set timestamp.
 - Re-holding released work starts a new timestamped lifecycle.
 - A closed task is refused rather than reopened.
-- `--until` stores the captain's own deferral date through tasks-axi's date gate.
+- `--until` stores the captain's own deferral date through tasks-axi's date gate; the date must come after today, so a call is never marked put off to a date that has already come.
 - `--origin` resolves the backend origin identity before writing the hold-set stamp.
   The association lives on its own `Captain hold origin:` body line; [completion inventory checks](#recording-a-reviewed-inventory-complete) own how it is verified.
   The ordering above prevents an interrupted or refused backend hold from publishing the new association, even when an old captain hold is still active or date-expired.
@@ -97,8 +97,10 @@ It exists because a fresh session read a report written before his answer and as
 - The answered calls are the rows of the backlog and of its Done archive that carry a resolution record of his words, closed or released; a reconciliation record is not his words and does not count.
 - The comparison is a wording score, and [`bin/fm-answered-calls-lib.sh`](../bin/fm-answered-calls-lib.sh) owns which rows count and how they are scored.
   The refusal line in `bin/fm-captain-hold.sh` was set from a replay of a month of real calls: it fired on 3 of 306, one true repeat and two near-twins asked minutes apart, and every repeat wording the trial sessions wrote scored over it.
+  A call that names a URL or a `#number` never matches one that names only others, so a question about one pull request is not refused for his answer on another.
 - A refusal writes nothing and prints each matched call's question, his recorded words, when and in which file he gave them, and his words on later answered rows that name it, so a reader cannot take his first answer for his last.
 - The task's own id is skipped only while its row is live, because a new row under an archived answered call's id is that call asked again.
+  Even while it is live, holding it again with a question he already answered on it is refused: each answer's record keeps the question on a `Question asked:` line, since `answer --release` clears the reason from the row.
 - `--new-question` lets a call that truly differs go ahead and records how it differs, with the ids it matched, on the task.
 - On a backend with no markdown backlog, or when the rows cannot be read, the hold goes ahead with a notice: the check never stands between the captain and a question.
 
@@ -122,7 +124,7 @@ With [answer words enabled](configuration.md#answer-words-confighold-answer-word
 A quiet record is a present captain and does not refuse.
 It then works in this order:
 
-1. It durably writes a resolution block carrying the UTC time it was recorded, the decision digest, and a `Resolution mode:`.
+1. It durably writes a resolution block carrying the UTC time it was recorded, the decision digest, a `Resolution mode:`, and the stored hold reason it answers on a `Question asked:` line.
    With answer words enabled, a non-reconciled block also ends with at most one single-line `Selected answer:` field for readers of answered calls.
    `bin/fm-captain-hold.sh --help` owns how that value is chosen and when it is absent.
 2. It retains the leading hold-set stamp until the selected `tasks-axi done` or `tasks-axi unhold` transition succeeds.

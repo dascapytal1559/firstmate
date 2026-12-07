@@ -354,6 +354,13 @@ test_steer_without_key_warns_about_open_keys() {
   assert_contains "$warn" "bin/fm-send.sh t4 --resolve-key <key>" "the warning did not say how to close one"
   grep -F 'resolved' "$home/state/t4.status" >/dev/null && fail "a warned steer closed a decision"
 
+  # A script's own fixed message is never a steer that answers a call, so it
+  # draws no warning that would land in that script's output.
+  FM_SEND_MACHINE=1 run_send_err "$fb" "$home" "$log" "$dir/err" t4 "a machine wake"; rc=$?
+  expect_code 0 "$rc" "a machine message to a task with open keys must be sent"
+  [ -e "$home/state/t4.inbox/002.msg" ] || fail "the machine message was not delivered"
+  grep -F 'warning:' "$dir/err" >/dev/null && fail "a machine message drew the open-keys warning: $(cat "$dir/err")"
+
   # A send that fails prints its own error, never the warning in its place.
   fm_write_meta "$home/state/t6.meta" "window=sess:fm-t6" "kind=ship"
   printf 'blocked [key=creds]: need the deploy token\n' > "$home/state/t6.status"

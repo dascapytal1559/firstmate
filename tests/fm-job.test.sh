@@ -577,6 +577,60 @@ test_contention_wakes_firstmate_once_per_queue_and_idle_holder() {
   pass "a queue behind a job's lock and an idle placeholder holding it wake firstmate once each, naming holder and waiters"
 }
 
+# A queue that outlasts its holder is a new episode: once the lock passes to a
+# job that was waiting, the job still queued behind the new holder is raised
+# again, naming that holder, though the queue never cleared (6 December: a
+# second holder can keep the rest waiting until their lock gives up).
+test_contention_raises_a_queue_again_when_its_holder_changes() {
+  local h wrap lock r1 r2 r3 out i holder next
+  wrap=$(lock_wrapper)
+  if [ -z "$wrap" ]; then
+    pass "contention: no lockf or flock on this host; a change of holder is not exercised"
+    return 0
+  fi
+  h=$(new_home contention-handover)
+  fm_write_meta "$h/state/t2.meta" "window=sess:fm-t2" "kind=ship" "harness=claude" "worktree=$h/wt"
+  fm_write_meta "$h/state/t3.meta" "window=sess:fm-t3" "kind=ship" "harness=claude" "worktree=$h/wt"
+  lock="$h/heavy.lock"
+  # shellcheck disable=SC2086 # $wrap is the wrapper and its flag
+  job "$h" start t1 -- $wrap "$lock" sleep 30 >/dev/null || fail "first holder job did not start"
+  r1=$(rec "$h" 1)
+  wait_lock_child "$r1" || fail "the first holder never took the lock"
+  remember_runner "$r1"
+  for i in 2 3; do
+    # shellcheck disable=SC2086
+    job "$h" start "t$i" -- $wrap "$lock" sleep 30 >/dev/null || fail "waiter job t$i did not start"
+  done
+  r2="$h/state/t2.jobs/1/record"
+  r3="$h/state/t3.jobs/1/record"
+  for ((i = 0; i < 50; i++)); do
+    [ -n "$(field "$r2" command_pgid)" ] && [ -n "$(field "$r3" command_pgid)" ] && break
+    sleep 0.1
+  done
+  remember_runner "$r2"
+  remember_runner "$r3"
+  sleep 1.5
+  out=$(FM_JOB_LOCK_WAIT_ALERT=1 job "$h" contention) || fail "the first contention check failed"
+  assert_contains "$out" "$lock is held by task t1 job 1 for " "the queue is raised naming its first holder"
+  job "$h" stop t1 1 >/dev/null || fail "first holder job did not stop"
+  holder=
+  for ((i = 0; i < 50; i++)); do
+    if [ -n "$(pgrep -P "$(field "$r2" command_pgid)" 2>/dev/null)" ]; then holder=t2 next=t3; break; fi
+    if [ -n "$(pgrep -P "$(field "$r3" command_pgid)" 2>/dev/null)" ]; then holder=t3 next=t2; break; fi
+    sleep 0.1
+  done
+  [ -n "$holder" ] || fail "neither waiter took the lock once its holder stopped"
+  sleep 1.5
+  out=$(FM_JOB_LOCK_WAIT_ALERT=1 job "$h" contention) || fail "the contention check after the handover failed"
+  assert_contains "$out" "workers are queued behind a shared lock: $lock is held by task $holder job 1 for " "the queue is raised again naming the new holder"
+  assert_contains "$out" "; waiting: task $next job 1 " "the raised queue names the job still waiting"
+  out=$(FM_JOB_LOCK_WAIT_ALERT=1 job "$h" contention) || fail "a repeat contention check failed"
+  assert_equals "" "$out" "the new holder's queue is raised once while it lasts"
+  job "$h" stop t2 1 >/dev/null || fail "t2 job did not stop"
+  job "$h" stop t3 1 >/dev/null || fail "t3 job did not stop"
+  pass "a queue that passes to a new holder is raised again, naming that holder"
+}
+
 # A lock held and waited on only outside this home's jobs is not this home's to
 # coordinate: nothing is listed or raised for it.
 test_contention_ignores_locks_outside_this_homes_jobs() {
@@ -802,6 +856,7 @@ test_deliver_waits_for_a_follower_to_take_the_result
 test_follow_ends_at_its_bound_and_leaves_the_result_for_deliver
 test_now_tells_a_job_waiting_for_its_lock_from_a_running_one
 test_contention_wakes_firstmate_once_per_queue_and_idle_holder
+test_contention_raises_a_queue_again_when_its_holder_changes
 test_contention_ignores_locks_outside_this_homes_jobs
 test_unknown_task_refused
 test_firstmate_job_runs_detached_with_a_named_log

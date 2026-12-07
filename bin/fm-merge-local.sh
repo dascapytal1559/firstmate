@@ -232,13 +232,6 @@ if ! screen_refusal=$(fm_screen_check_gate "$(basename "$PROJ")" "$PROJ" "$befor
   echo "error: task $ID is not landed: $screen_refusal" >&2
   exit 1
 fi
-# Nothing lands half done: every switch-on the ready report names must already
-# be applied (bin/fm-switch-on-lib.sh owns the declaration and the test).
-if ! switch_on_refusal=$(fm_switch_on_landing_gate "$ID" "$READY_LINE" "$PROJ" \
-  "bin/fm-merge-local.sh $ID${EXPECTED_HEAD:+ --expected-head $EXPECTED_HEAD}"); then
-  echo "error: $switch_on_refusal" >&2
-  exit 1
-fi
 SCREEN_CHECK_APPLIED=0
 fm_screen_check_touches "$(basename "$PROJ")" "$PROJ" "$before" "$MERGE_HEAD" >/dev/null && SCREEN_CHECK_APPLIED=1
 
@@ -265,6 +258,13 @@ if [ -n "$EXPECTED_HEAD" ]; then
   fi
 elif [ "$YOLO" != on ]; then
   echo "error: task $ID lands on the captain's approval of one commit; pass --expected-head <full-commit-id> naming the commit he approved (the newest ready report names $MERGE_HEAD)" >&2
+  exit 1
+fi
+# Nothing lands half done: every switch-on the ready report names must already
+# be applied (bin/fm-switch-on-lib.sh owns the declaration and the test).
+if ! switch_on_refusal=$(fm_switch_on_landing_gate "$ID" "$READY_LINE" "$PROJ" \
+  "bin/fm-merge-local.sh $ID${EXPECTED_HEAD:+ --expected-head $EXPECTED_HEAD}"); then
+  echo "error: $switch_on_refusal" >&2
   exit 1
 fi
 # Recheck after the approval read. Git's ref transaction below verifies and

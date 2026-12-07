@@ -233,8 +233,9 @@
 # direction). A send without the flag never closes anything: a routine steer,
 # working:, or done: event still cannot clear a captain decision. A text send
 # without it to a task holding open keys of its own still sends, and once it
-# is delivered prints one warning on stderr naming those keys and the close.
-# The flag is
+# is delivered prints one warning on stderr naming those keys and the close;
+# a script sending its own fixed message, never a steer that could answer a
+# call, sets FM_SEND_MACHINE=1 and gets no warning. The flag is
 # refused with --key, with an explicit backend target (no task ledger in this
 # home), and with an empty message.
 #
@@ -844,7 +845,7 @@ FM_SEND_OPEN_KEYS_WARNING=
 fm_send_warn_open_keys() {
   [ -z "$FM_SEND_OPEN_KEYS_WARNING" ] || printf '%s\n' "$FM_SEND_OPEN_KEYS_WARNING" >&2
 }
-if [ -z "$RESOLVE_KEYS" ] && [ -n "$TARGET_SELECTOR" ] && [ -n "$TARGET_META" ] && [ "${1:-}" != "--key" ]; then
+if [ -z "$RESOLVE_KEYS" ] && [ "${FM_SEND_MACHINE:-0}" != 1 ] && [ -n "$TARGET_SELECTOR" ] && [ -n "$TARGET_META" ] && [ "${1:-}" != "--key" ]; then
   warn_task=$(fm_send_id_from_meta "$TARGET_META")
   warn_keys=$(status_own_open_decisions "$STATE/$warn_task.status" 2>/dev/null | cut -f1 | awk 'NF' | paste -sd ' ' -) || warn_keys=
   [ -z "$warn_keys" ] \

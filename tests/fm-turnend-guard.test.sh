@@ -1849,6 +1849,23 @@ test_hook_claude_mode_blocks_on_stuck_generation_claim() {
   pass "fm-turnend-guard --claude: a stuck generation claim no longer allows a blind stop"
 }
 
+# The one-time attended alarm names what needs the watcher, as the block banner
+# does: a home whose only need is a job of firstmate's own still to report must
+# not be told relay polling is active.
+test_hook_claude_mode_terminal_alarm_names_firstmate_job() {
+  local dir out status
+  dir=$(make_primary_dir "$TMP_ROOT/hook-claude-terminal-own-job")
+  mkdir -p "$dir/state/firstmate-jobs/1"
+  printf 'owner=firstmate\njob=1\nstarted=100\n' > "$dir/state/firstmate-jobs/1/record"
+  seed_claude_failure "$dir"
+  seed_claude_budget "$dir" 4 3
+  out=$(FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=200 run_hook_claude "$dir" true); status=$?
+  expect_code 0 "$status" "the verified attended fail-open ends the turn"
+  assert_contains "$out" "FIRSTMATE SUPERVISION IS GENUINELY DOWN: 1 job(s) of firstmate's own still to report," "the terminal alarm must name the job of firstmate's own"
+  assert_not_contains "$out" "X-mode relay polling" "a job-only terminal alarm must not be misreported as relay polling"
+  pass "fm-turnend-guard --claude: the terminal alarm names a job of firstmate's own"
+}
+
 # The same abandoned claim on the terminal path: stepping aside for it allowed the
 # stop silently AND spent no attended alarm, so a genuinely broken automatic
 # mechanism stayed invisible. The guard must clear the claim and finish instead.
@@ -2762,6 +2779,7 @@ test_hook_claude_mode_blocks_on_stuck_arming_claim
 test_hook_claude_mode_allows_on_open_generation_claim
 test_hook_claude_mode_blocks_on_stuck_generation_claim
 test_hook_claude_mode_terminal_fail_open_clears_abandoned_claim
+test_hook_claude_mode_terminal_alarm_names_firstmate_job
 test_hook_claude_mode_preserves_fresh_failed_progression
 test_hook_claude_mode_integrated_monotonic_fail_open
 test_hook_claude_mode_frozen_epoch_reaches_bounded_fail_open

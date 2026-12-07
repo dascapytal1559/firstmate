@@ -82,12 +82,15 @@
 # locks    Print every lock a running job of this home (a worker's or
 #          firstmate's) waits on or holds: who holds it and for how long, and
 #          each waiter with how long it has waited, whether or not the waiter
-#          is a job. A holder whose guarded command has been only a sleep or a
-#          cat (under at most shells) for FM_JOB_LOCK_IDLE_ALERT seconds
-#          (default 300) is marked an idle placeholder. One process-table read
-#          serves now, locks, and contention, so the three never disagree on
-#          who waits; lock_scan below owns how a wrapper, its lock file, and
-#          its owner are read. Read-only.
+#          is a job. A holder whose guarded command runs only sleeps or cats
+#          (under at most shells), the youngest started FM_JOB_LOCK_IDLE_ALERT
+#          seconds ago or more (default 300), is marked an idle placeholder. A
+#          process-table read cannot see what a shell ran between its sleeps,
+#          so a loop of short sleeps reads as busy rather than risk marking a
+#          test script that pauses between steps; a queue behind it is still
+#          raised. One process-table read serves now, locks, and contention,
+#          so the three never disagree on who waits; lock_scan below owns how
+#          a wrapper, its lock file, and its owner are read. Read-only.
 # contention
 #          Firstmate's watcher runs this on every cycle while any job record
 #          exists. It raises a lock that blocks this home's work as a durable
@@ -98,7 +101,9 @@
 #          the holder is a job of this home or a job of this home waits behind
 #          it. Each reason says what firstmate can do. Each is raised once
 #          while it lasts (remembered in state/.job-lock-alerts) and again only
-#          after it clears and recurs. A lock held or waited on only outside
+#          after it clears and recurs; a queue counts as a new one whenever its
+#          lock passes to another holder, so a queue that outlasts one holder
+#          is raised again for the next. A lock held or waited on only outside
 #          this home's jobs is never raised.
 # detached Exit 0 when the calling process runs inside a job this script
 #          started and is still running: the runner gives its command
@@ -767,8 +772,10 @@ lock_report() {
             ourwait++
             if (R_secs[x] + 0 > longest) longest = R_secs[x] + 0
           }
+          ids = ""
+          for (i = 1; i <= nh[l]; i++) ids = ids (ids == "" ? "" : ",") R_id[H[l, i]]
           if (longest >= wait_alert)
-            printf "queue:%s\tcheck: workers are queued behind a shared lock: %s is held by %s; waiting: %s. Unblock them: ask the holder to finish or release it, or tell the waiters to stop waiting and come back later (bin/fm-job.sh locks shows the queue now)\n", l, l, holders(l), waiters(l)
+            printf "queue:%s:%s\tcheck: workers are queued behind a shared lock: %s is held by %s; waiting: %s. Unblock them: ask the holder to finish or release it, or tell the waiters to stop waiting and come back later (bin/fm-job.sh locks shows the queue now)\n", ids, l, l, holders(l), waiters(l)
           for (i = 1; i <= nh[l]; i++) {
             x = H[l, i]
             # An idle holder outside this home matters only to a job of ours waiting behind it.

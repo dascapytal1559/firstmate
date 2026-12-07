@@ -137,6 +137,7 @@ test_fit_picks_the_highest_weekly_score() {
   expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
   assert_equals "$CASE/a1" "$out" "stdout is the under-paced account, though the over-paced one resets sooner"
   assert_contains "$(cat "$CASE/err")" "sizing: $CASE/a1 (small) | 5h 50-0 held-10 reserve, needs 8: ok | week 50-0 held-2 reserve, needs 0.8: ok | 0 running | weekly score 0.4 (all_models)" "one line per account, with its weekly score"
+  assert_contains "$(cat "$CASE/err")" "sizing: $CASE/a2 (big) | 5h not reported, unchecked | week 50-0 held-2 reserve, needs 0.6: ok" "a reading with no 5-hour window says that window went unchecked"
   assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/a1 - fits; highest weekly score of the accounts that fit, 0.4 on all_models" "the decision line names the pick and its weekly score"
   [ "$(wc -l < "$CASE/err" | tr -d ' ')" = 3 ] || fail "two accounts print three lines: $(cat "$CASE/err")"
   [ "$(last_record | jq -r '[.event, .decision, .account, .class.match, .lines, .weekly.value, .weekly.scope] | join(" ")')" = "start start $CASE/a1 exact 3 0.4 all_models" ] ||

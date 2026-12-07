@@ -109,6 +109,23 @@ fm_supervision_status() {
   return 0
 }
 
+# fm_supervision_need_desc: print what needs a watcher, as the counts
+# fm_supervision_status set name it, for every banner that says why
+# supervision matters, so they all name the same need.
+fm_supervision_need_desc() {
+  if [ "${FM_SUP_IN_FLIGHT:-0}" -gt 0 ]; then
+    printf '%s task(s) in flight\n' "$FM_SUP_IN_FLIGHT"
+  elif [ "${FM_SUP_SOURCES:-0}" -gt 0 ]; then
+    printf '%s process-event source(s) registered\n' "$FM_SUP_SOURCES"
+  elif [ "${FM_SUP_CHECKS:-0}" -gt 0 ]; then
+    printf '%s registered custom check(s)\n' "$FM_SUP_CHECKS"
+  elif [ "${FM_SUP_JOBS:-0}" -gt 0 ]; then
+    printf "%s job(s) of firstmate's own still to report\n" "$FM_SUP_JOBS"
+  else
+    printf '%s\n' 'X-mode relay polling needs supervision'
+  fi
+}
+
 # fm_supervision_needed <state-dir> [grace-seconds]
 # Exit 0 (true) exactly when the home needs a watcher.
 fm_supervision_needed() {

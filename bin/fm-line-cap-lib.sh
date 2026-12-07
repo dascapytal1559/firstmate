@@ -94,32 +94,38 @@ _fm_options_first() {
   [ "$FM_OPTIONS_START" -ge 0 ] && [ "$FM_OPTIONS_START" -le "$at" ] || FM_OPTIONS_START=$at
 }
 
-# fm_cap_decision_var <line> [<max>]: the cut for a line that carries a call -
-# an open decision or blocker, a captain call's question - put in
-# FM_LINE_CAP_LINE. It never cuts the call's options: a line at or under <max>
-# is kept whole, and a longer line that offers options (fm_options_start_var)
-# may run to twice <max>, its context before the options shortened first, to no
-# less than half of <max>, with " [...] " where context was cut, and the options
-# cut at their end only when they alone outrun that room. A longer line with no
-# options this rule can see is cut as fm_cap_line_var cuts it.
+# fm_cap_decision_var <line> [<max>] [<options-start>]: the cut for a line that
+# carries a call - an open decision or blocker, a captain call's question - put
+# in FM_LINE_CAP_LINE. It never cuts the call's options: a line at or under
+# <max> is kept whole, and a longer line that offers options may run to twice
+# <max>, its context before the options shortened first, to no less than half
+# of <max>, with " [...] " where context was cut, and the options cut at their
+# end only when they alone outrun that room. A longer line with no options is
+# cut as fm_cap_line_var cuts it. A caller that built <line> around the call
+# passes where in it the call's options start (-1 for none), found by
+# fm_options_start_var over the call alone, so other text on the line is never
+# read as the options; without it the whole line is searched.
 fm_cap_decision_var() {
-  local line=$1 max=${2:-$FM_LINE_CAP_DEFAULT} total lede opts keep min sep=' [...] '
+  local line=$1 max=${2:-$FM_LINE_CAP_DEFAULT} start=${3-} total lede opts keep min sep=' [...] '
   total=$((max * 2))
   if [ "${#line}" -le "$max" ]; then
     FM_LINE_CAP_LINE=$line
     return 0
   fi
-  fm_options_start_var "$line"
-  if [ "$FM_OPTIONS_START" -lt 0 ]; then
+  if [ -z "$start" ]; then
+    fm_options_start_var "$line"
+    start=$FM_OPTIONS_START
+  fi
+  if [ "$start" -lt 0 ]; then
     fm_cap_line_var "$line" "$max"
     return 0
   fi
-  if [ "${#line}" -le "$total" ] || [ "$FM_OPTIONS_START" -eq 0 ]; then
+  if [ "${#line}" -le "$total" ] || [ "$start" -eq 0 ]; then
     fm_cap_line_var "$line" "$total"
     return 0
   fi
-  lede=${line:0:$FM_OPTIONS_START}
-  opts=${line:$FM_OPTIONS_START}
+  lede=${line:0:$start}
+  opts=${line:$start}
   min=$((max / 2))
   keep=$((total - ${#sep} - ${#opts}))
   if [ "${#lede}" -le "$min" ]; then

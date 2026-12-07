@@ -56,7 +56,8 @@
 #      >= size: the 5-hour window (reserve.five_hour), the week
 #      (reserve.weekly), and for a Fable job the Fable allowance
 #      (reserve.weekly, at the plan's fable_weekly rate, else its weekly rate).
-#      A plan without a 5-hour rate leaves that window unsized.
+#      A plan without a 5-hour rate leaves that window unsized, and a reading
+#      with no 5-hour window leaves it unchecked; the sizing line says which.
 #   5. The pick is the account that fits with the highest weekly score on its
 #      limiting scope: quota-axi's own per-window formula for allowance on
 #      pace to reach reset unused (positive under-paced, 0 on pace, negative
@@ -321,7 +322,7 @@ JQ_DECIDE="$JQ_DEFS"'
         {limit: "5h", left: $r.five.left, held: $held, reserve: $cfg.reserve.five_hour, need: $need,
          ok: ($r.five.left - $held - $cfg.reserve.five_hour >= $need)})
      elif $r.five != null then {limit: "5h", unsized: true, left: $r.five.left, ok: true}
-     else empty end),
+     else {limit: "5h", unreported: true, ok: true} end),
     (($c.p90 * rate($a.plan; "weekly"; $req.family)) as $need |
      ([$h[] | .rem * rate($a.plan; "weekly"; .family)] | add // 0) as $held |
      {limit: "week", left: $r.week.left, held: $held, reserve: $cfg.reserve.weekly, need: $need,
@@ -358,7 +359,8 @@ JQ_DECIDE="$JQ_DEFS"'
     "sizing: \($e.id) (\($e.plan))" +
     (if $e.measured | not then " | not measured: \($e.reading.why)"
      else ([$e.checks[] |
-        if .unsized then " | \(.limit) \(.left | r1)% left, unsized"
+        if .unreported then " | \(.limit) not reported, unchecked"
+        elif .unsized then " | \(.limit) \(.left | r1)% left, unsized"
         else " | \(.limit) \(.left | r1)-\(.held | r1) held-\(.reserve) reserve, needs \(.need | r1)\(if .rate == "weekly" then " (weekly rate)" else "" end): \(if .ok then "ok" else "short" end)" end] | join("")) +
        " | \($e.running) running | weekly score \($e.weekly | sp)\(if $e.weekly.scope then " (\($e.weekly.scope))" else "" end)" end);
   [$acc[] | evaluate(.)] as $ev |

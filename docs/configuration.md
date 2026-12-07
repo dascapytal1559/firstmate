@@ -2008,7 +2008,7 @@ Which readings count:
 - `bin/fm-quota.sh --instance <id>` or `--login claude:<dir>` reads one account; its header owns every option.
 
 Each reading keeps its real age, shown in quota-axi's output as `reused` and `last refreshed <time>`.
-A reading older than `FM_QUOTA_MAX_AGE` seconds (default 600, two missed T3 refreshes), one T3 marked unavailable, and one whose windows cannot be named are left out.
+A reading older than `FM_QUOTA_MAX_AGE` seconds (default 600, two missed T3 refreshes), one T3 marked unavailable, one whose windows cannot be named, and one with a window whose reset time has passed or cannot be read are left out, each on its own, so the provider's other accounts still answer.
 quota-axi then reports that account unavailable (`not_in_snapshot`), never as a fresh figure, and a `fm-quota: <reason>` line on standard error says why.
 When T3 Code is not running, its readings age past the limit and every provider becomes unknown.
 There is no fallback to a live vendor read: an unknown reading stays unknown, and each reader handles it as it handles any account it cannot measure.

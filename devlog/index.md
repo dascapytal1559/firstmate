@@ -2926,7 +2926,8 @@ What was built:
   A job whose runner is gone without a result is reported as lost on that same cycle, so no watch waits for a deadline, and firstmate's own jobs need no separate finish watch.
 - A home with such a job still to report keeps its supervision on even when no worker is running, and the new session's start lists the job while it runs, since it belongs to no worker task.
 - `fm-job.sh detached` lets a build or release script refuse to run unless it was started this way, which turns the written rule into a check the script makes itself.
-- The always-loaded rules and the watch guide now say to start such a command only through the launcher.
+- The watch guide now says to start such a command only through the launcher.
+  The same line added to the always-loaded rules was taken out again, because it pushed them over their size ceiling; a build or release script that calls `fm-job.sh detached` enforces it itself.
 
 The evidence is five new tests in the launcher's suite (the detached start and its printed record, the named log, the guard, the ended and lost wakes, and the watcher waking with them) and new cases in the turn-end guard and session-start suites, all passing.
 

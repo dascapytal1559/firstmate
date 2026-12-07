@@ -674,7 +674,8 @@ test_captain_override_ignores_event_time() {
   dir=$(make_case captain-override-time)
   for verb in 'done' needs-decision blocked failed; do
     for line in "$verb: audit complete" "$verb [at=1700000000]: audit complete" \
-      "${verb}[at=1700000000]: audit complete"; do
+      "${verb}[at=1700000000]: audit complete" "$verb [at=1700000000] [switch-ons=none]: audit complete" \
+      "$verb [switch-ons=rules.md,crew.md]: audit complete"; do
       status_is_captain_relevant "$line" || fail "override missed actionable event: $line"
       printf '%s\n' "$line" > "$dir/state/task.status"
       event=$(status_span_first_actionable "$dir/state/task.status" 0) \

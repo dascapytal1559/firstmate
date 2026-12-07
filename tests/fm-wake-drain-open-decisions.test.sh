@@ -264,6 +264,29 @@ test_long_decision_keeps_its_options() {
     *'(3) one line while 12 or fewer. Screen check passes. - newest: note: pictures refreshed') : ;;
     *) fail "a newer event hid the decision's options in the drain: $line" ;;
   esac
+
+  # A newer event whose own words read like a choice is not the call's
+  # options: those still end the compact line whole.
+  printf 'note: pick up the %s\n' "$context$context" >> "$state/dots.status"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" --preview "$dir/preview.summary" --compact > "$out" \
+    || fail "the compact preview failed on a newer event that reads like a choice"
+  line=$(grep -F '  dots [stacking]' "$out")
+  case "$line" in
+    '  dots [stacking]: note: pick up the context01'*' [...] asked: Options: (1, recommended) one line up to 8 dots; (2) keep it as built; (3) one line while 12 or fewer. Screen check passes.') : ;;
+    *) fail "a newer event that reads like a choice cut the decision's options in the compact list: $line" ;;
+  esac
+
+  # A call whose only sign of a choice is its recommendation keeps it whole
+  # in the drain, though the newer event after it reads like a choice.
+  printf 'needs-decision [key=layout]: built as specced; %swe built it. Recommend the grid, since it reads at a glance; the list is the fallback.\n' \
+    "$context" > "$state/grid.status"
+  printf 'note: pick up the %s\n' "$context$context" >> "$state/grid.status"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" || fail "drain failed on a recommendation with a newer event"
+  line=$(grep -F 'grid [key=layout]' "$out")
+  case "$line" in
+    *'Recommend the grid, since it reads at a glance; the list is the fallback. - newest: note: pick up the'*) : ;;
+    *) fail "a newer event that reads like a choice cut the call's recommendation in the drain: $line" ;;
+  esac
   pass "a long decision keeps its options and recommendation, its context cut instead"
 }
 
@@ -461,7 +484,10 @@ test_captain_held_call_with_an_open_hold_appears() {
   in_home "$dir" "$ROOT/bin/fm-captain-hold.sh" hold chart-call --title "Which aspects become charts?" \
     --reason "which charts" --origin numbers-w >/dev/null || fail "holding chart-call failed"
   in_home "$dir" tasks-axi add due-call "Due again today" --repo s >/dev/null || fail "seeding due-call failed"
-  in_home "$dir" "$ROOT/bin/fm-captain-hold.sh" hold due-call --reason "revisit" --until "$(date +%Y-%m-%d)" >/dev/null \
+  # A date that has come is refused when written, so the call is put off from
+  # a clock set back to before it.
+  in_home "$dir" env FM_CAPTAIN_HOLD_NOW=2000-01-01T00:00:00Z "$ROOT/bin/fm-captain-hold.sh" hold due-call \
+    --reason "revisit" --until "$(date +%Y-%m-%d)" >/dev/null \
     || fail "holding due-call to today failed"
   printf 'needs-decision [key=chart-call]: which aspects become charts\n' > "$dir/state/numbers-w.status"
   printf 'captain-held [key=chart-call]: held for the captain as chart-call\n' >> "$dir/state/numbers-w.status"
@@ -491,7 +517,8 @@ test_due_again_calls_lead_and_the_newest_keep_their_titles() {
   today=$(date +%Y-%m-%d)
   in_home "$dir" "$ROOT/bin/fm-captain-hold.sh" hold oldest-call --title "The oldest call" --reason "pick" \
     --repo s >/dev/null || fail "holding oldest-call failed"
-  in_home "$dir" "$ROOT/bin/fm-captain-hold.sh" hold morning-call --title "Put off to this morning" --reason "pick" \
+  in_home "$dir" env FM_CAPTAIN_HOLD_NOW=2000-01-01T00:00:00Z "$ROOT/bin/fm-captain-hold.sh" hold morning-call \
+    --title "Put off to this morning" --reason "pick" \
     --until "$today" --repo s >/dev/null || fail "holding morning-call failed"
   for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do
     in_home "$dir" "$ROOT/bin/fm-captain-hold.sh" hold "mid-call-$n" --title "A call of the middle, number $n, $(printf '%0150d' 0)" \

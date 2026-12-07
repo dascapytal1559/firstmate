@@ -70,8 +70,10 @@ FM_QUOTA_ROW_JQ='
 #     rather than counted as a perfect burn-free score, so a scope whose
 #     only weekly windows are untouched is unknown. Upstream leaves out only
 #     an untriggered one (no reset time).
-# A window with no pace, no time left in its cycle, or no remaining figure,
-# and a disclosed boundConflict, make the scope unknown, as upstream does.
+# A window with no pace, under 0.01% of its cycle left (quota-axi's
+# SELECTION_MIN_TIME_REMAINING_PERCENT, below which the gap runs away), or no
+# remaining figure, and a disclosed boundConflict, make the scope unknown, as
+# upstream does.
 # shellcheck disable=SC2016,SC2034  # jq program text, not shell expansion; read by the sourcing consumers
 FM_QUOTA_WEEKLY_JQ='
   def quota_weekly($row; $entry):
@@ -82,7 +84,7 @@ FM_QUOTA_WEEKLY_JQ='
     def paced:
       (.pace.status // "unknown") != "unknown" and
       (.pace.burnMultiple | type) == "number" and
-      (.pace.timeRemainingPercent | type) == "number" and .pace.timeRemainingPercent > 0 and
+      (.pace.timeRemainingPercent | type) == "number" and .pace.timeRemainingPercent >= 0.01 and
       (.pace.cycleSeconds | type) == "number" and .pace.cycleSeconds > 0;
     [($entry.boundedBy // [])[] as $id |
       (([$row.windows[]? | select(type == "object" and .id == $id)] | first) // {id: $id})
