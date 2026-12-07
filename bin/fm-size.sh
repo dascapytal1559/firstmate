@@ -129,9 +129,11 @@
 # entry is left. report summarises estimate against actual per class,
 # cut-offs, queued starts and their waits, review runs per picked account and
 # how many fell back, and the sizing step's cost. refit recomputes each
-# class's p75, p90 and busy_p90 from
-# finished records (classes with fewer than --min, default 5, keep theirs),
-# prints the changes, and with --write saves them, keeping a backup.
+# class's p75, p90 and busy_p90 from finished records, and the pipeline
+# class's from every review run whose pick is over a day old, read from that
+# run's transcripts on the account it picked (classes with fewer than --min,
+# default 5, keep theirs), prints the changes, and with --write saves them,
+# keeping a backup.
 #
 # Transcripts are <login>/projects/<worktree path, each non-alphanumeric
 # character as ->/**/*.jsonl, assistant records de-duplicated by request id;
@@ -163,6 +165,9 @@ PIPELINE_FAMILY=opus
 PIPELINE_EFFORT=high
 # How long a review start waits for another sizing pass before falling back.
 PIPELINE_LOCK_SECONDS=30
+# How old a review run's pick must be before refit counts the run as finished:
+# a day, against runs that have lasted at most about ten hours.
+PIPELINE_DONE_SECONDS=86400
 
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
@@ -471,9 +476,18 @@ account_root() {  # <backend> <id>
 # Usage of the Claude transcripts for <worktree> under <root> between
 # <start> and <end|null>, as JSON.
 scan_usage() {  # <root> <worktree> <start> <end|null>
-  local root=${1:-$HOME/.claude} wt=$2 start=$3 end=$4 dir mins
-  dir="$root/projects/$(printf '%s' "$wt" | sed 's/[^A-Za-z0-9]/-/g')"
-  if [ -z "$wt" ] || [ ! -d "$dir" ]; then
+  local root=${1:-$HOME/.claude} wt=$2
+  if [ -z "$wt" ]; then
+    printf '{"found":false,"calls":0,"weight":0,"busy_minutes":0}'
+    return 0
+  fi
+  scan_dir "$root/projects/$(printf '%s' "$wt" | sed 's/[^A-Za-z0-9]/-/g')" "$3" "$4"
+}
+
+# Usage of the Claude transcripts in one project folder <dir>, as scan_usage.
+scan_dir() {  # <dir> <start> <end|null>
+  local dir=$1 start=$2 end=$3 mins
+  if [ ! -d "$dir" ]; then
     printf '{"found":false,"calls":0,"weight":0,"busy_minutes":0}'
     return 0
   fi
@@ -1203,6 +1217,33 @@ cmd_report() {
 
 # --- refit --------------------------------------------------------------------------
 
+# Every review run picked at least PIPELINE_DONE_SECONDS ago, as refit samples
+# of the pipeline class: its transcripts' weight and busy minutes on the
+# account it picked (a run never moves), read from the project folder of the
+# run's folder (<root>/projects/<...>-<run>). A run with no calls there is
+# left out.
+pipeline_samples() {
+  local backend run acct ts root dir usage out='[]'
+  backend=$(pipeline_backend)
+  while IFS=$'\t' read -r run acct ts; do
+    case "$run" in ''|*[!A-Za-z0-9_-]*) continue ;; esac
+    account_root "$backend" "$acct" || continue
+    root=${ACCT_ROOT:-$HOME/.claude}
+    for dir in "$root/projects/"*"-$run"; do
+      [ -d "$dir" ] || continue
+      usage=$(scan_dir "$dir" "$ts" null)
+      [ "$(printf '%s' "$usage" | jq -r '.calls // 0' 2>/dev/null)" != 0 ] || continue
+      out=$(printf '%s' "$out" | jq -c --argjson u "$usage" --arg f "$PIPELINE_FAMILY" --arg e "$PIPELINE_EFFORT" \
+        '. + [{kind: "pipeline", model: $f, effort: $e, w: $u.weight, busy: $u.busy_minutes}]')
+    done
+  done <<EOF
+$(jq -r --argjson cut "$(( $(now) - PIPELINE_DONE_SECONDS ))" \
+    'select(.event == "pipeline" and .ts <= $cut and (.account // "") != "") | [.run, .account, .ts] | @tsv' "$RECORDS" 2>/dev/null |
+  awk -F'\t' '!seen[$1]++')
+EOF
+  printf '%s' "$out"
+}
+
 cmd_refit() {
   local min=5 write=0
   while [ "$#" -gt 0 ]; do
@@ -1216,11 +1257,12 @@ cmd_refit() {
   load_config || die "no $CONFIG_FILE to refit"
   [ -f "$RECORDS" ] || { echo "worker sizing refit: no records yet"; return 0; }
   local result
-  result=$(jq -c -n --argjson min "$min" --slurpfile c "$CONFIG_FILE" "$JQ_DEFS"'
+  result=$(jq -c -n --argjson min "$min" --slurpfile c "$CONFIG_FILE" --argjson pipe "$(pipeline_samples)" "$JQ_DEFS"'
     [inputs] as $r |
     ($r | map(select(.event == "finish")) | map({key: .task, value: .}) | from_entries) as $fin |
     ($r | map(select(.event == "start" and $fin[.task] != null and ($fin[.task].usage.found // false))) | unique_by(.task)
       | map(. as $s | {kind: $s.kind, model: $s.family, effort: $s.effort, w: $fin[$s.task].usage.weight, busy: $fin[$s.task].usage.busy_minutes})
+      | . + $pipe
       | group_by([.kind, .model, .effort]) | map({kind: .[0].kind, model: .[0].model, effort: .[0].effort, n: length,
           p75: (map(.w) | pct(0.75) | . * 100 | round / 100), p90: (map(.w) | pct(0.9) | . * 100 | round / 100),
           busy_p90: (map(.busy) | pct(0.9) | round)})) as $fit |

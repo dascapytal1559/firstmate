@@ -2237,7 +2237,7 @@ An explicit `--t3-instance <id>` or `--account <entry>` from firstmate is still 
 
 Every start or queue decision appends a record to `data/worker-sizing/records.jsonl`, naming each account's weekly score and the one the pick used, and cleanup appends the actual: duration, transcript tokens, weight and busy minutes, the account's reading then, and whether a usage limit cut the task off.
 `bin/fm-size.sh report [--since <date>]` sets estimates against actuals per class and counts cut-offs, queued starts and their waits, review runs per picked account and how many fell back, and the sizing step's own time and printed lines.
-`bin/fm-size.sh refit [--min <n>] [--write]` recomputes each class's percentiles from finished records, keeping classes with fewer than `--min` (default 5), and with `--write` saves them beside a backup.
+`bin/fm-size.sh refit [--min <n>] [--write]` recomputes each class's percentiles from finished records, and the `pipeline` class's from the transcripts of every review run picked over a day earlier, keeping classes with fewer than `--min` (default 5), and with `--write` saves them beside a backup.
 The [Fable quota floor](#fable-quota-floor-configfable-quota-floor) stays a backstop on the account sizing picked.
 
 ### Planned resets (config/claude-planned-resets)

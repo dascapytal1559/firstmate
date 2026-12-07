@@ -613,7 +613,29 @@ test_finish_report_and_refit() {
   [ "$(jq -c '.classes[] | select(.kind == "ship" and .model == "opus") | [.p75, .p90, .busy_p90]' "$HOME_DIR/config/worker-sizing.json")" = '[11,11,10]' ] ||
     fail "refit --write updates the table"
   ls "$HOME_DIR/config/worker-sizing.json.bak-"* >/dev/null 2>&1 || fail "refit --write keeps a backup"
-  pass "cleanup records the actual, and report and refit read the records"
+
+  # Review runs have no cleanup: refit reads a run picked over a day ago from
+  # its own transcripts on the account it picked, and leaves a younger one out.
+  local run old_dir new_dir
+  for run in 01RUNOLD:$((NOW - 90000)) 01RUNNEW:$((NOW - 600)); do
+    jq -nc --arg r "${run%%:*}" --arg a "$CASE/a1" --argjson ts "${run#*:}" '{event: "pipeline", ts: $ts, run: $r, account: $a}' \
+      >> "$HOME_DIR/data/worker-sizing/records.jsonl"
+  done
+  old_dir="$CASE/a1/projects/-nm-worktrees-repo-01RUNOLD"
+  new_dir="$CASE/a1/projects/-nm-worktrees-repo-01RUNNEW"
+  mkdir -p "$old_dir" "$new_dir"
+  {
+    jq -nc --arg ts "$(jq -nr "$((NOW - 89000)) | todate")" '{type: "assistant", requestId: "p1", timestamp: $ts,
+      message: {model: "claude-opus-5-5", usage: {output_tokens: 100000}}}'
+    jq -nc --arg ts "$(jq -nr "$((NOW - 88880)) | todate")" '{type: "assistant", requestId: "p2", timestamp: $ts,
+      message: {model: "claude-opus-5-5", usage: {output_tokens: 50000}}}'
+  } > "$old_dir/s.jsonl"
+  jq -nc --arg ts "$(jq -nr "$((NOW - 500)) | todate")" '{type: "assistant", requestId: "p3", timestamp: $ts,
+    message: {model: "claude-opus-5-5", usage: {output_tokens: 900000}}}' > "$new_dir/s.jsonl"
+  out=$(run_tool refit --min 1)
+  # 0.15M output * 20 = 3; two calls two minutes apart.
+  assert_contains "$out" "pipeline opus high: n 1, p75 3, p90 3, busy_p90 2" "refit sizes the pipeline class from finished review runs' transcripts"
+  pass "cleanup records the actual, and report and refit read the records and review runs"
 }
 
 # --- through fm-spawn ---------------------------------------------------------
