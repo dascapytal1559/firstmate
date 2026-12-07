@@ -522,6 +522,7 @@ The fork departs because its workers keep working after their first report: a lo
 There the recorded commit was missing, out of date, or about earlier work in 114 of 778 attempts to land finished work over 20 days, and was reset by hand 79 times.
 The fork keeps upstream's intent by reading the commit from the report line itself, at one fixed place, and landing only that commit when it is on the task's branch; nothing is stored, so reading a task writes nothing and there is no record to go missing or out of date.
 Later commits stay on the branch until a report names them, and a ready report that names no commit is refused with the line to write.
+Upstream's opt-in Codex done-head latch (`config/done-head-latch`) still reads a proven Codex done as done here, but latches nothing, since there is no stored commit to set.
 Where the captain approves each landing, the approver names the approved commit, and a newer report is refused unless it is that commit rebased with exactly the same changes: the same commits by exact content, in the same order, with no merge commit, the rule approved on 2026-11-08.
 An outside contributor's open upstream PR proves a rebase identical by comparing trees instead.
 Approved by the captain on 2026-11-19.

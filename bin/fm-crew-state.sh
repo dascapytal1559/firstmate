@@ -225,7 +225,7 @@
 #      while the job queued on a lock goes stale once the job takes it.
 #      With config/done-head-latch set, a Codex pane, which is unverified by
 #      design, stays unknown except that a ship `done:` the named-head gate
-#      accepts reads done from the status log and latches a local-only head.
+#      accepts reads done from the status log.
 #   5. Missing meta or torn-down worktree: report unknown · none. If no run is
 #      attributed to this crew, a dead endpoint also reports unknown · none rather
 #      than trusting a stale status log. On tmux, herdr, and rex, which own a
@@ -236,10 +236,8 @@
 #      classified by step 4. Backends with no classifier keep reading a failed
 #      capture as gone. The fallback's own comment owns the per-verdict rules.
 #
-# Read-only apart from bin/fm-dod-lib.sh's local-only done-head latch, which
-# runs only for a Codex pane when config/done-head-latch is set. Always
-# exits 0 on a successful read regardless of state; exit 2 only on a usage
-# error (no id).
+# Read-only and side-effect free. Always exits 0 on a successful read regardless
+# of state; exit 2 only on a usage error (no id).
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -1641,12 +1639,12 @@ if [ "$KIND" != secondmate ] && [ "${FM_CREW_STATE_NO_BUSY:-0}" != 1 ]; then
       if [ -e "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/done-head-latch" ]; then
         # Codex is unclassified by design (bin/fm-busy-lib.sh's Codex
         # negotiation), so its pane can never read idle. A ship done: needs no
-        # pane verdict: the named-head gate proves it on its own and latches a
-        # local-only head. Only a claim that gate proves reads done, naming the
-        # unverified pane; any other line keeps the unknown pane reading.
-        # The pane cannot show a worker that resumed after done:, so the claim
-        # is judged only while the worktree is clean and the done: line is
-        # still the log's last line; otherwise nothing is gated or latched.
+        # pane verdict: the named-head gate proves it on its own. Only a claim
+        # that gate proves reads done, naming the unverified pane; any other
+        # line keeps the unknown pane reading. The pane cannot show a worker
+        # that resumed after done:, so the claim is judged only while the
+        # worktree is clean and the done: line is still the log's last line;
+        # otherwise nothing is gated.
         if [ "$BUSY_VERDICT" = "unknown codex-unverified" ] \
           && fm_dod_should_gate_ship_done "$KIND" "$(meta_value mode)" "$LOG_LINE"; then
           if [ -n "$(git -C "$WT" status --porcelain 2>/dev/null)" ] \

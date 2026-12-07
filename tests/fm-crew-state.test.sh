@@ -2636,10 +2636,12 @@ test_unpushed_ship_done_is_blocked() {
 }
 
 # A Codex pane is unverified by design, so it never reads idle and the no-run
-# fallback used to stop at it, leaving a finished local-only Codex worker with
-# no latched head for bin/fm-merge-local.sh. A ship done: the named-head gate
-# proves now reads done and latches the head; every other Codex line, and every
-# other harness, keeps its earlier reading.
+# fallback used to stop at it, leaving a finished local-only Codex worker
+# unknown. With config/done-head-latch, a ship done: the named-head gate proves
+# reads done; every other Codex line, and every other harness, keeps its
+# earlier reading. This fork lands the commit the ready report names
+# (bin/fm-dod-lib.sh), so the reading records nothing in the task record.
+# __HEAD__ in <status-line> becomes the worker copy's committed head.
 codex_local_only_case() {  # <name> <id> <harness> <status-line> -> echoes case dir
   local d
   d=$(new_case "$1")
@@ -2650,27 +2652,25 @@ codex_local_only_case() {  # <name> <id> <harness> <status-line> -> echoes case 
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/$2.meta" "window=fm:fm-$2" "worktree=$d/wt" "project=$d/wt" \
     "kind=ship" "mode=local-only" "harness=$3"
-  printf '%s\n' "$4" > "$d/state/$2.status"
+  printf '%s\n' "${4//__HEAD__/$(git -C "$d/wt" rev-parse HEAD)}" > "$d/state/$2.status"
   printf '%s\n' "$d"
 }
 
-test_codex_local_only_done_latches_head() {
+test_codex_local_only_done_reads_done() {
   reset_fakes
-  local d sha out
-  d=$(codex_local_only_case codex-done codexdone codex 'done: ready in branch fm/codexdone')
+  local d sha out meta_before
+  d=$(codex_local_only_case codex-done codexdone codex 'done [switch-ons=none]: ready in branch fm/codexdone at __HEAD__')
   sha=$(git -C "$d/wt" rev-parse HEAD)
+  meta_before=$(cat "$d/state/codexdone.meta")
   out=$(run_crew_state "$d" codexdone)
   assert_contains "$out" "state: done" "a proven Codex local-only done must read done"
   assert_contains "$out" "source: status-log" "the done verdict comes from the status log"
   assert_contains "$out" "harness state unavailable (unknown codex-unverified)" \
     "the Codex pane must still be named unverified"
-  [ "$(grep '^local_done_head=' "$d/state/codexdone.meta")" = "local_done_head=$sha" ] \
-    || fail "a proven Codex local-only done must latch its head: $(cat "$d/state/codexdone.meta")"
-  FM_STATE_OVERRIDE="$d/state" FM_ROOT_OVERRIDE="$d" bash -c \
-    '. "$1/bin/fm-dod-lib.sh"; [ "$(fm_dod_local_done_head "$2")" = "$3" ]' \
-    _ "$ROOT" "$d/state/codexdone.meta" "$sha" \
-    || fail "the latched head must be the one the landing guard reads"
-  pass "a proven Codex local-only done reads done and latches its head"
+  assert_contains "$out" "$sha" "the done verdict names the reported commit"
+  [ "$(cat "$d/state/codexdone.meta")" = "$meta_before" ] \
+    || fail "reading a proven Codex done must leave the task record unchanged: $(cat "$d/state/codexdone.meta")"
+  pass "a proven Codex local-only done reads done and records nothing"
 }
 
 # Switch off (the default): a proven Codex done keeps the unknown pane reading
@@ -2678,7 +2678,7 @@ test_codex_local_only_done_latches_head() {
 test_codex_done_without_switch_stays_unknown() {
   reset_fakes
   local d out
-  d=$(codex_local_only_case codex-off codexoff codex 'done: ready in branch fm/codexoff')
+  d=$(codex_local_only_case codex-off codexoff codex 'done [switch-ons=none]: ready in branch fm/codexoff at __HEAD__')
   rm -f "$d/config/done-head-latch"
   out=$(run_crew_state "$d" codexoff)
   assert_contains "$out" "state: unknown" "without config/done-head-latch a Codex done stays unknown"
@@ -2707,7 +2707,7 @@ test_codex_unfinished_records_no_head() {
 test_codex_unproven_done_stays_unknown() {
   reset_fakes
   local d out
-  d=$(codex_local_only_case codex-unproven codexunproven codex 'done: ready in branch fm/codexunproven')
+  d=$(codex_local_only_case codex-unproven codexunproven codex 'done [switch-ons=none]: ready in branch fm/codexunproven at __HEAD__')
   # The named head lives only in the worker copy: the project clone is another
   # repository that never received the branch.
   make_repo_on_branch "$d/proj" main
@@ -2716,7 +2716,7 @@ test_codex_unproven_done_stays_unknown() {
   out=$(run_crew_state "$d" codexunproven)
   assert_contains "$out" "state: unknown" "an unproven Codex done must not read done"
   assert_contains "$out" "source: pane" "an unproven Codex done keeps the pane source"
-  assert_contains "$out" "done claim refused: named head" "the refusal reason is named"
+  assert_contains "$out" "done claim refused: the ready report names" "the refusal reason is named"
   ! grep -q '^local_done_head=' "$d/state/codexunproven.meta" \
     || fail "an unproven Codex done must not latch a head"
   pass "an unproven Codex done stays unknown and names the refusal"
@@ -2724,12 +2724,12 @@ test_codex_unproven_done_stays_unknown() {
 
 # A Codex pane that looks busy cannot show whether the worker resumed after its
 # done:. A dirty tree or a status line newer than the done: keeps the unknown
-# pane reading and latches nothing; the same lane with a clean tree and the
-# done: as the last line reads done and latches.
+# pane reading; the same lane with a clean tree and the done: as the last line
+# reads done. Neither writes to the task record.
 test_codex_resumed_after_done_stays_unknown() {
   reset_fakes
   local d sha out
-  d=$(codex_local_only_case codex-resumed codexresumed codex 'done: ready in branch fm/codexresumed')
+  d=$(codex_local_only_case codex-resumed codexresumed codex 'done [switch-ons=none]: ready in branch fm/codexresumed at __HEAD__')
   sha=$(git -C "$d/wt" rev-parse HEAD)
   FM_FAKE_BUSY=1
   printf 'edit in progress\n' > "$d/wt/new-file.txt"
@@ -2743,10 +2743,11 @@ test_codex_resumed_after_done_stays_unknown() {
   rm -f "$d/wt/new-file.txt"
   out=$(run_crew_state "$d" codexresumed)
   assert_contains "$out" "state: done" "a clean Codex tree with done: last reads done"
-  [ "$(grep '^local_done_head=' "$d/state/codexresumed.meta")" = "local_done_head=$sha" ] \
-    || fail "a clean Codex tree must latch its head: $(cat "$d/state/codexresumed.meta")"
+  assert_contains "$out" "$sha" "a clean Codex tree's done names the reported commit"
+  ! grep -q '^local_done_head=' "$d/state/codexresumed.meta" \
+    || fail "a clean Codex tree must not latch a head: $(cat "$d/state/codexresumed.meta")"
 
-  d=$(codex_local_only_case codex-newer codexnewer codex 'done: ready in branch fm/codexnewer')
+  d=$(codex_local_only_case codex-newer codexnewer codex 'done [switch-ons=none]: ready in branch fm/codexnewer at __HEAD__')
   printf 'picking the review notes back up\n' >> "$d/state/codexnewer.status"
   out=$(run_crew_state "$d" codexnewer)
   assert_contains "$out" "state: unknown" "a status line newer than done: must not read done"
@@ -2759,7 +2760,7 @@ test_codex_resumed_after_done_stays_unknown() {
 test_codex_unreadable_pane_still_reports_unreachable() {
   reset_fakes
   local d out
-  d=$(codex_local_only_case codex-unreadable codexunread codex 'done: ready in branch fm/codexunread')
+  d=$(codex_local_only_case codex-unreadable codexunread codex 'done [switch-ons=none]: ready in branch fm/codexunread at __HEAD__')
   FM_FAKE_TMUX_UNREADABLE=1
   out=$(run_crew_state "$d" codexunread)
   assert_contains "$out" "state: unknown" "an unreadable Codex pane stays unknown"
@@ -2775,7 +2776,7 @@ test_other_unclassified_harnesses_keep_unknown_done() {
   local d out harness
   for harness in kimi claude; do
     # kimi is unverified by its own gate; claude here has no busy record.
-    d=$(codex_local_only_case "other-$harness" "other$harness" "$harness" "done: ready in branch fm/other$harness")
+    d=$(codex_local_only_case "other-$harness" "other$harness" "$harness" "done [switch-ons=none]: ready in branch fm/other$harness at __HEAD__")
     out=$(run_crew_state "$d" "other$harness")
     assert_contains "$out" "state: unknown" "$harness without an idle verdict keeps unknown"
     assert_contains "$out" "source: pane" "$harness without an idle verdict keeps the pane source"
@@ -7173,7 +7174,7 @@ test_terminal_run_without_live_sibling_is_unchanged
 test_coarse_run_does_not_probe_other_branch_ci_log_for_ready_status
 test_other_branch_run_ignored
 test_unpushed_ship_done_is_blocked
-test_codex_local_only_done_latches_head
+test_codex_local_only_done_reads_done
 test_codex_done_without_switch_stays_unknown
 test_codex_unfinished_records_no_head
 test_codex_unproven_done_stays_unknown
