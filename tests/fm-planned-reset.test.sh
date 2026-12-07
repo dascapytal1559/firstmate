@@ -61,6 +61,7 @@ run_clear() {
 }
 # marks_json: the marks the ranking reads now (fm_planned_resets_json).
 marks_json() {
+  # shellcheck disable=SC2016  # the inner script reads its own positional arguments.
   env -i HOME="$CASE/user-home" PATH="$PATH" FM_PLANNED_RESET_NOW="${AT:-$NOW}" \
     bash -c '. "$1/bin/fm-planned-reset-lib.sh"; fm_planned_resets_json "$2" "$3"' _ "$ROOT" "$HOME_DIR/config" "$T3" |
     jq -c '[.[].instance]'
