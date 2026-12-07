@@ -3139,3 +3139,26 @@ He then asked for it to stop on its own:
 Each mark takes the banked reset's expiry and count from the reading T3 already saves (the same data behind T3's "Weekly reset · 1 left · expires in 3d 17h" card), and ends by itself at that expiry, when the banked count drops because he applied it, or when a fresh week starts.
 Everywhere an inflated figure shows says so (`inflated=planned-reset`, "inflated by a planned reset" in the sizing lines), the config file opens with a note saying the figures are high on purpose, and a new session's digest prints one `PLANNED RESETS:` line.
 Fit checks never see the inflation, so a marked account that is really out gets no job.
+
+## 114. A finished nightly review lands by morning (7 December 2026)
+
+On the first night the reviewed line was on, none of the four nightly reviews landed overnight, each for a different reason.
+The investigation that found why (`upstream-sync-miss-deep`) listed the faults in the reviews' own landing path; his answer to its decision, which sent these repairs out as ordinary work:
+
+> Very specifically, did we have Mac overloading concerns when we used to do this? if not definitely do it
+>
+> (7 December 2026)
+
+What was built:
+
+- **A pull-request project's review can land.** Its run stays "running" until its pull request merges, and only the landing's own push merges it, so `bin/fm-reviewed-line.sh` refused it forever. A run whose only open step waits on its own open pull request, with CI ready and the pull request on the run's final commit, now counts as finished. Dropping the pull request for those projects, as the reviewed-line plan's last stage proposes, was the other option; it would change three projects' delivery and their rule files, while this needed one check, so it waits for that stage.
+- **A pull-request project's review starts its own run.** `bin/fm-brief.sh --nightly-review` writes instructions with no "report, then wait to be told to start", and `bin/fm-spawn.sh` refuses a no-mistakes nightly review on the ordinary instructions, so the 7 December idle (FirstMate's review waited 3 hours 25 minutes to be told) cannot recur.
+- **A line after the finished report holds a landing only when it asks something.** While he is away the overnight supervisor landed a review only when its done report was the very last line, so one housekeeping line five seconds later held T3 Code's review. Now it refuses only on a question or blocker still open after the report, or a later failed report.
+- **The review picker never falls back onto an account that is out.** When every saved usage reading was too old to trust, the picker stayed on its most recent pick, the account that had just run out. It now ranks again on the saved readings, however old, counting a window whose reset has passed as full, and never lands on an account they show with no more of its week than the reserve while another is not. A local-only nightly review's run (T3 Code, the life archive) is now counted against its account like any other review run, so reviews picked seconds apart see each other.
+
+The choices made:
+
+- The T3 Code review reporting before its whole-suite loop, and the pull-request review instructions, are rule changes, proposed for switching on rather than written here.
+- The test browser that vanished mid-night was Playwright's own clean-up: any `playwright install` deletes cached browsers no surviving installing copy uses, and pooled worker copies come and go. The fix is Playwright's switch for that clean-up, `PLAYWRIGHT_SKIP_BROWSER_GC=1`, set once for the Mac in `~/.zshenv` beside the Playwright browser setting already there, rather than a per-worker setting in FirstMate's spawn, which would be a fork change for one host's tool.
+
+The evidence: the reviewed-line suite gains the pull-request run (it lands; CI not ready, another commit, a closed pull request or another open step refuse) and the away landing past housekeeping lines (a blocker left open or a later failed report refuse); the brief and spawn suites gain the self-starting nightly instructions and their agreement check; the sizing suite replays 7 December (readings an hour old, the recent pick out of its week: the rerun goes to the other account), and fails on the old picker.

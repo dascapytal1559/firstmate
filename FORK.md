@@ -795,7 +795,8 @@ Before, "reviewed" was a marker moved by hand and the push was a sentence in the
   At the review gate the worker runs the same check with `--repair`, which first asks the tool for its own coverage pass.
 - **A merge, never a rewrite.** The reviewed commit joins main by a merge, so daytime work landed during the review needs no second worker and the reviewed commit keeps its identity.
 - **Published or visibly not.** The line is pushed behind the copy's privacy guard as part of the move, one record line is kept per move, and `status` shows a line ahead of the cloud as not published until `push` retries it.
-- **By itself overnight.** A review started with `fm-spawn --nightly-review` lands only through this script, and while the captain is away the overnight supervisor lands and publishes one whose worker reported done with no question after it, as it already lands the nightly upstream merges.
+- **By itself overnight.** A review started with `fm-spawn --nightly-review` lands only through this script, and while the captain is away the overnight supervisor lands and publishes one whose worker reported done with no question or blocker left open after it, as it already lands the nightly upstream merges.
+  A review that opens a pull request starts its own run and lands while the run waits on that pull request, since the landing's push is what merges it.
 
 Upstream reviews each task on its own worker before it lands, so it has no line to keep; the fork reviews after landing because the captain wants his changes live at once and never blocked by a review.
 Approved by the captain on 2026-12-05 ("ok lets try this."), with the overnight landing granted the same day ("sure").

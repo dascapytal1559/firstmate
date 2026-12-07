@@ -36,8 +36,11 @@
 #          and writes nothing in any repository.
 # land     Land a finished nightly review: the task's record must carry the
 #          nightly-review mark (bin/fm-spawn.sh --nightly-review). The newest
-#          no-mistakes run on the task's branch must be finished (completed or
-#          handed off); its final commit is what lands. Then, in order:
+#          no-mistakes run on the task's branch must be finished: completed,
+#          handed off, or running only because it waits on its own open pull
+#          request (every other step done, CI ready, the pull request carrying
+#          the run's final commit), which this landing's push merges. Its final
+#          commit is what lands. Then, in order:
 #          verify (below), join main by a merge in the landing copy, move the
 #          line in the captain's copy, push the line, append the record. A
 #          refusal before the join changes nothing anywhere. A push that fails
@@ -47,8 +50,9 @@
 #          not say yolo=on needs --expected-head naming the run's final commit,
 #          a task still held for the captain refuses, and the supervision
 #          branch is refused unless the captain's away record is live, the
-#          task carries the mark, and the worker's newest status event is its
-#          done report (no question or blocker after it). --captain-accepts
+#          task carries the mark, the worker's newest done or failed report
+#          is a done report, and no question or blocker is open after it
+#          (other lines after it, such as suite results, do not hold it). --captain-accepts
 #          passes files the record shows were never read, only for main, only
 #          with the captain's own words, which the record keeps. The worker's
 #          newest ready report must declare its switch-ons, each one applied
@@ -219,20 +223,44 @@ nm_query() {  # <sql> [<param>...] - single-quoted literals only; params are esc
 
 sql_quote() { printf "'%s'" "${1//\'/\'\'}"; }
 
-# Load run $1 into R_STATUS, R_REPO, R_BRANCH, R_HEAD, R_APPROVED, R_GATE.
+# Load run $1 into R_STATUS, R_REPO, R_BRANCH, R_HEAD, R_APPROVED, R_GATE, and
+# what run_finished reads of its pull request: R_PR_STATE, R_CI_READY,
+# R_PUSHED and R_OPEN_STEPS (every step neither completed nor skipped, as
+# <name>:<status>, space-separated).
 load_run() {  # <run-id>
   local row
   case "$1" in ''|*[!A-Za-z0-9]*) die "'$1' is not a run id" ;; esac
-  row=$(nm_query "select status, repo_id, branch, head_sha, ifnull(review_approved_head_sha,'') from runs where id=$(sql_quote "$1")") \
+  row=$(nm_query "select status, repo_id, branch, head_sha, ifnull(review_approved_head_sha,''), ifnull(pr_url,''), ifnull(pr_state,''), ifnull(ci_ready_at,''), ifnull(last_pushed_sha,'') from runs where id=$(sql_quote "$1")") \
     || die "the review tool's record could not be read"
   [ -n "$row" ] || die "no review run $1 in the tool's record"
-  IFS=$'\t' read -r R_STATUS R_REPO R_BRANCH R_HEAD R_APPROVED <<<"$row"
+  IFS=$'\t' read -r R_STATUS R_REPO R_BRANCH R_HEAD R_APPROVED R_PR_URL R_PR_STATE R_CI_READY R_PUSHED <<<"$row"
+  R_OPEN_STEPS=$(nm_query "select step_name || ':' || status from step_results where run_id=$(sql_quote "$1") and status not in ('completed','skipped') order by step_order") \
+    || die "the steps of run $1 could not be read"
+  R_OPEN_STEPS=$(printf '%s' "$R_OPEN_STEPS" | tr '\n' ' ')
+  R_OPEN_STEPS=${R_OPEN_STEPS% }
   R_ID=$1
   R_GATE="$(nm_root)/repos/$R_REPO.git"
   [ -d "$R_GATE" ] || die "run $1's gate repository $R_GATE is missing"
 }
 
-run_finished() { case "$R_STATUS" in completed|handed_off) return 0 ;; esac; return 1; }
+# A run is finished when the tool says completed or handed off, or when the
+# only thing it still waits for is its own pull request: every step but ci is
+# done, ci is running with the tool's CI-ready mark set, the pull request is
+# open and carries the run's final commit. Such a run stays running until the
+# pull request merges, and only this script's push merges it (GitHub shows the
+# reviewed commit reaching main as the pull request merged), so a pull-request
+# project's review could never land without this.
+run_finished() {
+  case "$R_STATUS" in
+    completed|handed_off) return 0 ;;
+    running) run_waits_only_on_its_pull_request ;;
+    *) return 1 ;;
+  esac
+}
+run_waits_only_on_its_pull_request() {
+  [ "$R_OPEN_STEPS" = 'ci:running' ] && [ -n "$R_PR_URL" ] && [ "$R_PR_STATE" = open ] \
+    && [ -n "$R_CI_READY" ] && [ "$R_PUSHED" = "$R_HEAD" ]
+}
 
 # The run belongs to this project: the landing copy's `no-mistakes` remote is
 # the run's gate repository.
@@ -523,7 +551,7 @@ cmd_check() {
 
 cmd_land() {
   local id=${1:-} expected='' words='' actor meta landing name newest hold_rc run_row final
-  local status_file line verb named retry refusal
+  local status_file line verb named retry refusal open
   [ -n "$id" ] || { usage >&2; exit 2; }
   printf -v retry ' %q' "$@"
   retry="bin/fm-reviewed-line.sh land$retry"
@@ -567,9 +595,13 @@ cmd_land() {
     *) die "could not tell whether task $id is held for the captain; refusing" ;;
   esac
   if [ "$actor" = branch ]; then
-    newest=$(last_status_line "$status_file")
+    # Lines after the done report (suite results, housekeeping) do not hold the
+    # landing; a later failed report or a question or blocker still open does.
+    newest=$(newest_terminal_report "$status_file")
     status_line_verb "$newest" verb
-    [ "$verb" = "done" ] || die "nightly review $id is not landed while away: its newest status is not its done report, so a question or more work follows; it waits for the captain"
+    [ "$verb" = "done" ] || die "nightly review $id is not landed while away: its newest report is not a done report, so it waits for the captain"
+    open=$(status_open_decisions "$status_file")
+    [ -z "$open" ] || die "nightly review $id is not landed while away: a question or blocker after its done report is still open (${open%%$'\t'*}); it waits for the captain"
   fi
 
   # The run: the newest one on the task's branch, finished.
@@ -606,6 +638,18 @@ cmd_land() {
   refusal=$(fm_switch_on_landing_gate "$id" "$line" "$landing" "$retry") || die "$refusal"
 
   land_final "$id" "$final" "$words"
+}
+
+# The task's newest done or failed report, or nothing.
+newest_terminal_report() {  # <status-file>
+  local line verb last=''
+  [ -f "$1" ] && [ -r "$1" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in *:*) ;; *) continue ;; esac
+    status_line_verb "$line" verb
+    case "$verb" in done|failed) last=$line ;; esac
+  done < "$1"
+  printf '%s\n' "$last"
 }
 
 # Verify run R_* against project P_*'s line, join main, move the line, publish

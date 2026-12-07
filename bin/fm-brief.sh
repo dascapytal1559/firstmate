@@ -14,7 +14,7 @@
 # charters still use a single `{TASK}` charter fill. Firstmate may adjust other
 # sections when the task genuinely deviates (e.g. working an existing external
 # PR instead of shipping a new one).
-# Usage: fm-brief.sh <task-id> <repo-name> --mode <no-mistakes|direct-PR|local-only> [--branch-prefix <prefix>] [--base-branch <branch>] [--forge <none|gerrit|forgejo|external> [--shape squash]] [--pr <auto|manual>] [--closes <issue>] [--herdr-lab]
+# Usage: fm-brief.sh <task-id> <repo-name> --mode <no-mistakes|direct-PR|local-only> [--branch-prefix <prefix>] [--base-branch <branch>] [--forge <none|gerrit|forgejo|external> [--shape squash]] [--pr <auto|manual>] [--closes <issue>] [--nightly-review] [--herdr-lab]
 #        fm-brief.sh <task-id> <repo-name> --scout [--base-branch <branch>] [--herdr-lab]
 #        fm-brief.sh <task-id> --secondmate {<project>...|--no-projects}
 #   --scout writes the scout contract instead: the deliverable is a report at
@@ -111,6 +111,15 @@
 # it in the task record, and bin/fm-promote.sh takes it the same way. Without the
 # flag the brief is unchanged. Ship-only; bin/fm-dod-lib.sh's fm_closes_valid
 # owns where it is accepted: no-mistakes with no forge only.
+# --nightly-review scaffolds a nightly review run as a pull request
+# (--mode no-mistakes, no forge, pr auto; the projects whose reviewed line is
+# published through GitHub): its Definition of done has the worker start
+# /no-mistakes itself as soon as setup is done, with no first `done:` handoff
+# for firstmate to answer, and records " review=nightly" on the Delivery
+# contract line. bin/fm-spawn.sh refuses a no-mistakes ship whose brief and
+# nightly-review mark disagree. A local-only nightly review needs no flag: its
+# Firstmate spec names its run. bin/fm-dod-lib.sh's fm_review_valid owns where
+# it is accepted.
 # --project <dir> is the task's project directory, used to detect when a ship
 # brief would publish to firstmate's own repository: for such a task this
 # scaffold refuses a publishing mode that the home's role or recorded consent
@@ -256,6 +265,7 @@ UPSTREAM_CONSENT=
 UPSTREAM_CONSENT_SET=0
 CLOSES=
 CLOSES_SET=0
+REVIEW=
 PROJECT_DIR=
 PROJECT_DIR_SET=0
 POS=()
@@ -285,6 +295,7 @@ for a in "$@"; do
     --secondmate) KIND=secondmate ;;
     --herdr-lab) HERDR_LAB=1 ;;
     --no-projects) NO_PROJECTS=1 ;;
+    --nightly-review) REVIEW=nightly ;;
     --mode) want_value=mode ;;
     --mode=*) MODE=${a#--mode=}; MODE_SET=1 ;;
     --branch-prefix) want_value="branch-prefix" ;;
@@ -346,6 +357,7 @@ esac
 if [ "$KIND" = ship ]; then
   fm_forge_valid_for_mode "$FORGE" "$MODE" "fm-brief.sh --forge" || exit 1
   fm_pr_text_valid "$PR_TEXT" "$MODE" "$FORGE" "fm-brief.sh --pr" || exit 1
+  fm_review_valid "$REVIEW" "$MODE" "$FORGE" "$PR_TEXT" "fm-brief.sh --nightly-review" || exit 1
   if [ "$FORGE" = gerrit ]; then
     [ "$SHAPE_SET" -eq 1 ] || SHAPE=squash
     case "$SHAPE" in
@@ -369,8 +381,8 @@ if [ "$KIND" = ship ]; then
   else
     FORGE_RULE_LINE="Use gh-axi for GitHub operations and chrome-devtools-axi for browser operations."
   fi
-elif [ "$FORGE_SET" -eq 1 ] || [ "$SHAPE_SET" -eq 1 ] || [ "$PR_TEXT_SET" -eq 1 ]; then
-  echo "error: --forge, --shape, and --pr apply only to ship briefs; a scout delivers a report and a secondmate charter is not a delivery contract" >&2
+elif [ "$FORGE_SET" -eq 1 ] || [ "$SHAPE_SET" -eq 1 ] || [ "$PR_TEXT_SET" -eq 1 ] || [ -n "$REVIEW" ]; then
+  echo "error: --forge, --shape, --pr, and --nightly-review apply only to ship briefs; a scout delivers a report and a secondmate charter is not a delivery contract" >&2
   exit 1
 fi
 if [ "$BASE_BRANCH_SET" -eq 1 ]; then
@@ -823,7 +835,7 @@ case "$MODE" in
     ;;
 esac
 RULE1=$(fm_ship_rule_one "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH") || exit 1
-DOD=$(fm_dod_block "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH" "$UPSTREAM_CONSENT" "$PR_TEXT" "$CLOSES") || exit 1
+DOD=$(fm_dod_block "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH" "$UPSTREAM_CONSENT" "$PR_TEXT" "$CLOSES" "$REVIEW") || exit 1
 # A project with a phone screen check tells the worker what landing needs
 # (bin/fm-screen-check-lib.sh); every other project renders nothing.
 SCREEN_BLOCK=$(fm_screen_check_brief_block "$REPO" "$ID")
@@ -884,6 +896,8 @@ EOF
 append_brief_include
 if [ "$PR_TEXT" = manual ]; then
   echo "scaffolded: $BRIEF (ship, mode=$MODE pr=manual; replace {TASK} and {FIRSTMATE_SPEC})"
+elif [ -n "$REVIEW" ]; then
+  echo "scaffolded: $BRIEF (ship, mode=$MODE review=$REVIEW; replace {TASK} and {FIRSTMATE_SPEC})"
 elif [ "$FORGE" = none ]; then
   echo "scaffolded: $BRIEF (ship, mode=$MODE; replace {TASK} and {FIRSTMATE_SPEC})"
 elif [ "$FORGE" = gerrit ]; then

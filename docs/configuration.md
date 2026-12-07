@@ -1100,9 +1100,11 @@ t3code-fork landing=/path/to/home/projects/t3code-fork copy=/path/to/captains/t3
 
 `landing` is the copy firstmate lands work in, `copy` is the captain's copy that holds the line and pushes it (it may be the same directory), `cloud` is the remote branch the line is published to or `none`, and `guard=required` makes every move refuse unless the captain's copy has its pre-push privacy guard installed.
 A project's review worker is started with `bin/fm-spawn.sh --nightly-review`, which is refused for a project this file does not name.
+A review whose run opens a pull request is scaffolded with `bin/fm-brief.sh --mode no-mistakes --nightly-review`, so its worker starts the run itself instead of waiting to be told; `bin/fm-spawn.sh` refuses that review on the ordinary brief.
 Such a task lands only through `bin/fm-reviewed-line.sh land <task>`: `bin/fm-merge-local.sh` and `bin/fm-pr-merge.sh` refuse it.
 The landing joins the reviewed commit to main by a merge, moves the line to it, pushes it, and appends one line to `data/reviewed-line.log`.
-While the captain is away, the supervision branch may run that landing for a review whose worker reported done with nothing after it.
+A run that waits only on its own open pull request, with CI ready and the pull request on the run's final commit, counts as finished: the landing's push is what merges that pull request.
+While the captain is away, the supervision branch may run that landing for a review whose worker reported done with no question or blocker still open after it; other lines after the report, such as suite results, do not hold it.
 A finished run with no marked task, such as a review that ran before its project's line was set up, lands with `bin/fm-reviewed-line.sh land-run <project> <run-id> --expected-head <commit>`: the same checks, by main only.
 `bin/fm-reviewed-line.sh status` shows, per project, whether the line is published and how much of main is still waiting for review, so a missed push shows as the line being ahead of the cloud.
 The file is a per-machine choice and is not inherited by secondmate homes.

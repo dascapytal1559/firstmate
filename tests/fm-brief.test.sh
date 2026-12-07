@@ -1584,6 +1584,38 @@ test_base_branch_is_rendered_and_bounded() {
   pass "fm-brief.sh: --base-branch records the base, targets the PR at it, and is refused where no PR carries it"
 }
 
+# --nightly-review renders a no-mistakes brief whose worker starts its own run:
+# no first done: handoff, and a review=nightly token on the contract line.
+test_nightly_review_brief_starts_its_own_run() {
+  local home out rc brief
+  home="$TMP_ROOT/nightly-home"
+  mkdir -p "$home/data"
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-nightly some-proj --mode no-mistakes --nightly-review >/dev/null 2>&1 \
+    || fail "no-mistakes --nightly-review should scaffold"
+  brief="$home/data/brief-nightly/brief.md"
+  assert_grep 'Delivery contract: mode=no-mistakes review=nightly' "$brief" \
+    "the delivery contract line does not record the nightly review"
+  assert_grep 'start /no-mistakes yourself' "$brief" "the nightly brief does not have the worker start its own run"
+  ! grep -q 'Firstmate will then instruct you to run /no-mistakes' "$brief" \
+    || fail "the nightly brief still has the worker wait to be told to start"
+  # shellcheck disable=SC2016 # Backticks are literal generated brief text.
+  ! grep -q 'first `done:` is the handoff' "$brief" || fail "the nightly brief still asks for a handoff done"
+  assert_grep 'checks green' "$brief" "the nightly brief lost its CI-ready done report"
+
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-ordinary some-proj --mode no-mistakes >/dev/null 2>&1 \
+    || fail "no-mistakes without --nightly-review should scaffold"
+  ! grep -q 'review=nightly' "$home/data/brief-ordinary/brief.md" || fail "an ordinary brief carries the nightly token"
+
+  for args in '--mode local-only --nightly-review' '--mode direct-PR --nightly-review' '--mode no-mistakes --pr manual --nightly-review' '--scout --nightly-review'; do
+    # shellcheck disable=SC2086 # The arguments must split into words.
+    out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-nightly-bad some-proj $args 2>&1); rc=$?
+    expect_code 1 "$rc" "$args must be refused"
+    assert_contains "$out" "nightly" "$args was refused without naming the nightly review"
+    [ ! -e "$home/data/brief-nightly-bad/brief.md" ] || fail "$args left a brief behind"
+  done
+  pass "fm-brief.sh: --nightly-review renders a self-starting no-mistakes brief and is refused anywhere else"
+}
+
 # --closes carries the issue a no-mistakes ship fixes. Set, the brief tells the
 # worker to pass --closes on every run it starts and, when the worker owns the PR
 # body, to write a plain Closes line; unset, the brief carries no trace of it.
@@ -1903,6 +1935,7 @@ test_inbox_guidance_explains_marked_body_terminator
 test_home_brief_include_is_appended_last
 test_shared_preferences_reach_every_worker_brief
 test_base_branch_is_rendered_and_bounded
+test_nightly_review_brief_starts_its_own_run
 test_closes_is_rendered_only_when_set
 test_ship_branch_prefix_defaults_to_legacy_fm
 test_ship_branch_prefix_override_is_consistent_across_modes

@@ -670,6 +670,34 @@ test_spawn_consent_agreement() {
   pass "fm-spawn.sh: consent must agree between flag and brief, and is refused on local-only"
 }
 
+# A no-mistakes nightly review starts its own run: the brief's review=nightly
+# contract and the task's nightly-review mark must agree in both directions.
+test_spawn_nightly_review_agreement() {
+  local home out rc
+  home=$(make_role_home spawn-nightly)
+  printf 'fm landing=%s copy=%s main=main marker=nightly-reviewed cloud=none guard=none\n' "$ROOT" "$ROOT" \
+    > "$home/config/reviewed-line"
+
+  write_ship_brief "$home" spawn-nightly-b1
+  rc=0
+  out=$(run_spawn "$home" spawn-nightly-b1 "$ROOT" claude --mode no-mistakes --yolo on --upkeep --nightly-review) || rc=$?
+  [ "$rc" -ne 0 ] || fail "a nightly review on the ordinary contract must refuse"
+  assert_contains "$out" "nightly-review mismatch for spawn-nightly-b1" "a nightly review whose brief waits to be told to start must refuse"
+  assert_contains "$out" "bin/fm-brief.sh --nightly-review" "the refusal must name the scaffold that fixes it"
+  assert_absent "$home/state/spawn-nightly-b1.meta" "a mismatched spawn must write no metadata"
+
+  write_ship_brief "$home" spawn-nightly-b2 " review=nightly"
+  rc=0
+  out=$(run_spawn "$home" spawn-nightly-b2 "$ROOT" claude --mode no-mistakes --yolo off) || rc=$?
+  [ "$rc" -ne 0 ] || fail "a nightly-review brief on an unmarked task must refuse"
+  assert_contains "$out" "nightly-review mismatch for spawn-nightly-b2" "a brief token without the mark must refuse"
+
+  write_ship_brief "$home" spawn-nightly-b3 " review=nightly"
+  out=$(run_spawn "$home" spawn-nightly-b3 "$ROOT" claude --mode no-mistakes --yolo on --upkeep --nightly-review)
+  assert_not_contains "$out" "nightly-review mismatch" "agreeing sides must not be reported as a mismatch"
+  pass "fm-spawn.sh: a no-mistakes nightly review must carry the self-starting brief, and only a marked task may"
+}
+
 # --- fm-promote.sh ----------------------------------------------------------
 
 test_spawn_closes_agreement() {
@@ -765,6 +793,7 @@ test_brief_self_repo_pre_gate
 test_spawn_gate_on_self_repo
 test_spawn_consent_agreement
 test_spawn_closes_agreement
+test_spawn_nightly_review_agreement
 test_promote_gate_on_self_repo
 test_secondmate_spawn_refuses_consent_flag
 

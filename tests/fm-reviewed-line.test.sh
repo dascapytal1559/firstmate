@@ -46,8 +46,10 @@ make_case() {  # <name> [--same]
     > "$HOME_DIR/config/reviewed-line"
   sqlite3 "$NM/state.sqlite" <<'SQL'
 CREATE TABLE runs (id TEXT PRIMARY KEY, repo_id TEXT NOT NULL, branch TEXT NOT NULL, head_sha TEXT NOT NULL,
-  base_sha TEXT NOT NULL, review_approved_head_sha TEXT, status TEXT NOT NULL, created_at INTEGER NOT NULL);
-CREATE TABLE step_results (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, step_name TEXT NOT NULL, step_order INTEGER NOT NULL);
+  base_sha TEXT NOT NULL, review_approved_head_sha TEXT, status TEXT NOT NULL, pr_url TEXT, pr_state TEXT,
+  ci_ready_at INTEGER, last_pushed_sha TEXT, created_at INTEGER NOT NULL);
+CREATE TABLE step_results (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, step_name TEXT NOT NULL, step_order INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending');
 CREATE TABLE step_rounds (id TEXT PRIMARY KEY, step_result_id TEXT NOT NULL, round INTEGER NOT NULL,
   trigger_type TEXT NOT NULL, findings_json TEXT, reviewed_head_sha TEXT, duration_ms INTEGER NOT NULL, created_at INTEGER NOT NULL);
 SQL
@@ -90,8 +92,9 @@ nm_run() {  # <status> <base> <final> <approved|-> <round>...
   sid=SR$RUN_SEQ
   git -C "$WT" push -q --force "$GATE" "fm/nightly:refs/heads/fm/nightly"
   [ "$approved" != - ] || approved=''
-  sqlite3 "$NM/state.sqlite" "insert into runs values('$rid','$GATE_ID','fm/nightly','$final','0000000000000000000000000000000000000000',nullif('$approved',''),'$status',$((1790000000 + RUN_SEQ)));
-    insert into step_results values('$sid','$rid','review',3);"
+  sqlite3 "$NM/state.sqlite" "insert into runs (id, repo_id, branch, head_sha, base_sha, review_approved_head_sha, status, created_at)
+      values('$rid','$GATE_ID','fm/nightly','$final','0000000000000000000000000000000000000000',nullif('$approved',''),'$status',$((1790000000 + RUN_SEQ)));
+    insert into step_results values('$sid','$rid','review',3,'completed');"
   for r in "$@"; do
     n=$((n + 1))
     head=${r%%|*} paths=${r#*|}
@@ -103,6 +106,17 @@ nm_run() {  # <status> <base> <final> <approved|-> <round>...
   RUN=$rid
   # The worker reports its run done; land reads that report's switch-ons.
   say "done [switch-ons=none]: review run $rid ended"
+}
+
+# Make run $RUN a pull-request run parked at its ci step, the way the tool
+# leaves one that waits for its pull request to merge: every step before ci
+# completed, ci running, CI ready, the pull request open on the final commit.
+pr_parked() {  # <final>
+  sqlite3 "$NM/state.sqlite" "update runs set status='running', pr_url='https://example.invalid/pull/1', pr_state='open',
+      ci_ready_at=1790000000, last_pushed_sha='$1' where id='$RUN';
+    insert into step_results values('$RUN-push','$RUN','push',7,'completed');
+    insert into step_results values('$RUN-pr','$RUN','pr',8,'completed');
+    insert into step_results values('$RUN-ci','$RUN','ci',9,'running');"
 }
 
 say() {  # <status line after the stamp>
@@ -350,6 +364,31 @@ test_unfinished_or_mismatched_runs_refuse() {
   pass 'an unfinished run, a fix no round read, a report naming other work, an unmarked task and an unapproved landing all refuse'
 }
 
+test_a_run_waiting_only_on_its_pull_request_lands() {
+  local f
+  make_case pr-parked
+  f=$(work a.txt 'reviewed')
+  nm_run completed "$BASE" "$f" "$f" "$f|a.txt"
+  pr_parked "$f"
+  sqlite3 "$NM/state.sqlite" "update runs set ci_ready_at=null where id='$RUN'"
+  expect_refused 'a pull-request run whose CI is not ready'
+  assert_contains "$OUT" 'is running, not finished' 'the refusal did not say the run is unfinished'
+  sqlite3 "$NM/state.sqlite" "update runs set ci_ready_at=1790000000, last_pushed_sha='$BASE' where id='$RUN'"
+  expect_refused 'a pull-request run whose pull request holds another commit'
+  assert_contains "$OUT" 'is running, not finished' 'a pull-request run whose pull request holds another commit: refused for another reason'
+  sqlite3 "$NM/state.sqlite" "update runs set last_pushed_sha='$f', pr_state='closed' where id='$RUN'"
+  expect_refused 'a pull-request run whose pull request is closed'
+  assert_contains "$OUT" 'is running, not finished' 'a pull-request run whose pull request is closed: refused for another reason'
+  sqlite3 "$NM/state.sqlite" "update runs set pr_state='open' where id='$RUN'; update step_results set status='running' where id='$RUN-pr'"
+  expect_refused 'a pull-request run with another step still open'
+  assert_contains "$OUT" 'is running, not finished' 'a pull-request run with another step still open: refused for another reason'
+  sqlite3 "$NM/state.sqlite" "update step_results set status='completed' where id='$RUN-pr'"
+  rl land "$TASK" >/dev/null 2>&1 || fail "a run waiting only on its open pull request did not land: $(rl land "$TASK" 2>&1)"
+  [ "$(marker)" = "$f" ] || fail 'the reviewed line did not move to the run'"'"'s commit'
+  [ "$(cloud)" = "$f" ] || fail 'the reviewed commit was not pushed, which is what merges the pull request'
+  pass 'a run that waits only on its own open pull request, CI ready and carrying the final commit, lands; any other open step refuses'
+}
+
 test_the_guard_is_required_and_runs() {
   local f hooks out
   make_case guard
@@ -434,6 +473,31 @@ test_the_supervisor_lands_a_finished_review_only_while_away() {
   assert_contains "$out" 'proceeds for the supervision branch' 'the away landing did not say why it proceeds'
   [ "$(cloud)" = "$f" ] || fail 'the away landing did not publish'
   pass 'the supervisor lands and publishes a finished review with no open question while the captain is away, and never otherwise'
+}
+
+test_lines_after_the_done_report_hold_only_when_they_ask() {
+  local f rc out
+  make_case away-after-done
+  f=$(work a.txt 'reviewed')
+  nm_run completed "$BASE" "$f" "$f" "$f|a.txt"
+  say "done [switch-ons=none]: ready in branch fm/nightly at $f"
+  go_away
+  say 'blocked [key=suite]: the whole suite cannot start'
+  rc=0
+  out=$(away_land 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "a review with an open blocker after its done report landed while away: $out"
+  assert_contains "$out" 'still open (suite)' 'the refusal did not name the open blocker'
+  say 'resolved [key=suite]: the suite started'
+  say 'failed: the suite run broke the copy'
+  rc=0
+  out=$(away_land 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "a review whose newest report is failed landed while away: $out"
+  say "done [switch-ons=none]: ready in branch fm/nightly at $f"
+  say 'working: whole suite running after the review'
+  say 'note: whole suite finished, 2 failures kept as findings'
+  out=$(away_land 2>&1) || fail "housekeeping lines after the done report held the landing: $out"
+  [ "$(cloud)" = "$f" ] || fail 'the away landing did not publish'
+  pass 'while away, lines after the done report hold the landing only when a question or blocker stays open or a failed report follows'
 }
 
 test_check_runs_the_tools_repair_first() {
@@ -544,10 +608,12 @@ fm_test_run test_a_clean_review_lands_and_publishes \
   test_an_unresolvable_round_head_credits_nothing \
   test_only_a_straight_fast_forward_moves_the_line \
   test_unfinished_or_mismatched_runs_refuse \
+  test_a_run_waiting_only_on_its_pull_request_lands \
   test_the_guard_is_required_and_runs \
   test_a_failed_push_is_visible_and_retried \
   test_init_and_status_without_a_line \
   test_the_supervisor_lands_a_finished_review_only_while_away \
+  test_lines_after_the_done_report_hold_only_when_they_ask \
   test_check_runs_the_tools_repair_first \
   test_a_run_from_another_project_refuses \
   test_land_run_lands_an_unmarked_run_for_main_only \

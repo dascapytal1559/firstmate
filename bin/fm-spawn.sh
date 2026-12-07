@@ -849,7 +849,10 @@
 #   reviewed line and, for this mark alone, lets the supervision branch land it
 #   while the captain is away; bin/fm-merge-local.sh and bin/fm-pr-merge.sh
 #   refuse it. It requires --upkeep on a fresh ship, and is refused unless the
-#   project is a landing copy configured in config/reviewed-line.
+#   project is a landing copy configured in config/reviewed-line. A
+#   no-mistakes nightly review also needs a brief from bin/fm-brief.sh
+#   --nightly-review (its contract line's review=nightly), whose worker starts
+#   its own run, and that brief is refused on a task without the mark.
 set -eu
 
 # Template replacements must stay literal on Bash 5.2+ and stock macOS Bash.
@@ -4918,6 +4921,23 @@ if [ "$KIND" = ship ]; then
   BRIEF_CLOSES=$(sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]closes=\([^ ]*\).*$/\1/p' "$BRIEF" | head -n 1)
   if [ "$BRIEF_CLOSES" != "$CLOSES" ]; then
     echo "error: closes mismatch for $ID: $BRIEF records closes=${BRIEF_CLOSES:-none} but this spawn passed ${CLOSES:-none}; correct the flag or re-scaffold the brief so the worker's contract and the task record agree" >&2
+    exit 1
+  fi
+  # A no-mistakes nightly review starts its own run (bin/fm-brief.sh
+  # --nightly-review): a brief without that contract would have the worker
+  # report and wait to be told to start, and a brief with it on a task without
+  # the mark would land the ordinary way. A relaunch keeps the task's own mark.
+  BRIEF_REVIEW=$(sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]review=\([^ ]*\).*$/\1/p' "$BRIEF" | head -n 1)
+  TASK_NIGHTLY=$NIGHTLY_REVIEW
+  if [ "$RELAUNCH" -eq 1 ] && [ "$(fm_meta_get "$RELAUNCH_META" nightly_review)" = 1 ]; then
+    TASK_NIGHTLY=1
+  fi
+  if [ "$BRIEF_REVIEW" = nightly ] && [ "$TASK_NIGHTLY" -ne 1 ]; then
+    echo "error: nightly-review mismatch for $ID: $BRIEF records review=nightly but this task carries no nightly-review mark; spawn it with --nightly-review or re-scaffold the brief without it" >&2
+    exit 1
+  fi
+  if [ "$TASK_NIGHTLY" -eq 1 ] && [ "$MODE" = no-mistakes ] && [ "$BRIEF_REVIEW" != nightly ]; then
+    echo "error: nightly-review mismatch for $ID: a no-mistakes nightly review must start its own run, but $BRIEF has the ordinary contract whose worker waits to be told to start; re-scaffold it with bin/fm-brief.sh --nightly-review" >&2
     exit 1
   fi
   # The registered forge is the captain's confirmed binding (bin/fm-project-mode.sh)

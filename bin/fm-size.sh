@@ -94,10 +94,15 @@
 #   with the account ids of FM_BACKEND, else config/backend, else tmux - and
 #   picks as step 5 does. A review cannot wait, so where a worker would be
 #   queued it runs on the first account of that same ranking, the highest
-#   weekly score. When no account's quota could be read, when the sizing step
-#   fails, or when another pass holds the sizing lock for 30 s, it stays on
-#   the most recent pick of any run (else that ranking's first account, else
-#   the first account naming a launcher), and the record says so.
+#   weekly score. When no account's quota could be read or the sizing step
+#   fails, it sizes again on each account's newest saved reading however old
+#   (up to a week; a window whose reset has passed counts as full) and starts
+#   where that pass would. Failing that it stays on the most recent pick of
+#   any run, else takes that ranking's first account, else the first account
+#   naming a launcher; another pass holding the sizing lock for 30 s skips
+#   the saved pass. None of these fallbacks lands on an account whose reading
+#   shows no more of its week than the weekly reserve (out until its reset)
+#   while another account's does not. The record says which.
 #   The pick is state/worker-sizing/pipeline/<run> (account=, launcher=, ts=,
 #   fallback=, why=), written by atomic link so the first start of a run
 #   wins, and .last there names the most recent; picks older than a week are
@@ -150,6 +155,9 @@ CHECK_SCRIPT="$STATE/$CHECK_ID.check.sh"
 QUEUED_EXIT=76
 # One file per no-mistakes run naming the account it picked (cmd_pipeline).
 PIPELINE_DIR="$STATE/worker-sizing/pipeline"
+# How old a saved reading the review fallback still sizes on: a week, past
+# which every window has reset.
+PIPELINE_SAVED_SECONDS=604800
 # How a review run is sized: the pipeline class of this model family and effort.
 PIPELINE_FAMILY=opus
 PIPELINE_EFFORT=high
@@ -374,7 +382,9 @@ JQ_DECIDE="$JQ_DEFS"'
         else " | \(.limit) \(.left | r1)-\(.held | r1) held-\(.reserve) reserve, needs \(.need | r1)\(if .rate == "weekly" then " (weekly rate)" else "" end): \(if .ok then "ok" else "short" end)" end] | join("")) +
        " | \($e.running) running | weekly score \($e.weekly | sp)\(if $e.weekly.scope then " (\($e.weekly.scope))" else "" end)"
        + (if $e.weekly.inflated then ", inflated by a planned reset" else "" end) end);
-  [$acc[] | evaluate(.)] as $ev |
+  # A saved reading (size_job with SIZE_SAVED=true) may predate a reset: the
+  # window it shows has since refilled.
+  [$acc[] | (if $saved and .reading.measured then .reading |= after(.; $now) else . end) | evaluate(.)] as $ev |
   # Highest known weekly score first, unknown after every known one, a tie by
   # soonest weekly reset.
   ($ev | map(select(.measured))
@@ -653,7 +663,10 @@ EOF
       --argjson s "${spent:-0}" --argjson as "$assumed" --argjson st "$start" \
       '. + [{task: $t, account: $a, kind: $k, family: $f, effort: $e, spent: $s, assumed: $as, started: $st, source: "worker"}]')
     mode=$(meta_get "$meta" mode)
-    if { [ -n "$PIPELINE_ACCT" ] || [ -n "$PIPELINE_WHY" ]; } && [ "$mode" = no-mistakes ] &&
+    # A nightly review drives its own run whatever its delivery mode
+    # (bin/fm-spawn.sh --nightly-review), so its run is counted too.
+    if { [ -n "$PIPELINE_ACCT" ] || [ -n "$PIPELINE_WHY" ]; } &&
+      { [ "$mode" = no-mistakes ] || [ "$(meta_get "$meta" nightly_review)" = 1 ]; } &&
       run=$(pipeline_executing "$wt" "$(meta_get "$meta" branch)"); then
       # The account the run picked (bin/fm-nm-claude.sh), else the fixed one.
       acct=$(meta_get "$PIPELINE_DIR/$run" account)
@@ -723,7 +736,11 @@ size_job() {
     id=$(printf '%s' "$sel" | jq -r ".[$i].id")
     if account_root "$backend" "$id"; then
       printf '%s\n' "$ACCT_ROOT" > "$work/root.$i"
-      fm_claude_login_read "$(cfg '.t3_home')" "$ACCT_ROOT" "$(cfg '.read_seconds')" "$work/q.$i.json" &
+      if [ "${SIZE_SAVED:-false}" = true ]; then
+        FM_QUOTA_MAX_AGE=$PIPELINE_SAVED_SECONDS fm_claude_login_read "$(cfg '.t3_home')" "$ACCT_ROOT" "$(cfg '.read_seconds')" "$work/q.$i.json" &
+      else
+        fm_claude_login_read "$(cfg '.t3_home')" "$ACCT_ROOT" "$(cfg '.read_seconds')" "$work/q.$i.json" &
+      fi
     else
       printf '%s\n' "$ACCT_WHY" > "$work/why.$i"
     fi
@@ -758,7 +775,7 @@ size_job() {
   gather_running "$backend" "$task" "$accounts" > "$work/running.json"
 
   out=$(jq -c -n --argjson cfg "$CFG_JSON" --argjson acc "$accounts" --argjson run "$(cat "$work/running.json")" \
-    --argjson now "$started" --arg explicit "$explicit" \
+    --argjson now "$started" --arg explicit "$explicit" --argjson saved "${SIZE_SAVED:-false}" \
     --argjson req "$(jq -c -n --arg k "$kind" --arg f "$family" --arg e "$eff" --arg m "$model" '{kind: $k, family: $f, effort: $e, model: $m}')" \
     "$JQ_DECIDE" 2>&1)
   rc=$?
@@ -900,6 +917,31 @@ prune_picks() {
   find "$PIPELINE_DIR" -type f -mtime +7 -name '[A-Za-z0-9_-]*' -exec rm -f -- {} + 2>/dev/null || true
 }
 
+# The accounts the last sizing pass (SIZE_OUT) read with no more of their week
+# than the weekly reserve, one per line: out until their reset, so a review
+# never falls back onto one while another account is not.
+sized_out_accounts() {
+  printf '%s' "$SIZE_OUT" | jq -r --argjson reserve "$(cfg '.reserve.weekly // 0')" \
+    '.accounts[] | select(.measured and .reading.week.left <= $reserve) | .id'
+}
+
+# The first of the last sizing pass's ranking, then of the accounts naming a
+# launcher, that sized_out_accounts does not list; nothing when all are out.
+first_not_out() {
+  local out candidate
+  out=$(sized_out_accounts)
+  while IFS= read -r candidate; do
+    [ -n "$candidate" ] || continue
+    ! printf '%s\n' "$out" | grep -Fqx -- "$candidate" || continue
+    printf '%s\n' "$candidate"
+    return 0
+  done <<EOF
+$(printf '%s' "$SIZE_OUT" | jq -r '.ranked[]?' 2>/dev/null)
+$(cfg '.accounts[] | select(.pipeline_launcher) | .id')
+EOF
+  return 0
+}
+
 # Print <run>'s launcher.
 run_launcher() {  # <run>
   printf '%s\n' "$(meta_get "$PIPELINE_DIR/$1" launcher)"
@@ -934,7 +976,7 @@ cmd_pipeline() {
   fi
   load_config
   [ "$(cfg '[.accounts[] | select(.pipeline_launcher)] | length')" -gt 0 ] || return 1
-  local account='' why='' fallback=false sized=0 locked=0 ranked='' measured decision launcher
+  local account='' why='' fallback=false sized=0 locked=0 ranked='' measured decision='' launcher saved=0 candidate=''
   mkdir -p "$(dirname "$LOCK")"
   # shellcheck source=bin/fm-wake-lib.sh
   . "$SCRIPT_DIR/fm-wake-lib.sh"
@@ -969,15 +1011,47 @@ cmd_pipeline() {
       why=$(printf '%s' "$SIZE_OUT" | jq -r '.decision.why')
     fi
   fi
+  # A review that cannot wait still never starts on an account its reading
+  # shows out of its week while another account is not.
+  if [ "$sized" = 1 ] && [ "$decision" = queue ] && [ -n "$account" ] && sized_out_accounts | grep -Fqx -- "$account"; then
+    candidate=$(first_not_out)
+    if [ -n "$candidate" ]; then
+      why="$why; but $account has no more of its week than the reserve, so $candidate"
+      account=$candidate
+    fi
+  fi
   if [ -z "$account" ]; then
-    # Quota could not be read: stay on the most recent pick.
     fallback=true
-    if [ -z "$no_recent" ] && [ -n "$(launcher_of "$RECENT_ACCOUNT")" ]; then
+    # Quota could not be read now: size again on the saved readings, however
+    # old, so the fallback never lands blind on an account they show out.
+    if [ "$locked" = 1 ] && SIZE_SAVED=true size_job "$(pipeline_backend)" "$run" pipeline "$PIPELINE_FAMILY" "$PIPELINE_FAMILY" "$PIPELINE_EFFORT" '' '.pipeline_launcher != null' \
+      && [ "$(printf '%s' "$SIZE_OUT" | jq '[.accounts[] | select(.measured)] | length')" -gt 0 ]; then
+      sized=1 saved=1
+      ranked=$(printf '%s' "$SIZE_OUT" | jq -r '.ranked[0] // empty')
+      if [ "$(printf '%s' "$SIZE_OUT" | jq -r '.decision.decision')" = start ]; then
+        account=$(printf '%s' "$SIZE_OUT" | jq -r '.decision.account')
+        why="$why; on saved readings up to a week old, $(printf '%s' "$SIZE_OUT" | jq -r '.decision.why')"
+      fi
+    fi
+    if [ -n "$account" ]; then
+      :
+    elif [ -z "$no_recent" ] && [ -n "$(launcher_of "$RECENT_ACCOUNT")" ] \
+      && { [ "$saved" = 0 ] || ! sized_out_accounts | grep -Fqx -- "$RECENT_ACCOUNT"; }; then
       account=$RECENT_ACCOUNT
       why="$why; staying on the most recent pick, $RECENT_ACCOUNT, from run $RECENT_RUN"
     else
-      account=${ranked:-$(cfg '[.accounts[] | select(.pipeline_launcher) | .id] | first')}
-      why="$why; no earlier pick to stay on, so $account"
+      [ "$saved" = 0 ] || candidate=$(first_not_out)
+      if [ "$saved" = 1 ] && [ -z "$candidate" ]; then
+        account=${ranked:-$(cfg '[.accounts[] | select(.pipeline_launcher) | .id] | first')}
+        why="$why; every account's saved reading shows its week out, so $account"
+      else
+        account=${candidate:-${ranked:-$(cfg '[.accounts[] | select(.pipeline_launcher) | .id] | first')}}
+        if [ -z "$no_recent" ] && [ -n "$(launcher_of "$RECENT_ACCOUNT")" ]; then
+          why="$why; the most recent pick, $RECENT_ACCOUNT, is out of its week on its saved reading, so $account"
+        else
+          why="$why; no earlier pick to stay on, so $account"
+        fi
+      fi
     fi
   fi
   launcher=$(launcher_of "$account")

@@ -798,6 +798,65 @@ test_pipeline_falls_back_and_never_stops_a_review() {
   pass "a review never waits or stops: no room runs on the highest-ranked account, unreadable quota stays on the most recent pick"
 }
 
+# stale_readings: age every saved T3 reading in the case by an hour, past
+# bin/fm-quota.sh's limit, as on 7 Dec when the readings were hours old.
+stale_readings() {
+  local f at
+  at=$(jq -nr 'now - 3600 | strftime("%Y-%m-%dT%H:%M:%S.000Z")')
+  for f in "$T3_FIX"/caches/*.json; do
+    jq --arg at "$at" '.usageLimits.checkedAt = $at' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+  done
+}
+
+test_pipeline_fallback_never_lands_on_an_account_known_out() {
+  local rec
+  pipeline_case pipeline-out
+  # As on 7 Dec: the night's reviews went to a1, which then ran out of its week.
+  account "$CASE/a1" 90 300 90 48 - 0.9
+  account "$CASE/a2" - 0 60 48 - 0.2
+  launch "$CASE/nm/worktrees/repo/01RUNA"
+  assert_equals "a1 " "$(tail -1 "$CASE/launched")" "the first run picks a1"
+
+  # Every reading is now an hour old; a1's last one shows its week gone.
+  account "$CASE/a1" 90 300 1 48 - 0.9
+  account "$CASE/a2" - 0 60 48 - 0.2
+  stale_readings
+  launch "$CASE/nm/worktrees/repo/01RUNB"
+  assert_equals "a2 " "$(tail -1 "$CASE/launched")" "a rerun with stale readings fell back onto the account they show out"
+  rec=$(pipeline_records | tail -1)
+  [ "$(printf '%s' "$rec" | jq -r .fallback)" = true ] || fail "the record does not mark the fallback: $rec"
+  assert_contains "$(printf '%s' "$rec" | jq -r .why)" "over the 10m limit" "the record does not say the fresh readings were too old"
+  assert_contains "$(printf '%s' "$rec" | jq -r .why)" "on saved readings up to a week old, fits;" "the record does not say it sized on the saved readings"
+
+  # Nothing fits on the saved readings either: still not the account that is out.
+  account "$CASE/a1" 90 300 1 48 - 0.9
+  account "$CASE/a2" - 0 3 48 - 0.2
+  stale_readings
+  printf '01RUNA\n' > "$HOME_DIR/state/worker-sizing/pipeline/.last"
+  launch "$CASE/nm/worktrees/repo/01RUNC"
+  assert_equals "a2 " "$(tail -1 "$CASE/launched")" "with nothing fitting, the fallback still stayed on the account that is out"
+  assert_contains "$(pipeline_records | tail -1 | jq -r .why)" "the most recent pick, $CASE/a1, is out of its week on its saved reading, so $CASE/a2" "the record does not say why it left the most recent pick"
+
+  # Every account out: the review still starts, and the record says so.
+  account "$CASE/a1" 90 300 1 48 - 0.9
+  account "$CASE/a2" - 0 2 48 - 0.2
+  stale_readings
+  mkdir -p "$CASE/nm/worktrees/repo/01RUND"
+  launch "$CASE/nm/worktrees/repo/01RUND"
+  assert_contains "$(pipeline_records | tail -1 | jq -r .why)" "every account's saved reading shows its week out" "the record does not say every account is out"
+
+  # Fresh readings, nothing fits: the highest score is out, so the next one.
+  # An hour from its reset, the reserve's 2% left ranks first (7 December's
+  # shape): the ranking alone would start the review there.
+  account "$CASE/a1" 90 300 2 1 - 5
+  account "$CASE/a2" - 0 3 48 - 0.2
+  mkdir -p "$CASE/nm/worktrees/repo/01RUNE"
+  launch "$CASE/nm/worktrees/repo/01RUNE"
+  assert_equals "a2 " "$(tail -1 "$CASE/launched")" "a review that cannot wait started on the account that is out"
+  assert_contains "$(pipeline_records | tail -1 | jq -r .why)" "but $CASE/a1 has no more of its week than the reserve, so $CASE/a2" "the record does not say why it passed over the top account"
+  pass "a review's fallback sizes on saved readings when fresh ones are too old and never lands on an account they show out while another is not"
+}
+
 test_pipeline_runs_count_on_their_own_pick() {
   local out
   pipeline_case pipeline-count
@@ -819,7 +878,14 @@ SH
   pick cnt-2 >/dev/null 2>&1
   assert_equals "$CASE/a2" "$(pipeline_record_account)" "the executing run is held on the account it picked, not one the config names"
   [ "$(last_record | jq -r '.running[] | select(.source == "pipeline") | .run')" = 01RUNA ] || fail "the held run is named: $(last_record | jq -c .running)"
-  pass "a running review is counted against the account its run picked"
+  # A local-only nightly review drives its own run, which counts the same way.
+  sed -i.bak 's/^mode=no-mistakes$/mode=local-only/' "$HOME_DIR/state/gated.meta"
+  pick cnt-3 >/dev/null 2>&1
+  assert_equals "" "$(pipeline_record_account)" "an ordinary local-only task's run was counted"
+  printf 'nightly_review=1\n' >> "$HOME_DIR/state/gated.meta"
+  pick cnt-4 >/dev/null 2>&1
+  assert_equals "$CASE/a2" "$(pipeline_record_account)" "a local-only nightly review's run is not counted against the account it picked"
+  pass "a running review, a local-only nightly review's included, is counted against the account its run picked"
 }
 
 test_absent_config_reads_nothing
@@ -838,6 +904,7 @@ test_running_work_is_counted
 test_pipeline_runs_count_on_the_launchers_account
 test_pipeline_run_picks_once_and_keeps_its_account
 test_pipeline_falls_back_and_never_stops_a_review
+test_pipeline_fallback_never_lands_on_an_account_known_out
 test_pipeline_runs_count_on_their_own_pick
 test_fable_allowance_is_checked
 test_unmeasured_account_proceeds_with_a_warning

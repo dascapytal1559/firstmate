@@ -50,6 +50,13 @@
 # names only the plain `Closes #<n>` line the worker writes into the PR body it
 # owns. Empty renders nothing, so a brief without one is unchanged.
 # fm_closes_valid refuses it outside a no-mistakes ship on no forge binding.
+# The optional ninth argument is `nightly` for a nightly review
+# (bin/fm-brief.sh --nightly-review): the review run over landed work is the
+# whole task, so the block tells the worker to start /no-mistakes itself at
+# once, with no first `done:` handoff, and appends " review=nightly" to the
+# Delivery contract line, which bin/fm-spawn.sh checks against the task's
+# nightly-review mark. fm_review_valid refuses it outside a no-mistakes ship on
+# no forge binding with pipeline-written pull request text.
 # A ship done is also refused while its change touches a declared project's
 # phone screens without a complete screen check (fm_dod_screen_check_done;
 # bin/fm-screen-check-lib.sh owns that gate), and while its ready report does
@@ -275,6 +282,23 @@ fm_closes_valid() {  # <issue> <mode> <forge> <caller>
   fi
   if [ "$forge" != none ]; then
     echo "error: $caller: a linked issue is supported on a GitHub-style forge with no forge binding only, not forge=$forge" >&2
+    return 1
+  fi
+  return 0
+}
+
+# 0 when <review> (empty or `nightly`) is allowed for this delivery; otherwise
+# one error line naming <caller>. A nightly review's own run is a no-mistakes
+# run with its pull request written by the pipeline.
+fm_review_valid() {  # <review> <mode> <forge> <pr> <caller>
+  local review=$1 mode=$2 forge=$3 pr=$4 caller=$5
+  case "$review" in
+    '') return 0 ;;
+    nightly) ;;
+    *) echo "error: $caller: review must be empty or nightly (got '$review')" >&2; return 1 ;;
+  esac
+  if [ "$mode" != no-mistakes ] || [ "$forge" != none ] || [ "$pr" != auto ]; then
+    echo "error: $caller: a nightly review's brief is a no-mistakes ship on no forge binding with pipeline-written pull request text, not mode=$mode forge=$forge pr=$pr; a local-only nightly review names its run in its Firstmate spec" >&2
     return 1
   fi
   return 0
@@ -591,18 +615,19 @@ EOF
 
 # Every ship Definition of done closes with the switch-ons instructions
 # (bin/fm-switch-on-lib.sh owns them), after whichever mode block applies.
-fm_dod_block() {  # <mode> <task-id> [branch] [<forge>] [<base>] [<consent>] [<pr>] [<closes>]
+fm_dod_block() {  # <mode> <task-id> [branch] [<forge>] [<base>] [<consent>] [<pr>] [<closes>] [<review>]
   _fm_dod_mode_block "$@" || return 1
   fm_switch_on_dod_block "$2"
 }
 
-_fm_dod_mode_block() {  # <mode> <task-id> [branch] [<forge>] [<base>] [<consent>] [<pr>] [<closes>]
-  local mode=$1 id=$2 forge=${4:-none} base=${5:-} consent=${6:-} pr=${7:-auto} closes=${8:-}
+_fm_dod_mode_block() {  # <mode> <task-id> [branch] [<forge>] [<base>] [<consent>] [<pr>] [<closes>] [<review>]
+  local mode=$1 id=$2 forge=${4:-none} base=${5:-} consent=${6:-} pr=${7:-auto} closes=${8:-} review=${9:-}
   local branch=${3:-fm/$id} pr_base='' nm_base='' nm_closes='' nm_closes_manual='' contract_closes='' base_q contract_forge='' contract_consent='' forge_cli=gh-axi draft_check adapter
   fm_forge_valid_for_mode "$forge" "$mode" fm_dod_block || return 1
   fm_base_branch_valid "$base" "$mode" "$forge" fm_dod_block || return 1
   fm_pr_text_valid "$pr" "$mode" "$forge" fm_dod_block || return 1
   fm_closes_valid "$closes" "$mode" "$forge" fm_dod_block || return 1
+  fm_review_valid "$review" "$mode" "$forge" "$pr" fm_dod_block || return 1
   if [ -n "$closes" ]; then
     contract_closes=" closes=$closes"
     nm_closes="This task closes issue #$closes: pass \`--closes $closes\` on every \`no-mistakes axi run\` that starts a run, including a new run after a failed or cancelled one, because a run started without it drops the closing reference from the PR body.
@@ -744,7 +769,18 @@ EOF
         fm_dod_manual_pr_block "$branch" "$forge_cli" "$draft_check" "$contract_forge$contract_consent$contract_closes" "$nm_base$nm_closes_manual" "$pr_base"
         return
       fi
-      cat <<EOF
+      if [ "$review" = nightly ]; then
+        cat <<EOF
+# Definition of done
+Delivery contract: mode=no-mistakes review=nightly$contract_forge$contract_consent$contract_closes
+Ship branch: $branch
+This task is a nightly review of work already landed: the /no-mistakes run is the whole task, so there is nothing to implement and no first \`done:\` handoff.
+As soon as setup is done, start /no-mistakes yourself over the range your Firstmate spec names; nobody will tell you to start it.
+The pipeline owns the push; never push from this copy.
+${nm_base}${nm_closes}
+EOF
+      else
+        cat <<EOF
 # Definition of done
 Delivery contract: mode=no-mistakes$contract_forge$contract_consent$contract_closes
 Ship branch: $branch
@@ -754,6 +790,7 @@ Firstmate will then instruct you to run /no-mistakes to validate and ship a PR.
 That first \`done:\` is the handoff that starts the pipeline, which owns the push; it is not a request to push from this copy.
 ${nm_base}${nm_closes}
 EOF
+      fi
       fm_nm_driving_block "$forge"
       cat <<EOF
 
