@@ -1,7 +1,7 @@
 ---
 name: stuck-crewmate-recovery
 description: >-
-  Load when the session-start digest reports an ordinary direct report's endpoint dead or its metadata has no window, after a stale or usage-limit wake, looping pane, repeated confusion, an answered-by-brief question, an unresponsive crewmate, or a failed steer, after observing a defeated Claude or Codex bypass, and when a live crewmate reports its no-mistakes pipeline dead, unreachable, or timed out.
+  Load when the session-start digest reports an ordinary direct report's endpoint dead or its metadata has no window, after a stale, usage-limit, or progress-orphan wake, looping pane, repeated confusion, an answered-by-brief question, an unresponsive crewmate, or a failed steer, after observing a defeated Claude or Codex bypass, and when a live crewmate reports its no-mistakes pipeline dead, unreachable, or timed out.
 user-invocable: false
 metadata:
   internal: true
@@ -43,6 +43,10 @@ The decision is firstmate's own; never ask the captain to act in a worker's wind
 
 Each answer is recorded in `data/<id>/t3-approvals.jsonl` ([`bin/fm-t3-approve.sh`](../../../bin/fm-t3-approve.sh) owns the record).
 When the T3 server does not advertise approval responses, the helper refuses and the wake says so: interrupt the worker and steer it around the command, which ends its wait without anyone clicking in T3 Code.
+
+## An orphaned backlog item
+
+In a home with `config/progress-sweep`, a `check: progress-orphan <id> <reason>` wake names an item idle with no typed reason (`bin/fm-progress-sweep.sh`): give it one by dispatching, steering, relaunching, landing within authority, or recording a hold or blocker, and turn a teardown or merge refusal into a captain hold, never a `--force`.
 
 ## A worker stopped by a usage limit
 

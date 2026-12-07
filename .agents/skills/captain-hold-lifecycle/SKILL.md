@@ -1,7 +1,7 @@
 ---
 name: captain-hold-lifecycle
 description: >-
-  Load before treating an investigation, scout report, structured review, or Lavish review as complete, before ending a visual review that exposed a captain decision, when recording or routing the captain's answer, and on any RECORD DIVERGENCE line the wake drain prints.
+  Load before treating an investigation, scout report, structured review, or Lavish review as complete, before ending a visual review that exposed a captain decision, before putting a captain ask taken from a triage list to the captain, when recording or routing the captain's answer, and on any RECORD DIVERGENCE line the wake drain prints.
 user-invocable: false
 metadata:
   internal: true
@@ -69,6 +69,8 @@ Read such a line as "these two records disagree", never as "the captain ruled an
 Reconcile it with what actually happened - `answer` when the captain's own words exist to record, and a fresh `needs-decision` line re-opening the status decision when that resolution was not the captain's word.
 A listed call held with `--key` is one its follower could not settle; retry it with `bin/fm-captain-hold.sh follow-keys <task>` and read the refusal if it fails again.
 The absence of a routed work item is not a divergence and the guard never requires one: when the decision IS the deliverable there is nothing to route.
+
+When the opt-in freshness gate is enabled (`config/fm-ask-freshness`, see `docs/configuration.md`), a captain ask taken from a triage list passes through `bin/fm-ask-freshness.sh` immediately before it is put to the captain, and an over-age row is re-checked rather than presented; without that gate a triage row recommending a message that had already been sent eight hours earlier reached the captain, and only a re-read caught it before it went out.
 
 ## Operating sequence
 
