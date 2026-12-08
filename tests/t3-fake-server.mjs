@@ -17,6 +17,10 @@
 //     the stop: the run ends asynchronously, before the next call by default;
 //   - archive is distinct from run end: the active run ends asynchronously;
 //   - a send is committed before its reply, which dropReplyTools can lose;
+//   - t3_thread_send mode restart, as on Claude, stops the running turn and
+//     starts the message as the next run (delivery restarted); with no
+//     running turn and no earlier delivery under that client request id it
+//     is refused thread_not_sendable before anything is committed;
 //   - pendingRequestCount counts every pending runtime request, while the
 //     pending-request tools see only user-input questions;
 //   - the fake serves T3 0.1.3's tool names: t3_thread_configure called
@@ -678,6 +682,9 @@ async function callTool(w, name, a) {
       w.requestIds = w.requestIds ?? {};
       const key = `${a.threadId}|${a.clientRequestId}`;
       if (a.clientRequestId && w.requestIds[key]) return [ok(w.requestIds[key]), false];
+      if (a.mode === "restart" && !t.activeRunId) {
+        return [err("thread_not_sendable", `Thread ${a.threadId} has no running turn that can be restarted. Send with mode: "auto" or "queue" to start a new turn there.`), false];
+      }
       const cause = w.causedBy ? a.causedBy : undefined;
       if (cause !== undefined) {
         const problem = causeProblem(threads, cause);
@@ -696,7 +703,11 @@ async function callTool(w, name, a) {
       }
       const messageId = `msg:${randomUUID()}`;
       let delivery = "steered";
-      if (t.activeRunId) t.items.push(promptItem(a.message, t.activeRunId, messageId, cause, fromThread, typedIn));
+      if (a.mode === "restart") {
+        endRun(t, byOrdinal(t).find((r) => r.runId === t.activeRunId), "interrupted");
+        startRun(t, a.message, messageId, cause, fromThread, typedIn);
+        delivery = "restarted";
+      } else if (t.activeRunId) t.items.push(promptItem(a.message, t.activeRunId, messageId, cause, fromThread, typedIn));
       else {
         startRun(t, a.message, messageId, cause, fromThread, typedIn);
         delivery = "started";

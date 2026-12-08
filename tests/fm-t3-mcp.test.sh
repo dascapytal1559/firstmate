@@ -363,6 +363,39 @@ test_send_state_capture_interrupt_archive() {
   pass "fm-t3-mcp thread verbs: idempotent send, state and turn time, bounded capture, interrupt claims, and proven archive"
 }
 
+# send --mode: auto by default, restart passed through as T3's mode, any
+# other value a usage error before anything is sent. T3 refuses restart on a
+# thread with no running turn as a typed thread_not_sendable before it
+# commits anything, so that is exit 3, proven non-delivery, and a fallback
+# auto send under the same client request id is the one delivery.
+test_send_mode_restart_and_fallback() {
+  local thread msg calls
+  fresh_case send-mode
+  thread=$(new_thread)
+  msg="$TMP_ROOT/msg"
+  printf 'incident first' > "$msg"
+  mcp send --thread "$thread" --message-file "$msg" --client-request-id req-bad --mode steer
+  expect_code 2 "$RC" "a mode other than auto or restart is a usage error, got '$OUT'"
+  assert_equals usage "$(field "$OUT" error.code)" "the bad mode is refused as usage"
+  assert_equals 0 "$(t3_fake_calls t3_thread_send | grep -c '"clientRequestId":"req-bad"')" "a refused mode sends nothing"
+  mcp send --thread "$thread" --message-file "$msg" --client-request-id req-restart --mode restart
+  expect_code 3 "$RC" "restart on a thread with no running turn is T3's typed refusal (exit 3), got '$OUT'"
+  assert_equals thread_not_sendable "$(field "$OUT" error.code)" "the restart refusal carries T3's own code"
+  assert_equals 0 "$(t3_fake_items "$thread" "incident first")" "the refused restart delivered nothing"
+  mcp send --thread "$thread" --message-file "$msg" --client-request-id req-restart
+  expect_code 0 "$RC" "the fallback auto send under the same request id lands: $ERR"
+  assert_equals started "$(field "$OUT" delivery)" "the fallback starts the idle thread"
+  assert_equals 1 "$(t3_fake_items "$thread" "incident first")" "the refusal and its fallback are one delivery"
+  calls=$(t3_fake_calls t3_thread_send | grep '"clientRequestId":"req-restart"')
+  assert_contains "$(printf '%s\n' "$calls" | head -1)" '"mode":"restart"' "--mode restart is sent as T3's mode"
+  assert_contains "$(printf '%s\n' "$calls" | tail -1)" '"mode":"auto"' "without --mode the send is auto"
+  printf 'take over' > "$msg"
+  mcp send --thread "$thread" --message-file "$msg" --client-request-id req-takeover --mode restart
+  expect_code 0 "$RC" "restart on a running turn is delivered: $ERR"
+  assert_equals restarted "$(field "$OUT" delivery)" "T3's restarted delivery is reported"
+  pass "fm-t3-mcp send --mode: auto by default, restart passed through, a bad mode refused, and restart's no-running-turn refusal is exit 3 with a safe same-id fallback"
+}
+
 test_thread_for_root() {
   local project captain other
   fresh_case thread-for-root
@@ -2031,6 +2064,7 @@ test_projects_by_real_path
 test_launch_binds_workspace
 test_launch_refusals
 test_send_state_capture_interrupt_archive
+test_send_mode_restart_and_fallback
 test_thread_for_root
 test_pin_coordinator
 test_crew_status

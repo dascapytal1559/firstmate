@@ -3290,3 +3290,34 @@ The choices made:
 The evidence: a new suite checks every refused and allowed shape through the check's own input mode without running any of them, proves the stand-ins refuse, and proves the zsh startup folder keeps them first in login and interactive shells; the launch suites prove a worker carries both guards on T3 and in a terminal pane.
 Live on T3, a Claude worker and a Codex worker each had `pkill` and `killall` refused (typed, in a script, and through `bash -c`, every probe using a pattern that matches nothing), and each stopped its own test process by its pid as before.
 The first live run found one false refusal, `command -v pkill` (a lookup), which was fixed and re-proved before landing.
+
+## 120. An alert can take over a busy turn in one step (9 December 2026)
+
+![An alert reaching a busy FirstMate thread with a message already queued: before, interrupt then send lets the queued message start first and the alert waits behind it; with a restart send, one command stops the turn and the alert runs next while the queued message waits](media/send-restart-runs-first.svg)
+
+On 9 December an incident alert interrupted FirstMate's running turn, but a message he had already queued started first and the alert waited behind it until someone pressed Steer.
+After seeing that:
+
+> we'll probably need to tighten that up investigate this
+>
+> (9 December 2026)
+
+The investigation found the cause: the alert's sender interrupts and then sends as two calls, and T3 starts the next queued message the moment the interrupted turn ends, a fraction of a second before the alert arrives.
+T3 already offers the fix in one command: a send in restart mode stops the running turn and runs the message next, ahead of anything queued.
+Asked whether to build it so an alert always runs before an already-queued message, he said:
+
+> Yeah, do it.
+>
+> (9 December 2026)
+
+What was built, as the first of two steps: FirstMate's T3 client `send` takes `--mode auto|restart`, and the alert's sender switches to restart in a separate change.
+Without the flag every send stays auto, so every existing caller behaves as before.
+
+The choices made:
+
+- Only auto and restart are offered, the two modes a caller here needs; any other value is refused before anything is sent.
+- A thread with no running turn refuses a restart, and T3's code shows that refusal comes before anything is taken and only when nothing was delivered under that request id yet, while the request id, not the mode, names the delivery.
+  So the refusal stays the client's "not delivered" answer, and the sender can fall back to today's interrupt-then-send under the same request id with no risk of a double delivery.
+- No T3 change: restart's refusal on an idle thread is upstream's deliberate design, and the fallback covers it.
+
+The evidence: the client's suite gains a case for the default auto, restart passed through to T3, a bad mode refused, restart on an idle thread refused as not delivered, its same-id fallback landing once, and restart on a running turn reported as restarted; the whole client suite passes.
