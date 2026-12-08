@@ -465,6 +465,7 @@ Line 1 is the hook's absolute path and line 2 the register folder's absolute pat
 Before each engine turn the host runs that hook as Claude's with the engine's session id, under the woken task.
 Absent, unreadable, or naming a hook that cannot run, it registers nothing and the turn runs as before.
 The file is read at every turn and is not inherited into secondmate homes.
+
 ### Mid-turn sweep (config/supervision-midturn-sweep)
 
 Create the empty, home-local `config/supervision-midturn-sweep` file to keep watcher cycles running while one attended Claude primary turn lasts on a home that runs the supervision host.
@@ -532,7 +533,7 @@ The captain-ask freshness gate is opt-in and off by default: a home with no `con
 Create the empty, home-local, gitignored `config/fm-ask-freshness` file to enable the gate for that home.
 The file's presence turns the gate on; its content is not interpreted.
 `FM_CONFIG_OVERRIDE` overrides where the file is read, as for every other `config/` choice.
-While the gate is on, the AGENTS.md section 7 line applies and the script checks a triage report before a row from it becomes a captain ask.
+While the gate is on, the freshness-gate rule in the `captain-hold-lifecycle` skill applies and the script checks a triage report before a row from it becomes a captain ask.
 The script's own header and `--help` own its CLI, exit codes, and the checked table format.
 
 ## Backlog backend (.tasks.toml / config/backlog-backend)
@@ -826,7 +827,7 @@ Beyond the durable `state/.subsuper-inject-wedged` marker and the tmux status-li
 `config/wedge-alarm` (local, gitignored) lists channel directives, one per non-empty, non-comment line; every listed non-`off` channel fires, best-effort.
 `FM_WEDGE_ALARM_CHANNEL` overrides the file with a single directive.
 
-Channel directives are `off` (a position-independent kill switch that disables every active alert), `auto`/`default`, `osascript` (macOS Notification Center banner), `herdr` (herdr UI notification), and `command:<cmd>` (run `<cmd>` via `sh -c`, summary on `$1` and stdin).
+Channel directives are `off` (a position-independent kill switch that disables every active alert), `auto`/`default`, `osascript` (macOS Notification Center banner), `herdr` (herdr UI notification), `rex` (a program-status record and notification on Firstmate's own Rex pane, never chosen by `auto`), `sound:off` (silence the macOS banner's sound; alone it keeps `auto`), and `command:<cmd>` (run `<cmd>` via `sh -c`, summary on `$1` and stdin).
 An absent file means `auto`, i.e. default-on on macOS: the alarm exists so a wedged away-mode primary stays visible, and it fires at most once per max-defer window after a genuine wedge.
 
 A missing or failing channel logs and falls through to the next, never crashing the daemon.
@@ -3253,6 +3254,14 @@ Arm the check once per home with `bin/fm-tool-update-check.sh arm`.
 - The sweep must finish inside `FM_CHECK_TIMEOUT` (default 30), because a run the watcher kills records nothing and would then surface as a `timed out` check wake on every poll.
 - So a budget larger than that timeout allows is cut down to what fits instead of being refused, and the cut is reported in the report line.
 - A budget that is not a whole number from 1 to 120 is still refused outright.
+
+## Dependency scan exceptions (config/osv-scanner.toml)
+
+[`bin/fm-osv-scan.sh`](../bin/fm-osv-scan.sh), a step of the nightly checks, scans every registered project's tracked lockfiles with OSV-Scanner.
+Every run names the home's own exception list, the optional local, gitignored `config/osv-scanner.toml`, so a project's own `osv-scanner.toml` can never silence a finding.
+The list is in osv-scanner's own format and applies to every project; when it is absent, every project is scanned with no exceptions.
+Each entry's `reason` records the captain's word and the date he gave it; an entry with no reason, or an empty one, stops the whole scan and reports it as failed.
+`FM_CONFIG_OVERRIDE` overrides where the file is read, and the script's header owns the format.
 
 ## Local Claude usage warner (config/usage-warner)
 
