@@ -1051,8 +1051,21 @@ fm_dod_local_ready_landed() {  # <state> <task-id> [<ready-line>]
   [ -n "$project" ] || return 1
   branch=$(fm_dod_meta_value "$meta" branch)
   head=$(fm_dod_local_ready_head "$project" "$ready" "${branch:-fm/$id}") || return 1
-  default=$(fm_dod_local_default_branch "$project") || return 1
+  default=$(fm_dod_local_landing_branch "$meta" "$project") || return 1
   git -C "$project" merge-base --is-ancestor "$head" "refs/heads/$default" 2>/dev/null
+}
+
+# The branch a local-only task lands on: its recorded base_branch= (bin/fm-spawn.sh
+# writes it from --base-branch), which bin/fm-merge-local.sh fast-forwards, else
+# the project's default branch.
+fm_dod_local_landing_branch() {  # <meta> <project>
+  local base
+  base=$(fm_dod_meta_value "$1" base_branch)
+  if [ -n "$base" ]; then
+    printf '%s\n' "$base"
+    return 0
+  fi
+  fm_dod_local_default_branch "$2"
 }
 
 # The project's default branch name: origin/HEAD's target, else main or master.
@@ -1352,18 +1365,20 @@ fm_dod_accept_ship_done() {  # <kind> <mode> <worktree> <project> <line> [<state
   local switch_ons
   fm_dod_should_gate_ship_done "$1" "$2" "$5" || return 0
   fm_dod_accept_named_head "$@" || return 1
-  fm_dod_screen_check_done "$2" "$3" "$4" "${7:-}" "$FM_DOD_ACCEPTED_HEAD" || return 1
+  fm_dod_screen_check_done "$2" "$3" "$4" "${7:-}" "$FM_DOD_ACCEPTED_HEAD" "${8:-}" || return 1
   switch_ons=$(fm_switch_on_items "$5" "${7:-}" "$4") || { printf '%s\n' "$switch_ons"; return 1; }
 }
 
 # The phone screen-check half of a ship done (bin/fm-screen-check-lib.sh owns
 # the gate): a change that touches a declared project's phone screens is not
 # done until its screen check is complete. The change is the accepted head
-# against its merge base with the default branch: the reported commit in the
-# project clone for local-only, the worker copy's HEAD otherwise. A head that
-# cannot be read refuses, but only for a declared project.
-fm_dod_screen_check_done() {  # <mode> <worktree> <project> <id> <local-only head>
-  local mode=$1 wt=$2 project=$3 id=$4 head=$5 repo=$3 name default base specs rc=0
+# against its merge base with the branch it lands on: the reported commit in the
+# project clone against the task's local landing branch (<meta>'s base_branch=,
+# else the default branch) for local-only, the worker copy's HEAD against the
+# default branch otherwise. A head that cannot be read refuses, but only for a
+# declared project.
+fm_dod_screen_check_done() {  # <mode> <worktree> <project> <id> <local-only head> [<meta>]
+  local mode=$1 wt=$2 project=$3 id=$4 head=$5 meta=${6:-} repo=$3 name default base specs rc=0
   [ -n "$id" ] && [ -n "$project" ] || return 0
   name=$(basename "$project")
   specs=$(fm_screen_check_pathspecs "$name") || rc=$?
@@ -1384,9 +1399,13 @@ fm_dod_screen_check_done() {  # <mode> <worktree> <project> <id> <local-only hea
     printf '%s\n' "cannot tell whether this change touches phone screens: its commit cannot be read in the worker copy"
     return 1
   fi
-  if ! default=$(fm_dod_local_default_branch "$repo") \
-    || ! base=$(git -C "$repo" merge-base "$default" "$head" 2>/dev/null); then
-    printf '%s\n' "cannot tell whether this change touches phone screens: $head has no merge base with the default branch"
+  if [ "$mode" = local-only ]; then
+    default=$(fm_dod_local_landing_branch "$meta" "$repo") && default=refs/heads/$default
+  else
+    default=$(fm_dod_local_default_branch "$repo")
+  fi || default=
+  if [ -z "$default" ] || ! base=$(git -C "$repo" merge-base "$default" "$head" 2>/dev/null); then
+    printf '%s\n' "cannot tell whether this change touches phone screens: $head has no merge base with the branch it lands on"
     return 1
   fi
   fm_screen_check_gate "$name" "$repo" "$base" "$head" "$id"

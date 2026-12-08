@@ -597,9 +597,10 @@ test_local_merge_lands_on_the_recorded_base_branch() {
   cat > "$home/data/projects.md" <<EOF
 - $(basename "$proj") [local-only] - based work (added 2026-01-01)
 EOF
-  printf 'project=%s\nmode=local-only\nbranch=fm/%s\nbase_branch=feature/hub\nlocal_done_head=%s\n' "$proj" "$id" "$fix" > "$home/state/$id.meta"
+  printf 'project=%s\nmode=local-only\nbranch=fm/%s\nbase_branch=feature/hub\n' "$proj" "$id" > "$home/state/$id.meta"
+  printf 'done [switch-ons=none]: ready in branch fm/%s at %s\n' "$id" "$fix" > "$home/state/$id.status"
 
-  out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$MERGE_LOCAL" "$id" 2>&1); rc=$?
+  out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$MERGE_LOCAL" "$id" --expected-head "$fix" 2>&1); rc=$?
   [ "$rc" -ne 0 ] || fail "local merge landed a based task while the checkout was on $main: $out"
   assert_contains "$out" "recorded base branch 'feature/hub'" \
     "the wrong-branch refusal did not name the recorded base"
@@ -611,7 +612,7 @@ EOF
     || fail "a refused local merge moved the base branch"
 
   git -C "$proj" checkout -q feature/hub || fail "could not check out the base branch"
-  out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$MERGE_LOCAL" "$id" 2>&1) \
+  out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$MERGE_LOCAL" "$id" --expected-head "$fix" 2>&1) \
     || fail "local merge did not land on the recorded base branch: $out"
   [ "$(git -C "$proj" rev-parse feature/hub)" = "$fix" ] \
     || fail "local merge did not fast-forward the recorded base branch to the ship branch"
@@ -620,8 +621,9 @@ EOF
   assert_contains "$out" "merged fm/$id into local feature/hub" \
     "local merge did not report the base branch it landed on"
 
-  printf 'project=%s\nmode=local-only\nbranch=fm/%s\nbase_branch=feature/gone\nlocal_done_head=%s\n' "$proj" "$id" "$fix" > "$home/state/$id-gone.meta"
-  out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$MERGE_LOCAL" "$id-gone" 2>&1); rc=$?
+  printf 'project=%s\nmode=local-only\nbranch=fm/%s\nbase_branch=feature/gone\n' "$proj" "$id" > "$home/state/$id-gone.meta"
+  printf 'done [switch-ons=none]: ready in branch fm/%s at %s\n' "$id" "$fix" > "$home/state/$id-gone.status"
+  out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$MERGE_LOCAL" "$id-gone" --expected-head "$fix" 2>&1); rc=$?
   [ "$rc" -ne 0 ] || fail "local merge landed a task whose recorded base the project does not carry: $out"
   assert_contains "$out" "no local branch of that name" \
     "the missing-base refusal did not explain itself"

@@ -307,6 +307,27 @@ test_a_landing_is_recorded_on_the_task() {
   pass 'a landing is recorded on the task, and its report reads landed until a newer one'
 }
 
+# A task with a recorded base reads landed against that base, the branch its
+# landing fast-forwards, and not against the default branch: a landing there made
+# another way reads landed, and the same commit on the default branch alone does
+# not.
+test_a_landing_on_the_recorded_base_reads_landed() {
+  local main
+  make_case landing-record-base
+  main=$(git -C "$PROJ" branch --show-current)
+  git -C "$PROJ" branch feature "$BASE"
+  printf 'base_branch=feature\n' >> "$META"
+  report
+  git -C "$PROJ" merge -q --ff-only fm/local-task
+  fm_dod_local_ready_landed "$HOME_DIR/state" local-task \
+    && fail "a report landed only on $main read landed for a task based on feature"
+  git -C "$PROJ" checkout -q feature
+  git -C "$PROJ" merge -q --ff-only fm/local-task
+  fm_dod_local_ready_landed "$HOME_DIR/state" local-task \
+    || fail 'a landing on the recorded base made another way did not read landed'
+  pass 'a task with a recorded base reads landed against that base, not the default branch'
+}
+
 fm_meta_value() {  # <key>
   fm_dod_meta_value "$META" "$1"
 }
@@ -1002,4 +1023,5 @@ fm_test_run test_two_tasks_cannot_undo_a_same_tree_landing \
   test_an_unapplied_switch_on_refuses_naming_it test_an_applied_switch_on_lands \
   test_switch_on_declarations_that_are_not_ready \
   test_recorded_base_lands_the_reported_commit_on_that_branch \
-  test_recorded_base_shadowed_by_a_tag_lands_on_the_branch
+  test_recorded_base_shadowed_by_a_tag_lands_on_the_branch \
+  test_a_landing_on_the_recorded_base_reads_landed
