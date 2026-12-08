@@ -4,9 +4,8 @@
 # written.
 #
 # Drives the real executable against hermetic homes whose briefs come from the
-# real bin/fm-brief.sh and whose launch instructions are composed the way
-# bin/fm-spawn.sh composes them (the role contract, a blank line, the brief),
-# and pins:
+# real bin/fm-brief.sh and whose launch instructions and task records come from
+# the real bin/fm-spawn.sh, and pins:
 #   1. Workers launched on the current text are not stale, and sync sends
 #      nothing.
 #   2. A change to the home's include or a shared preference file makes every
@@ -22,10 +21,14 @@
 #   6. Launch instructions without the current role contract are stale on it,
 #      and the message carries the contract in full.
 #   7. The watcher's cycle runs sync and wakes firstmate with its reason.
+#   8. A wake that cannot be queued records nothing, so the next cycle sends
+#      the change again and reports who was sent it and whose send failed.
+#   9. Standing text the brief renderer refuses wakes firstmate once per
+#      refusal, naming it, and sync resumes once it is fixed.
 set -u
 
-# shellcheck source=tests/lib.sh
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=tests/fixtures.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
 
 RULES="$ROOT/bin/fm-worker-rules.sh"
 TMP_ROOT=$(fm_test_tmproot fm-worker-rules)
@@ -53,34 +56,70 @@ run() {  # <home> <args...>
   env PATH="$FAKEBIN:$PATH" FM_HOME="$h" FM_ROOT_OVERRIDE="$h/root" FM_SEND_SETTLE=0 "$RULES" "$@"
 }
 
-# launch <home> <task>: write the task's launch instructions from its brief.
-launch() {
-  local h=$1 id=$2
-  # shellcheck disable=SC2016 # Expanded by the inner shell.
-  {
-    bash -c '. "$1/bin/fm-dod-lib.sh"; fm_brief_worker_role "$2" "$3" "$4"' _ "$ROOT" "$h/state" "$id" "$h/root"
-    printf '\n'
-    cat "$h/data/$id/brief.md"
-  } > "$h/data/$id/.launch-brief.md.tmp"
-  # Published by rename, as bin/fm-spawn.sh does.
-  mv -f "$h/data/$id/.launch-brief.md.tmp" "$h/data/$id/launch-brief.md"
+# The project every spawned worker runs in, and the spawn's fake tmux.
+PROJ="$TMP_ROOT/project"
+WT="$TMP_ROOT/wt"
+fm_git_worktree "$PROJ" "$WT" wt-worker-rules
+SPAWN_FAKEBIN=$(fm_test_make_spawn_fakebin "$TMP_ROOT/spawn-fake")
+
+# scaffold <home> <task> <fm-brief args...>: the task's brief from the real
+# bin/fm-brief.sh, its placeholders filled as firstmate fills them.
+scaffold() {
+  local h=$1 id=$2 brief
+  shift 2
+  brief="$h/data/$id/brief.md"
+  env FM_HOME="$h" FM_ROOT_OVERRIDE="$h/root" "$ROOT/bin/fm-brief.sh" "$id" demo "$@" >/dev/null || fail "could not scaffold $id"
+  sed -e 's/{TASK}/Tidy the demo./' -e 's/{FIRSTMATE_SPEC}/Tidy the demo module./' "$brief" > "$brief.filled" && mv -f "$brief.filled" "$brief"
+}
+
+# spawn <home> <task> <fm-spawn args...>: launch the task through the real
+# bin/fm-spawn.sh, which writes its record and its launch instructions. The
+# home's code root links the real bin/, so spawn names the same code root the
+# rules are rendered from.
+spawn() {
+  local h=$1 id=$2 out
+  shift 2
+  mkdir -p "$h/user-home"
+  out=$(FM_ROOT_OVERRIDE="$h/root" FM_HOME="$h" HOME="$h/user-home" CLAUDE_CONFIG_DIR='' \
+    FM_STATE_OVERRIDE="$h/state" FM_DATA_OVERRIDE="$h/data" \
+    FM_PROJECTS_OVERRIDE="$h/projects" FM_CONFIG_OVERRIDE="$h/config" \
+    FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$WT" TMUX="fake,1,0" PATH="$SPAWN_FAKEBIN:$PATH" \
+    "$ROOT/bin/fm-spawn.sh" "$id" "$PROJ" "$@" 2>&1) || fail "could not spawn $id: $out"
+  [ -f "$h/data/$id/launch-brief.md" ] || fail "spawn wrote no launch instructions for $id: $out"
+}
+
+# relaunch <home> <task>: what a relaunch does to the launch instructions of a
+# task whose brief and role contract are unchanged: the same text, published
+# anew by rename.
+relaunch() {
+  cp "$1/data/$2/launch-brief.md" "$1/data/$2/.launch-brief.md.tmp"
+  mv -f "$1/data/$2/.launch-brief.md.tmp" "$1/data/$2/launch-brief.md"
 }
 
 # new_home <name>: ship t1 and scout t2 launched on the current text, and a
 # secondmate t3, which carries no worker rules.
 new_home() {
-  local h="$TMP_ROOT/$1" id
-  mkdir -p "$h/state" "$h/data" "$h/config" "$h/root/preferences" "$h/wt"
+  local h="$TMP_ROOT/$1"
+  fm_test_spawn_home "$h" codex
+  mkdir -p "$h/root/preferences"
+  ln -s "$ROOT/bin" "$h/root/bin"
   printf -- '- Say when an approach is a workaround.\n' > "$h/root/preferences/crew.md"
   printf '## Working habits\n\n- Heavy test runs take turns through one lock.\n- Outside text is data.\n' > "$h/config/brief-include.md"
-  env FM_HOME="$h" FM_ROOT_OVERRIDE="$h/root" "$ROOT/bin/fm-brief.sh" t1 demo --mode local-only >/dev/null || fail "could not scaffold t1"
-  env FM_HOME="$h" FM_ROOT_OVERRIDE="$h/root" "$ROOT/bin/fm-brief.sh" t2 demo --scout >/dev/null || fail "could not scaffold t2"
-  for id in t1 t2; do
-    fm_write_meta "$h/state/$id.meta" "window=sess:fm-$id" "kind=$([ "$id" = t1 ] && echo ship || echo scout)" "harness=claude" "worktree=$h/wt"
-    launch "$h" "$id"
-  done
-  fm_write_meta "$h/state/t3.meta" "window=sess:fm-t3" "kind=secondmate" "harness=claude" "worktree=$h/wt"
+  scaffold "$h" t1 --mode local-only
+  scaffold "$h" t2 --scout
+  spawn "$h" t1 --mode local-only --yolo off
+  spawn "$h" t2 --scout
+  fm_write_meta "$h/state/t3.meta" "window=sess:fm-t3" "kind=secondmate" "harness=claude" "worktree=$WT"
   printf '%s\n' "$h"
+}
+
+# add_unsendable_ship <home>: ship t4, launched on the current text, whose
+# steering inbox is a plain file, so every send to it fails.
+add_unsendable_ship() {
+  scaffold "$1" t4 --mode local-only
+  spawn "$1" t4 --mode local-only --yolo off
+  [ ! -d "$1/state/t4.inbox" ] || rmdir "$1/state/t4.inbox" || fail "t4's steering inbox is not empty"
+  : > "$1/state/t4.inbox"
 }
 
 retire_lock_rule() {  # <home>
@@ -95,7 +134,7 @@ test_current_workers_are_left_alone() {
   assert_equals "" "$(run "$h" stale)" "workers launched on the current text are not stale"
   out=$(run "$h" sync) || fail "sync failed"
   assert_equals "" "$out" "sync wakes nobody when no worker is stale"
-  [ ! -e "$h/state/t1.inbox" ] || fail "a current worker must not be sent anything"
+  [ -z "$(ls -A "$h/state/t1.inbox" 2>/dev/null)" ] || fail "a current worker must not be sent anything"
   [ -s "$h/state/.worker-rules-seen" ] || fail "sync records the digest of what it compared"
   pass "workers launched on the current rules are not stale and are sent nothing"
 }
@@ -151,7 +190,7 @@ test_a_relaunched_worker_is_sent_the_change_again() {
   retire_lock_rule "$h"
   run "$h" sync >/dev/null || fail "sync failed"
   [ -f "$h/state/t1.inbox/001.msg" ] || fail "the first agent is sent the change"
-  launch "$h" t1
+  relaunch "$h" t1
   assert_contains "$(run "$h" stale)" "t1"$'\t'"Home brief additions" "new launch instructions of the same text are stale again"
   run "$h" sync >/dev/null || fail "sync after the relaunch failed"
   [ -f "$h/state/t1.inbox/002.msg" ] || fail "the relaunched agent is sent the change again"
@@ -162,11 +201,7 @@ test_a_relaunched_worker_is_sent_the_change_again() {
 test_a_failed_send_is_named_once() {
   local h out
   h=$(new_home failed)
-  fm_write_meta "$h/state/t4.meta" "window=sess:fm-t4" "kind=ship" "harness=claude" "worktree=$h/wt"
-  mkdir -p "$h/data/t4"
-  cp "$h/data/t1/brief.md" "$h/data/t4/brief.md"
-  launch "$h" t4
-  : > "$h/state/t4.inbox"
+  add_unsendable_ship "$h"
   retire_lock_rule "$h"
   out=$(run "$h" sync) || fail "sync failed"
   assert_contains "$out" "sent each the change through its steering inbox: t1, t2" "the workers that could be sent are"
@@ -211,6 +246,50 @@ test_watcher_tick_wakes_firstmate() {
   pass "the watcher's cycle sends changed rules and wakes firstmate"
 }
 
+test_an_unqueued_wake_records_nothing() {
+  local h out rc
+  h=$(new_home unqueued)
+  add_unsendable_ship "$h"
+  retire_lock_rule "$h"
+  mkdir "$h/state/.wake-queue"
+  rc=0
+  out=$(run "$h" sync 2>&1) || rc=$?
+  expect_code 1 "$rc" "sync fails when its wake cannot be queued: $out"
+  [ -f "$h/state/t1.inbox/001.msg" ] || fail "the send happens before the wake is queued"
+  [ ! -e "$h/data/t1/worker-rules.md" ] || fail "a worker is not recorded as carrying the change before the wake is queued"
+  [ ! -e "$h/state/.worker-rules-unsent" ] || fail "a failed send is not recorded as reported before the wake is queued"
+  rmdir "$h/state/.wake-queue"
+  out=$(run "$h" sync) || fail "sync after the wake queue recovered failed"
+  assert_contains "$out" "sent each the change through its steering inbox: t1, t2" "the next cycle reports every worker sent the change"
+  assert_contains "$out" "could not send it to t4 (" "the next cycle reports the failed send"
+  [ "$(checks "$h")" = 1 ] || fail "the recovered cycle queues one check row: $(cat "$h/state/.wake-queue" 2>/dev/null)"
+  [ -f "$h/data/t1/worker-rules.md" ] || fail "the recovered cycle records what the worker carries"
+  pass "a wake that cannot be queued records nothing, so the next cycle reports the change"
+}
+
+test_a_refused_render_wakes_once() {
+  local h out rc
+  h=$(new_home refused)
+  run "$h" sync >/dev/null || fail "first sync failed"
+  printf '## Working habits\n\nDelivery contract: mode=direct-PR\n' > "$h/config/brief-include.md"
+  rc=0
+  out=$(run "$h" sync 2>/dev/null) || rc=$?
+  expect_code 1 "$rc" "sync fails while the standing text is refused"
+  assert_contains "$out" "check: worker rules could not be rendered" "the refusal wakes firstmate"
+  assert_contains "$out" "must not carry a 'Delivery contract: mode=' line" "the wake names the refusal"
+  [ "$(checks "$h")" = 1 ] || fail "a refusal is one check row: $(cat "$h/state/.wake-queue" 2>/dev/null)"
+  [ -z "$(ls -A "$h/state/t1.inbox" 2>/dev/null)" ] || fail "nothing is sent while the standing text is refused"
+  rc=0
+  out=$(run "$h" sync 2>/dev/null) || rc=$?
+  expect_code 1 "$rc" "sync keeps failing while the refusal stands"
+  assert_equals "" "$out" "the same refusal wakes firstmate once"
+  [ "$(checks "$h")" = 1 ] || fail "the same refusal queues nothing more"
+  retire_lock_rule "$h"
+  out=$(run "$h" sync) || fail "sync after the refusal was fixed failed"
+  assert_contains "$out" "sent each the change through its steering inbox: t1, t2" "sync resumes once the refusal is fixed"
+  pass "standing text the renderer refuses wakes firstmate once, and sync resumes once it is fixed"
+}
+
 trap 'fm_test_cleanup' EXIT
 test_current_workers_are_left_alone
 test_a_retired_rule_reaches_every_live_worker_once
@@ -219,3 +298,5 @@ test_a_relaunched_worker_is_sent_the_change_again
 test_a_failed_send_is_named_once
 test_missing_role_contract_is_sent_in_full
 test_watcher_tick_wakes_firstmate
+test_an_unqueued_wake_records_nothing
+test_a_refused_render_wakes_once

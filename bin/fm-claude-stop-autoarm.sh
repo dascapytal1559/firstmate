@@ -456,17 +456,7 @@ autoarm_commit_attended_alarm() {
 
 autoarm_alarm_banner() {
   local need_desc
-  if [ "${FM_SUP_IN_FLIGHT:-0}" -gt 0 ]; then
-    need_desc="$FM_SUP_IN_FLIGHT task(s) in flight"
-  elif [ "${FM_SUP_SOURCES:-0}" -gt 0 ]; then
-    need_desc="$FM_SUP_SOURCES process-event source(s) registered"
-  elif [ "${FM_SUP_CHECKS:-0}" -gt 0 ]; then
-    need_desc="$FM_SUP_CHECKS registered custom check(s)"
-  elif [ "${FM_SUP_JOBS:-0}" -gt 0 ]; then
-    need_desc="$FM_SUP_JOBS job(s) of firstmate's own still to report"
-  else
-    need_desc="X-mode relay polling active"
-  fi
+  need_desc=$(fm_supervision_need_desc)
   {
     printf 'FIRSTMATE SUPERVISION IS GENUINELY DOWN: %s - the Stop-owned auto-arm exhausted its bounded retries and one failure notice, no live watcher or automatic continuation exists, and this session block budget is exhausted.\n' "$need_desc"
     printf 'Keep this session attended and diagnose the automatic Stop-hook and watcher startup before relying on unattended supervision; do not launch a manual background arm from this notice.\n'

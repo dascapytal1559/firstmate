@@ -46,14 +46,19 @@
 #        the role and the sections) is what it was at the last run;
 #        state/.worker-rules-seen holds that digest. Otherwise it sends each
 #        stale worker its message through bin/fm-send.sh (a durable
-#        steering-inbox record, local or remote alike), records what that
-#        worker now carries in data/<id>/worker-rules.md, and queues one
-#        `check` wake naming the changed sections, the workers sent them, and
-#        any send that failed, printed on stdout for the watcher to wake with.
+#        steering-inbox record, local or remote alike), queues one `check`
+#        wake naming the changed sections, the workers sent them, and any
+#        send that failed, printed on stdout for the watcher to wake with, and
+#        only then records what each worker sent the change now carries in
+#        data/<id>/worker-rules.md. A wake that cannot be queued records
+#        nothing, so the next cycle sends and reports it all again.
 #        A failed send is reported once per worker and change
 #        (state/.worker-rules-unsent) rather than retried every cycle, and the
 #        wake says how to send it by hand. Prints nothing when no worker was
-#        stale.
+#        stale. When the standing sections cannot be rendered (a refused
+#        preference file or include), it queues one `check` wake per refusal
+#        naming it, records the refusal in state/.worker-rules-seen in place
+#        of the digest, and exits 1 every cycle until the refusal is fixed.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -144,7 +149,10 @@ standing_of() {
 # render_now: write the standing sections rendered now to $WORK/standing.
 render_now() {
   local text
-  text=$(fm_brief_standing_render "$FM_ROOT" "$CONFIG") || return 1
+  text=$(fm_brief_standing_render "$FM_ROOT" "$CONFIG" 2>"$WORK/render-err") || {
+    cat "$WORK/render-err" >&2
+    return 1
+  }
   if [ -n "$text" ]; then printf '%s\n' "$text" > "$WORK/standing"; else : > "$WORK/standing"; fi
 }
 
@@ -255,12 +263,21 @@ EOF
 }
 
 cmd_sync() {
-  local ids id seen_now want key sent='' failed='' sections='' unsent_keep='' err reason tmp
+  local ids id seen_now want key sent='' failed='' sections='' unsent_keep='' err reason='' tmp refusal
+  local -a staged=()
   [ -d "$STATE" ] || return 2
   ids=$(live_tasks)
   seen_now=$(inputs_digest "$ids")
   [ "$(cat "$SEEN" 2>/dev/null)" != "$seen_now" ] || return 0
-  render_now || return 1
+  if ! render_now 2>/dev/null; then
+    refusal="refused: $(awk 'NF { print; exit }' "$WORK/render-err" | cut -c1-300)"
+    [ "$(cat "$SEEN" 2>/dev/null)" != "$refusal" ] || return 1
+    reason="check: worker rules could not be rendered, so no live worker is sent a rule change until this is fixed: ${refusal#refused: }"
+    fm_wake_append check "worker-rules-refused:$seen_now" "$reason" || return 1
+    printf '%s\n' "$refusal" > "$SEEN"
+    printf '%s\n' "$reason"
+    return 1
+  fi
   while IFS= read -r id; do
     [ -n "$id" ] || continue
     check_task "$id" || continue
@@ -273,8 +290,11 @@ cmd_sync() {
     fi
     message "$id" > "$WORK/message"
     if err=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-send.sh" "$id" "$(cat "$WORK/message")" 2>&1 >/dev/null); then
-      { printf 'launch=%s\n' "$(launch_id "$LAUNCH")"; cat "$WORK/role" "$WORK/standing"; } > "$DATA/$id/.worker-rules.md.$$" \
-        && mv -f -- "$DATA/$id/.worker-rules.md.$$" "$DATA/$id/worker-rules.md"
+      if { printf 'launch=%s\n' "$(launch_id "$LAUNCH")"; cat "$WORK/role" "$WORK/standing"; } > "$DATA/$id/.worker-rules.md.$$"; then
+        staged+=("$id")
+      else
+        rm -f -- "$DATA/$id/.worker-rules.md.$$"
+      fi
       sent="$sent${sent:+, }$id"
     else
       err=$(printf '%s' "$err" | awk 'NF { print; exit }' | cut -c1-200)
@@ -285,21 +305,26 @@ cmd_sync() {
   done <<EOF
 $ids
 EOF
+  if [ -n "$sent$failed" ]; then
+    reason="check: worker rules changed ($sections) after some live workers' instructions were written"
+    [ -z "$sent" ] || reason="$reason; sent each the change through its steering inbox: $sent"
+    [ -z "$failed" ] || reason="$reason; could not send it to $failed - send it by hand with bin/fm-send.sh <task> \"\$(bin/fm-worker-rules.sh diff <task>)\""
+    reason="$reason. Nothing more is needed unless the change ends something a worker is doing now (for example a lock or placeholder it holds under a retired rule): then steer that worker"
+    if ! fm_wake_append check "worker-rules:$seen_now" "$reason"; then
+      for id in ${staged[@]+"${staged[@]}"}; do rm -f -- "$DATA/$id/.worker-rules.md.$$"; done
+      return 1
+    fi
+  fi
+  for id in ${staged[@]+"${staged[@]}"}; do
+    mv -f -- "$DATA/$id/.worker-rules.md.$$" "$DATA/$id/worker-rules.md"
+  done
   if [ -n "$unsent_keep" ]; then
     tmp="$UNSENT.$$"
     printf '%s' "$unsent_keep" | awk '!seen[$0]++' > "$tmp" && mv -f -- "$tmp" "$UNSENT"
   else
     rm -f -- "$UNSENT"
   fi
-  if [ -n "$sent$failed" ]; then
-    reason="check: worker rules changed ($sections) after some live workers' instructions were written"
-    [ -z "$sent" ] || reason="$reason; sent each the change through its steering inbox: $sent"
-    [ -z "$failed" ] || reason="$reason; could not send it to $failed - send it by hand with bin/fm-send.sh <task> \"\$(bin/fm-worker-rules.sh diff <task>)\""
-    reason="$reason. Nothing more is needed unless the change ends something a worker is doing now (for example a lock or placeholder it holds under a retired rule): then steer that worker"
-    # An unqueued wake leaves the digest unrecorded, so the next cycle tries again.
-    fm_wake_append check "worker-rules:$seen_now" "$reason" || return 1
-    printf '%s\n' "$reason"
-  fi
+  [ -z "$reason" ] || printf '%s\n' "$reason"
   # Recorded last: the records this run wrote change the digest, so take it now.
   inputs_digest "$ids" > "$SEEN"
 }

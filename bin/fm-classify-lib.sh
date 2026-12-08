@@ -270,14 +270,14 @@ _fm_status_event_scan() {
 
 # 0 when a nonblank <line> is a recognized status event for the scan above.
 _fm_status_line_is_event() {  # <line> <legacy-captain-re>
-  local verb unstamped
+  local verb untagged
   case "$1" in *:*) status_line_verb "$1" verb ;; *) verb='' ;; esac
   _fm_status_verb_recognized "$verb" && return 0
   # Unrecognized verb-shaped prefixes (parked:, holding:, bad corr tokens) stay
   # events so a bad declaration cannot vanish behind an earlier recognized line.
   status_prefix_unrecognized "$1" && return 0
-  _fm_status_unstamped "$1" unstamped
-  _fm_classify_matches "$unstamped" "$2"
+  _fm_status_untagged "$1" untagged
+  _fm_classify_matches "$untagged" "$2"
 }
 
 # 0 when <line> matches the extended regex <pattern> case-insensitively, leaving
@@ -308,12 +308,13 @@ status_is_terminal_verb() {
 # (working, resolved, captain-held) and paused never match from free-text prose;
 # only lines without those leading verbs may still match free-text tokens for
 # legacy bare lines such as "merged" or "PR ready".
-# Regex matching ignores any emission-time tag before the first colon - here and
-# in the shared event scan, the module's two FM_CAPTAIN_RE sites - so an override
-# keeps matching a stamped event however the worker spelled the stamp; other
-# metadata and note text remain intact, as do the stored and surfaced event bytes.
+# Regex matching ignores the emission-time stamp and the switch-ons tag before
+# the first colon - here and in the shared event scan, the module's two
+# FM_CAPTAIN_RE sites - so an override keeps matching a stamped or tagged event
+# however the worker spelled the stamp; other metadata and note text remain
+# intact, as do the stored and surfaced event bytes.
 status_is_captain_relevant() {
-  local line=$1 verb unstamped
+  local line=$1 verb untagged
   [ -n "$line" ] || return 1
   status_line_verb "$line" verb
   case "$verb" in
@@ -330,8 +331,8 @@ status_is_captain_relevant() {
       done|needs-decision|blocked|failed) return 0 ;;
     esac
   fi
-  _fm_status_unstamped "$line" unstamped
-  _fm_classify_matches "$unstamped" "${FM_CAPTAIN_RE:-$FM_CLASSIFY_CAPTAIN_RE_DEFAULT}"
+  _fm_status_untagged "$line" untagged
+  _fm_classify_matches "$untagged" "${FM_CAPTAIN_RE:-$FM_CLASSIFY_CAPTAIN_RE_DEFAULT}"
 }
 
 # 0 when a paused line carries the structured "[wait=job]" tag: the worker
@@ -686,6 +687,28 @@ _fm_status_unstamped() {  # <status-line> <out-var> -> line with its stamp remov
     __fm_unstamped_rest=${__fm_unstamped_rest#*\]}
   done
   printf -v "$2" '%s' "$__fm_unstamped_keep$__fm_unstamped_rest"
+}
+
+# The copy FM_CAPTAIN_RE reads: the stamp removed as above, then every
+# [switch-ons=...] tag before the first colon, so a ready report's switch-ons
+# declaration (bin/fm-switch-on-lib.sh) cannot keep an override from matching
+# its verb. Correlation metadata and note text stay as written.
+_fm_status_untagged() {  # <status-line> <out-var>
+  local __fm_untagged_line __fm_untagged_head __fm_untagged_keep=''
+  _fm_status_unstamped "$1" __fm_untagged_line
+  case "$__fm_untagged_line" in
+    *:*) ;;
+    *) printf -v "$2" '%s' "$__fm_untagged_line"; return 0 ;;
+  esac
+  __fm_untagged_head=${__fm_untagged_line%%:*}
+  while :; do
+    case "$__fm_untagged_head" in *'[switch-ons='*\]*) ;; *) break ;; esac
+    __fm_untagged_keep=$__fm_untagged_keep${__fm_untagged_head%%\[switch-ons=*}
+    __fm_untagged_keep=${__fm_untagged_keep% }
+    __fm_untagged_head=${__fm_untagged_head#*\[switch-ons=}
+    __fm_untagged_head=${__fm_untagged_head#*\]}
+  done
+  printf -v "$2" '%s' "$__fm_untagged_keep$__fm_untagged_head:${__fm_untagged_line#*:}"
 }
 
 # Retry deduplication ignores only a well-formed optional numeric time tag;

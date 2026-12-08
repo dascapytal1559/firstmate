@@ -140,6 +140,7 @@ test_fit_picks_the_highest_weekly_score() {
   expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
   assert_equals "$CASE/a1" "$out" "stdout is the account holding more of its week, though the other resets sooner"
   assert_contains "$(cat "$CASE/err")" "sizing: $CASE/a1 (small) | 5h 50-0 held-10 reserve, needs 8: ok | week 80-0 held-2 reserve, needs 0.8: ok | 0 running | weekly score 5.1333 (all_models)" "one line per account, with its weekly score"
+  assert_contains "$(cat "$CASE/err")" "sizing: $CASE/a2 (big) | 5h not reported, unchecked | week 10-0 held-2 reserve, needs 0.6: ok" "a reading with no 5-hour window says that window went unchecked"
   assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/a1 - fits; highest weekly score of the accounts that fit, 5.1333 on all_models" "the decision line names the pick and its weekly score"
   [ "$(wc -l < "$CASE/err" | tr -d ' ')" = 3 ] || fail "two accounts print three lines: $(cat "$CASE/err")"
   [ "$(last_record | jq -r '[.event, .decision, .account, .class.match, .lines, .weekly.value, .weekly.scope] | join(" ")')" = "start start $CASE/a1 exact 3 5.1333 all_models" ] ||
@@ -207,7 +208,7 @@ test_the_last_day_is_a_cliff() {
   out=$(run_tool pick --task fit-7 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
   expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
   assert_equals "$CASE/a2" "$out" "the account in its last day outranks one just outside it"
-  assert_contains "$(cat "$CASE/err")" "sizing: $CASE/a1 (small) | week 20-0 held-2 reserve, needs 0.8: ok | 0 running | weekly score 2.6787 (all_models)" "a day and an hour out: 20 / 14.88 x 1.99"
+  assert_contains "$(cat "$CASE/err")" "sizing: $CASE/a1 (small) | 5h not reported, unchecked | week 20-0 held-2 reserve, needs 0.8: ok | 0 running | weekly score 2.6787 (all_models)" "a day and an hour out: 20 / 14.88 x 1.99"
   assert_contains "$(cat "$CASE/err")" "| weekly score 14.6087 (all_models)" "23 hours out: 20 / 13.69 x 10"
   pass "the reset weight jumps to 10 inside an account's last 24 hours"
 }
@@ -228,7 +229,7 @@ test_todays_accounts_rank_before_a_fresh_week() {
   assert_equals "$CASE/a1" "$out" "account 1 ranks first"
   assert_contains "$(cat "$CASE/err")" "| weekly score 2.4996 (all_models)" "account 1: 38 / 27.98 x 1.84"
   assert_contains "$(cat "$CASE/err")" "| weekly score 2.2514 (all_models)" "account 2: 60 / 44.05 x 1.65"
-  assert_contains "$(cat "$CASE/err")" "sizing: $CASE/a3 (big) | week 100-0 held-2 reserve, needs 0.6: ok | 0 running | weekly score 1 (all_models)" "a fresh week is measured at about 1, not unknown"
+  assert_contains "$(cat "$CASE/err")" "sizing: $CASE/a3 (big) | 5h not reported, unchecked | week 100-0 held-2 reserve, needs 0.6: ok | 0 running | weekly score 1 (all_models)" "a fresh week is measured at about 1, not unknown"
   [ "$(last_record | jq -c '[.accounts[] | .weekly.value] | . == (sort | reverse) and .[2] < .[1]')" = true ] ||
     fail "accounts 1 and 2 score above the fresh week: $(last_record | jq -c '[.accounts[] | .weekly.value]')"
   pass "today's figures rank accounts 1 and 2 above the fresh account 3 with no planned reset set"
@@ -254,7 +255,7 @@ test_the_last_day_never_piles_work_past_what_fits() {
   account "$CASE/a1" - 0 3 20
   out=$(run_tool pick --task last-2 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
   expect_code 0 "$rc" "the job starts elsewhere: $(cat "$CASE/err")"
-  assert_contains "$(cat "$CASE/err")" "sizing: $CASE/a1 (big) | week 3-1.1 held-2 reserve, needs 0.6: short | 3 running | weekly score 2.52 (all_models)" "the last-day account is short on its real figures, counting its running work"
+  assert_contains "$(cat "$CASE/err")" "sizing: $CASE/a1 (big) | 5h not reported, unchecked | week 3-1.1 held-2 reserve, needs 0.6: short | 3 running | weekly score 2.52 (all_models)" "the last-day account is short on its real figures, counting its running work"
   assert_equals "$CASE/a2" "$out" "a top-ranked account in its last day gets no more work than its real allowance holds"
   pass "the last day's weight changes which account ranks first, never whether a job fits on real figures and running work"
 }
@@ -286,7 +287,7 @@ test_a_planned_reset_inflates_the_ranking_not_the_fit() {
   out=$(run_tool pick --task pr-2 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
   expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
   assert_equals "$CASE/a2" "$out" "a standing mark ranks the account first"
-  assert_contains "$(cat "$CASE/err")" "sizing: $CASE/a2 (big) | week 30-0 held-2 reserve, needs 0.6: ok | 0 running | weekly score 8.5514 (all_models), inflated by a planned reset" "the account line names the inflation, the fit still on the real 30%"
+  assert_contains "$(cat "$CASE/err")" "sizing: $CASE/a2 (big) | 5h not reported, unchecked | week 30-0 held-2 reserve, needs 0.6: ok | 0 running | weekly score 8.5514 (all_models), inflated by a planned reset" "the account line names the inflation, the fit still on the real 30%"
   assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/a2 - fits; highest weekly score of the accounts that fit, 8.5514 on all_models, inflated by a planned reset (bin/fm-planned-reset.sh list)" "the account choice names it"
   [ "$(last_record | jq -r '.accounts[] | select(.id | endswith("/a2")) | .reading.planned_reset.instance')" = a2 ] ||
     fail "the record keeps the mark: $(last_record | jq -c '.accounts')"

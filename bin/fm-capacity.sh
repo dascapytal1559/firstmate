@@ -95,9 +95,10 @@
 #   captain not-configured|present|idle|away|unknown (captain-idle: away while
 #     an away record exists, else macOS HID idle time under the threshold is
 #     present and at or over it idle; anything unreadable is unknown),
-#   quota null | {provider, runway} (the all_models runway status from
-#     bin/fm-quota.sh --json --provider <p>, T3's saved reading, bounded to
-#     5 s; unknown when it cannot be read or T3 has none young enough),
+#   quota null | {provider, runway} (the all_models runway status of the
+#     provider's standing account row, quota_row in bin/fm-quota-axi-lib.sh,
+#     from bin/fm-quota.sh --json --provider <p>, T3's saved reading, bounded
+#     to 5 s; unknown when it cannot be read or T3 has none young enough),
 #   limits {min_avail_gb, min_disk_gb, max_load1} (null when unset),
 #   verdict {admit, free_lanes, reasons[]}.
 # verdict.admit is true only with a valid cap, lanes under it, and no
@@ -1294,9 +1295,11 @@ if [ -n "$quota_provider" ]; then
   if command -v quota-axi >/dev/null 2>&1; then
     # shellcheck source=bin/fm-timeout-lib.sh
     . "$SCRIPT_DIR/fm-timeout-lib.sh"
+    # shellcheck source=bin/fm-quota-axi-lib.sh
+    . "$SCRIPT_DIR/fm-quota-axi-lib.sh"
     qout=$(fm_run_timed "$QUOTA_TIMEOUT" "$SCRIPT_DIR/fm-quota.sh" --json --provider "$quota_provider" 2>/dev/null) || qout=
-    v=$(printf '%s' "$qout" | jq -r --arg p "$quota_provider" '
-      [.providers[]? | select(.provider == $p) | .quotaSemantics.effectiveAvailability[]?
+    v=$(printf '%s' "$qout" | jq -r --arg p "$quota_provider" "$FM_QUOTA_ROW_JQ"'
+      [quota_row(.; $p; "") | .quotaSemantics.effectiveAvailability[]?
        | select(.scope == "all_models") | .runway.status | strings] | first // empty' 2>/dev/null) || v=
     case "$v" in ''|*[!a-z_]*) ;; *) runway=$v ;; esac
   fi

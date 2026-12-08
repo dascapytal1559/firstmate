@@ -41,8 +41,9 @@
 # is non-empty; at least one of present and absent is given (a retirement has
 # only absent), and the absent text is never part of the present text. The registry and log blocks are carried for firstmate and not
 # read by the gate. Text is compared with every run of whitespace read as one
-# space, so line wrapping does not matter. A file whose first line starts with
-# `target:` is a proposal file; anything else in the folder is ignored.
+# space, so line wrapping does not matter. A file whose first non-blank line is
+# a `target:` or `label:` field is a proposal file; anything else in the folder
+# is ignored.
 #
 # Applied: the target exists, contains the present text and not the absent
 # text, and the home's switch-on check, when the home has one, passes.
@@ -249,8 +250,8 @@ fm_switch_on_items() {  # <line> <task-id> [<project>]
   if [ -d "$dir" ]; then
     for file in "$dir"/*; do
       [ -f "$file" ] && [ ! -L "$file" ] || continue
-      first=$(head -n 1 "$file" 2>/dev/null) || continue
-      case "$first" in target:*) ;; *) continue ;; esac
+      first=$(awk '{ sub(/\r$/, "") } /^[[:space:]]*$/ { next } { print; exit }' "$file" 2>/dev/null) || continue
+      case "$first" in target:*|label:*) ;; *) continue ;; esac
       case "$seen" in
         *",$(basename "$file"),"*) ;;
         *)

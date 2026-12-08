@@ -65,7 +65,9 @@
 #          publish and record as land, keyed by the run instead of a task.
 #          Main only, never the supervision branch (a run alone carries none of
 #          the away landing's evidence), and always with --expected-head naming
-#          the commit the run ended on.
+#          the commit the run ended on. A run on the branch of a marked nightly
+#          review task of this project is refused before anything moves: it
+#          lands only through `land <task-id>`, which checks its switch-ons.
 # push     Publish the reviewed line where it is ahead of the cloud (the retry
 #          after a failed push). Appends a record line.
 # project  Print the configured project whose landing copy is <landing-dir>,
@@ -782,8 +784,31 @@ cmd_land_run() {
   load_run "$run"
   run_finished || die "run $R_ID is $R_STATUS, not finished"
   check_run_identity
+  local marked
+  marked=$(run_marked_task) \
+    && die "run $R_ID is nightly review $marked's run, which lands only through its task, where its switch-ons are checked: bin/fm-reviewed-line.sh land $marked --expected-head $R_HEAD"
   [ "$expected" = "$R_HEAD" ] || die "the run ended on $R_HEAD, not the approved $expected"
   land_final - "$R_HEAD" "$words"
+}
+
+# Print the marked nightly review task whose record names this project's
+# landing copy and the branch run $R_ID is on, or return 1.
+run_marked_task() {
+  local meta id branch landing here
+  here=$(cd "$P_LANDING" && pwd -P) || return 1
+  for meta in "$STATE"/*.meta; do
+    [ -f "$meta" ] || continue
+    [ "$(grep '^nightly_review=' "$meta" | tail -1 | cut -d= -f2-)" = 1 ] || continue
+    id=${meta##*/}
+    id=${id%.meta}
+    branch=$(grep '^branch=' "$meta" | tail -1 | cut -d= -f2-)
+    [ "${branch:-fm/$id}" = "$R_BRANCH" ] || continue
+    landing=$(grep '^project=' "$meta" | tail -1 | cut -d= -f2-)
+    [ -n "$landing" ] && [ "$(cd "$landing" 2>/dev/null && pwd -P)" = "$here" ] || continue
+    printf '%s\n' "$id"
+    return 0
+  done
+  return 1
 }
 
 cmd_push() {

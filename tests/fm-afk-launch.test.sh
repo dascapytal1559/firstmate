@@ -110,7 +110,9 @@ unit_enter_records_the_posture_in_one_step_without_a_daemon() {
 # read-back cannot promise a landing the away rules hold: a nightly review or
 # upstream merge lands on its own, other local-only work waits for the return,
 # and a pull request merges only when the words call for it. A scout is not
-# named, and a quiet entry, where the captain is present, names nothing.
+# named, nor is a ship whose work is already in (a landed local-only report or
+# a merged pull request), and a quiet entry, where the captain is present,
+# names nothing.
 unit_enter_names_what_lands_while_away() {
   local st out rc
   st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-landing.XXXXXX")
@@ -120,11 +122,16 @@ unit_enter_names_what_lands_while_away() {
   printf 'kind=ship\nmode=local-only\nyolo=on\n' > "$st/state/film-years.meta"
   printf 'kind=ship\nmode=no-mistakes\n' > "$st/state/pr-work.meta"
   printf 'kind=scout\nmode=local-only\n' > "$st/state/a-scout.meta"
+  printf 'kind=ship\nmode=local-only\nlanded_head=0123456789abcdef0123456789abcdef01234567\n' > "$st/state/landed-work.meta"
+  printf 'done [switch-ons=none]: ready in branch fm/landed-work at 0123456789abcdef0123456789abcdef01234567\n' > "$st/state/landed-work.status"
+  printf 'kind=ship\nmode=no-mistakes\npr=https://github.com/o/r/pull/7\n' > "$st/state/merged-pr.meta"
+  printf '%s\n' fm-pr-poll-merge-notified-v1 github github.com o/r 7 > "$st/state/merged-pr.pr-poll-merge-notified"
+  chmod 600 "$st/state/merged-pr.pr-poll-merge-notified"
   out=$(FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" "$LAUNCH" enter --words 'goodnight' 2>&1)
   rc=$?
   if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -Fx 'Landing while away: lands on its own once finished with no question for you (nightly review or upstream merge): review-night, upstream-night; waits for your return to land, whatever its project'"'"'s standing landing rule: film-years; pull request merges only if your words call for it: pr-work.' >/dev/null \
-    && ! printf '%s' "$out" | grep -F 'a-scout' >/dev/null; then
-    pass "enter: an away entry names what lands while away and what waits for the return"
+    && ! printf '%s' "$out" | grep -E 'a-scout|landed-work|merged-pr' >/dev/null; then
+    pass "enter: an away entry names what lands while away and what waits for the return, and not work already in"
   else
     fail "enter: the away entry did not name the night's landings (rc=$rc): $out"
   fi

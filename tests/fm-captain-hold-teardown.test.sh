@@ -303,7 +303,6 @@ test_retained_row_artifacts_survive_captain_answers() {
     "pr=$approved_pr" "spawn_gen=fixture-$approved_id"
   printf 'done [switch-ons=none]: PR %s merged\n' "$approved_pr" > "$home/state/$approved_id.status"
   run_captain "$home" hold "$approved_id" --reason "captain merge approval pending" \
-    --new-question "a different pull request from the rejected one" \
     >/dev/null || fail "could not hold the approved merge"
   printf 'Merge the approved pull request.\n' > "$home/approved-answer.txt"
   run_captain "$home" answer "$approved_id" --release \
@@ -1987,7 +1986,7 @@ SH
 }
 
 test_interrupted_origin_move_does_not_inherit_the_previous_answer() {
-  local home id=sample-moved-call shown phase failure o rc until_args=()
+  local home id=sample-moved-call shown phase failure o rc until_args=() hold_now
   for phase in active expired released-replay released-done; do
     for failure in refused interrupted; do
       home=$(make_home "interrupted-origin-move-$phase-$failure")
@@ -2001,11 +2000,13 @@ test_interrupted_origin_move_does_not_inherit_the_previous_answer() {
       printf 'Release this work.\n' > "$home/answer.txt"
       run_captain "$home" answer "$id" --release --decision-file "$home/answer.txt" >/dev/null \
         || fail "could not release the call for A"
-      until_args=()
-      [ "$phase" != expired ] || until_args=(--until 2000-01-01)
+      # A date that has come is refused when written, so the expired call is
+      # put off from a clock set back to before its date.
+      until_args=() hold_now=
+      [ "$phase" != expired ] || { until_args=(--until 2000-01-01); hold_now=1999-12-01T00:00:00Z; }
       case "$phase" in
         active|expired)
-          run_captain "$home" hold "$id" --reason "Choose again for A" --origin origin-a \
+          FM_CAPTAIN_HOLD_NOW=$hold_now run_captain "$home" hold "$id" --reason "Choose again for A" --origin origin-a \
             ${until_args[@]+"${until_args[@]}"} >/dev/null || fail "could not re-hold the call for A"
           ;;
       esac

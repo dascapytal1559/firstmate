@@ -1211,7 +1211,7 @@ EOF
   FM_CAPTAIN_HOLD_NOW=2026-07-20T12:00:00Z run_captain "$home" hold sample-existing-call \
     --reason "captain choice on existing work" >/dev/null \
     || fail "could not repeat the existing task hold"
-  run_captain "$home" hold sample-later-call --title "Revisit the sample plan" \
+  FM_CAPTAIN_HOLD_NOW=2026-07-14T12:00:00Z run_captain "$home" hold sample-later-call --title "Revisit the sample plan" \
     --reason "captain deferred revisit later" --repo sample --until 2026-08-01 >/dev/null \
     || fail "could not register the deferred captain call"
   run_captain "$home" hold sample-now-call --title "Decide the sample cut" \
@@ -3312,6 +3312,123 @@ test_a_call_he_already_answered_is_refused() {
   pass "a call he already answered is refused with his words, and only a stated difference lets it through"
 }
 
+# The 6 Dec 2026 repeat on its own row: he answered with --release, so the row
+# stays in the backlog and its hold reason is gone from it, and the same
+# question put to him again on that row is still refused. A new question on
+# the row goes ahead.
+test_a_released_call_asked_again_on_its_own_row_is_refused() {
+  local home out rc show
+  home=$(make_home answered-own-row)
+  run_captain "$home" hold sample-route-call --title "Choose the sample route" \
+    --reason "Route A or route B for the sample rollout?" --repo sample >/dev/null \
+    || fail "could not hold the call"
+  printf 'Route A.\n' > "$home/decision.txt"
+  run_captain "$home" answer sample-route-call --release --decision-file "$home/decision.txt" >/dev/null \
+    || fail "could not release the call"
+  show=$(tasks_in "$home" show sample-route-call --full) || fail "the released row left the backlog"
+  assert_contains "$show" "held: no" "the release left the row held"
+
+  rc=0
+  out=$(run_captain "$home" hold sample-route-call \
+    --reason "Route A or route B for the sample rollout?" 2>&1) || rc=$?
+  [ "$rc" = 3 ] || fail "the same question on the released row was not refused (exit $rc): $out"
+  assert_contains "$out" "sample-route-call (answered " "the refusal did not name his answer on the row"
+  assert_contains "$out" "his words: Route A." "the refusal did not show his words"
+  show=$(tasks_in "$home" show sample-route-call --full) || fail "the row disappeared"
+  assert_contains "$show" "held: no" "the refused question was held anyway"
+
+  run_captain "$home" hold sample-route-call --reason "Which day should route A start?" >/dev/null \
+    || fail "a new question on the released row was refused"
+  pass "a question he answered with --release is refused on its own row, and a new one goes ahead"
+}
+
+# Calls about two different pull requests are different questions, however
+# alike their words; the same pull request asked again is still a repeat.
+test_a_call_on_another_pull_request_is_not_his_answer() {
+  local home out rc
+  home=$(make_home answered-other-pr)
+  run_captain "$home" hold sample-merge-22 --title "Decide whether https://github.com/sample/sample/pull/22 may merge" \
+    --reason "captain merge approval pending" --repo sample >/dev/null || fail "could not hold the first merge"
+  printf 'Do not merge this pull request.\n' > "$home/decision.txt"
+  run_captain "$home" answer sample-merge-22 --decision-file "$home/decision.txt" >/dev/null \
+    || fail "could not answer the first merge"
+
+  rc=0
+  out=$(run_captain "$home" hold sample-merge-23 \
+    --title "Decide whether https://github.com/sample/sample/pull/23 may merge" \
+    --reason "captain merge approval pending" --repo sample 2>&1) || rc=$?
+  [ "$rc" = 0 ] || fail "a call on another pull request was refused with his answer on the first (exit $rc): $out"
+
+  rc=0
+  out=$(run_captain "$home" hold sample-merge-22-again \
+    --title "Decide whether https://github.com/sample/sample/pull/22 may merge now" \
+    --reason "captain merge approval pending" --repo sample 2>&1) || rc=$?
+  [ "$rc" = 3 ] || fail "the same pull request asked again was not refused (exit $rc): $out"
+  assert_contains "$out" "sample-merge-22 (answered " "the refusal did not name his answer on that pull request"
+
+  rc=0
+  out=$(run_captain "$home" hold sample-merge-22-short --title "Decide whether PR #22 may merge" \
+    --reason "captain merge approval pending" --repo sample 2>&1) || rc=$?
+  [ "$rc" = 3 ] || fail "the same pull request asked again as #22 was not refused (exit $rc): $out"
+  assert_contains "$out" "sample-merge-22 (answered " "the #22 refusal did not name his answer on that pull request"
+
+  rc=0
+  out=$(run_captain "$home" hold other-merge-22 \
+    --title "Decide whether https://github.com/sample/other/pull/22 may merge" \
+    --reason "captain merge approval pending" --repo sample 2>&1) || rc=$?
+  [ "$rc" = 0 ] || fail "another repository's pull request 22 was refused with his answer on this one's (exit $rc): $out"
+
+  run_captain "$home" hold sample-mr-30 --title "Decide whether https://gitlab.com/sample/lab/-/merge_requests/30 may merge" \
+    --reason "captain merge approval pending" --repo sample >/dev/null || fail "could not hold the merge request"
+  run_captain "$home" answer sample-mr-30 --decision-file "$home/decision.txt" >/dev/null \
+    || fail "could not answer the merge request"
+  rc=0
+  out=$(run_captain "$home" hold sample-issue-30-b --title "Decide whether sample lab merge requests #30 may merge" \
+    --reason "captain merge approval pending" --repo sample 2>&1) || rc=$?
+  [ "$rc" = 0 ] || fail "GitLab issue #30 was refused with his answer on merge request !30 (exit $rc): $out"
+  rc=0
+  out=$(run_captain "$home" hold sample-mr-30-b --title "Decide whether sample lab merge requests !30 may merge" \
+    --reason "captain merge approval pending" --repo sample 2>&1) || rc=$?
+  [ "$rc" = 3 ] || fail "merge request !30 asked again was not refused (exit $rc): $out"
+  assert_contains "$out" "sample-mr-30 (answered " "the !30 refusal did not name his answer on that merge request"
+
+  run_captain "$home" hold approve-pr-22 --title "Approve merging PR 22 into main" \
+    --reason "captain merge approval pending" --repo sample >/dev/null || fail "could not hold the written PR 22 call"
+  run_captain "$home" answer approve-pr-22 --decision-file "$home/decision.txt" >/dev/null \
+    || fail "could not answer the written PR 22 call"
+  rc=0
+  out=$(run_captain "$home" hold approve-pr-23 --title "Approve merging PR 23 into main" \
+    --reason "captain merge approval pending" --repo sample 2>&1) || rc=$?
+  [ "$rc" = 0 ] || fail "a call on PR 23 was refused with his answer on PR 22 (exit $rc): $out"
+  rc=0
+  out=$(run_captain "$home" hold approve-pr-22-b --title "Approve merging PR #22 into main" \
+    --reason "captain merge approval pending" --repo sample 2>&1) || rc=$?
+  [ "$rc" = 3 ] || fail "PR #22 asked again was not refused (exit $rc): $out"
+  assert_contains "$out" "approve-pr-22 (answered " "the PR #22 refusal did not name his answer on PR 22"
+  pass "his answer on one pull request does not refuse a call on another, in this or another repository or by written number, and refuses it asked again by URL or shorthand"
+}
+
+# --until is the captain's put-off to a date still ahead; a date that has come
+# is refused when written, so a new call never reads as put off and now due.
+test_hold_until_a_date_that_has_come_is_refused() {
+  local home out rc d
+  home=$(make_home until-today)
+  for d in "$(date +%Y-%m-%d)" 2000-01-01; do
+    rc=0
+    out=$(run_captain "$home" hold sample-dated-call --title "Choose the sample date" \
+      --reason "which date for the sample?" --repo sample --until "$d" 2>&1) || rc=$?
+    [ "$rc" != 0 ] || fail "hold accepted --until $d, a date that has come"
+    assert_contains "$out" "--until $d is not after today" "the refusal of --until $d did not say why"
+    if tasks_in "$home" show sample-dated-call >/dev/null 2>&1; then
+      fail "a refused --until $d still created its task"
+    fi
+  done
+  run_captain "$home" hold sample-dated-call --title "Choose the sample date" \
+    --reason "which date for the sample?" --repo sample --until 2099-01-01 >/dev/null \
+    || fail "hold refused a date still ahead"
+  pass "hold --until refuses a date that has come and takes one still ahead"
+}
+
 # His last word on a question often sits on a later row that only names the
 # first: the search must show both, or a reader takes his first answer for his
 # last.
@@ -3452,5 +3569,8 @@ test_hold_creates_a_captain_row_when_beads_requires_due_without_custom_type
 test_hold_refuses_an_idea
 test_open_include_origin_counts_calls_held_for_the_task
 test_a_call_he_already_answered_is_refused
+test_a_released_call_asked_again_on_its_own_row_is_refused
+test_a_call_on_another_pull_request_is_not_his_answer
+test_hold_until_a_date_that_has_come_is_refused
 test_answered_finds_calls_in_the_archive
 test_recent_answers_list_only_the_last_day

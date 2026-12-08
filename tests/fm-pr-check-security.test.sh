@@ -861,6 +861,22 @@ test_unpushed_named_head_refuses_registration() {
   pass "fm-pr-check refuses to register a PR whose named head is only in the worker copy"
 }
 
+# A worker's ready report that does not declare its switch-ons is not ready,
+# so the PR it names is not registered and no poll is armed.
+test_untagged_ready_report_refuses_registration() {
+  local dir
+  dir=$(make_case untagged-ready-report)
+  write_task_meta "$dir"
+  printf '%s\n' 'done [at=2]: PR https://github.com/o/r/pull/4 checks green' > "$dir/home/state/task-a.status"
+  FM_TEST_GH_HEAD=unavailable run_check_entry "$dir" task-a https://github.com/o/r/pull/4 \
+    > "$dir/stdout" 2> "$dir/stderr" && fail "a PR whose ready report declares no switch-ons was registered"
+  grep -Fq 'does not declare its switch-ons' "$dir/stderr" \
+    || fail "the refusal did not say the switch-ons are undeclared: $(cat "$dir/stderr")"
+  ! grep -q '^pr=' "$dir/home/state/task-a.meta" || fail "an untagged ready report still recorded pr="
+  [ ! -e "$dir/home/state/task-a.check.sh" ] || fail "an untagged ready report still armed a poll"
+  pass "fm-pr-check refuses to register a PR whose ready report does not declare its switch-ons"
+}
+
 # A direct-PR worker pushes from its own copy: the forge still reports the
 # head pushed when the PR opened, but a later fix committed only in the copy
 # is the named head, so registration is refused.
@@ -5764,6 +5780,7 @@ test_invalid_entrypoints_have_zero_side_effects
 test_draft_pull_request_is_not_armed
 test_secondmate_record_refuses_a_pr_watch
 test_unpushed_named_head_refuses_registration
+test_untagged_ready_report_refuses_registration
 test_direct_pr_unpushed_commit_refuses_registration
 test_merge_rerecord_refreshes_before_refusing
 test_scan_records_a_pr_reported_in_a_done_line

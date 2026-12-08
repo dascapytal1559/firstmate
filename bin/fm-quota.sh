@@ -32,8 +32,12 @@
 #   Each reading keeps T3's own checkedAt as its refreshedAt, which quota-axi
 #   prints as `reused, last refreshed <time>`. A reading older than
 #   FM_QUOTA_MAX_AGE seconds (default 600, two missed T3 refreshes), one T3
-#   marks unavailable, one with no windows, one from the future, and one whose
-#   windows this script cannot map are left out of the snapshot. An account
+#   marks unavailable, one with no windows, one from the future, one whose
+#   windows this script cannot map, and one with a window whose reset time has
+#   passed (or cannot be read) are left out of the snapshot. quota-axi refuses
+#   a whole provider's snapshot when any one of its readings holds such a
+#   window, so leaving out that reading alone keeps the provider's other
+#   accounts answering. An account
 #   with no other usable reading is then reported by quota-axi as
 #   `unavailable` with `not_in_snapshot` (an unknown, never a fresh figure),
 #   and one `fm-quota: <why>` line per reading on stderr says why. When T3
@@ -191,6 +195,8 @@ JQ_BUILD='
     | ($r.usageLimits.windows // []) as $raw
     | (if $p == "codex" then ($raw | mapWindows($p) | if any(. == null) then null else numberRepeats end)
        else ($raw | mapWindows($p) | map(select(. != null))) end) as $windows
+    | ([($windows // [])[] | select(.resetsAt != null) | . + {resetAt: (.resetsAt | ep)}
+        | select(.resetAt == null or .resetAt <= $now)] | first) as $reset
     | {instance: $r.instanceId, provider: $p, account: "\($p)\t\($r.email // ("instance:" + $r.instanceId))",
        at: $at, checkedAt: $r.usageLimits.checkedAt, windows: $windows,
        why: (if $r.usageLimits == null then
@@ -203,6 +209,8 @@ JQ_BUILD='
              elif ($raw | length) == 0 then "T3 reading has no windows"
              elif $windows == null then "T3 reading has a \($p) window quota-axi has no name for"
              elif ($windows | length) == 0 then "T3 reading has no \($p) window quota-axi reads"
+             elif $reset != null and $reset.resetAt == null then "T3 reading has an unreadable \($reset.id) reset time (\($reset.resetsAt))"
+             elif $reset != null then "T3 reading predates its \($reset.id) reset at \($reset.resetsAt)"
              else null end)} ] as $all |
 
   ( if $select == null then $all

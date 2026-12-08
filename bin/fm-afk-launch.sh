@@ -180,6 +180,10 @@ FM_AFK_CONTRACT_CMD="$FM_AFK_LAUNCH_DIR/fm-afk-contract.sh"
 # The supervision host's home gate and attended readiness check.
 # shellcheck source=bin/fm-supervision-engine-lib.sh
 . "$FM_AFK_LAUNCH_DIR/fm-supervision-engine-lib.sh"
+# The landing note reads whether a ship's work is already in from the same
+# readers the landing gates use.
+# shellcheck source=bin/fm-dod-lib.sh
+. "$FM_AFK_LAUNCH_DIR/fm-dod-lib.sh"
 
 fm_afk_launch_log() { printf 'fm-afk-launch: %s\n' "$*" >&2; }
 
@@ -372,7 +376,9 @@ fm_afk_launch_host_engine_note() {
 # nightly review (nightly_review=1, bin/fm-reviewed-line.sh) or nightly
 # upstream merge (upstream_sync=1, bin/fm-merge-local.sh) lands; other
 # local-only work waits for the return; a pull request merges only when the
-# away words call for it. Silent for quiet mode and when no ship is live.
+# away words call for it. A ship whose work is already in - its local-only
+# report landed, or its recorded pull request merged - is not named. Silent for
+# quiet mode and when no ship is live.
 fm_afk_launch_landing_note() {
   local meta id kind night='' waits='' prs=''
   [ "${FM_AFK_MODE:-}" != quiet ] || return 0
@@ -382,6 +388,7 @@ fm_afk_launch_landing_note() {
     id=${id%.meta}
     kind=$(sed -n 's/^kind=//p' "$meta" | tail -n 1)
     [ "${kind:-ship}" = ship ] || continue
+    ! fm_afk_launch_ship_in "$id" "$meta" || continue
     if [ "$(sed -n 's/^nightly_review=//p' "$meta" | tail -n 1)" = 1 ] \
       || [ "$(sed -n 's/^upstream_sync=//p' "$meta" | tail -n 1)" = 1 ]; then
       night="$night${night:+, }$id"
@@ -396,6 +403,18 @@ fm_afk_launch_landing_note() {
     "lands on its own once finished with no question for you (nightly review or upstream merge): ${night:-none}" \
     "waits for your return to land, whatever its project's standing landing rule: ${waits:-none}" \
     "pull request merges only if your words call for it: ${prs:-none}"
+}
+
+# 0 when <id>'s work is already in: its local-only ready report landed, or the
+# merge poll recorded its pull request merged.
+fm_afk_launch_ship_in() {  # <id> <meta>
+  local url
+  fm_dod_local_ready_landed "$FM_AFK_LAUNCH_STATE" "$1" && return 0
+  url=$(fm_dod_meta_value "$2" pr)
+  [ -n "$url" ] || return 1
+  ( fm_pr_url_parse "$url" \
+    && fm_pr_poll_merge_already_notified "$FM_AFK_LAUNCH_STATE" "$1" \
+      "$FM_PR_PROVIDER" "$FM_PR_HOST" "$FM_PR_PATH" "$FM_PR_NUMBER" )
 }
 
 fm_afk_launch_catchup_pending() {

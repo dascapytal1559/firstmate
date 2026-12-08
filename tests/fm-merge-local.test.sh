@@ -906,6 +906,10 @@ test_switch_on_declarations_that_are_not_ready() {
     REFUSAL=$(accept_line "${line%|*}") && fail "a not-ready declaration was accepted: ${line%|*}"
     assert_contains "$REFUSAL" "${line#*|}" "the reader gave the wrong reason for: ${line%|*}"
   done
+  printf '\nlabel: rules.new-rule\ntarget: data/rules.md\n--- present\nthe new rule\n' > "$HOME_DIR/data/local-task/private/rules.md"
+  REFUSAL=$(accept_line "done [switch-ons=none]: ready in branch fm/local-task at $X") \
+    && fail 'a proposal opening with a blank line and its label slipped past the undeclared-proposal check'
+  assert_contains "$REFUSAL" "is not named in the ready report's switch-ons tag" 'the reader did not name the undeclared proposal'
   printf 'target: data/rules.md\nlabel: x.y\n--- present\nthe old rule, kept\n--- absent\nthe old rule\n' > "$HOME_DIR/data/local-task/private/rules.md"
   REFUSAL=$(accept_line "done [switch-ons=rules.md]: ready in branch fm/local-task at $X") && fail 'a proposal that can never be applied was accepted'
   assert_contains "$REFUSAL" 'its absent text is part of its present text' 'the reader did not say why it can never apply'

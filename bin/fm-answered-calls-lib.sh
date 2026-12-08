@@ -14,20 +14,30 @@
 # also carries his answer. The newest record with his words is the one read:
 # its text, extended over blank lines only while that keeps matching its
 # recorded `Decision digest:` (else its first paragraph), and its
-# `Recorded at:` time when the record has one.
+# `Recorded at:` time when the record has one. A record's `Question asked:`
+# line keeps the hold reason he answered, which a released row no longer
+# shows; a row whose own reason is gone is read with its newest such question.
 #
 # The score is the wording match the 6 Dec 2026 session-coherence
 # investigation replayed over a month of real calls: TF-IDF over the words of
 # four or more letters outside a stop list, the document being a call's title
 # (twice), its decoded hold reason and its id, weighted (1 + ln tf) x
 # ln(1 + N / (df + 1)) over every captain-call row (kind captain, a hold
-# reason, a hold origin or a resolution record), and compared by cosine.
+# reason, a hold origin or a resolution record), and compared by cosine. A
+# call that names a URL or a #number is never a repeat of one that names
+# others and not one of its own: pull/22 and pull/23, or one repository's
+# pull/22 and another's, are different questions however alike their words.
+# A URL and its shorthand (#22, or !22 for a GitLab merge request) are the
+# same item, and a written "PR 22" or "MR 22" is that shorthand.
 #
 # fm_answered_calls <mode> <backlog-file> <backlog-label> <archive-file|''> <archive-label>
 #   Reads the mode's inputs from the environment and prints to stdout:
 #   match   FM_ANSWERED_QUERY, FM_ANSWERED_EXCLUDE (space-separated ids never
-#           returned), FM_ANSWERED_LINE (lowest score shown), FM_ANSWERED_LIMIT,
-#           FM_ANSWERED_WORDS (characters of his words shown, 0 = all):
+#           returned by score), FM_ANSWERED_REASON (an excluded row is still
+#           returned, at match 1.00, when a question he answered on it is
+#           this reason, whitespace aside), FM_ANSWERED_LINE (lowest score
+#           shown), FM_ANSWERED_LIMIT, FM_ANSWERED_WORDS (characters of his
+#           words shown, 0 = all):
 #           one block per answered call at or over the line, best first, each
 #           followed by his words on up to three other answered rows whose
 #           title, reason or body names its id.
@@ -79,20 +89,25 @@ sub decode_reason {
   return $bytes;
 }
 
-# The newest resolution record that holds his words: its text and time.
+# The newest resolution record that holds his words: its text and time, and
+# the questions asked on every record that holds his words, newest first.
 sub his_words {
   my @body = @{ shift() };
+  my (@found, @asked);
   for (my $i = 0; $i < @body; $i++) {
     next unless $body[$i] =~ /^Resolution recorded by fm-(?:captain|decision)-hold\.$/;
-    my ($digest, $at, $label) = ('', '', -1);
+    my ($digest, $at, $label, $asked) = ('', '', -1, '');
     for (my $j = $i + 1; $j < @body; $j++) {
       last if $body[$j] =~ /^Resolution recorded by /;
       $digest = $1 if $body[$j] =~ /^Decision digest: (\S+)/;
       $at = $1 if $body[$j] =~ /^Recorded at: (\S+)/;
+      $asked = decode_reason($1) if $body[$j] =~ /^Question asked: (.+)$/;
       if ($body[$j] eq 'Captain decision:') { $label = $j; last }
       last if $body[$j] eq 'Reconciliation evidence:';
     }
     next if $label < 0;
+    push @asked, $asked if $asked ne '';
+    next if @found;
     my @lines;
     my ($first, $whole) = ('', '');
     for (my $j = $label + 1; $j < @body; $j++) {
@@ -106,9 +121,9 @@ sub his_words {
     }
     my $words = $whole ne '' ? $whole : $first ne '' ? $first : join("\n", @lines);
     $words =~ s/\n+(?:Selected answer: .*)?$//;
-    return ($words, $at);
+    @found = ($words, $at);
   }
-  return ();
+  return @found ? (@found, \@asked) : ();
 }
 
 sub read_rows {
@@ -138,10 +153,12 @@ sub read_rows {
     ($r->{title} = $head) =~ s/$ANNOTATION//g;
     $r->{title} =~ s/\s+$//;
     $r->{origin} = (grep { /^Captain hold origin: \S/ } @{ $r->{body} }) ? 1 : 0;
-    my ($words, $at) = his_words($r->{body});
+    my ($words, $at, $asked) = his_words($r->{body});
     $r->{words} = $words;
     $r->{at} = $at // '';
     $r->{answered} = defined $words;
+    $r->{asked} = $asked // [];
+    $r->{reason} = $r->{asked}[0] if $r->{reason} eq '' && @{ $r->{asked} };
     $r->{call} = $r->{kind} eq 'captain' || $r->{reason} ne '' || $r->{origin}
       || grep { /^Resolution recorded by fm-(?:captain|decision)-hold\.$/ } @{ $r->{body} };
   }
@@ -172,6 +189,8 @@ sub block {
 
 if ($mode eq 'match') {
   my %exclude = map { $_ => 1 } split ' ', ($ENV{FM_ANSWERED_EXCLUDE} // '');
+  my $squash = sub { my $s = shift; $s =~ s/\s+/ /g; $s =~ s/^ | $//g; return $s };
+  my $reason = $squash->($ENV{FM_ANSWERED_REASON} // '');
   my $line = $ENV{FM_ANSWERED_LINE} // 0;
   my $limit = $ENV{FM_ANSWERED_LIMIT} // 3;
   my $words_max = $ENV{FM_ANSWERED_WORDS} // 0;
@@ -189,6 +208,39 @@ if ($mode eq 'match') {
     my %seen;
     $df{$_}++ for grep { !$seen{$_}++ } @d;
   }
+  # The URLs and shorthands (#N, or !N for a GitLab merge request) a text
+  # names; a written "PR 22", "pull request 22" or "issue 22" is #22, and
+  # "MR 30" or "merge request 30" is !30. A forge URL is kept up to its
+  # /pull/N, /merge_requests/N or /issues/N, and its shorthand is kept apart:
+  # it meets only a bare shorthand on the other side, so a URL and the
+  # shorthand for it are one item while two URLs are one item only when they
+  # match.
+  my $refs = sub {
+    my (%named, %short);
+    for my $u (lc(shift) =~ m{(https?://[^\s<>()\[\]"']+|\b(?:pr|pull request|issue|mr|merge request)\s*#?\d+|[#!]\d+)}g) {
+      if ($u =~ m{^https?://}) {
+        $u =~ s{[/.,;:!?]+$}{};
+        if ($u =~ m{^(https?://.+?/(pull|merge_requests|issues)/(\d+))(?:[/?#]|$)}) {
+          $named{$1} = 1;
+          $short{($2 eq 'merge_requests' ? '!' : '#') . $3} = 1;
+        } else {
+          $named{$u} = 1;
+        }
+      } elsif ($u =~ /^[#!]\d+$/) {
+        $named{$u} = 1;
+      } elsif ($u =~ /^(\D+?)\s*#?(\d+)$/) {
+        $named{($1 eq 'mr' || $1 eq 'merge request' ? '!' : '#') . $2} = 1;
+      }
+    }
+    return { named => \%named, short => \%short };
+  };
+  my $meets = sub {
+    my ($x, $y) = @_;
+    for (keys %{ $x->{named} }) { return 1 if $y->{named}{$_} || $y->{short}{$_} }
+    for (keys %{ $y->{named} }) { return 1 if $x->{short}{$_} }
+    return 0;
+  };
+  my %refs = map { $_ => $refs->("$calls[$_]{title} $calls[$_]{reason}") } 0 .. $#calls;
   my $n = @calls || 1;
   my $vec = sub {
     my %tf;
@@ -202,10 +254,16 @@ if ($mode eq 'match') {
   };
   my @query = $toks->($ENV{FM_ANSWERED_QUERY} // '');
   my $q = $vec->(\@query);
+  my $qrefs = $refs->($ENV{FM_ANSWERED_QUERY} // '');
   my @hits;
   for my $i (0 .. $#calls) {
     my $r = $calls[$i];
-    next if !$r->{answered} || $exclude{ $r->{id} };
+    next if !$r->{answered};
+    if ($exclude{ $r->{id} }) {
+      push @hits, [1, $r] if $reason ne '' && grep { $squash->($_) eq $reason } @{ $r->{asked} };
+      next;
+    }
+    next if %{ $qrefs->{named} } && %{ $refs{$i}{named} } && !$meets->($qrefs, $refs{$i});
     my $v = $vec->($docs{$i});
     my $s = 0;
     $s += $q->{$_} * ($v->{$_} // 0) for keys %$q;

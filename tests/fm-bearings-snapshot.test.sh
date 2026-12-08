@@ -2759,6 +2759,29 @@ EOF
   pass "the captain call bound keeps the newest filed calls and drops the oldest"
 }
 
+# A call put off to a date still ahead has not come to the captain yet, so in
+# --all-decisions it keeps the time it was filed: a call filed later sorts
+# above it, however far off its date.
+test_a_call_put_off_ahead_keeps_its_filed_time() {
+  local home fakebin json
+  home=$(make_home put-off-ahead)
+  : > "$home/data/secondmates.md"
+  cat > "$home/data/backlog.md" <<'EOF'
+## In flight
+
+## Queued
+- [ ] call-later - Call put off to next month (repo: sample) (kind: captain) (hold: choose later) (hold-kind: captain) (hold-until: 2026-08-01) (since 2026-07-01)
+- [ ] call-new - Call filed this week (repo: sample) (kind: captain) (hold: choose new) (hold-kind: captain) (since 2026-07-09)
+
+## Done
+EOF
+  fakebin=$(make_fakebin "$home")
+  json=$(run "$home" "$fakebin" --json --all-decisions)
+  printf '%s' "$json" | jq -e '[.decisions_open[].id] == ["call-new", "call-later"]' >/dev/null \
+    || fail "a call put off to a date still ahead sorted by that date, above a call filed after it: $json"
+  pass "a call put off to a date still ahead keeps the time it was filed"
+}
+
 # A blocker with no record left (finished and pruned to the done archive) is resolved,
 # as tasks-axi ready treats it, so a gate never claims to wait on finished work.
 test_gate_blocked_by_lists_only_open_blockers() {
@@ -3825,6 +3848,7 @@ fm_test_run \
   test_nameless_legacy_summary_uses_its_durable_identifier \
   test_newest_filed_gates_are_selected_before_snapshot_bounds \
   test_decisions_cut_keeps_the_newest_filed_calls \
+  test_a_call_put_off_ahead_keeps_its_filed_time \
   test_gate_blocked_by_lists_only_open_blockers \
   test_underway_and_gate_rows_carry_the_durable_name_and_filed_date \
   test_gate_text_carries_the_full_gate_title_and_reason \

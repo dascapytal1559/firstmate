@@ -130,6 +130,23 @@ test_old_unavailable_and_unmappable_readings_are_unknown() {
   pass "old, unavailable, future, and unmappable readings are reported unknown with their reason"
 }
 
+test_a_reading_past_its_reset_is_left_out_alone() {
+  local out err
+  new_case reset
+  printf 'claude=claudeAgent\n' > "$HOME_DIR/config/t3code-instances"
+  reading claudeAgent claudeAgent a@example.test "$(ago 60)" "$CLAUDE_W"
+  reading claudeSecond claudeAgent b@example.test "$(ago 240)" "$(jq -c --arg r "$(ago 120)" '.[0].resetsAt = $r' <<< "$CLAUDE_W")"
+  reading claudeThird claudeAgent c@example.test "$(ago 60)" "$(jq -c '.[0].resetsAt = "soon"' <<< "$CLAUDE_W")"
+  out=$(run_tool snapshot 2>"$CASE/err"); err=$(cat "$CASE/err")
+  assert_equals '["t3:claudeAgent"]' "$(jq -c '[.providers[].state.sourcesTried[0]]' <<< "$out")" \
+    "only the account whose windows have not reset reaches the snapshot"
+  assert_contains "$err" "fm-quota: claude on T3 instance claudeSecond: T3 reading predates its five_hour reset at $(ago 120); reported unknown" \
+    "a reading taken before its window reset is named"
+  assert_contains "$err" "fm-quota: claude on T3 instance claudeThird: T3 reading has an unreadable five_hour reset time (soon); reported unknown" \
+    "a reading whose reset time cannot be read is named"
+  pass "a reading past its window's reset is left out on its own, with its reason"
+}
+
 test_claude_accounts_are_lanes_with_the_standing_one_default() {
   local out err
   new_case lanes
@@ -226,7 +243,12 @@ test_weekly_prints_the_weeks_score_of_every_scope() {
      {"id": "gemini_weekly", "kind": "weekly", "percentRemaining": 100,
       "pace": {"status": "behind", "timeRemainingPercent": 100, "cycleSeconds": 604800}}],
    "quotaSemantics": {"status": "known", "effectiveAvailability": [
-     {"scope": "gemini", "status": "known", "boundedBy": ["gemini_5h", "gemini_weekly"], "selection": {"status": "known", "spendPriority": 1}}]}}]}
+     {"scope": "gemini", "status": "known", "boundedBy": ["gemini_5h", "gemini_weekly"], "selection": {"status": "known", "spendPriority": 1}}]}},
+  {"provider": "codex", "windows": [
+     {"id": "weekly", "kind": "weekly", "percentRemaining": 40,
+      "pace": {"status": "behind", "burnMultiple": 1, "timeRemainingPercent": 0.005, "cycleSeconds": 604800}}],
+   "quotaSemantics": {"status": "known", "effectiveAvailability": [
+     {"scope": "all_models", "status": "known", "boundedBy": ["weekly"], "selection": {"status": "unknown"}}]}}]}
 JSON
   cat > "$FAKEBIN/quota-axi" <<SH
 #!/usr/bin/env bash
@@ -238,8 +260,9 @@ SH
   assert_grep 'args=--full --json --provider claude' "$CASE/calls" "weekly reads quota-axi's full report once, for the providers T3 reads"
   assert_equals "weekly:
   provider=claude scope=all_models weeklyScore=2.125 windows=seven_day
-  provider=agy account=default scope=gemini weeklyScore=1 windows=gemini_weekly" "$out" \
-    "each scope's score is its week's alone (50 / 40 x a weight of 1.7 at 2.8 days), and an untouched week is measured"
+  provider=agy account=default scope=gemini weeklyScore=1 windows=gemini_weekly
+  provider=codex scope=all_models weeklyScore=unknown windows=weekly why=weekly_unmeasurable" "$out" \
+    "each scope's score is its week's alone (50 / 40 x a weight of 1.7 at 2.8 days), an untouched week is measured, and a week under quota-axi's 0.01% time floor is unknown"
   out=$(run_tool weekly --provider claude 2>&1); expect_code 2 "$?" "weekly takes no quota-axi arguments"
   pass "weekly prints each scope's weekly score, leaving out the 5-hour window"
 }
@@ -310,9 +333,15 @@ test_real_quota_axi_reads_the_snapshot() {
   resets="map(.resetsAt = (if .windowDurationMins == 300 then $now + 7200 else $now + 259200 end | todate))"
   reading antigravity antigravity g@example.test "$at" "$(jq -c --argjson now "$now" "$resets" <<< "$AGY_W")"
   reading claudeAgent claudeAgent a@example.test "$at" "$(jq -c --argjson now "$now" "$resets" <<< "$CLAUDE_W")"
+  # A second account whose 5-hour window reset after T3 read it: quota-axi
+  # would refuse every Claude row if that reading reached the snapshot.
+  printf 'claude=claudeAgent\n' > "$HOME_DIR/config/t3code-instances"
+  reading claudeSecond claudeAgent b@example.test "$at" \
+    "$(jq -c --argjson now "$now" "$resets"' | .[0].resetsAt = ($now - 30 | todate)' <<< "$CLAUDE_W")"
   out=$(env -i HOME="$CASE/user-home" PATH="$(dirname "$real"):$PATH" FM_HOME="$HOME_DIR" \
     "$TOOL" --t3-home "$T3" --json 2>/dev/null)
-  assert_equals 'fresh' "$(jq -r '.providers[] | select(.provider == "claude") | .state.status' <<< "$out")" "a kept reading answers"
+  assert_equals 'fresh' "$(jq -r '.providers[] | select(.provider == "claude") | .state.status' <<< "$out")" \
+    "a kept reading answers, though another account's reading predates its reset"
   assert_equals 'known' "$(jq -r '.providers[] | select(.provider == "agy") | .quotaSemantics.effectiveAvailability[]
     | select(.scope | test("gemini")) | .status' <<< "$out" | sort -u)" "the agy Gemini scope is known"
   assert_contains "$(jq -c '[.providers[] | select(.provider == "agy") | .quotaSemantics.effectiveAvailability[].scope]' <<< "$out")" \
@@ -331,6 +360,7 @@ test_real_quota_axi_reads_the_snapshot() {
 
 test_each_provider_maps_to_quota_axi_windows
 test_old_unavailable_and_unmappable_readings_are_unknown
+test_a_reading_past_its_reset_is_left_out_alone
 test_claude_accounts_are_lanes_with_the_standing_one_default
 test_one_account_is_selected_by_instance_or_login
 test_quota_axi_answers_from_the_snapshot_alone

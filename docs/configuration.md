@@ -1180,6 +1180,7 @@ The landing joins the reviewed commit to main by a merge, moves the line to it, 
 A run that waits only on its own open pull request, with CI ready and the pull request on the run's final commit, counts as finished: the landing's push is what merges that pull request.
 While the captain is away, the supervision branch may run that landing for a review whose worker reported done with no question or blocker still open after it; other lines after the report, such as suite results, do not hold it.
 A finished run with no marked task, such as a review that ran before its project's line was set up, lands with `bin/fm-reviewed-line.sh land-run <project> <run-id> --expected-head <commit>`: the same checks, by main only.
+A run on a marked nightly review's branch is refused there and lands only through `land <task-id>`, which checks its switch-ons.
 `bin/fm-reviewed-line.sh status` shows, per project, whether the line is published and how much of main is still waiting for review, so a missed push shows as the line being ahead of the cloud.
 The file is a per-machine choice and is not inherited by secondmate homes.
 
@@ -2088,7 +2089,7 @@ Which readings count:
 - `bin/fm-quota.sh --instance <id>` or `--login claude:<dir>` reads one account; its header owns every option.
 
 Each reading keeps its real age, shown in quota-axi's output as `reused` and `last refreshed <time>`.
-A reading older than `FM_QUOTA_MAX_AGE` seconds (default 600, two missed T3 refreshes), one T3 marked unavailable, and one whose windows cannot be named are left out.
+A reading older than `FM_QUOTA_MAX_AGE` seconds (default 600, two missed T3 refreshes), one T3 marked unavailable, one whose windows cannot be named, and one with a window whose reset time has passed or cannot be read are left out, each on its own, so the provider's other accounts still answer.
 quota-axi then reports that account unavailable (`not_in_snapshot`), never as a fresh figure, and a `fm-quota: <reason>` line on standard error says why.
 When T3 Code is not running, its readings age past the limit and every provider becomes unknown.
 There is no fallback to a live vendor read: an unknown reading stays unknown, and each reader handles it as it handles any account it cannot measure.

@@ -51,8 +51,8 @@
 # come, each summary marked "put off to <date>, now due", then the rest newest
 # first, before the FM_BEARINGS_DECISIONS bound is applied; a call counts as
 # new from when it came to the captain, the later of its hold-set stamp and
-# its hold-until date, so the bound drops the oldest calls, never the due or
-# the newest.
+# its hold-until date once that date has come, so the bound drops the oldest
+# calls, never the due or the newest.
 #
 # Ordinary Charted Next gates are ordered by durable filed date, newest first,
 # before the FM_BEARINGS_GATES bound is applied. Gates without a comparable filed
@@ -432,11 +432,13 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   # A live call with a hold-until date is one the captain put off to a date
   # that has come (bin/fm-hold-count-lib.sh fm_hold_counts).
   def put_off_now_due: .hold_bucket == "live" and .hold_until != null;
-  # When the call came to the captain: the later of its hold-set stamp (else
-  # its since date) and its hold-until date, so a call put off to a date that
-  # has come counts as new on that date.
+  # When the call came to the captain: its hold-set stamp (else its since
+  # date), or its hold-until date once that has come and is later, so a call
+  # put off to a date that has come counts as new on that date and one put off
+  # to a date still ahead keeps the time it was filed.
   def came_to_captain:
-    [(.hold_set // .since), .hold_until] | map(select(type == "string" and . != "")) | max;
+    [(.hold_set // .since), (if put_off_now_due then .hold_until else null end)]
+    | map(select(type == "string" and . != "")) | max;
   def projected_deferred_hold:
     .hold_bucket != null and .hold_bucket != "live";
   def bounded_blocker_note($n):

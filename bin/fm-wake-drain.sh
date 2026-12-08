@@ -885,7 +885,7 @@ print_open_decisions_section() {
   local snapshot=${1:-} open task key verb note line item_bytes=220 global_bytes=4000
   local output='' used=0 shown=0 omitted=0 bytes mark waiting='' set_aside='' tab
   local newest newest_task='' newest_value='' compact_bytes=1500
-  local update update_value='' now n_set_aside=0 newest_line newest_key=''
+  local update update_value='' now n_set_aside=0 newest_line newest_key='' call at
 
   if [ -n "$snapshot" ]; then
     open=$(scan_open_decisions_snapshot "$STATE" "$snapshot") || return 1
@@ -940,14 +940,23 @@ EOF
     [ -n "$newest" ] || [ "$key" = "$newest_key" ] || update=
     # A decision's options are never cut (fm_cap_decision_var): an entry whose
     # newer event follows the opening note keeps the note's options too.
+    # The cut is told where the call's options start on the line it is given,
+    # so a newest line that happens to read like options is never taken for
+    # them.
     fm_options_start_var "$note"
     if [ "$PREVIEW_COMPACT" = true ]; then
       if [ -n "$newest" ] && [ "$FM_OPTIONS_START" -ge 0 ]; then
-        line="  $task [$key]${update:+ $update}: $newest - asked: ${note:$FM_OPTIONS_START}"
+        call="asked: ${note:$FM_OPTIONS_START}"
+        line="  $task [$key]${update:+ $update}: $newest - $call"
+        at=$((${#line} - ${#call}))
       else
-        line="  $task [$key]${update:+ $update}: ${newest:-$note}"
+        call=${newest:-$note}
+        [ -z "$newest" ] || fm_options_start_var "$newest"
+        line="  $task [$key]${update:+ $update}: $call"
+        at=-1
+        [ "$FM_OPTIONS_START" -lt 0 ] || at=$((${#line} - ${#call} + FM_OPTIONS_START))
       fi
-      fm_cap_decision_var "$line" 199
+      fm_cap_decision_var "$line" 199 "$at"
       global_bytes=$compact_bytes
     elif [ -n "$newest" ] && [ "$FM_OPTIONS_START" -lt 0 ]; then
       fm_cap_line_var "$note" 100
@@ -957,8 +966,11 @@ EOF
       # per-item allowance passed down is one short of the cap.
       fm_cap_line_var "$line" $((item_bytes - 1))
     else
-      line="$task [key=$key] $verb${update:+, $update}: $note${newest:+ - newest: $newest}"
-      fm_cap_decision_var "$line" $((item_bytes - 1))
+      line="$task [key=$key] $verb${update:+, $update}: "
+      at=-1
+      [ "$FM_OPTIONS_START" -lt 0 ] || at=$((${#line} + FM_OPTIONS_START))
+      line="$line$note${newest:+ - newest: $newest}"
+      fm_cap_decision_var "$line" $((item_bytes - 1)) "$at"
     fi
     line=$FM_LINE_CAP_LINE
     bytes=$(( ${#line} + 1 ))

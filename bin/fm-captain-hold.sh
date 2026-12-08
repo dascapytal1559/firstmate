@@ -60,7 +60,8 @@
 # readers decode them (bin/fm-hold-reason-lib.sh owns the encoding).
 # `--until` records the captain's own deferral date through `tasks-axi hold
 # --until`, so a "revisit later" answer is stored as a date instead of a live
-# card. A live T3 worker's card shows the hold (bin/fm-t3-crew-status.sh),
+# card. The date must come after today (local), so only the captain's own put-off
+# reads as one when its date comes. A live T3 worker's card shows the hold (bin/fm-t3-crew-status.sh),
 # and every hold, answer, reconcile close, key settlement, and PR settlement
 # brings that card up to date.
 # `--key` names the keyed status decision or blocker this call exists for, and
@@ -82,7 +83,9 @@
 # each matched call's question, his recorded words, when and in which file he
 # gave them, and his words on later answered rows that name it. The task's own
 # id is skipped only while its row is live, so a new row under an archived
-# answered call's id is refused like any repeat. `--new-question <how>` lets a
+# answered call's id is refused like any repeat; even while it is live, a
+# reason that is a question he answered on it (its records' `Question asked:`
+# line) is refused. `--new-question <how>` lets a
 # call that truly differs go ahead and records the reason, with the ids it
 # matched, on a `Captain hold new question:` body line. Repeating a hold with
 # its unchanged reason (a deferral, bin/fm-parked-pile.sh unpark) is the same
@@ -320,7 +323,9 @@
 #
 # Resolution records: the block written into the body names this script, the
 # UTC time it was recorded at, the decision digest, and a `Resolution mode:` of answered, released, repaired,
-# reconciled, forge-closed, forge-released, key-closed, or key-released.
+# reconciled, forge-closed, forge-released, key-closed, or key-released. An
+# answer's record also keeps the stored hold reason it answered on a
+# `Question asked:` line, since a release clears it from the row.
 # Records written by the retired fm-decision-hold.sh (routed,
 # declined, answered, repaired) are recognized everywhere a record is read, so
 # nothing already closed needs rewriting.
@@ -687,14 +692,15 @@ closed_answer_replay_mode_compatible() {  # <mode> <task-body>
 # The record's label is what keeps an evidence-backed reconciliation from
 # reading as the captain's own words. Reconciliation modes carry evidence;
 # answer modes carry what the captain said.
-resolution_block() {  # <mode>
+resolution_block() {  # <mode> [<stored-hold-reason>]
   local label='Captain decision:'
-  local selected='' lines
+  local selected='' lines asked=''
   case "$1" in
     reconciled|forge-closed|forge-released|key-closed|key-released) label='Reconciliation evidence:' ;;
   esac
-  printf 'Resolution recorded by fm-captain-hold.\nRecorded at: %s\nDecision digest: %s\nResolution mode: %s\n\n%s\n%s\n' \
-    "${FM_CAPTAIN_HOLD_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" "$DECISION_DIGEST" "$1" "$label" "$DECISION_TEXT"
+  [ -z "${2:-}" ] || asked="Question asked: $2"$'\n'
+  printf 'Resolution recorded by fm-captain-hold.\nRecorded at: %s\nDecision digest: %s\nResolution mode: %s\n%s\n%s\n%s\n' \
+    "${FM_CAPTAIN_HOLD_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" "$DECISION_DIGEST" "$1" "$asked" "$label" "$DECISION_TEXT"
   [ -f "$CONFIG/hold-answer-words" ] || return 0
   case "$1" in
     reconciled|forge-closed|forge-released|key-closed|key-released) return 0 ;;
@@ -1244,7 +1250,7 @@ answered_call_guard() {  # <task-id> <live-0-or-1> <title> <reason> <origin> <ne
     return 0
   fi
   [ "$live" = 0 ] || exclude=$id
-  if ! matches=$(FM_ANSWERED_QUERY="$id $title $reason $origin" FM_ANSWERED_EXCLUDE="$exclude" \
+  if ! matches=$(FM_ANSWERED_QUERY="$id $title $reason $origin" FM_ANSWERED_EXCLUDE="$exclude" FM_ANSWERED_REASON="$reason" \
     FM_ANSWERED_LINE="$ANSWERED_CALL_LINE" FM_ANSWERED_LIMIT=3 FM_ANSWERED_WORDS=400 \
     fm_answered_calls match "${ANSWERED_SOURCES[@]}"); then
     printf 'fm-captain-hold: the answered calls could not be read; %s was held unchecked\n' "$id" >&2
@@ -1446,7 +1452,7 @@ command_hold() {
   local id=${1:-} title='' reason='' repo='' origin='' until='' show state existing_title='' body='' hold_kind hold_set occurrence
   local existing_hold_kind='' existing_held='' preserve_hold_set=0 stored_reason original_body='' hold_status=0
   local key='' key_log='' link policy="$DATA/$id/hold-pr-policy.json" keep_policy=0 tmp
-  local new_question='' live=0 checked=0
+  local new_question='' live=0 checked=0 today
   [ "$#" -ge 1 ] || { usage >&2; exit 2; }
   shift
   while [ "$#" -gt 0 ]; do
@@ -1484,6 +1490,12 @@ command_hold() {
     [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) : ;;
     *) fail "FM_CAPTAIN_HOLD_NOW must be a UTC YYYY-MM-DDTHH:MM:SSZ timestamp" ;;
   esac
+  if [ -n "$until" ]; then
+    today=$(perl -MTime::Local=timegm -e 'my @u = $ARGV[0] =~ /(\d+)/g; my @t = localtime(timegm($u[5], $u[4], $u[3], $u[2], $u[1] - 1, $u[0])); printf("%04d-%02d-%02d", $t[5] + 1900, $t[4] + 1, $t[3])' "$hold_set") \
+      || fail "could not read today's date"
+    [[ "$until" > "$today" ]] \
+      || fail "--until $until is not after today ($today): a call put off to a date that has come is due now; hold it without --until"
+  fi
   acquire_task_control_lock "$id"
   require_tasks_axi
   if task_show "$id"; then
@@ -1636,9 +1648,9 @@ command_hold() {
 # Record a resolution block beneath any leading active hold-set stamp,
 # preserving the previous body below it and archiving the pristine original.
 # Successful closure removes the stamp to restore resolution-first ordering.
-write_resolution_record() {  # <task-id> <mode> <shown-body>
+write_resolution_record() {  # <task-id> <mode> <shown-body> [<stored-hold-reason>]
   local id=$1 mode=$2 body=$3 new_body tmp hold_set
-  new_body=$(resolution_block "$mode")
+  new_body=$(resolution_block "$mode" "${4:-}")
   body=$(decode_shown_value "$body") \
     || fail "could not decode the existing body for $id"
   hold_set=$(body_hold_set_timestamp "$body")
@@ -1816,7 +1828,7 @@ command_answer() {
     # this really was the captain's item rather than ordinary finished work.
     [ "$hold_kind" = captain ] \
       || fail "task $id was never held for the captain; nothing to record an answer on"
-    write_resolution_record "$id" repaired "$body"
+    write_resolution_record "$id" repaired "$body" "$(show_field_value "$show" hold_reason)"
     normalize_resolved_body "$id"
     task_show "$id" || fail "task $id disappeared while recording the answer"
     show=$TASK_SHOW_OUTPUT
@@ -1851,7 +1863,7 @@ command_answer() {
       printf '%s: %s\n' "$outcome" "$id"
       return 0
     fi
-    write_resolution_record "$id" "$outcome" "$body"
+    write_resolution_record "$id" "$outcome" "$body" "$(show_field_value "$show" hold_reason)"
     if ! close_answered "$id" "$release"; then
       fail "could not close answered captain-held task $id"
     fi

@@ -96,8 +96,10 @@ FM_QUOTA_ROW_JQ='
 #   - The tightest window, not the average: averaging let a Fable allowance
 #     with an hour to go outscore an all-models week already at 0%.
 # An untouched week (100% left) is measured like any other (about 1 x w);
-# a window with no time left in its cycle, no cycle length or no remaining
-# figure, and a disclosed boundConflict, make the scope unknown.
+# a window with under 0.01% of its cycle left (quota-axi's
+# SELECTION_MIN_TIME_REMAINING_PERCENT, below which the score runs away), no
+# cycle length or no remaining figure, and a disclosed boundConflict, make the
+# scope unknown.
 #
 # Planned resets (docs/configuration.md "Planned resets"): when the captain
 # plans to apply a banked weekly reset on an account, everything it has left
@@ -148,7 +150,7 @@ FM_QUOTA_WEEKLY_JQ='
       elif (.percentUsed | type) == "number" then 100 - .percentUsed
       else null end;
     def paced:
-      (.pace.timeRemainingPercent | type) == "number" and .pace.timeRemainingPercent > 0 and
+      (.pace.timeRemainingPercent | type) == "number" and .pace.timeRemainingPercent >= 0.01 and
       (.pace.cycleSeconds | type) == "number" and .pace.cycleSeconds > 0;
     def weight:
       (.pace.timeRemainingPercent * .pace.cycleSeconds / 100 / 86400) as $d |

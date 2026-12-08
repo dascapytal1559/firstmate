@@ -1140,7 +1140,8 @@ test_a_park_never_comes_back_by_date() {
 # A date in this year shows no year.
 test_a_date_this_year_shows_no_year() {
   make_home put-off-this-year
-  captain hold w1 --reason "pick the layout" --until "$(date +%Y)-12-31" >/dev/null || fail "a dated hold should succeed"
+  FM_CAPTAIN_HOLD_NOW="$(date +%Y)-01-01T00:00:00Z" captain hold w1 --reason "pick the layout" --until "$(date +%Y)-12-31" >/dev/null \
+    || fail "a dated hold should succeed"
   cards sync || fail "the pass should pass"
   case "$(date +%m-%d)" in
     12-31) assert_equals "$WAITING" "$(card_of)" "a call put off to today is live" ;;
@@ -1255,11 +1256,13 @@ test_captain_hold_dated_ahead_is_scheduled() {
   cards sync || fail "the pass should pass"
   assert_equals "Scheduled · 1 Jan 2099" "$(card_of)" "a put-off worker's open question stays put off with it"
   make_home dated-today
-  captain hold w1 --reason "pick the layout" --until "$today" >/dev/null || fail "a hold dated today should succeed"
+  FM_CAPTAIN_HOLD_NOW=1999-12-01T00:00:00Z captain hold w1 --reason "pick the layout" --until "$today" >/dev/null \
+    || fail "a hold put off to what is now today should succeed"
   cards sync || fail "the pass should pass"
   assert_equals "$WAITING" "$(card_of)" "a captain hold dated today is a live call"
   make_home dated-past
-  captain hold w1 --reason "pick the layout" --until 2000-01-01 >/dev/null || fail "a hold dated in the past should succeed"
+  FM_CAPTAIN_HOLD_NOW=1999-12-01T00:00:00Z captain hold w1 --reason "pick the layout" --until 2000-01-01 >/dev/null \
+    || fail "a hold put off to a date now past should succeed"
   cards sync || fail "the pass should pass"
   assert_equals "$WAITING" "$(card_of)" "a captain hold whose date has passed is a live call"
   make_home undated
@@ -1278,7 +1281,8 @@ test_captain_hold_dated_ahead_is_scheduled() {
   cards sync || fail "the pass should pass"
   assert_equals "Scheduled · 1 Jan 2099" "$(card_of)" "a finished ship with a hold dated ahead reads Scheduled"
   finished_unlanded_ship dated-today-ship
-  captain hold w1 --reason "look after the trip" --until "$today" >/dev/null || fail "a hold dated today should succeed"
+  FM_CAPTAIN_HOLD_NOW=1999-12-01T00:00:00Z captain hold w1 --reason "look after the trip" --until "$today" >/dev/null \
+    || fail "a hold put off to what is now today should succeed"
   cards sync || fail "the pass should pass"
   assert_equals "$WAITING" "$(card_of)" "a finished ship's approval is the captain's again once the date arrives"
   pass "fm-t3-crew-status: a captain hold not yet due reads Scheduled and a due or undated one waits on the captain"
