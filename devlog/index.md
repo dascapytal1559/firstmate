@@ -3210,3 +3210,29 @@ The choices made:
 - The record's count of files changed after the last review was renamed from `tool_files` to `after_review_files`, because with an accepted commit those files are no longer only the tool's; nothing reads the old name.
 
 The evidence: the reviewed-line suite gains a review whose test fix and an extra commit follow the last round: refused without his word, naming both and `--captain-accepts`; refused for the overnight supervisor even with words; landed and published on his word with both commit ids and his words in the record; and a merge after the last round passed the same way through `land-run`.
+
+## 117. Two reviews' held questions, answered and built (8 December 2026)
+
+The 2 and 5 December reviews left questions only he could answer, and he took every recommendation:
+
+> yes go for it
+>
+> (8 December 2026)
+
+What was built:
+
+- **A board note keeps naming what it was left on.** When a settled call is carried into a later round of a review board, the earliest copy keeps the plain id and each later copy takes its round as a suffix, so a note from round one still lands on round one's copy.
+- **Loading the rules runbook lasts an hour.** A worker's session keeps its id through a compaction that drops the runbook's text, and nothing reset its load, so a compacted worker could edit a rule file without the runbook in mind; a load now lets rule-file writes through for an hour and is then needed again.
+- **Rule files are checked after each command.** The rule-file gate reads a shell command before it runs and cannot see every write (`xargs`, `find -exec`, `git checkout`, `rsync`). Before a command run without the runbook loaded, FirstMate now notes each rule file's size and change time, and after it reports any rule file the command created, removed or changed, so the change gets its intake or is undone. A worker watches only its own copy, so a change someone else makes meanwhile is never reported to it as its own; it costs about 0.15 seconds a command, and nothing while the runbook is loaded.
+- **A project declares how it goes live in its registry line.** The rules said FirstMate runs each project's declared go-live after landing, but not where a project declares one. A project's registry entry now carries `go-live=` naming a command or a runbook, `bin/fm-project-mode.sh --go-live` reads it, and a project without one is finished at landing.
+- **A project's own file can no longer silence the dependency scan.** OSV-Scanner reads an `osv-scanner.toml` beside each lockfile, so a project could hide a finding from the nightly scan. The scan now always passes the home's own exception list, where each entry records his word and its date, and an entry without one stops the scan as a failure.
+- **The startup memory budget counts the shared preferences** session start prints, and the daily growth check watches them.
+- **Each shared preference has one owner.** `preferences/crew.md` keeps the principles and `preferences/workers-howto.md` only how a worker carries them out, without restating them; and "clear bulk of the questions" reads "clear the bulk".
+
+The choices made:
+
+- The runbook's hour applies in every session, the main one included, so there is one rule; the main session's reset at compaction still clears it sooner.
+- The command after-check reports rather than undoes: the command has already run, and only the session knows whether the change was its own.
+- The landing commands do not run or print a go-live themselves; the registry is where a go-live is declared, and the landing rule reads it from there.
+
+The evidence: the rule check's suite gains an expired load refused and a fresh load renewing it, in the main session and a worker; a change the gate missed reported after the command, a new and a removed rule file, parallel commands kept apart, nothing recorded with the runbook loaded, and a worker never shown the home's changes. The dependency scan's suite shows a project's own ignore file silencing a finding on the old script and not on the new one, an exception with his word silencing only its id, and one without it stopping the scan; a real OSV-Scanner run confirmed `--config` replaces the per-folder lookup. The registry suite resolves a command, a runbook and none, refuses a broken path, and leaves every posture alone.
