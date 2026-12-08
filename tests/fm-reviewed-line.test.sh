@@ -521,6 +521,21 @@ test_land_run_lands_an_unmarked_run_for_main_only() {
   pass 'land-run lands a finished run with no marked task, with the same checks, for main only and only on a named commit'
 }
 
+# A marked nightly review's run lands only through its task, where its
+# switch-ons are checked: land-run refuses it before anything moves.
+test_land_run_refuses_a_marked_tasks_run() {
+  local f rc
+  make_case land-run-marked
+  f=$(work a.txt 'reviewed by the marked task')
+  nm_run completed "$BASE" "$f" "$f" "$f|a.txt"
+  LANDING_BEFORE=$(landing_main)
+  rc=0; OUT=$(rl land-run proj "$RUN" --expected-head "$f" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "land-run landed a marked nightly review's run: $OUT"
+  assert_contains "$OUT" "bin/fm-reviewed-line.sh land $TASK" 'the refusal did not name the task landing'
+  assert_nothing_moved 'a land-run of a marked task'"'"'s run'
+  pass 'land-run refuses a marked nightly review'"'"'s run and names the task landing'
+}
+
 test_help_and_bad_requests() {
   local rc
   rl --help | grep -q 'fm-reviewed-line.sh land <task-id>' || fail 'help does not show usage'
@@ -551,5 +566,6 @@ fm_test_run test_a_clean_review_lands_and_publishes \
   test_check_runs_the_tools_repair_first \
   test_a_run_from_another_project_refuses \
   test_land_run_lands_an_unmarked_run_for_main_only \
+  test_land_run_refuses_a_marked_tasks_run \
   test_help_and_bad_requests \
   test_a_review_lands_only_with_its_switch_ons_applied

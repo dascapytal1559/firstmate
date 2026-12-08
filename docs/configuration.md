@@ -1103,7 +1103,7 @@ A project's review worker is started with `bin/fm-spawn.sh --nightly-review`, wh
 Such a task lands only through `bin/fm-reviewed-line.sh land <task>`: `bin/fm-merge-local.sh` and `bin/fm-pr-merge.sh` refuse it.
 The landing joins the reviewed commit to main by a merge, moves the line to it, pushes it, and appends one line to `data/reviewed-line.log`.
 While the captain is away, the supervision branch may run that landing for a review whose worker reported done with nothing after it.
-A finished run with no marked task, such as a review that ran before its project's line was set up, lands with `bin/fm-reviewed-line.sh land-run <project> <run-id> --expected-head <commit>`: the same checks, by main only.
+A finished run with no marked task, such as a review that ran before its project's line was set up, lands with `bin/fm-reviewed-line.sh land-run <project> <run-id> --expected-head <commit>`: the same checks, by main only. A run on a marked nightly review's branch is refused there and lands only through `land <task-id>`, which checks its switch-ons.
 `bin/fm-reviewed-line.sh status` shows, per project, whether the line is published and how much of main is still waiting for review, so a missed push shows as the line being ahead of the cloud.
 The file is a per-machine choice and is not inherited by secondmate homes.
 
