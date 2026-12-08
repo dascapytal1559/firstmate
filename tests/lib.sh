@@ -686,6 +686,20 @@ fm_tmux_isolation_gate() {
   exit 0
 }
 
+# --- headless browser ------------------------------------------------------
+# fm_test_find_chrome: print the first Chrome or Chromium binary found, from
+# FM_TEST_CHROME first, for tests that render a page in a real headless browser;
+# return 1 when there is none so the caller can report a capability skip.
+fm_test_find_chrome() {
+  local c
+  for c in "${FM_TEST_CHROME:-}" google-chrome google-chrome-stable chromium chromium-browser \
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; do
+    [ -n "$c" ] || continue
+    if command -v "$c" >/dev/null 2>&1; then command -v "$c"; return 0; fi
+  done
+  return 1
+}
+
 # --- fakebin / PATH shims ---------------------------------------------------
 #
 # fm_fakebin <dir> creates <dir>/fakebin and echoes it; prepend it to PATH to

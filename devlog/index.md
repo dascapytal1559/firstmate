@@ -3412,3 +3412,33 @@ The choices made:
 
 The evidence: run on the archive's history as it stood when the report was written, the script gives the report's six changes that broke what another module uses in the week from 2 December, its 19%, 14% and 16% of module changes that touched nothing else, and none of the contract's steps forcing a module edit since 1 December.
 Its suite builds a made-up archive history and covers each gauge, a step renumbered by a merge, the line written once a night, a home with no archive, and a history it cannot read.
+
+## 124. Board calls answered by tapping again (9 December 2026)
+
+![A review board in night colours with annotation on: each open call is a short list of options with the worker's pick marked, one option picked per call, and each call's answer queued in the conversation panel as a choice naming the call and the option](media/board-calls-queued-desktop-night.png)
+
+> By the way, I on lavish I am actually missing to be able to directly select the options in the decisions and then cue the answer. Can we bring that back?
+
+Worker boards used to let him tap an option on a call and queue it as his answer.
+They stopped on 4 December, when the new board design guide told workers to write open calls out as words "instead of question forms" and to skip Lavish's own guidance for collecting answers, which is what had given boards those controls.
+Lavish itself never changed: Bearings, which builds its page from a fixed template, kept its tap-to-answer cards the whole time, and boards built before that day still had them.
+
+What was built:
+
+- **One shared script, `board-calls.js`,** in the design guide's folder: a worker copies it beside the board, writes each open call as a small form of options, and the script does the rest.
+  Tapping an option only picks it; **Queue answer** queues exactly one answer for that call, and picking again replaces the queued answer rather than adding a second.
+  The line under each call says whether the pick is only picked or queued and waiting for Send to Agent.
+- **The design guide now asks for it** on every open call, in place of the rule that forbade it, so every worker's board gets the same controls.
+- **The worker reads the pick as his answer:** each one arrives in the round as a choice whose text names the call and the option, such as "call-labels: b - In a list under the map".
+
+The choices made:
+
+- The worker's own pick is marked with a word beside the option, never pre-selected, so nothing is queued that he did not pick.
+- The controls are the browser's own radio buttons and buttons, which Lavish leaves working while annotating, so a tap on an option's words picks it instead of opening a note.
+- A worker board's answers use their own record format, so they can never be mistaken for an answer to one of the decisions Bearings files, which have their own path.
+- Bearings keeps its own cards; both say "Queue answer" and mark what is queued the same way.
+
+![The same board at phone width in day colours with annotation on: the options stack full width with large tap areas, and Lavish's bottom sheet shows one answer queued](media/board-calls-queued-phone-day.png)
+
+The evidence: on a made-up board in Lavish 0.1.100, with annotation on, picks at desktop width in night colours and at phone width in day colours were queued, sent, captured by the board's listener for a stand-in worker and read back by the worker's reader as choices naming each call and option.
+A new test runs the script in a real headless Chrome and checks that a tap picks without queuing, that Queue answer queues one choice naming the call and the option's words, that a changed pick replaces the queued one, that a board opened outside Lavish says nothing was queued, and that the worker reads each answer while Bearings' decision intake ignores it.

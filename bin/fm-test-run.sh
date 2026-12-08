@@ -1644,6 +1644,10 @@ families_for_changed_path() {
       # The layers bin/fm-lavish-url.sh injects into every snapshot.
       printf '%s\n' "__script__:fm-lavish-url.test.sh"
       ;;
+    .agents/skills/review-board-design/assets/*)
+      # The script a worker copies beside every hand-written review board.
+      printf '%s\n' "__script__:fm-review-board-calls.test.sh"
+      ;;
     .agents/skills/*/SKILL.md)
       printf '%s\n' pure-contract-unit
       ;;

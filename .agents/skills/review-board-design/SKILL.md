@@ -61,9 +61,9 @@ Each round opens on the thing being iterated on, because that is what he looks a
 3. The round's panel, which holds only that round's own material:
    1. The current snapshot: the latest mockup or screenshot of what this round is iterating on, or for a document board the current draft itself.
       No more than about three lines of text, the hero's included, sit between the top of the page and it, at both about 1440 px and about 400 px wide.
-   2. **Open for you**: every open call, short.
+   2. **Open for you**: every open call, short, as a call he answers by tapping (below).
       Each has its own id, a plain question as its title, one line per option, the worker's pick marked, and the section it is about.
-      Say to annotate a call or write in the conversation, in his own words; keep settled calls listed as settled, and list the choices the worker made for him where he can overrule them.
+      Keep settled calls listed as settled, without controls, and list the choices the worker made for him where he can overrule them.
    3. The variations and any detail, each with as few words as it needs beside its pictures, comparisons side by side.
    No changelog and no "what changed since the last round" section: at most one line, and only when he cannot follow the round without it.
    Keep text to the minimum throughout; he looks at the pictures and rarely reads the prose.
@@ -71,7 +71,16 @@ Each round opens on the thing being iterated on, because that is what he looks a
    Only settled calls and the choices made for him carry forward, listed in the newest panel's Open for you where he decides.
 4. A footer on how the pictures were made: which data, made up or real, and when.
 
-No question forms, choice cards or prompt controls on the page, and not Lavish's input playbook: his answers arrive as notes and messages, which you read as words.
+## Calls he answers by tapping
+
+He picks an open call's option directly and queues that answer, so every open call is a small form, not only words.
+
+- Copy [`assets/board-calls.js`](assets/board-calls.js) beside the board and load it with a plain `script` element at the end of the body; its header owns the markup it wires.
+- Write each open call in the form that header shows, with its `data-board-call` set to the call's own id on every copy, while a later round's copy of the form takes the round suffix on its `id` as below.
+- Mark the worker's pick with a word beside the option, never by checking it, so nothing is queued that he did not pick.
+- Make every option row at least 44 px tall and tint the radios with `accent-color: var(--accent)`, and style the form's `data-state` so a picked call and a queued one look different.
+- Native radios, labels and buttons stay usable while Lavish annotates, so add no `data-lavish-action` to them and no other question controls; he still annotates or writes in the conversation when he wants to say more.
+- A queued pick arrives in your round as a `choice` item whose text is `<call id>: <option> - <words>`: that is his answer to that call.
 
 ## Pictures and switches
 
@@ -109,6 +118,6 @@ No question forms, choice cards or prompt controls on the page, and not Lavish's
 
 ## Check once
 
-Before arming, open the board once in a headless browser at about 1440 px and about 400 px wide, in day and night: the newest round's snapshot is in view with no more than about three lines of text above it at both widths, every picture loads, nothing runs wider than the screen, and the switches and Full size buttons work.
+Before arming, open the board once in a headless browser at about 1440 px and about 400 px wide, in day and night: the newest round's snapshot is in view with no more than about three lines of text above it at both widths, every picture loads, nothing runs wider than the screen, and the switches, Full size buttons and each call's pick and Queue answer work.
 On a board with more than one round, the newest round's panel is short to read at about 400 px wide, with earlier rounds behind their switches.
 Fix what that shows, then arm.

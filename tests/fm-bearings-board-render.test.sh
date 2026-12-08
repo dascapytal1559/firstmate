@@ -319,22 +319,12 @@ test_a_long_charted_row_renders_its_full_title_and_reason() {
   pass "a long charted row renders its full title and reason text"
 }
 
-find_chrome() {
-  local c
-  for c in "${FM_TEST_CHROME:-}" google-chrome google-chrome-stable chromium chromium-browser \
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; do
-    [ -n "$c" ] || continue
-    if command -v "$c" >/dev/null 2>&1; then command -v "$c"; return 0; fi
-  done
-  return 1
-}
-
 # Lay the built board out in a real browser at phone and desktop widths and
 # measure every Charted Next title and reason line: none may clip its text, and
 # the long ones must wrap rather than stay on one line.
 test_a_long_charted_row_wraps_instead_of_clipping_in_a_browser() {
   local home chrome probe width dom measured
-  if ! chrome=$(find_chrome); then
+  if ! chrome=$(fm_test_find_chrome); then
     echo "skip: no Chrome or Chromium found for the Charted Next layout check (set FM_TEST_CHROME)"
     return 0
   fi
