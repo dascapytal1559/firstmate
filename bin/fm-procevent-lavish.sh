@@ -51,9 +51,12 @@
 #            Captain-supplied body lines are visibly prefixed so they cannot
 #            forge structural labels. Empty message and annotation sections
 #            are reported explicitly.
-#            Both table-form and list-form captures are supported; nested
-#            targets and attachments are skipped while the item's own scalar
-#            fields are retained. The shared parser below owns the wire format.
+#            Both table-form and list-form captures are supported. An item's
+#            own scalar fields are retained, and so are the scalar fields of
+#            its `target` object, one level deep, printed after the comment as
+#            a `target:` block of prefixed `key: value` lines; anything nested
+#            deeper, and attachments, are skipped. The shared parser below owns
+#            the wire format.
 #            Malformed content or a declared/presented count mismatch yields
 #            complete: no; inspect that verdict, not just the command's exit
 #            status. A declared nonempty block parsed as empty is incomplete.
@@ -684,8 +687,10 @@ use strict; use warnings;
 # item or field boundary is only ever an indentation the encoder wrote: in list
 # form an item starts at the first item's hyphen indent, its own fields sit one
 # indent deeper, and anything deeper still is skipped only beneath a field that
-# opened a nested object or array. Only an item's own scalar fields are
-# returned. A line or item the parser cannot fully account for is counted as
+# opened a nested object or array. An item's own scalar fields are returned,
+# plus the scalar fields of a `target` object one level down, as
+# $item->{target} = [[key, value], ...] in their order; any other nested value
+# is skipped. A line or item the parser cannot fully account for is counted as
 # malformed rather than dropped, and a column-zero line that names the block
 # but is not a recognized header makes the whole result malformed, so a form
 # this reader does not know can never look like a complete, empty result.
@@ -737,14 +742,17 @@ sub lavish_table_rows {
 }
 sub lavish_list_items {
   my ($lines) = @_;
-  my (@items, $unit, $cur, $bad, $nested, %keys);
+  my (@items, $unit, $cur, $bad, $nested, $sub, %keys, %subkeys);
   my ($malformed, $stray) = (0, 0);
   my $finish = sub {
     return unless $cur;
     if ($bad || !%$cur) { $malformed++ } else { push @items, $cur }
-    ($cur, $bad, $nested) = (undef, 0, 0);
+    ($cur, $bad, $nested, $sub) = (undef, 0, 0, undef);
   };
-  my $field = sub {
+  # One encoded `key: value` line -> (key, kind[, value]); kind is value,
+  # object (a nested object opens), nested (a nested array opens), skip (an
+  # inline primitive array), or bad. No key means the line is malformed.
+  my $parse = sub {
     my ($s) = @_;
     my $key;
     if ($s =~ s/^"((?:[^"\\]|\\.)*)"//) {
@@ -752,30 +760,48 @@ sub lavish_list_items {
     } elsif ($s =~ s/^([A-Za-z_][A-Za-z0-9_.]*)//) {
       $key = $1;
     } else {
+      return;
+    }
+    return ($key, "object") if $s =~ /^:\s*$/;
+    return ($key, "nested") if $s =~ /^\[\d+\](?:\{[^}]*\})?:\s*$/;
+    return ($key, "skip") if $s =~ /^\[\d+\]: /;
+    return ($key, "bad") unless $s =~ /^: (.*)$/;
+    my $v = $1;
+    if ($v =~ /^"/) {
+      return $v =~ /^"((?:[^"\\]|\\.)*)"\s*$/ ? ($key, "value", lavish_unescape($1)) : ($key, "bad");
+    }
+    $v =~ s/\s+$//;
+    return ($key, "value", $v);
+  };
+  my $field = sub {
+    my ($key, $kind, $v) = $parse->($_[0]);
+    if (!defined $key) {
       $bad = 1;
       return;
     }
     $bad = 1 if $keys{$key}++;
-    $nested = 0;
-    if ($s =~ /^(?::|\[\d+\](?:\{[^}]*\})?:)\s*$/) {
+    ($nested, $sub) = (0, undef);
+    if ($kind eq "object" || $kind eq "nested") {
       $nested = 1;
-    } elsif ($s =~ /^\[\d+\]: /) {
-      # An inline primitive array is not an item field this adapter reads.
-    } elsif ($s =~ /^: (.*)$/) {
-      my $v = $1;
-      if ($v =~ /^"/) {
-        if ($v =~ /^"((?:[^"\\]|\\.)*)"\s*$/) {
-          $cur->{$key} = lavish_unescape($1);
-        } else {
-          $bad = 1;
-        }
-      } else {
-        $v =~ s/\s+$//;
-        $cur->{$key} = $v;
+      # A target says where in the page a note points; keep its first level.
+      if ($kind eq "object" && $key eq "target") {
+        $sub = $cur->{target} = [];
+        %subkeys = ();
       }
-    } else {
+    } elsif ($kind eq "value") {
+      $cur->{$key} = $v;
+    } elsif ($kind eq "bad") {
       $bad = 1;
     }
+  };
+  my $subfield = sub {
+    my ($key, $kind, $v) = $parse->($_[0]);
+    if (!defined $key || $kind eq "bad") {
+      $bad = 1;
+      return;
+    }
+    $bad = 1 if $subkeys{$key}++;
+    push @$sub, [$key, $v] if $kind eq "value" && $key =~ /^[A-Za-z_][A-Za-z0-9_]*$/;
   };
   for my $line (@$lines) {
     $line =~ /^( *)(.*)$/s;
@@ -784,11 +810,13 @@ sub lavish_list_items {
     if (defined($unit) && $ind == $unit && $rest =~ /^-(?: (.*))?$/s) {
       my $first = $1;
       $finish->();
-      ($cur, $bad, $nested) = ({}, 0, 0);
+      ($cur, $bad, $nested, $sub) = ({}, 0, 0, undef);
       %keys = ();
       if (defined $first) { $field->($first) } else { $bad = 1 }
     } elsif ($cur && $ind == 2 * $unit) {
       $field->($rest);
+    } elsif ($cur && $sub && $ind == 3 * $unit) {
+      $subfield->($rest);
     } elsif ($cur && $nested && $ind > 2 * $unit) {
       next;
     } elsif ($cur) {
@@ -1089,6 +1117,10 @@ cmd_read() {
         if ($tag ne "choice" && length $comment) {
           print "prompt:\n";
           emit_body($comment);
+        }
+        if (ref $f->{target} eq "ARRAY" && @{$f->{target}}) {
+          print "target:\n";
+          emit_body("$_->[0]: $_->[1]") for @{$f->{target}};
         }
       }
       print "END ANNOTATIONS\n";

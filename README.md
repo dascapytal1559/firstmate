@@ -41,6 +41,7 @@ Outside T3 Code:
 - [No CI by default](FORK.md#no-ci-by-default): no-mistakes runs here do not wait for CI, and clones inherit that.
 - [Live review boards](FORK.md#live-review-boards): a worker's review board passes on each message the captain sends at once, and the worker says "got it" right away.
 - [Designed review boards](FORK.md#designed-review-boards): a worker's review board is designed for its own subject, in day and night and at phone width, from one short guide.
+- [Documents written together](FORK.md#documents-written-together): the captain and a worker write one Markdown document live in a Lavish page, and the worker's edits wait there for him to keep or undo.
 - [Local midnight](FORK.md#local-midnight): a decision put off to a date returns at the start of that day where the captain is.
 - [Quick report list](FORK.md#quick-report-list): Bearings lists past reports in one pass, a fraction of a second instead of seconds on a home with a thousand reports.
 - [Reported landings](FORK.md#reported-landings): a `local-only` ready report names its commit and exactly that commit lands, stage after stage, with no stored record to go stale.

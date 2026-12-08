@@ -497,6 +497,23 @@ Approved by the captain on 2026-12-04; the picture-first order of each round on 
 
 Upstream: none.
 
+### Documents written together
+
+![A Markdown document open in Lavish: two worker changes waiting, each with Keep and Undo, and a note being written on a passage](devlog/media/doc-cowork-page.png)
+
+The captain and a worker write one Markdown document together in a Lavish page that edits it live, with the Lavish conversation beside it as on any board.
+The page has Obsidian-style live preview and a Source switch, saves each keystroke to the file within about a second, and has a phone layout.
+The worker never edits the open file: its edits arrive in the page as waiting changes he keeps or undoes, one at a time or all at once, and a part that touches words he changed since the worker's read is refused for the worker to redo.
+A note or Ask now on a selected passage goes through Lavish's own queue and says where in the document it points.
+A small document server, started on demand and stopped after thirty idle minutes, sits between the page and the file because a Lavish page cannot save; a save from any other app folds in as his typing, and with the server down the page shows the last copy, read only.
+[`fm-doc.sh`](bin/fm-doc.sh) opens a document and hands the worker's edits over, and the [`doc-cowork`](.agents/skills/doc-cowork/SKILL.md) skill holds the worker's loop.
+The editor is CodeMirror 6, built into one plain script from pinned versions by [`fm-doc-build.sh`](bin/fm-doc-build.sh), which also checks the committed build against its checksums.
+The one change to upstream's code is that [`fm-procevent-lavish.sh`](bin/fm-procevent-lavish.sh) `read` now prints the first level of a note's `target`, where upstream skipped it.
+Asked for by the captain on 2026-12-07 and approved to build on 2026-12-09.
+Details: [`fm-doc.mjs`](bin/fm-doc.mjs) and [`fm-doc-server.mjs`](bin/fm-doc-server.mjs).
+
+Upstream: none.
+
 ### Local midnight
 
 A decision put off to a date comes back in Captain's Call at the start of that date where the captain is, not at UTC's midnight.

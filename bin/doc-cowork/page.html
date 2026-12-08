@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en" data-lavish-annotate="off">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{TITLE}}</title>
+<!-- The document co-working page, filled in by bin/fm-doc.mjs from bin/doc-cowork/page.html. -->
+<style>
+:root {
+  --bg: #fbfbfa; --paper: #ffffff; --ink: #1f2328; --soft: #6a717b; --rule: #e3e5e8;
+  --accent: #2f6fb0; --link: #2f6fb0; --ok: #2f7d4f; --off: #9a5b13;
+  --ins: #dff3e4; --ins-ink: #134d2a; --del: #b3261e; --del-bg: #fbe9e7;
+  --code-bg: #f1f2f4; --chip: #f1f2f4; --shadow: 0 6px 24px rgb(20 24 28 / 12%);
+  --sans: ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #16181b; --paper: #1c1f23; --ink: #e4e6e9; --soft: #9aa1ab; --rule: #2e3238;
+    --accent: #7fb0e6; --link: #7fb0e6; --ok: #74c493; --off: #e0a95c;
+    --ins: #1f3a29; --ins-ink: #b9e8c8; --del: #f08a80; --del-bg: #3a2220;
+    --code-bg: #262a30; --chip: #262a30; --shadow: 0 6px 24px rgb(0 0 0 / 45%);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #16181b; --paper: #1c1f23; --ink: #e4e6e9; --soft: #9aa1ab; --rule: #2e3238;
+  --accent: #7fb0e6; --link: #7fb0e6; --ok: #74c493; --off: #e0a95c;
+  --ins: #1f3a29; --ins-ink: #b9e8c8; --del: #f08a80; --del-bg: #3a2220;
+  --code-bg: #262a30; --chip: #262a30; --shadow: 0 6px 24px rgb(0 0 0 / 45%);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:disabled { cursor: default; opacity: .5; }
+[hidden] { display: none !important; }
+
+/* The bar */
+.bar {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+  padding-block: 10px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  background: var(--bg); border-bottom: 1px solid var(--rule);
+}
+.path { display: flex; align-items: baseline; gap: 6px; min-width: 0; flex: 1 1 260px; }
+.path .folder { color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.path .folder::after { content: " /"; }
+.path .name { font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.chip { font-size: 13px; padding: 2px 10px; border-radius: 999px; background: var(--chip); color: var(--soft); white-space: nowrap; }
+.chip.ok { color: var(--ok); }
+.chip.off { color: var(--off); }
+.chip.writing { color: var(--accent); }
+.tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pending { display: flex; align-items: center; gap: 6px; }
+.pending .count { font-size: 13px; color: var(--ins-ink); background: var(--ins); padding: 2px 10px; border-radius: 999px; white-space: nowrap; }
+.btn { border: 1px solid var(--rule); background: var(--paper); border-radius: 6px; padding: 3px 10px; font-size: 13px; }
+.btn:hover:not(:disabled) { border-color: var(--soft); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--paper); }
+.switch { display: inline-flex; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; }
+.switch button { border: 0; background: transparent; padding: 3px 10px; font-size: 13px; color: var(--soft); }
+.switch button[aria-pressed="true"] { background: var(--chip); color: var(--ink); }
+
+.notice { margin: 12px auto 0; max-width: 760px; padding: 8px 12px; border-radius: 6px; background: var(--del-bg); color: var(--ink); font-size: 14px; }
+
+/* The document */
+main { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 24px 40vh; }
+#paper { position: relative; max-width: 760px; margin: 0 auto; }
+#editor .cm-editor { background: transparent; font-size: 16px; line-height: 1.65; }
+#editor .cm-editor.cm-focused { outline: none; }
+#editor .cm-scroller { font-family: var(--sans); overflow: visible; }
+#editor .cm-content { padding: 0; caret-color: var(--ink); }
+#editor .cm-line { padding: 0; }
+#editor .cm-cursor { border-left-color: var(--ink); }
+#editor .cm-selectionBackground, #editor .cm-content ::selection { background: color-mix(in srgb, var(--accent) 22%, transparent) !important; }
+#editor .cm-focused .cm-selectionBackground { background: color-mix(in srgb, var(--accent) 28%, transparent) !important; }
+#editor .cm-placeholder { color: var(--soft); }
+#editor .cm-panels { background: var(--paper); color: var(--ink); border-color: var(--rule); }
+#editor .cm-panels input, #editor .cm-panels button { font: 13px var(--sans); }
+#editor .cm-searchMatch { background: color-mix(in srgb, var(--off) 30%, transparent); }
+#editor .cm-content:not(.is-live) { font-family: var(--mono); font-size: 14px; }
+#editor .cm-h { font-weight: 700; line-height: 1.3; }
+#editor .is-live .cm-h1 { font-size: 1.75em; padding-top: .6em; }
+#editor .is-live .cm-h2 { font-size: 1.4em; padding-top: .5em; }
+#editor .is-live .cm-h3 { font-size: 1.2em; padding-top: .4em; }
+#editor .is-live .cm-h4, #editor .is-live .cm-h5, #editor .is-live .cm-h6 { font-size: 1.05em; }
+#editor .is-live .cm-quote { border-left: 3px solid var(--rule); padding-left: 14px; color: var(--soft); }
+#editor .cm-bullet { color: var(--soft); display: inline-block; width: 1ch; }
+
+/* The worker's waiting changes */
+#editor .cm-pending-ins { background: var(--ins); color: var(--ins-ink); border-radius: 2px; }
+#editor .cm-pending-del { background: var(--del-bg); color: var(--del); text-decoration: line-through; border-radius: 2px; margin-right: 3px; }
+#editor .cm-pending-choice { display: inline-flex; gap: 2px; margin: 0 4px; vertical-align: 1px; user-select: none; }
+#editor .cm-pending-choice button { font: 11px/1.6 var(--sans); padding: 0 6px; border-radius: 4px; border: 1px solid var(--rule); background: var(--paper); color: var(--soft); }
+#editor .cm-pending-choice button.k { color: var(--ok); }
+#editor .cm-pending-choice button:hover { border-color: var(--soft); }
+
+/* Note and Ask now */
+.askbar { position: absolute; z-index: 4; display: flex; gap: 4px; padding: 4px; border-radius: 8px; background: var(--paper); border: 1px solid var(--rule); box-shadow: var(--shadow); }
+.ask {
+  position: fixed; z-index: 6; left: 50%; transform: translateX(-50%); bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  width: min(560px, calc(100vw - 24px)); display: grid; gap: 8px; padding: 12px;
+  border-radius: 10px; background: var(--paper); border: 1px solid var(--rule); box-shadow: var(--shadow);
+}
+.ask blockquote { margin: 0; padding-left: 10px; border-left: 3px solid var(--accent); color: var(--soft); max-height: 6.5em; overflow: auto; white-space: pre-wrap; font-size: 14px; }
+.ask textarea { width: 100%; min-height: 4.5em; resize: vertical; padding: 8px; border-radius: 6px; border: 1px solid var(--rule); background: var(--bg); color: var(--ink); font: 15px/1.4 var(--sans); }
+.ask .row { display: flex; justify-content: flex-end; gap: 8px; align-items: center; }
+.ask .hint { margin-right: auto; color: var(--soft); font-size: 12px; }
+
+/* History */
+.history {
+  position: fixed; z-index: 7; top: 0; right: 0; bottom: 0; width: min(420px, 100vw);
+  display: flex; flex-direction: column; background: var(--paper); border-left: 1px solid var(--rule); box-shadow: var(--shadow);
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.history header { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--rule); }
+.history header h2 { margin: 0; font-size: 15px; }
+.history .list { overflow: auto; flex: 0 1 auto; max-height: 45%; padding: 6px 8px; display: grid; gap: 2px; }
+.h-item { display: flex; justify-content: space-between; gap: 12px; text-align: left; border: 0; background: transparent; padding: 6px 8px; border-radius: 6px; }
+.h-item:hover, .h-item[aria-current="true"] { background: var(--chip); }
+.h-item small { color: var(--soft); white-space: nowrap; }
+.history .preview { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--rule); }
+.history pre { flex: 1 1 auto; margin: 0; overflow: auto; padding: 12px 16px; font: 13px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
+.history .preview .row { display: flex; justify-content: flex-end; padding: 10px 16px; border-top: 1px solid var(--rule); }
+
+@media (max-width: 860px) {
+  .bar { position: static; gap: 8px; }
+  .path { flex: 1 1 0; min-width: 45%; }
+  #writing { flex: 1 1 100%; overflow: hidden; text-overflow: ellipsis; }
+  .pending .word { display: none; }
+  .tools { flex: 1 1 100%; flex-wrap: nowrap; overflow-x: auto; gap: 6px; }
+  .tools > *, .pending > * { flex: none; white-space: nowrap; }
+  .btn, .switch button { padding: 3px 8px; }
+  main { padding-block: 16px 40vh; }
+  #editor .cm-editor { font-size: 17px; }
+}
+</style>
+</head>
+<body>
+<div class="bar" role="toolbar" aria-label="Document">
+  <div class="path"><span class="folder" id="doc-folder"></span><span class="name" id="doc-name"></span></div>
+  <span class="chip" id="status" role="status" aria-live="polite"></span>
+  <span class="chip writing" id="writing" hidden></span>
+  <div class="tools">
+    <div class="pending" id="pending" hidden>
+      <span class="count"><span id="pending-n"></span><span class="word" id="pending-word"></span></span>
+      <button type="button" class="btn" id="keep-all">Keep all</button>
+      <button type="button" class="btn" id="undo-all">Undo all</button>
+    </div>
+    <div class="switch" role="group" aria-label="View">
+      <button type="button" data-mode="live" aria-pressed="true">Live</button>
+      <button type="button" data-mode="source" aria-pressed="false">Source</button>
+    </div>
+    <button type="button" class="btn" id="history-open">History</button>
+  </div>
+</div>
+<div class="notice" id="notice" role="alert" hidden></div>
+<main>
+  <div id="paper">
+    <div id="editor"></div>
+    <div class="askbar" id="askbar" hidden>
+      <button type="button" class="btn" id="ask-note">Note</button>
+      <button type="button" class="btn primary" id="ask-now">Ask now</button>
+    </div>
+  </div>
+</main>
+<div class="ask" id="ask" role="dialog" aria-label="Note on this passage" hidden>
+  <blockquote id="ask-quote"></blockquote>
+  <textarea id="ask-text" placeholder="What should change here?" aria-label="Your note"></textarea>
+  <div class="row">
+    <span class="hint">Cmd+Enter</span>
+    <button type="button" class="btn" id="ask-cancel">Cancel</button>
+    <button type="button" class="btn primary" id="ask-send">Add note</button>
+  </div>
+</div>
+<aside class="history" id="history" aria-label="History" hidden>
+  <header><h2>History</h2><button type="button" class="btn" id="history-close">Close</button></header>
+  <div class="list" id="history-list"></div>
+  <div class="preview" id="history-preview" hidden>
+    <pre id="history-text"></pre>
+    <div class="row"><button type="button" class="btn primary" id="history-restore">Restore this copy</button></div>
+  </div>
+</aside>
+<script type="application/json" id="doc-config">{{CONFIG}}</script>
+<script src="editor.js"></script>
+</body>
+</html>

@@ -18,6 +18,7 @@ These skills are not captain-invocable; load them only at their precise triggers
 - `validation-supervision` - load when a ship starts or already has an active no-mistakes validation run, including a mid-run requirement change or finding, and before deciding or answering any ask-user finding.
 - `ship-landing` - load when a ship reports a PR or ready branch, when deciding or monitoring landing, and before task cleanup.
 - `scout-completion` - load when a scout reports completion, presents a visual artifact for iteration, or is being considered for promotion to implementation.
+- `doc-cowork` - load before working on a Markdown document together with the captain in a live Lavish co-working page: opening it, answering his notes on it, editing it while it is open, and closing it.
 - `review-board-design` - load before writing or revising the page of a Lavish review board by hand, as a worker or as firstmate; boards generated from a fixed template (Bearings, /lavish-url snapshots) keep their own look.
 - `task-dispatch` - load before writing a ship or scout brief, resolving its dispatch profile, spawning, or promoting a scout to a ship.
 - `quota-array-dispatch` - load before choosing among a matched crew-dispatch profile array from current quota-axi default TOON.

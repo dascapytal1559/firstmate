@@ -16,3 +16,5 @@ config/
 /CLAUDE.local.md
 
 .tools/
+# The co-working editor's build-only packages (bin/fm-doc-build.sh).
+/bin/doc-cowork/node_modules/

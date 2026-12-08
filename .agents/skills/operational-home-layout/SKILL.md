@@ -126,6 +126,8 @@ data/                personal fleet records; LOCAL, gitignored as a whole
   security/log.md    one row per security event (advisories, malware, first-look red flags, MCP changes, reviews, tripwires); appended by the supply-chain checks, read weekly; bin/fm-security-log-lib.sh owns the format
   reviewed-line.log  one line per move or push of a project's reviewed line; appended only by bin/fm-reviewed-line.sh, which owns the format
   security/mcp/<name>.json  a remote MCP server's tool list as last reviewed, compared nightly with the live one; bin/fm-mcp-tools.sh owns it
+  docs/              documents written with the captain in a co-working page, made by bin/fm-doc.sh open --new (doc-cowork skill)
+  doc-cowork/<id>/   one co-working document's record (its file and private page key), its waiting worker changes, and its history copies; bin/fm-doc-server.mjs owns the format
   <id>/screens/      a phone-screen task's screen-check output, which landing reads; bin/fm-screen-check-lib.sh owns the contract
   screen-check/<project>/landed.tsv  which task landed which phone-screen commit, appended at landing; bin/fm-screen-check-lib.sh owns it
   screen-check/<project>/nightly/<stamp>/  one night's planned range and screen-check output, marked reported once in the morning briefing; bin/fm-screen-check.sh owns it
@@ -181,6 +183,7 @@ state/               runtime records and signals; gitignored
   pr-follow.check.sh  generated explicit PR follow poll shim and its .check-trust binding; present only after bin/fm-pr-follow.sh arm, which config/pr-follow gates (docs/configuration.md "Explicit PR follows")
   .pr-follow-surface .pr-follows.lock  the active primary's readiness heartbeat for direct outcome lines, and the lock serializing data/pr-follows.json changes; bin/fm-pr-follow.sh owns both
   (not in this home) a local secondmate's Treehouse pool root is ${TREEHOUSE_ROOT:-$HOME/.treehouse}/fm-secondmate/<home-id>, outside this home, so a slot's ancestors never include this home's CLAUDE.md or AGENTS.md; the root home uses Treehouse's default pool (bin/fm-wake-lib.sh's fm_treehouse_spawn_root)
+  doc-cowork/        the document server's running record, single-server lock, last port and log; bin/fm-doc-server.mjs owns them
   pending-replies/   parent-owned secondmate pending-reply records (correlation id, delivery vs reply, recovery, escalation); fm-pending-reply-lib.sh
   t3-bridge/         the last objectives and model routing pushes to T3's Bridge; bin/fm-t3-bridge.sh owns it
   t3code-sends/      T3 send request-id retention and accepted delivery outcomes; docs/t3code-backend.md "Current lifecycle and safety" owns the window and files
@@ -226,5 +229,6 @@ state/               runtime records and signals; gitignored
   deferred-starts/   starts the away worker limit deferred: queue/<task> entries with their exact fm-spawn arguments, expired/<task> records of dropped starts with why, and their locks, plus state/deferred-start.check.sh while any entry exists; bin/fm-deferred-start.sh owns the format
   .last-watcher-beat watcher liveness beacon, touched at cycle start and bounded step boundaries; guard scripts read it (see docs/turnend-guard.md)
   .subsuper-* .supervise-daemon.*   sub-supervisor internals; never touch
+.lavish/             pages this home opens in Lavish, among them docs/<id>/, a co-working document's page and its copy of the editor, written by bin/fm-doc.sh; gitignored
 .no-mistakes/        local validation state and evidence; gitignored
 ```

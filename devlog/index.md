@@ -3474,3 +3474,46 @@ The evidence: a made-up board in the old rule and the new one, run through the c
 The old rule's board was reported at every size: the phone picture in a frame that scrolls (758 px box, 840 px inside), and the whole desktop page scrolling in its frame and longer than one screen.
 The new rule's board passed at every size, with four pictures checked and the closed Full size view counted as hidden.
 A new test runs the check in a real headless Chrome on boards built to pass and to fail each way.
+
+## 126. Writing a document together, live, inside Lavish (9 December 2026)
+
+![A Markdown document open in Lavish: the worker's two changes waiting in the text, each tinted with its own Keep and Undo, the count with Keep all and Undo all at the top, and a note being written on a selected passage](media/doc-cowork-page.png)
+
+The ask:
+
+> Can we try to build a document co-working space with in inside lavish, just have it as like a template and any time we need to sort of work on a document we'll pull the same interface into lavish. I'm thinking it's kind of like um a markdown, like an obsidian-style markdown editor ... I'm thinking we still use the lavish window as our kind of like connection to the to an AI, and then the content window of lavish just becomes that sort of document content
+>
+> (7 December 2026)
+
+A design pass on a Lavish board put three ways to him, from a page that only shows the document to one that edits it live.
+He leaned to the live one, a short trial proved a Lavish page can talk live to a small server on the same Mac, and then he set the frame:
+
+> We're definitely building the live. Um I'm just thinking for us to not treat obsidian as like first class citizen. I think in an ideal world this is a standalone document editor.
+>
+> (9 December 2026)
+
+On the last round he said "ok go build it".
+
+What was built:
+
+- `bin/fm-doc.sh open <file>` puts any Markdown file in a Lavish page that edits it live, with Obsidian-style live preview and a Source switch; `open --new <name>` starts one under `data/docs/`.
+- Every keystroke reaches the file within about a second, through a small document server that starts on demand and stops after thirty idle minutes.
+  Two pages on one document, such as a desktop and a phone, stay in step through CodeMirror's collaboration protocol.
+- The worker never edits the open file.
+  It reads a copy, edits that, and proposes it; its changes land in the page as waiting changes he keeps or undoes, one at a time or all at once, and the page shows where the worker is writing.
+- When the worker's edit touches words he changed after the worker read them, his words win: that part is refused and the worker redoes it on a fresh copy.
+- Selecting text offers Note and Ask now, which go through Lavish's own conversation panel; each note carries where it points, and the worker can find that passage again after later typing.
+- A save from any other app folds in as his own typing, History keeps copies before each worker change and every ten minutes, and with the server down the page shows the last copy, read only, until it comes back.
+- A project's own tracked files are refused; those are edited in a worker's own copy so they land like any other change.
+
+The choices made:
+
+- The editor is CodeMirror 6, built once from pinned versions into one plain script file, because a Lavish page cannot load a module script; a build script, the lockfile and a checksum file sit beside it, and a fresh build matches the committed one byte for byte.
+- The bundler is rolldown; esbuild was the first choice but the supply-chain check flagged its install script, so it was not installed.
+- The page uses GitHub-flavored Markdown on its own, which drops the HTML, CSS and JavaScript parsers the default would bundle.
+- The merge rules live in one module that the server and the tests share, and a fuzz run of about seven million random edits found no case where his words or the worker's were lost.
+- Lavish itself is unchanged; the note reader now also prints the first level of a note's `target`, which any board that points notes at something can use.
+
+The evidence is the new document suite (18 cases: live saving, waiting changes, keep and undo, refused clashes, outside saves, restarts, line endings, closing, history, two pages typing in one sentence, idle stop, placing a note, and the bundle checksums) and the process-event suite with a new case for a document note's target.
+The page was checked in Lavish in a browser at desktop and phone widths, by day and by night: typing, Keep, Undo, a note reaching the panel, History, Source, and a server restart.
+The first real document with him is the next step.
