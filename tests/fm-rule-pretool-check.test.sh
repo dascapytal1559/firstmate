@@ -462,6 +462,109 @@ test_worker_runs_only_the_rule_file_gate() {
   pass "a worker meets only the rule-file gate, with its marks in its own checkout"
 }
 
+test_runbook_load_expires_after_an_hour() {
+  local home="$TMP_ROOT/rules-expiry" wt rc out
+  make_rules_home "$home"
+  home_call "$home" '{"session_id":"s1","tool_name":"Skill","tool_input":{"skill":"captain-rules"}}'
+  home_call "$home" "$(edit_payload s1 Edit "$home/data/captain.md")"
+  expect_code 0 "$RC" "a fresh runbook load lets a rule-file edit through"
+  touch -t 202001010000 "$home/state/.skill-gate/s1/captain-rules"
+  home_call "$home" "$(edit_payload s1 Edit "$home/data/captain.md")"
+  expect_code 2 "$RC" "a runbook load over an hour old must no longer let a rule-file edit through"
+  assert_contains "$OUT" 'Load the captain-rules skill again' "the refusal must say the runbook needs loading again"
+  home_call "$home" "$(edit_payload s1 Read "$home/.agents/skills/captain-rules/SKILL.md")"
+  home_call "$home" "$(edit_payload s1 Edit "$home/data/captain.md")"
+  expect_code 0 "$RC" "loading the runbook again renews the pass"
+
+  # A worker's mark, which nothing resets when its session is compacted.
+  fm_git_init_commit "$home"
+  mkdir -p "$home/bin"
+  wt="$TMP_ROOT/rules-expiry-wt"
+  git -C "$home" worktree add -q "$wt" -b expiry-worker >/dev/null 2>&1 || fail "could not add a linked worktree"
+  mkdir -p "$wt/bin" "$wt/preferences"
+  printf -- '- shared\n' > "$wt/preferences/crew.md"
+  jq -cn --arg p "$home/.agents/skills/captain-rules/SKILL.md" '{session_id:"w1",tool_name:"Read",tool_input:{file_path:$p}}' \
+    | env -u FM_TASK_ID HOME="$TMP_ROOT/user" FM_ROOT_OVERRIDE="$wt" FM_HOME="$home" "$CHECK" --claude >/dev/null 2>&1
+  touch -t 202001010000 "$wt/state/.skill-gate/w1/captain-rules"
+  rc=0
+  out=$(edit_payload w1 Edit "$wt/preferences/crew.md" | env -u FM_TASK_ID HOME="$TMP_ROOT/user" FM_ROOT_OVERRIDE="$wt" FM_HOME="$home" "$CHECK" --claude 2>&1 >/dev/null) || rc=$?
+  expect_code 2 "$rc" "a worker's runbook load over an hour old must no longer let its edit through"
+  assert_contains "$out" 'again' "the worker's refusal must say to load the runbook again"
+  pass "a captain-rules load lets rule-file writes through for an hour, in the main session and a worker alike"
+}
+
+call_payload() {  # <session> <tool use id> <cwd> <command>
+  jq -cn --arg s "$1" --arg i "$2" --arg d "$3" --arg c "$4" '{session_id:$s,tool_use_id:$i,cwd:$d,tool_name:"Bash",tool_input:{command:$c}}'
+}
+
+test_after_command_reports_a_rule_file_the_gate_missed() {
+  local home="$TMP_ROOT/rules-after" before
+  make_rules_home "$home"
+  # A write the shell parser cannot see, played out as before, change, after.
+  home_call "$home" "$(call_payload s1 t1 "$home" 'ls data | xargs touch')"
+  expect_code 0 "$RC" "a command whose write the parser cannot see passes the gate"
+  printf -- '- a changed rule\n' >> "$home/data/captain.md"
+  home_call "$home" "$(call_payload s1 t1 "$home" 'ls data | xargs touch')" --post
+  expect_code 0 "$RC" "the after-command check never fails the hook"
+  assert_contains "$STDOUT" '"decision":"block"' "a rule file changed during the command must be reported as a block decision"
+  assert_contains "$STDOUT" '[rule-file-after] data/captain.md changed while this command ran' "the report must name the changed file"
+  assert_absent "$home/state/.skill-gate/s1/.before-t1" "the record for the command must be removed once it is compared"
+
+  home_call "$home" "$(call_payload s1 t2 "$home" 'true')"
+  home_call "$home" "$(call_payload s1 t2 "$home" 'true')" --post
+  assert_equals '' "$STDOUT" "a command that changed no rule file must be silent"
+
+  # A new rule file and a removed one count too; parallel calls keep apart.
+  home_call "$home" "$(call_payload s1 t3 "$home" 'true')"
+  home_call "$home" "$(call_payload s1 t4 "$home" 'true')"
+  mkdir -p "$home/.agents/skills/captain-new"
+  printf -- '- new\n' > "$home/.agents/skills/captain-new/SKILL.md"
+  rm "$TMP_ROOT/user/rules/shared.md"
+  home_call "$home" "$(call_payload s1 t3 "$home" 'true')" --post
+  assert_contains "$STDOUT" '.agents/skills/captain-new/SKILL.md' "a rule file created during the command must be reported"
+  assert_contains "$STDOUT" "$TMP_ROOT/user/rules/shared.md" "a rule file removed during the command must be reported"
+  home_call "$home" "$(call_payload s1 t4 "$home" 'true')" --post
+  assert_contains "$STDOUT" 'captain-new' "a parallel call keeps its own record"
+
+  # With the runbook loaded nothing is recorded, so nothing is reported.
+  home_call "$home" '{"session_id":"s2","tool_name":"Skill","tool_input":{"skill":"captain-rules"}}'
+  home_call "$home" "$(call_payload s2 t5 "$home" 'ls data | xargs touch')"
+  printf -- '- another change\n' >> "$home/data/captain.md"
+  home_call "$home" "$(call_payload s2 t5 "$home" 'ls data | xargs touch')" --post
+  assert_equals '' "$STDOUT" "a change with captain-rules loaded is the intake's to judge, not this report's"
+
+  # A refused command leaves no record behind.
+  home_call "$home" "$(call_payload s3 t6 "$home" 'echo x >> data/captain.md')"
+  expect_code 2 "$RC" "a visible write is still refused before it runs"
+  before=$(find "$home/state/.skill-gate/s3" -name '.before-*' 2>/dev/null)
+  assert_equals '' "$before" "a refused command must leave no record"
+  pass "after a shell command, a rule file it created, removed or changed while the runbook was not loaded is reported"
+}
+
+test_after_command_in_a_worker_watches_its_own_checkout() {
+  local home="$TMP_ROOT/rules-after-worker" wt out
+  make_rules_home "$home"
+  fm_git_init_commit "$home"
+  mkdir -p "$home/bin"
+  wt="$TMP_ROOT/rules-after-worker-wt"
+  git -C "$home" worktree add -q "$wt" -b after-worker >/dev/null 2>&1 || fail "could not add a linked worktree"
+  mkdir -p "$wt/bin" "$wt/preferences"
+  printf -- '- shared\n' > "$wt/preferences/crew.md"
+  worker_hook() {  # <tool use id> [--post]
+    call_payload w1 "$1" "$wt" 'git checkout -- .' \
+      | FM_TASK_ID=w HOME="$TMP_ROOT/user" FM_ROOT_OVERRIDE="$wt" FM_HOME="$home" "$CHECK" --claude "${@:2}" 2>/dev/null
+  }
+  worker_hook u1 >/dev/null
+  printf -- '- changed by firstmate\n' >> "$home/data/captain.md"
+  out=$(worker_hook u1 --post)
+  assert_equals '' "$out" "a change to the home's rule files is never reported to a worker as its own"
+  worker_hook u2 >/dev/null
+  printf -- '- changed\n' >> "$wt/preferences/crew.md"
+  out=$(worker_hook u2 --post)
+  assert_contains "$out" 'preferences/crew.md' "a change to the worker's own rule file must be reported"
+  pass "a worker's after-command check watches only the rule files in its own checkout"
+}
+
 fm_test_run \
   test_gated_step_is_refused_once_until_its_skill_loads \
   test_gate_matches_what_runs_not_what_is_named \
@@ -480,4 +583,7 @@ fm_test_run \
   test_excluded_file_is_not_gated \
   test_rule_file_gate_needs_the_runbook_in_the_home \
   test_relative_home_that_does_not_resolve_lists_promptly \
-  test_worker_runs_only_the_rule_file_gate
+  test_worker_runs_only_the_rule_file_gate \
+  test_runbook_load_expires_after_an_hour \
+  test_after_command_reports_a_rule_file_the_gate_missed \
+  test_after_command_in_a_worker_watches_its_own_checkout

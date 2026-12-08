@@ -752,17 +752,19 @@ Upstream: none.
 
 A change to one of the captain's rule files goes through his rules runbook every time, whether FirstMate or a Claude worker makes it, and the change is checked before the turn that made it can end.
 On 4 December four rules went into his files with no check of placement, conflicts, duplicates or size, because nothing noticed an edit to a rule file: the rule check watched commands, skills and page reads, and only in the main session.
-This fork changes three things:
+This fork changes four things:
 
 - **A gate at the edit.** In a home that keeps its rules runbook as a `captain-rules` skill, `bin/fm-rule-pretool-check.sh` refuses an Edit, Write, MultiEdit or NotebookEdit of a rule file, and a shell command that writes one, every time until that skill is loaded in the session.
   It acts for Claude task workers in a FirstMate checkout too, so the Claude registration no longer stops at `FM_TASK_ID`; a worker meets only this gate, never the main session's other checks.
   Codex workers run with hooks off, so they are not gated, and on a Codex primary the gate sees shell commands only: a Codex file edit is `apply_patch`, which it does not read.
+  A load of the runbook lets writes through for an hour, because a worker's session keeps its id through a compaction that drops the runbook's text.
+- **A check after the command.** The gate's shell parser cannot see every write (`xargs`, `find -exec`, `git checkout`, `rsync` and the like), so after each shell command run without the runbook loaded, the same script compares the rule files with how they stood before the command and reports any it changed.
 - **One list of rule files.** The tracked `preferences/*.md` plus the home's `config/rule-files`; `--rule-files` prints it, so the home's own post-change check reads the same list.
 - **A per-brief ceiling.** `bin/fm-startup-memory-budget.sh channels` also measures the standing text every brief carries against 18,000 characters.
 
 The runbook and the check that runs after a change (registry rows, log entries, near-duplicates, ceilings) are the home's private files, run by its turn-end check.
 Upstream keeps no rules runbook or rule registry, so it has nothing of this to gate.
-Asked for by the captain on 2026-12-04 ("Yep ur call but do it properly").
+Asked for by the captain on 2026-12-04 ("Yep ur call but do it properly"); the hour's limit and the check after the command on 2026-12-08 ("yes go for it").
 Details: [Rule files](docs/configuration.md#rule-files-configrule-files).
 
 Upstream: none.

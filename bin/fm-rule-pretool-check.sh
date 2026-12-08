@@ -38,7 +38,26 @@
 # write, never a load. Marks are kept per session id under <state>/.skill-gate/
 # and cleared by --reset, which session start runs on every start and compact
 # re-emit, because a compacted session no longer holds the skill text it loaded
-# before.
+# before. Nothing resets a worker's marks on compaction (Claude keeps the
+# session id), so the rule-file gate's pass also expires: a captain-rules mark
+# older than RULE_MARK_TTL_MINUTES (60) counts as not loaded, in every session,
+# and loading the skill again renews it.
+#
+# After the command (main session and task workers, wherever the rule-file
+# gate acts). The shell parser cannot see every write (xargs, find -exec, git
+# checkout, rsync and the like), so --post, registered as a PostToolUse hook
+# on shell commands, catches what it missed: before a shell command runs while
+# captain-rules is not loaded (or its load has expired), the check records each
+# rule file's inode, size and modification time under the session's marks,
+# keyed by the tool call id; after the command it compares them again, and a
+# rule file created, removed or changed in between is reported to the session
+# as a block decision naming the files, so it runs the intake or undoes the
+# change; a task worker watches only its own checkout's rule files. With
+# captain-rules loaded nothing is recorded, because the gate let the change
+# through and the home's turn-end intake check judges it. Cost per shell
+# command while the runbook is not loaded: two rule-file listings and two stat
+# runs, measured at about 0.05 s before and 0.1 s after the command (8 Dec
+# 2026, an Apple Silicon Mac, a home list of about 30 files).
 #
 # Habits (main session), refused every time:
 #   - bin/fm-wake-drain.sh piped into grep, head, tail, cut, sed and the like:
@@ -68,6 +87,7 @@
 #
 # Usage:
 #   <PreToolUse JSON on stdin> | bin/fm-rule-pretool-check.sh [--claude] [--state-dir <dir>]
+#   <PostToolUse JSON on stdin> | bin/fm-rule-pretool-check.sh --post [--claude] [--state-dir <dir>]
 #   bin/fm-rule-pretool-check.sh --reset [--state-dir <dir>]
 #   bin/fm-rule-pretool-check.sh --rule-files
 #   bin/fm-rule-pretool-check.sh --self-test
@@ -89,8 +109,12 @@
 #          deny object on stdout unless --claude was supplied.
 #   FAIL OPEN - empty or malformed stdin, missing jq or Node, or a policy error;
 #               the session-start self-test is what reports that state.
-# Registered for Claude (.claude/settings.json) and for the Codex primary's
-# Bash tool (.codex/hooks.json).
+#   --post - exit 0; a rule file changed during the command prints one
+#            {"decision":"block","reason":...} object on stdout, the
+#            PostToolUse shape Claude and Codex both read, and nothing
+#            otherwise.
+# Registered for Claude (.claude/settings.json, before and after a shell
+# command) and for the Codex primary's Bash tool (.codex/hooks.json, the same).
 set -u
 
 CLAUDE_MODE=0
@@ -108,6 +132,7 @@ while [ "$#" -gt 0 ]; do
     --reset) MODE=reset; shift ;;
     --rule-files) MODE=rule-files; shift ;;
     --self-test) MODE=self-test; shift ;;
+    --post) MODE=post; shift ;;
     -h|--help) sed -n '2,/^set -u$/{/^set -u$/d;s/^# \{0,1\}//;p;}' "$0"; exit 0 ;;
     *) echo "error: unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -120,6 +145,8 @@ STATE=${STATE_ARG:-${FM_STATE_OVERRIDE:-$FM_HOME/state}}
 CONFIG=${FM_CONFIG_OVERRIDE:-$FM_HOME/config}
 POLICY="$SCRIPT_DIR/fm-rule-command-policy.mjs"
 RULES_SKILL=captain-rules
+# Minutes a captain-rules load lets rule-file writes through (header).
+RULE_MARK_TTL_MINUTES=60
 # FirstMate's tracked rule files; the home's config/rule-files adds its own.
 DEFAULT_RULE_FILES='preferences/*.md'
 
@@ -281,6 +308,25 @@ EOF
 # Whether this home has the rules runbook the rule-file gate sends a session to.
 rule_gate_active() {
   [ -f "$FM_HOME/.agents/skills/$RULES_SKILL/SKILL.md" ]
+}
+
+# One line per existing rule file: inode, size, modification time and path. A
+# task worker watches only the rule files in its own checkout, so a change the
+# main session or the captain makes to the home's files meanwhile is never
+# reported to the worker as its own.
+rule_files_fingerprint() {
+  local -a files=()
+  local file
+  while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    [ "${WORKER:-0}" -eq 0 ] || case "$file" in "$FM_ROOT"/*) ;; *) continue ;; esac
+    files+=("$file")
+  done <<EOF
+$(print_rule_files)
+EOF
+  [ "${#files[@]}" -gt 0 ] || return 0
+  stat -f '%i %z %Fm %N' "${files[@]}" 2>/dev/null \
+    || stat -c '%i %s %.9Y %n' "${files[@]}" 2>/dev/null
 }
 
 # Whether a command's text names a rule file, so its writes are worth parsing:
@@ -446,11 +492,15 @@ SESSION=$(printf '%s' "$PAYLOAD" | jq -r '.session_id // empty' 2>/dev/null) || 
 SESSION=${SESSION//[!A-Za-z0-9._-]/}
 SESSION=${SESSION:-session}
 MARKS="$MARKS_ROOT/.skill-gate/$SESSION"
+CALL=$(printf '%s' "$PAYLOAD" | jq -r '.tool_use_id // empty' 2>/dev/null) || CALL=
+CALL=${CALL//[!A-Za-z0-9._-]/}
+BEFORE="$MARKS/.before-${CALL:-command}"
 CWD=$(printf '%s' "$PAYLOAD" | jq -r '.cwd // empty' 2>/dev/null) || CWD=
 case "$CWD" in /*) ;; *) CWD=$PWD ;; esac
 
 deny() {  # <code> <reason>
   local detail escaped
+  rm -f "$BEFORE" 2>/dev/null
   detail="[$1] $2"
   escaped=$(printf '%s' "$detail" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' ')
   printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"%s"}\n' "$escaped" >&2
@@ -480,6 +530,13 @@ EOF
   return 1
 }
 
+# Whether captain-rules was loaded in this session within the last
+# RULE_MARK_TTL_MINUTES.
+rules_loaded() {
+  [ -e "$MARKS/$RULES_SKILL" ] \
+    && [ -n "$(find "$MARKS/$RULES_SKILL" -prune -mmin -"$RULE_MARK_TTL_MINUTES" 2>/dev/null)" ]
+}
+
 # Refuse a write to a rule file while the runbook is not loaded.
 rule_gate() {  # <path as written> <cwd>
   local target shown
@@ -489,10 +546,14 @@ rule_gate() {  # <path as written> <cwd>
     case "$target" in *[\*\?\[]*) ;; *) return 0 ;; esac
     target=$(glob_rule_file "$target") || return 0
   fi
-  [ -e "$MARKS/$RULES_SKILL" ] && return 0
+  local again=""
+  rules_loaded && return 0
+  if [ -e "$MARKS/$RULES_SKILL" ]; then
+    again=" again: it was loaded over $RULE_MARK_TTL_MINUTES minutes ago, and a long session may have been compacted since, dropping its text"
+  fi
   shown=$target
   case "$shown" in "$FM_HOME"/*) shown=${shown#"$FM_HOME"/} ;; esac
-  deny rule-file "$shown is a rule file. Load the $RULES_SKILL skill first (or read $FM_HOME/.agents/skills/$RULES_SKILL/SKILL.md): every change to a rule file, a fact included, runs its intake - placement by reader, a duplicate and conflict search across every rule file, size against the ceilings, the registry row and the log entry - and its check. This refuses every change to a rule file until that skill is loaded in this session."
+  deny rule-file "$shown is a rule file. Load the $RULES_SKILL skill$again first (or read $FM_HOME/.agents/skills/$RULES_SKILL/SKILL.md): every change to a rule file, a fact included, runs its intake - placement by reader, a duplicate and conflict search across every rule file, size against the ceilings, the registry row and the log entry - and its check. This refuses every change to a rule file until that skill is loaded in this session, and again $RULE_MARK_TTL_MINUTES minutes after each load."
 }
 
 x_reason() {  # <text holding the address>
@@ -505,6 +566,22 @@ x_reason() {  # <text holding the address>
 is_x_address() {  # <text>
   printf '%s' "$1" | grep -Eqi '(^|[^A-Za-z0-9.-])((www|mobile)\.)?(x|twitter)\.com(/|$|[^A-Za-z0-9.-])'
 }
+
+# After a shell command: report a rule file it changed out of the gate's sight.
+if [ "$MODE" = post ]; then
+  [ -f "$BEFORE" ] || exit 0
+  before=$(cat "$BEFORE" 2>/dev/null) || before=
+  rm -f "$BEFORE"
+  now=$(rule_files_fingerprint)
+  [ "$now" = "$before" ] && exit 0
+  changed=$(comm -3 <(printf '%s\n' "$before" | sort) <(printf '%s\n' "$now" | sort) \
+    | sed -e 's/^[[:space:]]*//' -e 's/^[^ ]* [^ ]* [^ ]* //' | grep -v '^$' | sort -u \
+    | sed "s#^$FM_HOME/##" | paste -s -d ',' - | sed 's/,/, /g')
+  [ -n "$changed" ] || exit 0
+  jq -cn --arg r "[rule-file-after] $changed changed while this command ran, a write the rule-file gate could not see, and the $RULES_SKILL skill was not loaded (or was loaded over $RULE_MARK_TTL_MINUTES minutes ago). If this command made the change, load $RULES_SKILL ($FM_HOME/.agents/skills/$RULES_SKILL/SKILL.md) and run its intake on it now, or undo it; a change someone else made meanwhile is theirs to keep." \
+    '{decision:"block", reason:$r}'
+  exit 0
+fi
 
 case "$TOOL" in
   Skill)
@@ -543,6 +620,12 @@ case "$TOOL" in
   Bash) ;;
   *) exit 0 ;;
 esac
+
+# Before a shell command the gate may not see into: record the rule files, so
+# --post can tell what the command changed.
+if rule_gate_active && ! rules_loaded && mkdir -p "$MARKS" 2>/dev/null; then
+  rule_files_fingerprint > "$BEFORE" 2>/dev/null || rm -f "$BEFORE"
+fi
 
 CMD=$(printf '%s' "$PAYLOAD" | jq -r '.tool_input.command // empty' 2>/dev/null) || exit 0
 [ -n "$CMD" ] || exit 0

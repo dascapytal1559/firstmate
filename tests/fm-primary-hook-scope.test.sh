@@ -89,13 +89,15 @@ assert_command_registration_scope() { # <label> <registration>
   rm -f "$calls"
   run_registered_commands "$root" "$registration" "$calls" task-probe
   # The one exception: Claude's rule check owns its own scope, because its
-  # rule-file gate binds Claude task workers too (bin/fm-rule-pretool-check.sh
-  # "Scope"). Codex workers run with hooks disabled, so Codex has no exception.
+  # rule-file gate and its after-command check bind Claude task workers too
+  # (bin/fm-rule-pretool-check.sh "Scope"), so it is reached once before and
+  # once after a command. Codex workers run with hooks disabled, so Codex has
+  # no exception.
   worker_calls=$(cat "$calls" 2>/dev/null || true)
   case "$label" in
     claude)
-      assert_equals 'fm-rule-pretool-check.sh' "$worker_calls" \
-        "$label registration must reach the rule check, and only it, under FM_TASK_ID"
+      assert_equals $'fm-rule-pretool-check.sh\nfm-rule-pretool-check.sh' "$worker_calls" \
+        "$label registration must reach the rule check before and after a command, and only it, under FM_TASK_ID"
       ;;
     *) assert_equals '' "$worker_calls" "$label registration invoked a primary hook under FM_TASK_ID" ;;
   esac

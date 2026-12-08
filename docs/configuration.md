@@ -1578,6 +1578,8 @@ A line starting with `!` removes the files it matches, as in `.gitignore`, for e
 `bin/fm-rule-pretool-check.sh --rule-files` prints the resolved list, so a home's own post-change check reads the same list the gate does.
 A home without the skill is never gated, and the script header owns the mechanics.
 Unlike the skill gate, which counts a skill read in the same command as the step it guards (`cat <skill> && bin/fm-spawn.sh ...` passes), this gate refuses a rule-file write in the same command that reads the runbook: the runbook must be loaded in an earlier call.
+A load lets rule-file writes through for an hour and then must be renewed, because nothing resets a worker's load when its session is compacted.
+After each shell command, a second check reports any rule file the command created, removed or changed while the runbook was not loaded, which catches the writes the gate's shell parser cannot see; a worker's check watches only its own checkout's rule files.
 [FORK.md](../FORK.md#rule-changes-checked-on-the-way-in) says why this fork departs from upstream.
 
 ## Operational learnings (data/learnings.md)
