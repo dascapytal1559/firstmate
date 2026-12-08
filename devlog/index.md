@@ -3321,3 +3321,33 @@ The choices made:
 - No T3 change: restart's refusal on an idle thread is upstream's deliberate design, and the fallback covers it.
 
 The evidence: the client's suite gains a case for the default auto, restart passed through to T3, a bad mode refused, restart on an idle thread refused as not delivered, its same-id fallback landing once, and restart on a running turn reported as restarted; the whole client suite passes.
+
+## 121. The review boards in one Chrome tab group (9 December 2026)
+
+![The test browser's tab strip at four steps: two boards open into a Boards group; a third board arriving adds a tab; a retired board's tab closes while his own tab, a copy outside the group and another group stay; a Boards group he makes himself is adopted and filled](media/boards-tab-group.svg)
+
+He opens the review boards on his desktop and on his phone, and asked:
+
+> Chrome allows... a group tabs to be accessible across devices. I'm wondering if we can put all of the [Lavish] boards on a group tab. kind of liking them to be grouped anyways, to be honest. Um, and the benefit I can also have is that I can access them on the phone easily. Can you do that?
+>
+> (9 December 2026)
+
+A first check found that his Chrome already saves every tab group and syncs saved groups to his other devices, so a group that holds the boards reaches his phone with no setting changed.
+The Claude extension he already has can make tab groups, but only its own, named after the agent session, and it was not connected that day; the other routes were a new extension or Chrome's remote debugging.
+Given those options he chose a small extension of our own, and added that he would make the group himself and expected boards to open and close inside it without a page coming to the front.
+
+What was built has two parts.
+A small feed on the Mac lists the boards that are open, from the same records that arm and retire a board, and pushes the list to the browser whenever it changes.
+A Chrome extension, loaded by hand into his own profile, keeps the group titled "Boards" in step with that list.
+
+The choices made:
+
+- The extension asks for tabs and tab groups only, plus access to the feed's own local address; it cannot read pages, and only another extension, never a web page, can read the feed.
+- It opens every board in the background and never focuses a window or changes the tab he is on.
+- It adopts the group he titles "Boards", or makes one when none is open, and closes a board's page in that group only once the board has ended; his other tabs and groups are never touched.
+- The feed is woken by the records changing, not on a timer, and says nothing when nothing changed; a short keep-alive message every 20 seconds is what lets Chrome keep the extension listening.
+
+The evidence: in a throwaway Chrome profile launched in the background, the extension made the group, added a newly armed board, closed a retired board's tab, and adopted a group made by hand.
+Through every step, the active tab and the window's focus never changed, and the test browser never came to the front of the screen.
+It also reconnected by itself after the feed restarted, and was still listening after 45 idle seconds.
+The feed's and the extension's own suites cover the same behaviour.

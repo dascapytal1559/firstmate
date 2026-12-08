@@ -2411,6 +2411,27 @@ When the file is absent, worker launches do not add a board address and retain t
 Malformed or unreadable values refuse the launch before the worker starts.
 The address selects the existing shared server; it does not authorize starting or stopping the server, and the Lavish startup crash remains a vendor-tool concern.
 
+## Review boards in a Chrome tab group (bin/fm-boards-feed.sh, chrome-extension/boards/)
+
+The captain's open review boards can be kept in one Chrome tab group titled "Boards", which Chrome saves and syncs to his other devices when his profile syncs saved tab groups.
+Two parts do it, and neither changes how boards are made or served.
+
+- **The feed**, `bin/fm-boards-feed.sh serve` (launch agent `local.firstmate.boards-feed`, installed with `bin/fm-boards-feed.sh install`), serves this home's open boards on `ws://127.0.0.1:4391/boards`.
+  A board is open while its Lavish process-event source is registered and its Lavish session is not ended; its address is the one Lavish saved for that session.
+  The feed watches those records with kqueue and pushes the list only when it changed; it never polls and never writes to either record.
+  It accepts only browser-extension origins, so an ordinary web page cannot read the list.
+  The script header owns the commands, the launch agent and its log; `bin/fm-boards-feed.py` owns the wire format.
+- **The extension**, `chrome-extension/boards/` (permissions `tabs` and `tabGroups`, host access to the feed's address only), is loaded unpacked in the captain's Chrome profile.
+  It adopts the open group titled exactly "Boards", or makes one in the last focused window when none is open and a board exists.
+  It opens each open board there as a background tab and closes a board page in that group once its board is no longer open.
+  It never focuses or raises a window, never changes the active tab, and never touches another tab or group.
+  Its header comment owns that behavior.
+
+Limits: the group shows only the boards of the home the feed serves, and only when Chrome is running with the extension loaded.
+A board page the captain opens into the group himself is closed like any other once its board ends.
+When the last board ends and the group holds nothing else, Chrome removes the empty group, and the next board makes a new one.
+A saved "Boards" group that is closed (not open in any window) is not reopened; the extension makes a new open one.
+
 ## Lavish URL domain map (config/lavish-url-domains)
 
 The optional local, gitignored `config/lavish-url-domains` maps captured website hosts to registered projects for `/lavish-url` feedback routing.

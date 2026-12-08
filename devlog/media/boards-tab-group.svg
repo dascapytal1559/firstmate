@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="330" viewBox="0 0 860 330" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="13">
+  <rect width="860" height="330" fill="#ffffff"/>
+  <text x="20" y="28" font-size="16" font-weight="600" fill="#222">The test browser's tab strip at each step (recorded tab lists; the window stayed in the background throughout)</text>
+  <g id="legend" transform="translate(20,44)">
+    <rect width="14" height="14" fill="#fde7c2" stroke="#d08a1e"/><text x="20" y="12" fill="#444">in the "Boards" group</text>
+    <rect x="190" width="14" height="14" fill="#f1f1f1" stroke="#999"/><text x="210" y="12" fill="#444">other tab</text>
+    <rect x="300" width="14" height="14" fill="#dbe8fb" stroke="#4a7bc8"/><text x="320" y="12" fill="#444">another group</text>
+    <text x="450" y="12" fill="#444">bold = the active tab (never changed)</text>
+  </g>
+  <g font-size="12">
+    <text x="20" y="92" fill="#222" font-weight="600">1. Two boards open</text>
+    <rect x="200" y="78" width="90" height="22" fill="#f1f1f1" stroke="#999"/><text x="208" y="93" font-weight="700">his tab</text>
+    <rect x="296" y="78" width="90" height="22" fill="#fde7c2" stroke="#d08a1e"/><text x="304" y="93">board 1</text>
+    <rect x="392" y="78" width="90" height="22" fill="#fde7c2" stroke="#d08a1e"/><text x="400" y="93">board 2</text>
+
+    <text x="20" y="142" fill="#222" font-weight="600">2. Board 3 armed</text>
+    <rect x="200" y="128" width="90" height="22" fill="#f1f1f1" stroke="#999"/><text x="208" y="143" font-weight="700">his tab</text>
+    <rect x="296" y="128" width="90" height="22" fill="#fde7c2" stroke="#d08a1e"/><text x="304" y="143">board 1</text>
+    <rect x="392" y="128" width="90" height="22" fill="#fde7c2" stroke="#d08a1e"/><text x="400" y="143">board 2</text>
+    <rect x="488" y="128" width="90" height="22" fill="#fde7c2" stroke="#d08a1e"/><text x="496" y="143">his own</text>
+    <rect x="584" y="128" width="90" height="22" fill="#fde7c2" stroke="#d08a1e"/><text x="592" y="143">board 3</text>
+    <rect x="680" y="128" width="70" height="22" fill="#f1f1f1" stroke="#999"/><text x="688" y="143">board 1</text>
+    <rect x="756" y="128" width="80" height="22" fill="#dbe8fb" stroke="#4a7bc8"/><text x="764" y="143">Other</text>
+
+    <text x="20" y="192" fill="#222" font-weight="600">3. Board 1 retired</text>
+    <rect x="200" y="178" width="90" height="22" fill="#f1f1f1" stroke="#999"/><text x="208" y="193" font-weight="700">his tab</text>
+    <rect x="296" y="178" width="90" height="22" fill="#fde7c2" stroke="#d08a1e"/><text x="304" y="193">board 2</text>
+    <rect x="392" y="178" width="90" height="22" fill="#fde7c2" stroke="#d08a1e"/><text x="400" y="193">his own</text>
+    <rect x="488" y="178" width="90" height="22" fill="#fde7c2" stroke="#d08a1e"/><text x="496" y="193">board 3</text>
+    <rect x="584" y="178" width="70" height="22" fill="#f1f1f1" stroke="#999"/><text x="592" y="193">board 1</text>
+    <rect x="660" y="178" width="80" height="22" fill="#dbe8fb" stroke="#4a7bc8"/><text x="668" y="193">Other</text>
+
+    <text x="20" y="242" fill="#222" font-weight="600">4. He makes his own</text>
+    <text x="20" y="257" fill="#222" font-weight="600">   "Boards" group</text>
+    <rect x="200" y="235" width="90" height="22" fill="#f1f1f1" stroke="#999"/><text x="208" y="250" font-weight="700">his tab</text>
+    <rect x="296" y="235" width="90" height="22" fill="#fde7c2" stroke="#d08a1e"/><text x="304" y="250">his own</text>
+    <rect x="392" y="235" width="90" height="22" fill="#fde7c2" stroke="#d08a1e"/><text x="400" y="250">board 2</text>
+    <rect x="488" y="235" width="90" height="22" fill="#fde7c2" stroke="#d08a1e"/><text x="496" y="250">board 3</text>
+  </g>
+  <text x="20" y="300" fill="#555">Only board pages inside the group are opened or closed. His own tab in the group, the copy of board 1 outside it and the "Other" group are never touched.</text>
+</svg>

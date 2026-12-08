@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Firstmate Boards",
+  "version": "1.0.0",
+  "description": "Keeps one tab group titled Boards in step with firstmate's open review boards.",
+  "permissions": ["tabs", "tabGroups"],
+  "host_permissions": ["http://127.0.0.1:4391/*"],
+  "background": { "service_worker": "background.js" },
+  "minimum_chrome_version": "116"
+}

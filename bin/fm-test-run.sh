@@ -1636,6 +1636,10 @@ families_for_changed_path() {
       printf '%s\n' pure-contract-unit
       printf '%s\n' live-harness-optin
       ;;
+    chrome-extension/boards/*)
+      # The Boards Chrome extension; its manifest is read by no test directly.
+      printf '%s\n' "__script__:fm-boards-extension.test.sh"
+      ;;
     .agents/skills/lavish-url/assets/*|.agents/skills/lavish-url/enhancers/*)
       # The layers bin/fm-lavish-url.sh injects into every snapshot.
       printf '%s\n' "__script__:fm-lavish-url.test.sh"
