@@ -268,7 +268,8 @@ test_tool_post_review_edits_are_listed_and_other_commits_refused() {
   nm_run completed "$BASE" "$f" "$h" "$h|a.txt"
   out=$(rl land "$TASK" 2>&1) || fail "the tool's own document and lint commits held the line: $out"
   [ "$(marker)" = "$f" ] || fail 'the line did not move to the run'"'"'s final commit'
-  assert_grep 'tool_files=2' "$HOME_DIR/data/reviewed-line.log"
+  assert_grep 'after_review_files=2' "$HOME_DIR/data/reviewed-line.log"
+  assert_grep 'commits_accepted=	' "$HOME_DIR/data/reviewed-line.log"
   make_case tool2
   h=$(work a.txt 'one, reviewed')
   f=$(work c.txt 'slipped in after the review')
@@ -283,8 +284,51 @@ test_tool_post_review_edits_are_listed_and_other_commits_refused() {
     expect_refused "a $step-step commit after the last review"
     assert_contains "$OUT" "$(short_sha "$f")" "the $step-step refusal did not name the commit"
     assert_contains "$OUT" 'no review round read it' "the $step-step refusal did not say why"
+    assert_contains "$OUT" '--captain-accepts' "the $step-step refusal did not name the captain's word as the way past it"
   done
   pass "only the tool's document and lint commits after the last review are listed, not held; a test, CI or review fix or any other commit there refuses"
+}
+
+test_a_commit_after_the_last_review_lands_only_on_the_captains_word() {
+  local h t1 t2 f out rc record
+  make_case late
+  h=$(work a.txt 'one, reviewed')
+  t1=$(work a.txt 'one, test fixed' 'no-mistakes(test): fix a failing test')
+  t2=$(work b.txt 'two, slipped in')
+  f=$(work README.md 'docs' 'no-mistakes(document): sync docs')
+  nm_run completed "$BASE" "$f" "$h" "$h|a.txt"
+  expect_refused 'commits after the last review, without his word'
+  assert_contains "$OUT" "$(short_sha "$t1")" 'the refusal did not name the first late commit'
+  assert_contains "$OUT" "$(short_sha "$t2")" 'the refusal did not name every late commit'
+  assert_not_contains "$OUT" "$(short_sha "$f")" "the refusal named the tool's own document commit"
+  assert_contains "$OUT" '--captain-accepts' "the refusal did not name the captain's word as the way past it"
+  rc=0; OUT=$(FM_SUPERVISION_ACTOR=branch rl land "$TASK" --captain-accepts 'fine' 2>&1) || rc=$?
+  expect_code 6 "$rc" 'the supervision branch passing a late commit'
+  assert_nothing_moved 'the supervision branch passing a late commit'
+  out=$(rl land "$TASK" --captain-accepts 'Yes, fine.' 2>&1) || fail "the captain's word did not pass the late commits: $out"
+  [ "$(marker)" = "$f" ] || fail 'the line did not move to the run'"'"'s final commit on the captain'"'"'s word'
+  [ "$(cloud)" = "$f" ] || fail 'the accepted landing did not publish'
+  assert_contains "$out" "passed on the captain's word" 'the outcome did not say commits were passed on his word'
+  record=$(cat "$HOME_DIR/data/reviewed-line.log")
+  assert_contains "$record" "commits_accepted=$t1,$t2"$'\t' 'the record does not name each commit his word passed'
+  assert_contains "$record" 'words=Yes, fine.' 'the record does not keep his words'
+  assert_contains "$record" 'unread_accepted=0' 'the record counted unread files where there were none'
+  # A merge after the last review is passed the same way, named.
+  make_case late-merge
+  h=$(work a.txt 'one, reviewed')
+  git -C "$WT" checkout -q -b side "$h"
+  t1=$(work c.txt 'from the side')
+  git -C "$WT" checkout -q fm/nightly
+  work b.txt 'two, on the branch' 'no-mistakes(lint): fix lint' >/dev/null
+  git -C "$WT" merge -q --no-ff -m 'merge side' side
+  f=$(git -C "$WT" rev-parse HEAD)
+  nm_run completed "$BASE" "$f" "$h" "$h|a.txt"
+  expect_refused 'a merge after the last review, without his word'
+  assert_contains "$OUT" 'is a merge' 'the refusal did not say the late commit is a merge'
+  out=$(rl land-run proj "$RUN" --expected-head "$f" --captain-accepts 'merge is fine' 2>&1) || fail "the captain's word did not pass a late merge through land-run: $out"
+  [ "$(marker)" = "$f" ] || fail 'land-run did not move the line on the captain'"'"'s word'
+  assert_grep "commits_accepted=$t1,$f" "$HOME_DIR/data/reviewed-line.log"
+  pass "a commit made after the last review holds the line, named, until main passes it on the captain's own words, which the record keeps beside each commit id"
 }
 
 test_an_unresolvable_round_head_credits_nothing() {
@@ -605,6 +649,7 @@ fm_test_run test_a_clean_review_lands_and_publishes \
   test_an_unread_file_holds_the_line_until_the_captain_passes_it \
   test_credit_counts_only_reads_after_the_last_change \
   test_tool_post_review_edits_are_listed_and_other_commits_refused \
+  test_a_commit_after_the_last_review_lands_only_on_the_captains_word \
   test_an_unresolvable_round_head_credits_nothing \
   test_only_a_straight_fast_forward_moves_the_line \
   test_unfinished_or_mismatched_runs_refuse \

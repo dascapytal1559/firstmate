@@ -53,8 +53,10 @@
 #          task carries the mark, the worker's newest done or failed report
 #          is a done report, and no question or blocker is open after it
 #          (other lines after it, such as suite results, do not hold it). --captain-accepts
-#          passes files the record shows were never read, only for main, only
-#          with the captain's own words, which the record keeps. The worker's
+#          passes files the record shows were never read and commits made
+#          after the last review round (below), only for main, only with the
+#          captain's own words, which the record keeps beside the count of
+#          files and the id of every commit they passed. The worker's
 #          newest ready report must declare its switch-ons, each one applied
 #          (bin/fm-switch-on-lib.sh).
 # land-run Land a finished run that has no marked task record, such as a
@@ -81,10 +83,11 @@
 #     earlier round and unchanged since counts, as the tool's own repair does);
 #   - commits after the last reviewed head are only the tool's document and
 #     lint steps (subject `no-mistakes(document): ...` or `no-mistakes(lint):
-#     ...`, never a merge); their files are listed in the record, not held,
-#     because the tool makes them by design after its last pass. Any other
-#     commit there, a review, test or CI fix included, holds the line: no
-#     review round read it;
+#     ...`, never a merge), which the tool makes by design after its last pass.
+#     Any other commit there, a review, test or CI fix or a merge included,
+#     holds the line, named: no review round read it. Only the captain's word
+#     (--captain-accepts) passes it. The record counts the files every commit
+#     after the last reviewed head changed;
 #   - the run's approved head, when recorded, is that last reviewed head.
 # The record is the tool's own database (<NM_HOME or ~/.no-mistakes>/
 # state.sqlite, opened read-only) because its command-line interface does not
@@ -362,8 +365,10 @@ coverage_verdict() {  # <reviewed-commit>
   return 0
 }
 
-# Commits after the last reviewed head must be the tool's own document or lint
-# steps. Sets TOOL_FILES (count of files they change). Returns 1 otherwise.
+# Commits after the last reviewed head. Sets LATE_FILE (every one that is not
+# the tool's own document or lint step, as <commit> <subject>, one per line,
+# each also explained on stderr) and AFTER_REVIEW_FILES (count of files all of
+# them change). Returns 1 on a structural refusal.
 post_review_commits() {  # <final>
   local final=$1 line commit parents subject
   if ! is_ancestor "$P_COPY" "$LAST_HEAD" "$final"; then
@@ -374,15 +379,24 @@ post_review_commits() {  # <final>
     [ -n "$line" ] || continue
     commit=${line%% *} line=${line#* }
     parents=${line%%|*} subject=${line#*|}
-    case "$parents" in *' '*) echo "commit $(short "$commit") after the last review is a merge, which no review read" >&2; return 1 ;; esac
+    case "$parents" in
+      *' '*)
+        echo "commit $(short "$commit") (\"$subject\") after the last review is a merge, which no review read" >&2
+        printf '%s %s\n' "$commit" "$subject" >> "$LATE_FILE"
+        continue
+        ;;
+    esac
     case "$subject" in
       'no-mistakes(document): '*|'no-mistakes(lint): '*) ;;
-      *) echo "commit $(short "$commit") (\"$subject\") came after the last review and is not the tool's document or lint step; no review round read it" >&2; return 1 ;;
+      *)
+        echo "commit $(short "$commit") (\"$subject\") came after the last review and is not the tool's document or lint step; no review round read it" >&2
+        printf '%s %s\n' "$commit" "$subject" >> "$LATE_FILE"
+        ;;
     esac
-  done < <(vgit "$P_COPY" log --format='%H %P|%s' "$LAST_HEAD..$final")
-  vgit "$P_COPY" diff --name-only --no-renames "$LAST_HEAD" "$final" > "$WORK/tool-files" \
-    || { echo "the files the tool changed after its last review could not be listed" >&2; return 1; }
-  TOOL_FILES=$(wc -l < "$WORK/tool-files" | tr -d ' ')
+  done < <(vgit "$P_COPY" log --topo-order --reverse --format='%H %P|%s' "$LAST_HEAD..$final")
+  vgit "$P_COPY" diff --name-only --no-renames "$LAST_HEAD" "$final" > "$WORK/after-review-files" \
+    || { echo "the files changed after the last review could not be listed" >&2; return 1; }
+  AFTER_REVIEW_FILES=$(wc -l < "$WORK/after-review-files" | tr -d ' ')
   return 0
 }
 
@@ -573,7 +587,7 @@ cmd_land() {
   # while the captain's away record is live (bin/fm-lease-lib.sh).
   actor=$(fm_lease_actor) || exit "$FM_LEASE_REFUSE_EXIT"
   if [ "$actor" = branch ] && fm_lease_away_relocated && [ "$(meta_value nightly_review)" = 1 ]; then
-    [ -z "$words" ] || die "only main passes unread files, and only with the captain's own words" "$FM_LEASE_REFUSE_EXIT"
+    [ -z "$words" ] || die "only main passes unread files or commits made after the last review, and only with the captain's own words" "$FM_LEASE_REFUSE_EXIT"
     echo "note: the landing of nightly review $id proceeds for the supervision branch under the away-posture record; this script's own gates still apply" >&2
   else
     fm_lease_forbid_branch "nightly review landing (fm-reviewed-line)"
@@ -655,7 +669,7 @@ newest_terminal_report() {  # <status-file>
 # Verify run R_* against project P_*'s line, join main, move the line, publish
 # it and record the move: land's and land-run's shared steps.
 land_final() {  # <task-id or -> <final commit> <captain's words or empty>
-  local id=$1 final=$2 words=$3 reviewed accepted=0 join merge_commit before tree msg outcome
+  local id=$1 final=$2 words=$3 reviewed accepted=0 late_accepted='' late_count=0 ways join merge_commit before tree msg outcome
   # Preflight that needs no lock: the guard is installed before anything moves.
   guard_ok || die "the copy $P_COPY has no executable pre-push hook (its privacy guard); nothing moved"
 
@@ -671,11 +685,23 @@ land_final() {  # <task-id or -> <final commit> <captain's words or empty>
   fi
   coverage_verdict "$reviewed" || die "refused; nothing moved"
   post_review_commits "$final" || die "refused; nothing moved"
-  if [ -s "$GAP_FILE" ]; then
-    print_gap "$GAP_FILE"
-    [ -n "$words" ] || die "refused; nothing moved. Run the review tool's repair at the gate, review these files, or pass them only on the captain's word (--captain-accepts)"
-    accepted=$(wc -l < "$GAP_FILE" | tr -d ' ')
-    echo "passing $accepted unread file(s) on the captain's word" >&2
+  [ ! -s "$GAP_FILE" ] || print_gap "$GAP_FILE"
+  if [ -s "$GAP_FILE" ] || [ -s "$LATE_FILE" ]; then
+    if [ -z "$words" ]; then
+      ways=''
+      [ ! -s "$GAP_FILE" ] || ways="run the review tool's repair at the gate or review these files"
+      [ ! -s "$LATE_FILE" ] || ways="${ways:+$ways; }have a review round read the commit(s) made after the last review"
+      die "refused; nothing moved. To land, $ways, or pass them only on the captain's word (--captain-accepts <his words>)"
+    fi
+    if [ -s "$GAP_FILE" ]; then
+      accepted=$(wc -l < "$GAP_FILE" | tr -d ' ')
+      echo "passing $accepted unread file(s) on the captain's word" >&2
+    fi
+    if [ -s "$LATE_FILE" ]; then
+      late_count=$(wc -l < "$LATE_FILE" | tr -d ' ')
+      late_accepted=$(cut -d' ' -f1 "$LATE_FILE" | paste -sd, -)
+      echo "passing $late_count commit(s) made after the last review on the captain's word: $late_accepted" >&2
+    fi
   fi
 
   # Join main in the landing copy by a merge, never a rewrite.
@@ -718,12 +744,17 @@ It joins main by a merge so the reviewed commit keeps its identity."
     || die "main is joined, but the reviewed line moved meanwhile; it did not move; land again"
   outcome=$(publish_line) || true
   record "event=land" "project=$P_NAME" "task=$id" "run=$R_ID" "from=$reviewed" "to=$final" \
-    "main=$join:$merge_commit" "tool_files=$TOOL_FILES" "unread_accepted=$accepted" "words=$words" \
+    "main=$join:$merge_commit" "after_review_files=$AFTER_REVIEW_FILES" "unread_accepted=$accepted" \
+    "commits_accepted=$late_accepted" "words=$words" \
     "cloud=${P_REMOTE:+$P_REMOTE/$P_CLOUD_BRANCH}" "push=$outcome" "guard=$P_GUARD" \
     || echo "fm-reviewed-line: warning: the record line could not be written to $RECORD_FILE" >&2
   printf '%s: reviewed line moved %s -> %s (run %s); main %s' "$P_NAME" "$(short "$reviewed")" "$(short "$final")" "$R_ID" "$join"
   [ "$join" != merge ] || printf ' at %s' "$(short "$merge_commit")"
-  [ "$TOOL_FILES" = 0 ] || printf '; %s file(s) changed by the tool after its last review pass' "$TOOL_FILES"
+  if [ "$late_count" != 0 ]; then
+    printf '; %s file(s) changed after the last review pass, in %s commit(s) passed on the captain'"'"'s word and any tool step' "$AFTER_REVIEW_FILES" "$late_count"
+  elif [ "$AFTER_REVIEW_FILES" != 0 ]; then
+    printf '; %s file(s) changed by the tool after its last review pass' "$AFTER_REVIEW_FILES"
+  fi
   case "$outcome" in
     pushed) printf '; published to %s/%s\n' "$P_REMOTE" "$P_CLOUD_BRANCH" ;;
     none) printf '; no cloud\n' ;;
@@ -800,7 +831,9 @@ esac
 . "$SCRIPT_DIR/fm-classify-lib.sh"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/fm-reviewed-line.XXXXXX") || die "no scratch directory"
 trap cleanup EXIT
-TOOL_FILES=0
+AFTER_REVIEW_FILES=0
+LATE_FILE="$WORK/late-commits"
+: > "$LATE_FILE"
 sub=$1
 shift
 "cmd_$sub" "$@"

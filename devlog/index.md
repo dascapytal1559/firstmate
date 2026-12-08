@@ -3187,3 +3187,26 @@ The choices made:
 - Why the readings were stale, and getting a fresh one before deciding, moved to a separate design investigation of usage readings; the findings from this work went to it.
 
 The evidence: the sizing suite replays the 7 December start (three accounts in the file's order, every reading 11 minutes old): with no mark it goes to account three, with his two marks to account one, the soonest, and once account one's week has rolled over to account two; a start the sizing cannot run for goes to the marked account; a review run goes to the marked account on stale readings, with no readings over its most recent pick, and with no sizing pass at all. The planned-reset suite checks a mark with no reading ends when its week rolls over.
+
+## 116. The captain's word can pass a commit made after the last review (8 December 2026)
+
+The landing of T3 Code's 7 December nightly review refused because its last commit, a test fix the review tool made, came after the final review round, and his word on the landing could then pass only files no round had read.
+The life archive's 8 December review was refused the same way.
+Asked whether his word should also cover such a commit:
+
+> Yes, fine.
+>
+> (8 December 2026)
+
+What was built:
+
+- **His word passes a commit made after the last review.** `bin/fm-reviewed-line.sh land` and `land-run` with `--captain-accepts` now pass a commit the check finds after the last review round that is not the tool's own document or lint step, a test fix or a merge included, as well as unread files. Only main can do it, and only with his words.
+- **The record names what his word covered.** The landing's record line keeps his words beside the id of every commit they passed and the count of unread files.
+- **The refusal says how to get past it.** Without his word the landing still refuses, now naming every such commit rather than only the first, and naming `--captain-accepts` as the way his word passes them.
+
+The choices made:
+
+- A merge after the last review is treated like any other such commit: named, and passed only on his word, since it is the same gap, a change no review round read.
+- The record's count of files changed after the last review was renamed from `tool_files` to `after_review_files`, because with an accepted commit those files are no longer only the tool's; nothing reads the old name.
+
+The evidence: the reviewed-line suite gains a review whose test fix and an extra commit follow the last round: refused without his word, naming both and `--captain-accepts`; refused for the overnight supervisor even with words; landed and published on his word with both commit ids and his words in the record; and a merge after the last round passed the same way through `land-run`.
