@@ -142,6 +142,25 @@ test_printed_memory_growth_is_reported_without_entering_the_budget_total() {
   assert_equals "$before" "$after" "printed startup memory changed the budget total it must not own"
 }
 
+test_printed_preference_growth_is_reported_and_counted_in_the_budget() {
+  local rec root home result out before after
+  rec=$(make_world preferences)
+  root=${rec%%|*}
+  home=${rec#*|}
+  mkdir -p "$root/preferences"
+  printf 'crew\n' > "$root/preferences/crew.md"
+  run_check "$root" "$home" 1000 >/dev/null
+  assert_grep $'preferences/crew.md\tmemory\tpresent' "$home/state/.startup-growth-check" "baseline did not record the printed preference file"
+  before=$(budget_total "$home")
+  add_bytes "$root/preferences/crew.md" 900
+  result=$(run_check "$root" "$home" 87401)
+  [ "$(status_part "$result")" = 0 ] || fail "preference growth check failed: $(output_part "$result")"
+  out=$(output_part "$result")
+  assert_contains "$out" 'memory growth preferences/crew.md +300 estimated_tokens (+900 bytes' "growth of a printed preference file was not reported"
+  after=$(budget_total "$home")
+  [ "$after" -eq $((before + 300)) ] || fail "the budget total did not count the printed preference file ($before then $after)"
+}
+
 test_first_content_of_an_optional_file_is_baselined_silently() {
   local rec root home result out
   rec=$(make_world first-content)
@@ -610,6 +629,7 @@ test_same_day_poll_does_not_touch_surfaces
 test_due_growth_reports_once_and_dedupes
 test_gradual_growth_below_daily_threshold_is_reported_cumulatively
 test_printed_memory_growth_is_reported_without_entering_the_budget_total
+test_printed_preference_growth_is_reported_and_counted_in_the_budget
 test_first_content_of_an_optional_file_is_baselined_silently
 test_established_baseline_survives_disappearance_and_restoration
 test_secondmate_is_not_notified_about_primary_owned_shared_growth

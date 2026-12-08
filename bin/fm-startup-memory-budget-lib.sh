@@ -5,10 +5,16 @@
 # The local, primary-authoritative config/startup-memory-budget setting is one
 # strictly formatted positive decimal value followed by one newline.  The
 # locked primary bootstrap owns first materialization.  This library owns safe
-# parsing, default publication, and the portable prompt-memory estimate used by
+# parsing, default publication, the list of printed shared preference files,
+# and the portable prompt-memory estimate used by
 # bin/fm-startup-memory-budget.sh and the internal /stow skill.
 
 FM_STARTUP_MEMORY_BUDGET_FILE="startup-memory-budget"
+# The shared preference files every session start prints from the code root,
+# preferences/<name>.md: bin/fm-session-start.sh prints exactly these, so the
+# budget report and the growth check count exactly what is printed.
+# shellcheck disable=SC2034 # Public list consumed by the scripts that source this library.
+FM_STARTUP_MEMORY_PREFERENCES="crew firstmate"
 FM_STARTUP_MEMORY_BUDGET_DEFAULT="7500"
 FM_STARTUP_MEMORY_BUDGET_ERROR=""
 FM_STARTUP_MEMORY_BUDGET_VALUE=""

@@ -519,6 +519,8 @@ PRIMARY_HARNESS=$("$SCRIPT_DIR/fm-harness.sh" 2>/dev/null || printf unknown)
 . "$SCRIPT_DIR/fm-dod-lib.sh"
 # shellcheck source=bin/fm-claude-local-lib.sh
 . "$SCRIPT_DIR/fm-claude-local-lib.sh"
+# shellcheck source=bin/fm-startup-memory-budget-lib.sh
+. "$SCRIPT_DIR/fm-startup-memory-budget-lib.sh"
 
 # One tasks-axi compatibility verdict per session start. The probe costs three
 # tasks-axi subprocesses and this digest needs the same answer twice - here for
@@ -1939,8 +1941,9 @@ section "CONTEXT"
 print_file_or_absent "$DATA/projects.md" "data/projects.md"
 print_file_or_absent "$DATA/secondmates.md" "data/secondmates.md"
 # Optional, so absence prints nothing: a copy without preferences/ reads exactly
-# as it did before the folder existed.
-for preference in crew firstmate; do
+# as it did before the folder existed. The startup memory budget counts the
+# same list.
+for preference in $FM_STARTUP_MEMORY_PREFERENCES; do
   [ ! -f "$FM_ROOT/preferences/$preference.md" ] \
     || print_file_or_absent "$FM_ROOT/preferences/$preference.md" "preferences/$preference.md (shared; this home's private preference files win where they conflict)"
 done

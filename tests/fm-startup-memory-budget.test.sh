@@ -170,7 +170,7 @@ test_safe_parser_rejects_ambiguous_and_unsafe_values() {
   pass "budget parser accepts one exact positive value and rejects malformed or unsafe inputs"
 }
 
-test_budget_accounting_reports_all_three_files_and_safe_failure() {
+test_budget_accounting_reports_every_printed_file_and_safe_failure() {
   local home out rc outside
   home="$TMP_ROOT/accounting-home"
   mkdir -p "$home/config" "$home/data"
@@ -178,7 +178,7 @@ test_budget_accounting_reports_all_three_files_and_safe_failure() {
   printf 'abc\n' > "$home/data/captain.md"
   printf 'abcdef\n' > "$home/data/captain-shared.md"
 
-  out=$(FM_HOME="$home" "$BUDGET" report)
+  out=$(FM_ROOT_OVERRIDE="$home" FM_HOME="$home" "$BUDGET" report)
   assert_contains "$out" 'estimator=ceil(UTF-8 bytes / 3) conservative-local-estimate' \
     "report did not name the stable estimator"
   assert_contains "$out" 'file=data/captain.md bytes=4 estimated_tokens=2 status=present' \
@@ -187,11 +187,27 @@ test_budget_accounting_reports_all_three_files_and_safe_failure() {
     "report did not account for shared memory"
   assert_contains "$out" 'file=data/learnings.md bytes=0 estimated_tokens=0 status=absent' \
     "report did not account for absent learnings"
-  assert_contains "$out" 'total_estimated_tokens=5' "report total was not the sum of all three files"
+  assert_contains "$out" 'file=preferences/crew.md bytes=0 estimated_tokens=0 status=absent' \
+    "report did not account for an absent shared preference file"
+  assert_contains "$out" 'total_estimated_tokens=5' "report total was not the sum of the printed files"
   assert_contains "$out" 'budget_status=within-budget' "report did not classify the initial total"
 
+  # The shared preferences session start prints count too.
+  mkdir -p "$home/preferences"
+  printf 'abcdefghijk\n' > "$home/preferences/crew.md"
+  printf 'ab\n' > "$home/preferences/firstmate.md"
+  printf 'not printed at session start\n' > "$home/preferences/workers-howto.md"
+  out=$(FM_ROOT_OVERRIDE="$home" FM_HOME="$home" "$BUDGET" report)
+  assert_contains "$out" 'file=preferences/crew.md bytes=12 estimated_tokens=4 status=present' \
+    "report did not account for preferences/crew.md"
+  assert_contains "$out" 'file=preferences/firstmate.md bytes=3 estimated_tokens=1 status=present' \
+    "report did not account for preferences/firstmate.md"
+  assert_not_contains "$out" 'workers-howto' "a preference file session start does not print must not count"
+  assert_contains "$out" 'total_estimated_tokens=10' "report total did not add the printed preference files"
+  rm -rf "$home/preferences"
+
   printf 'abcdefabcdefabcdefabcdef\n' > "$home/data/learnings.md"
-  out=$(FM_HOME="$home" "$BUDGET" report)
+  out=$(FM_ROOT_OVERRIDE="$home" FM_HOME="$home" "$BUDGET" report)
   assert_contains "$out" 'budget_status=over-budget' "report did not surface an over-budget total"
 
   outside="$TMP_ROOT/accounting-outside"
@@ -199,14 +215,14 @@ test_budget_accounting_reports_all_three_files_and_safe_failure() {
   rm -f "$home/data/captain.md"
   ln -s "$outside" "$home/data/captain.md"
   set +e
-  out=$(FM_HOME="$home" "$BUDGET" report 2>&1)
+  out=$(FM_ROOT_OVERRIDE="$home" FM_HOME="$home" "$BUDGET" report 2>&1)
   rc=$?
   set -e
   expect_code 2 "$rc" "unsafe memory input should fail the accounting command"
   assert_contains "$out" 'memory file is not an ordinary regular file' \
     "accounting failure did not identify the unsafe memory file"
   [ "$(<"$outside")" = outside ] || fail "accounting failure changed a symlink target"
-  pass "budget accounting sums the three startup files and reports safe failures"
+  pass "budget accounting sums every printed startup memory file and reports safe failures"
 }
 
 new_propagation_world() {
@@ -437,7 +453,7 @@ test_the_contract_stays_under_its_ceiling() {
 
 test_primary_bootstrap_materializes_visible_default
 test_safe_parser_rejects_ambiguous_and_unsafe_values
-test_budget_accounting_reports_all_three_files_and_safe_failure
+test_budget_accounting_reports_every_printed_file_and_safe_failure
 test_primary_budget_converges_with_exact_reread_and_safe_failures
 test_channels_measure_each_startup_channel_against_its_ceiling
 test_the_contract_stays_under_its_ceiling

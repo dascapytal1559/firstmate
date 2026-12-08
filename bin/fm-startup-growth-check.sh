@@ -16,7 +16,9 @@
 # model calls, repository refreshes, /stow, or full preference/learning
 # rereads.  The budget total, its verdict, and its secondmate exception come
 # from `bin/fm-startup-memory-budget.sh report`, the single owner of
-# config/startup-memory-budget, and are never re-derived here.  data/projects.md
+# config/startup-memory-budget, and are never re-derived here; the printed
+# shared preference files it counts are watched for growth like the data
+# memory files.  data/projects.md
 # and data/secondmates.md are printed in full by every session start too, so
 # they are watched for prompt growth without entering that budget total.
 # The tracked set is the startup entrypoints session start executes directly
@@ -270,7 +272,7 @@ evaluate_budget() {
 }
 
 run_check() {
-  local now reported_previous
+  local now reported_previous preference
   if ! now=$(check_due); then
     return 0
   fi
@@ -296,6 +298,9 @@ run_check() {
   stat_surface memory data/captain.md "$DATA_DIR/captain.md" yes
   stat_surface memory data/captain-shared.md "$DATA_DIR/captain-shared.md" yes
   stat_surface memory data/learnings.md "$DATA_DIR/learnings.md" yes
+  for preference in $FM_STARTUP_MEMORY_PREFERENCES; do
+    stat_surface memory "preferences/$preference.md" "$FM_ROOT/preferences/$preference.md" yes
+  done
 
   evaluate_budget
 

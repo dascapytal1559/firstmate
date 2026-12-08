@@ -7,7 +7,10 @@
 #
 # `read` prints the one validated effective budget from
 # config/startup-memory-budget.  `report` prints the stable local estimate for
-# data/captain.md, data/captain-shared.md, and data/learnings.md together.
+# data/captain.md, data/captain-shared.md, data/learnings.md, and the code
+# root's shared preferences/crew.md and preferences/firstmate.md
+# (FM_STARTUP_MEMORY_PREFERENCES), which every session start prints too,
+# together; a preference file is labelled preferences/<name>.md.
 # Bootstrap owns default materialization; this command never creates or repairs
 # configuration, so an absent, malformed, symlinked, hardlinked, or otherwise
 # unsafe value is a concrete error rather than an inferred default.
@@ -100,6 +103,15 @@ report() {
     [ "$file" != captain-shared.md ] || shared_tokens=$tokens
     printf 'file=data/%s bytes=%s estimated_tokens=%s status=%s\n' \
       "$file" "$bytes" "$tokens" "$presence"
+  done
+  for file in $FM_STARTUP_MEMORY_PREFERENCES; do
+    if ! fm_startup_memory_measure_file "$FM_ROOT/preferences/$file.md" >/dev/null; then
+      print_error "$FM_STARTUP_MEMORY_BUDGET_ERROR"
+      return 2
+    fi
+    total=$((total + FM_STARTUP_MEMORY_MEASURE_TOKENS))
+    printf 'file=preferences/%s.md bytes=%s estimated_tokens=%s status=%s\n' \
+      "$file" "$FM_STARTUP_MEMORY_MEASURE_BYTES" "$FM_STARTUP_MEMORY_MEASURE_TOKENS" "$FM_STARTUP_MEMORY_MEASURE_PRESENCE"
   done
   printf 'total_estimated_tokens=%s\n' "$total"
   if fm_startup_memory_decimal_le "$total" "$budget"; then
