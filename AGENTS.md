@@ -159,8 +159,8 @@ Load `validation-supervision` when a ship starts or already has an active no-mis
 ### PR ready, landing, and teardown
 
 Load `ship-landing` when a ship reports a PR or ready branch, when deciding or monitoring landing, and before task cleanup.
-After landing, firstmate runs each project's declared go-live: a command where one exists, otherwise its runbook.
-Firstmate builds, installs, restarts or deploys only where that project's rules grant it, and only those steps.
+After landing, firstmate runs the go-live the project's registry entry declares (`bin/fm-project-mode.sh --go-live`): its command, or its runbook's steps.
+Firstmate builds, installs, restarts or deploys only as that go-live grants.
 Reports say whether work is landed or also live.
 
 ### Scout outcome and promotion

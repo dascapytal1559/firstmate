@@ -161,4 +161,42 @@ err=$(FM_DATA_OVERRIDE="$DATA" "$PROJECT_MODE" --pr hand-direct 2>&1 >/dev/null)
 assert_contains "$err" "only a no-mistakes ship takes it" "the direct-PR refusal did not say why"
 pass "fm-project-mode: pr=manual refuses another mode, a bound forge, an empty value, and an unknown value, but leaves --forge answerable"
 
+# go-live=<path>: the one place a project declares how its landed work goes
+# live. An executable file is a command, any other file a runbook, paths are
+# relative to the home, and the token never changes how the project ships.
+GL_HOME="$TMP_ROOT/go-live-home"
+mkdir -p "$GL_HOME/data" "$GL_HOME/projects/site/deploy" "$GL_HOME/.agents/skills/captain-site" "$TMP_ROOT/user/runbooks"
+printf '#!/bin/sh\nexit 0\n' > "$GL_HOME/projects/site/deploy/send.sh"
+chmod +x "$GL_HOME/projects/site/deploy/send.sh"
+printf '# Going live\n' > "$GL_HOME/.agents/skills/captain-site/SKILL.md"
+printf '# Going live\n' > "$TMP_ROOT/user/runbooks/app.md"
+cat > "$GL_HOME/data/projects.md" <<'EOF2'
+- site [local-only +yolo go-live=projects/site/deploy/send.sh] - a command (added 2026-01-01)
+- pages [go-live=.agents/skills/captain-site/SKILL.md no-mistakes] - a runbook, token first (added 2026-01-01)
+- app [direct-PR go-live=~/runbooks/app.md branch=] - a runbook beside the user's home (added 2026-01-01)
+- plain [local-only] - no go-live (added 2026-01-01)
+- blank [local-only go-live=] - an empty value (added 2026-01-01)
+- gone [local-only +yolo go-live=projects/site/deploy/missing.sh] - a path that names nothing (added 2026-01-01)
+EOF2
+run_go_live() {
+  HOME="$TMP_ROOT/user" FM_HOME="$GL_HOME" "$PROJECT_MODE" --go-live "$1" 2>/dev/null
+}
+assert_equals "command $GL_HOME/projects/site/deploy/send.sh" "$(run_go_live site)" "an executable go-live is a command"
+assert_equals "runbook $GL_HOME/.agents/skills/captain-site/SKILL.md" "$(run_go_live pages)" "any other file is a runbook, wherever the token sits"
+assert_equals "runbook $TMP_ROOT/user/runbooks/app.md" "$(run_go_live app)" "a ~/ path resolves against the user's home"
+assert_equals "none" "$(run_go_live plain)" "a project with no go-live token goes live nowhere"
+assert_equals "none" "$(run_go_live unregistered)" "an unregistered project has no go-live"
+for n in blank gone; do
+  out=$(run_go_live "$n"); rc=$?
+  expect_code 3 "$rc" "a malformed go-live is refused: $n"
+  assert_equals "" "$out" "a refused go-live prints nothing on stdout: $n"
+done
+err=$(HOME="$TMP_ROOT/user" FM_HOME="$GL_HOME" "$PROJECT_MODE" --go-live gone 2>&1 >/dev/null)
+assert_contains "$err" "names no file" "the refusal says the declared path is missing"
+assert_equals "local-only on" "$(FM_HOME="$GL_HOME" "$PROJECT_MODE" site 2>/dev/null)" "a go-live token is never read as the mode"
+assert_equals "no-mistakes off" "$(FM_HOME="$GL_HOME" "$PROJECT_MODE" pages 2>/dev/null)" "a go-live token first leaves the mode to the next token"
+assert_equals "local-only on" "$(FM_HOME="$GL_HOME" "$PROJECT_MODE" gone 2>/dev/null)" "a broken go-live never changes how the project ships"
+assert_equals "" "$(FM_HOME="$GL_HOME" "$PROJECT_MODE" --branch-prefix app 2>/dev/null)" "an empty branch= after a go-live token survives"
+pass "fm-project-mode: go-live names a command or a runbook, refuses a broken path, and leaves the posture alone"
+
 echo "# fm-project-mode.test.sh: all assertions passed"
