@@ -3237,3 +3237,25 @@ The choices made:
 - The landing commands do not run or print a go-live themselves; the registry is where a go-live is declared, and the landing rule reads it from there.
 
 The evidence: the rule check's suite gains an expired load refused and a fresh load renewing it, in the main session and a worker; a change the gate missed reported after the command, a new and a removed rule file, parallel commands kept apart, nothing recorded with the runbook loaded, and a worker never shown the home's changes. The dependency scan's suite shows a project's own ignore file silencing a finding on the old script and not on the new one, an exception with his word silencing only its id, and one without it stopping the scan; a real OSV-Scanner run confirmed `--config` replaces the per-folder lookup. The registry suite resolves a command, a runbook and none, refuses a broken path, and leaves every posture alone.
+
+## 118. A review board opens on the picture (8 December 2026)
+
+![A review board round, before and after: before, a lede and the open calls push the picture far down the page; after, the current mockup sits right under the heading and the calls follow it](media/board-snapshot-first.svg)
+
+He tried a different order on one of the day's review boards and asked for it everywhere:
+
+> for each lavish round, I just want to see the current thing that we're iterating on and usually like get straight into the meat of it, such as the the the if it's the design page then you know I should be seeing a a screenshot or a mock-up within like three lines of text. It's like that's the main thing we're looking at, right? It's like I'm usually not reading all the text anyway. So let's try like almost minimizing the text um and and the decisions that I am to make or different variations they can kind of come after the current snapshot.
+>
+> (8 December 2026)
+
+What was built: the board guide every worker follows now orders each round as the current mockup or screenshot first (for a written document, the current draft), within about three lines of text from the top at desktop and phone widths, then the open calls and the variations, briefly.
+The "what changed since the last round" lede is gone; one line is allowed only when the round cannot be followed without it.
+
+The choices made:
+
+- The hero stays, kept to a kicker and a heading, so the board still names itself; its drawn mark sits beside or under the heading rather than above the picture.
+- The open calls keep their "Open for you" name and every rule about ids, earlier rounds and what carries forward.
+- The guide's one check before a board goes live now also confirms the picture is within those three lines at both widths.
+- Boards built from a fixed template, Bearings and the page snapshots, keep their own look, and the boards already open are being re-laid separately.
+
+The evidence is the guide itself and its check step; the change is to instructions only, so there is no suite to run.

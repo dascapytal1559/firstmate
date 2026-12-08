@@ -53,15 +53,20 @@ body { background: var(--bg); color: var(--ink) }
 
 ## Order of the page
 
-1. The hero: a small kicker (project, kind of pass, date), the board's name as the heading, and the signature mark.
+Each round opens on the thing being iterated on, because that is what he looks at; the words come after it and stay few.
+
+1. The hero, kept compact: a small kicker (project, kind of pass, date) and the board's name as the heading, with the signature mark beside or under it rather than above the picture.
 2. On a board with more than one round, the round switcher: one switch button per round, the newest pressed on load, each showing its own round's panel and setting the others `hidden`.
    A first-round board has no switcher and is one panel.
 3. The round's panel, which holds only that round's own material:
-   1. A lede on what this round is and what changed since the last, and the captain's own words for this round quoted.
-   2. **Open for you**: every open call written out plainly.
+   1. The current snapshot: the latest mockup or screenshot of what this round is iterating on, or for a document board the current draft itself.
+      No more than about three lines of text, the hero's included, sit between the top of the page and it, at both about 1440 px and about 400 px wide.
+   2. **Open for you**: every open call, short.
       Each has its own id, a plain question as its title, one line per option, the worker's pick marked, and the section it is about.
       Say to annotate a call or write in the conversation, in his own words; keep settled calls listed as settled, and list the choices the worker made for him where he can overrule them.
-   3. The information and pictures, summary before detail: comparisons side by side, and each proposal or fix as its own section with its words beside its pictures.
+   3. The variations and any detail, each with as few words as it needs beside its pictures, comparisons side by side.
+   No changelog and no "what changed since the last round" section: at most one line, and only when he cannot follow the round without it.
+   Keep text to the minimum throughout; he looks at the pictures and rarely reads the prose.
    Material from an earlier round stays in that round's panel and is not repeated in a later one; a later panel links to it instead, and following the link switches to its round.
    Only settled calls and the choices made for him carry forward, listed in the newest panel's Open for you where he decides.
 4. A footer on how the pictures were made: which data, made up or real, and when.
@@ -97,13 +102,13 @@ No question forms, choice cards or prompt controls on the page, and not Lavish's
 
 ## Words
 
-- Write from his side of the screen in plain words: what changed, what it means, and what is his to decide, naming things the way he does rather than by internal ids, paths or tool names.
+- Write from his side of the screen in plain words, and few of them: what it is, what it means, and what is his to decide, naming things the way he does rather than by internal ids, paths or tool names.
 - Use short, direct sentences, without em dashes, "not X, but Y" framing or stock phrases.
 - Use real content only, and say so where data is made up.
 - Your brief's privacy rules decide what a picture or line may show.
 
 ## Check once
 
-Before arming, open the board once in a headless browser at about 1440 px and about 400 px wide, in day and night: every picture loads, nothing runs wider than the screen, and the switches and Full size buttons work.
+Before arming, open the board once in a headless browser at about 1440 px and about 400 px wide, in day and night: the newest round's snapshot is in view with no more than about three lines of text above it at both widths, every picture loads, nothing runs wider than the screen, and the switches and Full size buttons work.
 On a board with more than one round, the newest round's panel is short to read at about 400 px wide, with earlier rounds behind their switches.
 Fix what that shows, then arm.
