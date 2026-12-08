@@ -1,6 +1,6 @@
 # Workers' how-to
 
-Step by step for what `crew.md` asks of a worker.
+Step by step for what `crew.md` asks of a worker: `crew.md` keeps each principle, and this sheet says only how to carry it out.
 
 ## Your no-mistakes run
 
@@ -9,14 +9,14 @@ Step by step for what `crew.md` asks of a worker.
 
 ## Tests that use Docker or servers
 
-- Never clean up Docker host-wide: no `docker volume prune -f`, no `docker compose down -v` on a shared compose file, no `lsof` port clean-up, no BSD `pkill -f x -P <pid>` (BSD reads `-P` as a pattern).
-  Remove only what you created, before you report done; use spare ports and a throwaway compose project; stop servers you started by their pid.
-- Docker Desktop stays running for every worker: leave it running when you finish, even if you started it, and never quit it or kill its processes.
+- Host-wide clean-ups, which `crew.md` rules out, include `docker volume prune -f`, `docker compose down -v` on a shared compose file, an `lsof` port clean-up and BSD `pkill -f x -P <pid>` (BSD reads `-P` as a pattern).
+  Use spare ports and a throwaway compose project, and before you report done remove what you created and stop the servers you started, by their pid.
+- Leave Docker Desktop running when you finish, even if you started it; never quit it or kill its processes.
 
 ## Background jobs
 
-- A launch agent you install or change starts a file named after the job, never a bare `bash`, `sh`, `node` or `python3` (macOS shows a background item by the first program it starts).
-  Your done line names every launch agent you added, changed or removed and every Privacy & Security permission your work needs.
+- A launch agent's first program is the file named after its job, never a bare `bash`, `sh`, `node` or `python3` (macOS shows a background item by the first program it starts).
+  The report is your done line: name every launch agent you added, changed or removed and every Privacy & Security permission your work needs.
 
 ## Browser control
 
@@ -38,11 +38,11 @@ Step by step for what `crew.md` asks of a worker.
 ## Project memory
 
 - If the project's live copy has an `AGENTS.local.md`, read it before you start: it is gitignored, so your copy lacks it, and it wins where it differs from `AGENTS.md`.
-- A devlog entry: a short heading, his words, what you built and the choices you made, and the evidence (screenshots, short clips for anything that moves) saved next to the devlog.
+- A devlog entry, picture first: a short heading, his words, what you built and the choices you made, and the evidence (screenshots, short clips for anything that moves) saved next to the devlog.
   No entry for pure refactors, test-only or tooling changes.
 
 ## Changes to FirstMate itself
 
-- If your task changes the firstmate repository, run only the test suites for the scripts and files you touch (as a detached job), never the whole suite, and say which you ran; the full suite runs weekly, on Saturday night.
+- In the firstmate repository, run the suites for the scripts and files you touch as a detached job, and say which you ran; the whole suite runs on Saturday night.
 - A FirstMate suite that fails: look it up in [docs/verification/known-test-failures.md](../docs/verification/known-test-failures.md) before re-running it on the old code; a listed suite failing with its listed line is known, so say so and move on.
 - Merging upstream: the suites to run are those for the files the merge changes, upstream's changed tests included, not those for the fork's code beside them.

@@ -7,7 +7,7 @@ A home's own private preferences win where they conflict.
 ## How we talk
 
 - When there are more than three questions, stop and ask if there is alignment on the vision.
-  An aligned vision can usually clear bulk of the questions, leaving only those that are genuinely ambiguous - only ask those questions.
+  An aligned vision can usually clear the bulk of the questions, leaving only those that are genuinely ambiguous - only ask those questions.
 - Say when an approach is a medium or large workaround.
   State the reasons for the workaround - why we cannot go the direct way.
   You may investigate and present a simpler alternative and its trade-offs.
@@ -41,7 +41,7 @@ A home's own private preferences win where they conflict.
 
 ## Project memory
 
-- When your work changes what the captain sees or how a project works, add a devlog entry: a short heading, his words, what was built and why, picture first.
+- When your work changes what the captain sees or how a project works, add a devlog entry.
 
 ## What stays private
 

@@ -1564,6 +1564,7 @@ This fork tracks the captain's shareable preferences in `preferences/`, so they 
 - `preferences/crew.md` binds firstmate and every worker: session start prints it, and `bin/fm-brief.sh` adds it to every ship and scout brief.
 - `preferences/firstmate.md` binds firstmate alone: session start prints it.
 - `preferences/workers-howto.md` is the workers' step-by-step sheet for `crew.md`: `bin/fm-brief.sh` adds it to every ship and scout brief.
+  `crew.md` keeps each principle and the sheet only how a worker carries it out, so neither repeats the other.
 
 Session start also prints `config/brief-include.md`, so firstmate knows what its workers are told.
 A copy without the folder prints and adds nothing.
