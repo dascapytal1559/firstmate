@@ -164,6 +164,7 @@ With the field absent, keep the existing candidate set unchanged.
 Print the preferred-family decision, including the reason for any fallback.
 
 Within the resulting candidate set, pick the highest known weekly score.
+A score marked `trust=last-known` comes from figures T3 could not read again ([Quota readings from T3](../../../docs/configuration.md#quota-readings-from-t3)): rank it below every measured score, and name its age in the rationale.
 A higher known scalar is better: it grows with the allowance left for the time left and with nearness to the reset, and `0` means nothing is left.
 Rank only from comparable known scalars.
 Never treat an absent, `unknown`, or unmeasurable weekly score as zero or as healthy; `0` means nothing is left, a different claim from unknown.

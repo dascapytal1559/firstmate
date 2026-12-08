@@ -119,6 +119,15 @@
 //     field); world restartCause declares t3_restart_request's
 //     causedBy, checked like a launch's and stored on world restartRequest;
 //     world usageReasons ({rows}) offers the fork's read-only t3_usage_reasons.
+//   - a T3 with on-demand usage reads (world usageRefresh, the T3 Code fork)
+//     offers t3_usage_limits_refresh {maxAgeSeconds, instanceIds?}. World
+//     usageRefresh.instances maps an instance id to the row it answers
+//     ({state, checkedAt, attemptedAt, error, retryAt}, as the fork's
+//     on-demand reader answers); an instance not named answers state
+//     unavailable, and no instanceIds answers every named one. A row with a
+//     cacheFile and usageLimits also saves that reading there (instanceId,
+//     driver, enabled, auth kept), as T3 saves a fresh read; world
+//     usageRefreshAnswer answers another value.
 //   - a T3 with origin binding (world fromThread, the T3 Code fork from
 //     step 4) declares fromThread {threadId, at?} on t3_thread_launch,
 //     t3_thread_send, and t3_usage_claim, and refuses one naming a thread it
@@ -216,7 +225,8 @@ const ALL_TOOLS = [
 ];
 const offeredTools = (w) => w.tools ?? ALL_TOOLS.concat(w.objectivesTool ? ["t3_objectives_set"] : [], w.routingTool ? ["t3_routing_set"] : [],
   w.restartStatus || w.restartRegistry ? ["t3_restart_status"] : [], w.restartRegistry ? ["t3_restart_request", "t3_restart_cancel"] : [],
-  w.usageClaims ? ["t3_usage_claim"] : [], w.usageReasons ? ["t3_usage_reasons"] : []);
+  w.usageClaims ? ["t3_usage_claim"] : [], w.usageReasons ? ["t3_usage_reasons"] : [],
+  w.usageRefresh ? ["t3_usage_limits_refresh"] : []);
 const STARTED_AT = new Date().toISOString();
 const ACTIVE = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 const TERMINAL = new Set(["completed", "failed", "cancelled", "interrupted", "rolled_back"]);
@@ -582,6 +592,20 @@ async function callTool(w, name, a) {
       const target = a.sessionId !== undefined ? { sessionId: a.sessionId, ...(from === undefined ? {} : { from: new Date(from).toISOString() }) } : a.directory !== undefined ? { directory: a.directory } : { threadId: a.threadId, runId };
       const stored = w.usageClaims[key];
       return [ok(w.usageClaimAnswer ?? { ...target, causedBy: stored?.causedBy ?? null, device: stored?.device ?? null, ...(stored?.bound ? { reason: stored.bound.reason } : {}), ...(kept ? { kept: true } : {}) }), !kept];
+    }
+    case "t3_usage_limits_refresh": {
+      const rows = w.usageRefresh.instances ?? {};
+      const ids = Array.isArray(a.instanceIds) ? a.instanceIds : Object.keys(rows);
+      const answered = ids.map((id) => {
+        if (!Object.hasOwn(rows, id)) return { instanceId: id, state: "unavailable", checkedAt: null, attemptedAt: null, error: "no such enabled instance" };
+        const { cacheFile, usageLimits, ...row } = rows[id];
+        if (cacheFile && usageLimits) {
+          const saved = existsSync(cacheFile) ? JSON.parse(readFileSync(cacheFile, "utf8")) : { instanceId: id, enabled: true };
+          writeFileSync(cacheFile, JSON.stringify({ ...saved, usageLimits }));
+        }
+        return { instanceId: id, state: "fresh", checkedAt: null, attemptedAt: null, ...row };
+      });
+      return [ok(w.usageRefreshAnswer ?? { instances: answered }), false];
     }
     case "t3_usage_reasons": {
       // The fork's read-only watchdog over world usageReasons.rows: the day

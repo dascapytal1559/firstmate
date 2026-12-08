@@ -22,8 +22,13 @@
 #      on any other backend a config/claude-accounts entry (`ordinary` or a
 #      Claude config directory). All accounts are read at once with
 #      fm_claude_login_read: T3's saved reading of each login, through
-#      bin/fm-quota.sh, so sizing never asks the vendor itself. A login with
-#      no young enough T3 reading is unmeasured, with fm-quota.sh's reason.
+#      bin/fm-quota.sh, so sizing never asks the vendor itself; fm-quota.sh
+#      asks T3 to read an old one again first. A reading T3 could not read
+#      again, up to a week old, is last known (bin/fm-quota-axi-lib.sh
+#      "Freshness"): sized and ranked like a measured one, but after every
+#      measured one, and its line, the decision and the record say so
+#      (reading.trust, reading.age, and last_known on the record). A login
+#      with no usable reading is unmeasured, with fm-quota.sh's reason.
 #   2. The new job is sized at its class's p90 (class = kind, model family,
 #      effort; else the same model family and effort; else the file's
 #      fallback class), in the class's weight unit (list-price dollars of
@@ -58,8 +63,9 @@
 #      (reserve.weekly, at the plan's fable_weekly rate, else its weekly rate).
 #      A plan without a 5-hour rate leaves that window unsized, and a reading
 #      with no 5-hour window leaves it unchecked; the sizing line says which.
-#   5. The pick is the account that fits with the highest weekly score on its
-#      limiting scope: the share of the week's allowance left over the share
+#   5. The pick is the account that fits, a measured one before any
+#      last-known one, with the highest weekly score on its limiting scope:
+#      the share of the week's allowance left over the share
 #      of the week left, weighted toward the reset (heavily in its last
 #      day), over the scope's weekly windows only, so the 5-hour window is
 #      only step 4's yes/no check (quota_weekly in bin/fm-quota-axi-lib.sh
@@ -102,17 +108,15 @@
 #   with the account ids of FM_BACKEND, else config/backend, else tmux - and
 #   picks as step 5 does. A review cannot wait, so where a worker would be
 #   queued it runs on the first account of that same ranking, the highest
-#   weekly score. When no account's quota could be read or the sizing step
-#   fails, it sizes again on each account's newest saved reading however old
-#   (up to a week; a window whose reset has passed counts as full) and starts
-#   where that pass would. Failing that it takes the account naming a
-#   launcher with the soonest standing planned-reset mark (as that pass read
-#   it, else by name when no pass ran), else stays on the most recent pick of
-#   any run, else takes that ranking's first account, else the first account
-#   naming a launcher; another pass holding the sizing lock for 30 s skips
-#   the saved pass. None of these fallbacks lands on an account whose reading
-#   shows no more of its week than the weekly reserve (out until its reset)
-#   while another account's does not. The record says which.
+#   weekly score. When no account's quota could be read (no reading up to a
+#   week old, last-known ones included) or the sizing step fails, it takes
+#   the account naming a launcher with the soonest standing planned-reset
+#   mark (as the pass read it, else by name when no pass ran), else stays on
+#   the most recent pick of any run, else takes that ranking's first
+#   account, else the first account naming a launcher. None of these
+#   fallbacks lands on an account whose reading shows no more of its week
+#   than the weekly reserve (out until its reset) while another account's
+#   does not. The record says which.
 #   The pick is state/worker-sizing/pipeline/<run> (account=, launcher=, ts=,
 #   fallback=, why=), written by atomic link so the first start of a run
 #   wins, and .last there names the most recent; picks older than a week are
@@ -128,10 +132,12 @@
 # (event start or queue: task, kind, model, effort, the class used, account,
 # why, the weekly score and scope the pick used, the estimate, every account's
 # reading, weekly score, standing planned-reset mark (planned_reset) and held
-# amount, skipped true for a start sizing could not run for, the running work
+# amount, skipped true for a start sizing could not run for, last_known true
+# when the account picked was sized on last-known figures, the running work
 # counted, and the sizing step's own time and printed lines; event pipeline:
 # the run, account, launcher, why, fallback true when quota could not be
-# read, and the same sizing fields when a pass ran). finish, which
+# read, last_known as for a start, and the same sizing fields when a pass
+# ran). finish, which
 # bin/fm-teardown.sh runs at cleanup for a task this script sized, appends the
 # actual: duration, the transcripts' tokens, weight and busy minutes, the
 # account's reading then, and whether a usage limit cut the task off
@@ -168,9 +174,6 @@ CHECK_SCRIPT="$STATE/$CHECK_ID.check.sh"
 QUEUED_EXIT=76
 # One file per no-mistakes run naming the account it picked (cmd_pipeline).
 PIPELINE_DIR="$STATE/worker-sizing/pipeline"
-# How old a saved reading the review fallback still sizes on: a week, past
-# which every window has reset.
-PIPELINE_SAVED_SECONDS=604800
 # How a review run is sized: the pipeline class of this model family and effort.
 PIPELINE_FAMILY=opus
 PIPELINE_EFFORT=high
@@ -184,6 +187,10 @@ PIPELINE_DONE_SECONDS=86400
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
 # shellcheck source=bin/fm-quota-axi-lib.sh
 . "$SCRIPT_DIR/fm-quota-axi-lib.sh"
+# The age past which a reading is last known (bin/fm-quota-axi-lib.sh
+# "Freshness"); a malformed FM_QUOTA_MAX_AGE makes bin/fm-quota.sh refuse
+# every read, so no reading is ever weighed against this fallback.
+QUOTA_MAX_AGE=$(fm_quota_max_age) || QUOTA_MAX_AGE=600
 # shellcheck source=bin/fm-claude-login-lib.sh
 . "$SCRIPT_DIR/fm-claude-login-lib.sh"
 # shellcheck source=bin/fm-planned-reset-lib.sh
@@ -207,13 +214,13 @@ now_ms() {
     printf '%s' "$(( $(date +%s) * 1000 ))"
   fi
 }
-# with_note <reading-json> <note-file>: an unmeasured reading takes
-# bin/fm-quota.sh's own reason (its first stderr line) when it gave one.
+# with_note <reading-json> <note-file>: an unmeasured or last-known reading
+# takes bin/fm-quota.sh's own reason (its first stderr line) when it gave one.
 with_note() {
   local note=
   [ ! -s "$2" ] || note=$(sed -n 's/^fm-quota: //p' "$2" | head -1)
   if [ -n "$note" ]; then
-    printf '%s' "$1" | jq -c --arg n "$note" 'if .measured == false then .why = $n else . end'
+    printf '%s' "$1" | jq -c --arg n "$note" 'if .measured == false or .trust == "last-known" then .why = $n else . end'
   else
     printf '%s' "$1"
   fi
@@ -296,7 +303,10 @@ JQ_MARK='
 # fm_planned_resets_json and $ids the names this account is known by (its id
 # and `root:<login folder>`): a standing planned-reset mark inflates the
 # weekly scores (quota_weekly owns how) and is kept as planned_reset, while
-# five, week and fable stay the real figures every fit check reads.
+# five, week and fable stay the real figures every fit check reads. trust and
+# age are quota_trust's at $now against $maxAge (fm_quota_max_age): a
+# last-known reading is measured, ranked below every measured one. $now is
+# the wall clock bin/fm-quota.sh aged the reading by, never FM_SIZE_NOW.
 # shellcheck disable=SC2016  # jq program text: its $names are jq variables.
 JQ_READING="$JQ_DEFS$FM_QUOTA_ROW_JQ$FM_QUOTA_WEEKLY_JQ$JQ_MARK"'
   def left($w):
@@ -313,7 +323,8 @@ JQ_READING="$JQ_DEFS$FM_QUOTA_ROW_JQ$FM_QUOTA_WEEKLY_JQ$JQ_MARK"'
   else
     [$row.quotaSemantics.effectiveAvailability[]? | select(.runway.status == "exhausted_now") | .scope] as $gone |
     quota_planned_reset($marks; $row; $ids) as $mark |
-    {measured: true, five: win($row; "five_hour"; false),
+    quota_trust($row; $now; $maxAge) as $t |
+    {measured: true, trust: $t.trust, age: $t.age, five: win($row; "five_hour"; false),
      week: win($row; "seven_day"; ($gone | index("all_models")) != null),
      fable: win($row; "model:fable"; ($gone | index("model:fable")) != null),
      weekly: ([$row.quotaSemantics.effectiveAvailability[]? | select(type == "object" and (.scope | type) == "string")
@@ -410,15 +421,16 @@ JQ_DECIDE="$JQ_DEFS"'
         if .unreported then " | \(.limit) not reported, unchecked"
         elif .unsized then " | \(.limit) \(.left | r1)% left, unsized"
         else " | \(.limit) \(.left | r1)-\(.held | r1) held-\(.reserve) reserve, needs \(.need | r1)\(if .rate == "weekly" then " (weekly rate)" else "" end): \(if .ok then "ok" else "short" end)" end] | join("")) +
+       (if $e.reading.trust == "last-known" then " | last known, \((($e.reading.age // 0) / 60) | floor) min old" else "" end) +
        " | \($e.running) running | weekly score \($e.weekly | sp)\(if $e.weekly.scope then " (\($e.weekly.scope))" else "" end)"
        + (if $e.weekly.inflated then ", inflated by a planned reset" else "" end) end);
-  # A saved reading (size_job with SIZE_SAVED=true) may predate a reset: the
-  # window it shows has since refilled.
-  [$acc[] | (if $saved and .reading.measured then .reading |= after(.; $now) else . end) | evaluate(.)] as $ev |
-  # Highest known weekly score first, unknown after every known one, a tie by
-  # soonest weekly reset.
+  [$acc[] | evaluate(.)] as $ev |
+  # Measured figures before last-known ones; within each, highest known
+  # weekly score first, unknown after every known one, a tie by soonest
+  # weekly reset.
   ($ev | map(select(.measured))
-       | sort_by([(if .weekly.value == null then 1 else 0 end), -(.weekly.value // 0), (.reading.week.reset // 9999999999)])) as $measured |
+       | sort_by([(if .reading.trust == "last-known" then 1 else 0 end),
+                  (if .weekly.value == null then 1 else 0 end), -(.weekly.value // 0), (.reading.week.reset // 9999999999)])) as $measured |
   # Accounts that could not be measured: a standing planned-reset mark first,
   # the soonest planned reset first, then the rest in the order of the file.
   ($ev | map(select(.measured | not))
@@ -438,7 +450,11 @@ JQ_DECIDE="$JQ_DEFS"'
         (if $fit[0].weekly.value == null then "weekly score unknown, no account that fits has a known one"
          else "highest weekly score of the accounts that fit, \($fit[0].weekly.value) on \($fit[0].weekly.scope)"
            + (if $fit[0].weekly.inflated then ", inflated by a planned reset (bin/fm-planned-reset.sh list)" else "" end) end) +
-        (if $fit[0].weekly.value != null and ($fit | length) > 1 and $fit[1].weekly.value == $fit[0].weekly.value then "; tied, soonest weekly reset" else "" end))}
+        (if $fit[0].weekly.value != null and ($fit | length) > 1 and $fit[1].weekly.value == $fit[0].weekly.value
+            and $fit[1].reading.trust == $fit[0].reading.trust then "; tied, soonest weekly reset" else "" end) +
+        (if $fit[0].reading.trust == "last-known" then
+           "; on last-known figures \(($fit[0].reading.age / 60) | floor) min old, as no account that fits has measured ones (\($fit[0].reading.why // "T3 did not read it again"))"
+         else "" end))}
    elif ($unmeasured | length) > 0 then
      {decision: "start", account: $unmeasured[0].id, warning: true,
       why: ("no measured account fits; \($unmeasured[0].id) could not be measured, starting there with a warning" +
@@ -811,11 +827,7 @@ size_job() {
     id=$(printf '%s' "$sel" | jq -r ".[$i].id")
     if account_root "$backend" "$id"; then
       printf '%s\n' "$ACCT_ROOT" > "$work/root.$i"
-      if [ "${SIZE_SAVED:-false}" = true ]; then
-        FM_QUOTA_MAX_AGE=$PIPELINE_SAVED_SECONDS fm_claude_login_read "$(cfg '.t3_home')" "$ACCT_ROOT" "$(cfg '.read_seconds')" "$work/q.$i.json" &
-      else
-        fm_claude_login_read "$(cfg '.t3_home')" "$ACCT_ROOT" "$(cfg '.read_seconds')" "$work/q.$i.json" &
-      fi
+      fm_claude_login_read "$(cfg '.t3_home')" "$ACCT_ROOT" "$(cfg '.read_seconds')" "$work/q.$i.json" &
     else
       printf '%s\n' "$ACCT_WHY" > "$work/why.$i"
     fi
@@ -835,7 +847,7 @@ size_job() {
       ids=$(mark_names "$id" "$root")
       if [ -s "$work/q.$i.json" ] && fm_quota_json_valid < "$work/q.$i.json" 2>/dev/null; then
         reading=$(jq -c --argjson marks "${marks:-[]}" --argjson ids "$ids" \
-          "$JQ_READING" "$work/q.$i.json" 2>/dev/null) ||
+          --argjson now "$(date +%s)" --argjson maxAge "$QUOTA_MAX_AGE" "$JQ_READING" "$work/q.$i.json" 2>/dev/null) ||
           reading='{"measured":false,"why":"cannot read the quota-axi snapshot"}'
       elif command -v quota-axi >/dev/null 2>&1; then
         reading='{"measured":false,"why":"quota-axi could not measure it"}'
@@ -853,7 +865,7 @@ size_job() {
   gather_running "$backend" "$task" "$accounts" > "$work/running.json"
 
   out=$(jq -c -n --argjson cfg "$CFG_JSON" --argjson acc "$accounts" --argjson run "$(cat "$work/running.json")" \
-    --argjson now "$started" --arg explicit "$explicit" --argjson saved "${SIZE_SAVED:-false}" \
+    --argjson now "$started" --arg explicit "$explicit" \
     --argjson req "$(jq -c -n --arg k "$kind" --arg f "$family" --arg e "$eff" --arg m "$model" '{kind: $k, family: $f, effort: $e, model: $m}')" \
     "$JQ_DECIDE" 2>&1)
   rc=$?
@@ -948,6 +960,7 @@ cmd_pick() {
     {event: $event, ts: $ts, task: $task, kind: $kind, model: $model, family: $family, effort: $effort, backend: $backend,
      decision: .decision.decision, account: .decision.account, why: .decision.why, weekly: (.decision.weekly // null),
      warning: (.decision.warning // false),
+     last_known: (.decision.account as $a | any(.accounts[]; .id == $a and .reading.trust == "last-known")),
      at: (.decision.at // null), estimate: .estimate,
      '"$JQ_SIZED"', lines: $nlines}')" ||
     echo "warning: could not append the worker sizing record to $RECORDS" >&2
@@ -1102,7 +1115,7 @@ cmd_pipeline() {
   fi
   load_config
   [ "$(cfg '[.accounts[] | select(.pipeline_launcher)] | length')" -gt 0 ] || return 1
-  local account='' why='' fallback=false sized=0 locked=0 ranked='' measured decision='' launcher saved=0 candidate=''
+  local account='' why='' fallback=false sized=0 locked=0 ranked='' measured decision='' launcher candidate=''
   mkdir -p "$(dirname "$LOCK")"
   # shellcheck source=bin/fm-wake-lib.sh
   . "$SCRIPT_DIR/fm-wake-lib.sh"
@@ -1148,39 +1161,15 @@ cmd_pipeline() {
   fi
   if [ -z "$account" ]; then
     fallback=true
-    # Quota could not be read now: size again on the saved readings, however
-    # old, so the fallback never lands blind on an account they show out.
-    if [ "$locked" = 1 ] && SIZE_SAVED=true size_job "$(pipeline_backend)" "$run" pipeline "$PIPELINE_FAMILY" "$PIPELINE_FAMILY" "$PIPELINE_EFFORT" '' '.pipeline_launcher != null' \
-      && [ "$(printf '%s' "$SIZE_OUT" | jq '[.accounts[] | select(.measured)] | length')" -gt 0 ]; then
-      sized=1 saved=1
-      ranked=$(printf '%s' "$SIZE_OUT" | jq -r '.ranked[0] // empty')
-      if [ "$(printf '%s' "$SIZE_OUT" | jq -r '.decision.decision')" = start ]; then
-        account=$(printf '%s' "$SIZE_OUT" | jq -r '.decision.account')
-        why="$why; on saved readings up to a week old, $(printf '%s' "$SIZE_OUT" | jq -r '.decision.why')"
-      fi
-    fi
-    if [ -n "$account" ]; then
-      :
-    elif candidate=$(first_marked "$sized") && [ -n "$candidate" ]; then
+    if candidate=$(first_marked "$sized") && [ -n "$candidate" ]; then
       account=$candidate
       why="$why; a standing planned reset puts $account first (the soonest; bin/fm-planned-reset.sh list)"
-    elif [ -z "$no_recent" ] && [ -n "$(launcher_of "$RECENT_ACCOUNT")" ] \
-      && { [ "$saved" = 0 ] || ! sized_out_accounts | grep -Fqx -- "$RECENT_ACCOUNT"; }; then
+    elif [ -z "$no_recent" ] && [ -n "$(launcher_of "$RECENT_ACCOUNT")" ]; then
       account=$RECENT_ACCOUNT
       why="$why; staying on the most recent pick, $RECENT_ACCOUNT, from run $RECENT_RUN"
     else
-      [ "$saved" = 0 ] || candidate=$(first_not_out)
-      if [ "$saved" = 1 ] && [ -z "$candidate" ]; then
-        account=${ranked:-$(cfg '[.accounts[] | select(.pipeline_launcher) | .id] | first')}
-        why="$why; every account's saved reading shows its week out, so $account"
-      else
-        account=${candidate:-${ranked:-$(cfg '[.accounts[] | select(.pipeline_launcher) | .id] | first')}}
-        if [ -z "$no_recent" ] && [ -n "$(launcher_of "$RECENT_ACCOUNT")" ]; then
-          why="$why; the most recent pick, $RECENT_ACCOUNT, is out of its week on its saved reading, so $account"
-        else
-          why="$why; no earlier pick to stay on, so $account"
-        fi
-      fi
+      account=${ranked:-$(cfg '[.accounts[] | select(.pipeline_launcher) | .id] | first')}
+      why="$why; no earlier pick to stay on, so $account"
     fi
   fi
   launcher=$(launcher_of "$account")
@@ -1190,7 +1179,8 @@ cmd_pipeline() {
         --argjson fallback "$fallback" --arg family "$PIPELINE_FAMILY" --arg effort "$PIPELINE_EFFORT" --argjson ms "$SIZE_MS" '
         {event: "pipeline", ts: $ts, run: $run, kind: "pipeline", family: $family, effort: $effort,
          decision: (.decision.decision // null), account: $account, launcher: $launcher, why: $why, fallback: $fallback,
-         weekly: (.decision.weekly // null), warning: (.decision.warning // false), estimate: (.estimate // null)}
+         weekly: (.decision.weekly // null), warning: (.decision.warning // false), estimate: (.estimate // null),
+         last_known: any(.accounts[]?; .id == $account and .reading.trust == "last-known")}
         + (if .class then {'"$JQ_SIZED"'} else {} end)' > "$PIPELINE_DIR/.record.$$" 2>/dev/null &&
       append_record "$(cat "$PIPELINE_DIR/.record.$$")"
     rm -f -- "${PIPELINE_DIR:?}/.record.$$"
@@ -1231,7 +1221,7 @@ cmd_finish() {
     if [ -n "$work" ]; then
       if fm_claude_login_read "$(cfg '.t3_home // ""')" "$root" 15 "$work/q.json"; then
         reading=$(jq -c --argjson marks "$(fm_planned_resets_json "$CONFIG" "$(cfg '.t3_home // ""')" 2>/dev/null)" \
-          --argjson ids "$(mark_names "$account" "$root")" \
+          --argjson ids "$(mark_names "$account" "$root")" --argjson now "$(date +%s)" --argjson maxAge "$QUOTA_MAX_AGE" \
           "$JQ_READING" "$work/q.json" 2>/dev/null) || reading='{"measured":false,"why":"cannot read the snapshot"}'
       else
         reading='{"measured":false,"why":"quota-axi could not measure it"}'

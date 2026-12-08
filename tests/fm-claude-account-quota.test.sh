@@ -120,6 +120,21 @@ test_two_accounts_print_their_own_rows() {
   pass "each declared account prints its own quota row, read from its own login's T3 reading"
 }
 
+test_a_last_known_reading_says_so() {
+  local out f
+  new_case last-known
+  account "$CASE/a" 70 0.2
+  account "$CASE/b" 60 0.5
+  printf '%s\n%s\n' "$CASE/a" "$CASE/b" > "$HOME_DIR/config/claude-accounts"
+  # T3 last read account b an hour ago and cannot read it again.
+  f="$CASE/user-home/.t3/caches/b.json"
+  jq --arg at "$(jq -nr 'now - 3600 | floor | todate')" '.usageLimits.checkedAt = $at' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+  out=$(run_tool)
+  assert_contains "$out" "row: $CASE/a  root=$CASE/a  scope=all_models  status=known  remaining=70%  weeklyScore=0.2  runway=through_reset" "a measured row carries no flag"
+  assert_contains "$out" "row: $CASE/b  root=$CASE/b  scope=all_models  status=known  remaining=60%  weeklyScore=0.5  trust=last-known age=36" "a last-known row keeps its figures and says how old they are"
+  pass "a row on figures T3 could not read again is printed with its trust and age"
+}
+
 test_the_model_scope_is_printed() {
   local out
   new_case model
@@ -249,6 +264,7 @@ test_absent_or_malformed_lists_refuse() {
 }
 
 test_two_accounts_print_their_own_rows
+test_a_last_known_reading_says_so
 test_the_model_scope_is_printed
 test_exhausted_and_unreadable_accounts_print_facts
 test_the_read_timeout_is_honored

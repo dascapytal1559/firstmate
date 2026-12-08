@@ -12,7 +12,7 @@
 # `ordinary`: the reading T3 keeps for the T3 instance of that runner whose
 # login folder is <root>, so each row is that account's own quota and never
 # another's, and nothing asks the vendor. A root no T3 instance reads, or whose
-# reading is too old, is reported unmeasured with bin/fm-quota.sh's own reason
+# reading is over a week old, is reported unmeasured with bin/fm-quota.sh's own reason
 # (its first stderr line). fm-quota.sh exits nonzero when it cannot answer the
 # provider yet still prints a valid snapshot naming that state; such a
 # snapshot is kept, so the account is reported unmeasured with that reason
@@ -29,11 +29,14 @@
 # Output (stdout, TOON-style block), one or more lines per declared entry in
 # file order:
 #   <harness>-account-quota:
-#     row: <entry>  root=<dir>  scope=<scope>  status=..  remaining=..%  weeklyScore=..  [inflated=planned-reset]  runway=..  usableRunwaySeconds=..  confidence=..
+#     row: <entry>  root=<dir>  scope=<scope>  status=..  remaining=..%  weeklyScore=..  [inflated=planned-reset]  [trust=last-known age=<n>s]  runway=..  usableRunwaySeconds=..  confidence=..
 #     row: <entry>  root=<dir>  uncertainty: <why this account is not fully measured>
 #   inflated=planned-reset: the weekly score counts an extra week for a
 #   standing planned-reset mark on that Claude account (bin/fm-planned-reset.sh);
 #   remaining= stays the real figure.
+#   trust=last-known: T3 could not read the account again, so the figures are
+#   that old (bin/fm-quota-axi-lib.sh "Freshness"); rank it below every
+#   measured row.
 #   usableRunwaySeconds is that scope's own runway time from the same snapshot,
 #   printed whenever quota-axi reports it and always for projected_exhaustion,
 #   where `-` means the snapshot gave no finite time. confidence is the
@@ -99,8 +102,10 @@ fm_account_quota_report() {
       error="quota-axi could not read this account"
     fi
     # fm-quota.sh's own reason (no T3 instance reads this login, or its
-    # reading is too old) explains an unmeasured account best.
-    note=$(sed -n 's/^fm-quota: //p' "$work/note" | head -1)
+    # reading is over a week old) explains an unmeasured account best; its
+    # other notes (a last-known or rolled-forward reading) leave the row
+    # measured.
+    note=$(sed -n 's/^fm-quota: \(.*reported unknown\)$/\1/p' "$work/note" | head -1)
     [ -z "$note" ] || error=$note
     if [ -n "$error" ]; then
       jq -cn --arg account "$entry" --arg root "$root" --arg error "$error" '{account: $account, root: $root, error: $error}'
@@ -113,7 +118,8 @@ fm_account_quota_report() {
     }
   done <<< "$listed"
 
-  jq -rs --arg model "$model" --arg provider "$harness" --argjson marks "${marks:-[]}" --arg home "${HOME:-}" "$FM_QUOTA_WEEKLY_JQ"'
+  jq -rs --arg model "$model" --arg provider "$harness" --argjson marks "${marks:-[]}" --arg home "${HOME:-}" \
+    --argjson now "$(date +%s)" --argjson maxAge "$(fm_quota_max_age || printf 600)" "$FM_QUOTA_WEEKLY_JQ"'
     def flat: tostring | gsub("[\t\r\n]"; " ");
     def show($value): ($value // "-") | flat;
     def bare($m): ($m | split("/") | last);
@@ -133,12 +139,14 @@ fm_account_quota_report() {
           applicable($row) as $rows |
           (.root | rtrimstr("/") | if . == "\($home)/.\($provider)" then "" else . end) as $root |
           quota_planned_reset($marks; $row; [.account, "root:" + $root]) as $mark |
+          quota_trust($row; $now; $maxAge) as $t |
           (if (["known", "partial"] | index($row.quotaSemantics.status)) == null then
             "\($head)  uncertainty: quota \(show($row.quotaSemantics.status))\(if $row.state.status then " (\($row.state.status | flat): \(show($row.state.error)))" else "" end)"
            else empty end),
           (if ($rows | length) == 0 then "\($head)  uncertainty: no applicable quota scope" else empty end),
           ($rows[] | "\($head)  scope=\(.scope | flat)  status=\(show(.status))  remaining=\(show(.effectivePercentRemaining))%  weeklyScore=\(show(quota_weekly($row; .; $mark).value))"
             + (if quota_weekly($row; .; $mark).inflated then "  inflated=planned-reset" else "" end)
+            + (if $t.trust == "last-known" then "  trust=last-known age=\($t.age)s" else "" end)
             + "  runway=\(show(.runway.status))"
             + (if .runway.usableRunwaySeconds != null or .runway.status == "projected_exhaustion"
                then "  usableRunwaySeconds=\(show(.runway.usableRunwaySeconds))" else "" end)

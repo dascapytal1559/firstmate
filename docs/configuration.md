@@ -2072,7 +2072,8 @@ Each relaunch installs a fresh worker extension with the home's current list, so
 ## Quota readings from T3
 
 Every FirstMate quota read answers from the usage readings T3 Code already keeps, so no vendor's limits are fetched twice.
-T3 Code reads each provider instance's usage limits on its own, about every five minutes, and saves the latest reading in its data folder.
+T3 Code reads each provider instance's usage limits on its own, about every five minutes while the Mac is in use, and saves the latest reading in its data folder.
+It pauses those reads while the screen is locked, so FirstMate asks for a fresh one when it needs it, as below.
 [`bin/fm-quota.sh`](../bin/fm-quota.sh) turns those saved readings into one quota-axi snapshot and runs quota-axi on it, so quota-axi still computes `spendPriority`, runway, pace, and its compact output without asking a vendor itself.
 `bin/fm-quota.sh weekly` prints the weekly score of every scope from the same readings, the number every spawn-time ranking compares; `quota_weekly` in [`bin/fm-quota-axi-lib.sh`](../bin/fm-quota-axi-lib.sh) owns the score, and a [planned reset](#planned-resets-configclaude-planned-resets) marks an inflated one.
 Dispatch intake, typed dispatch resolution, [worker sizing](#worker-sizing-configworker-sizingjson), the [Fable quota floor](#fable-quota-floor-configfable-quota-floor), the account quota tools, [lane capacity](#lane-capacity-configlane-capacity), the quota process-event source, and the [usage warner](#local-claude-usage-warner-configusage-warner) all read through it.
@@ -2089,11 +2090,18 @@ Which readings count:
 - `bin/fm-quota.sh --instance <id>` or `--login claude:<dir>` reads one account; its header owns every option.
 
 Each reading keeps its real age, shown in quota-axi's output as `reused` and `last refreshed <time>`.
-A reading older than `FM_QUOTA_MAX_AGE` seconds (default 600, two missed T3 refreshes), one T3 marked unavailable, one whose windows cannot be named, and one with a window whose reset time has passed or cannot be read are left out, each on its own, so the provider's other accounts still answer.
-quota-axi then reports that account unavailable (`not_in_snapshot`), never as a fresh figure, and a `fm-quota: <reason>` line on standard error says why.
-When T3 Code is not running, its readings age past the limit and every provider becomes unknown.
-There is no fallback to a live vendor read: an unknown reading stays unknown, and each reader handles it as it handles any account it cannot measure.
-quota-axi computes pace at its own clock, so the pace of a kept reading is up to that age limit behind.
+When a reading it needs is missing or older than `FM_QUOTA_MAX_AGE` seconds (default 600, two missed T3 refreshes), `bin/fm-quota.sh` first asks T3 to read those accounts again, through the T3 Code fork's on-demand read, which works while the screen is locked; a fresh reading asks nothing.
+The ask waits at most `FM_QUOTA_REFRESH_SECONDS` (default 17), inside worker sizing's 20-second read.
+Every reading then has one of three trust levels, which [`bin/fm-quota-axi-lib.sh`](../bin/fm-quota-axi-lib.sh) "Freshness" owns:
+
+- **Measured**: taken within the limit.
+- **Last known**: still older after the ask, because T3 is not running, FirstMate is not signed in to it, or its read failed, up to a week old. Its figures are kept and used for ranking and fit, but every picker ranks it below every measured account, and a `fm-quota: ... used as last known` line on standard error gives its age and why T3 did not read it again.
+- **Unknown**: no reading, or one over a week old. quota-axi reports that account unavailable (`not_in_snapshot`), never as a figure, and a `fm-quota: <reason>; reported unknown` line says why.
+
+A window whose reset has passed since T3 read it counts as a fresh window (none of it used, its reset moved on by whole window lengths), and a line says so.
+A reading T3 marked unavailable for any reason but a failed read, one whose windows cannot be named, and one with a window whose reset passed with no length to roll it by, or whose reset cannot be read, are left out, each on its own, so the provider's other accounts still answer.
+There is no fallback to a live vendor read: T3 is the only reader, and each reader handles an unknown account as it handles any account it cannot measure.
+quota-axi computes pace at its own clock, so the pace of a kept reading is as far behind as its age.
 
 Known limits:
 
@@ -2242,7 +2250,8 @@ The refusal names the account, each figure and its floor, and the two ways forwa
 - point the spawn at another account: map `claude` to another instance in `config/t3code-instances` on T3 Code, or pass another `--account` entry or pin on a pane backend;
 - with the captain's word to start anyway, pass `--fable-floor-override <reason>`, which skips the check for that launch and records `fable_floor_override=<reason>` in the task record.
 
-An account that cannot be measured, such as a login no T3 instance reads, a reading that is too old or that T3 marked unavailable, a missing Fable or weekly window, or T3 settings that cannot be read, does not block.
+The check reads [last-known](#quota-readings-from-t3) figures like measured ones.
+An account that cannot be measured, such as a login no T3 instance reads, a reading over a week old or that T3 marked unavailable, a missing Fable or weekly window, or T3 settings that cannot be read, does not block.
 The launch proceeds, prints `warning: Fable quota floor not checked, starting anyway: <reason>`, and records that reason as `fable_floor_uncertain=` in the task record.
 quota-axi stays data-only and firstmate still judges eligibility at intake; this floor is a backstop for the case where that judgement was skipped or stale.
 
@@ -2276,7 +2285,7 @@ The file is local, gitignored, and not inherited into secondmate homes.
 | `classes` | per kind (`ship`, `scout`, `pipeline`), model family and effort: the 75th and 90th percentile cost in weight units (list-price dollars of everything but cache reads) and the 90th percentile busy minutes |
 | `fallback` | the class used when neither the exact class nor the same model and effort exists; default ship opus high, which must be listed |
 | `reserve` | points kept free on the 5-hour window (default 10) and the week and Fable allowance (default 2) |
-| `read_seconds` | how long one quota read may take (default 20); how old a reading may be is `FM_QUOTA_MAX_AGE` under [Quota readings from T3](#quota-readings-from-t3), and a leftover `max_age_seconds` key is ignored |
+| `read_seconds` | how long one quota read may take (default 20); the age past which T3 is asked to read again is `FM_QUOTA_MAX_AGE` under [Quota readings from T3](#quota-readings-from-t3), and a leftover `max_age_seconds` key is ignored |
 | `queue_notice_minutes`, `pending_minutes` | the wait after which the captain hears of a queued start (default 60), and how long a just-picked start is counted before its task record exists (default 15) |
 | `default_model`, `default_effort`, `prices`, `t3_home` | the family and effort a `default` model or effort is sized as (opus, high), per-family list prices per million input and output tokens, and T3's data folder as for the [Fable quota floor](#fable-quota-floor-configfable-quota-floor) |
 | `quota_axi_path` | the quota-axi that computes from T3's readings, when the caller's PATH may lack it, as the no-mistakes daemon's can; default quota-axi on PATH |
@@ -2302,6 +2311,7 @@ The start goes to the fitting account with the highest weekly score on its limit
 The weekly score is the share of the week's allowance left over the share of the week left, times a weight that grows toward the reset: 1 at a fresh week, 2 with a day to go, and 10 inside the last 24 hours.
 It is taken over the week alone; the 5-hour window only decides whether the job fits now, never which account ranks first.
 A fresh, untouched week is measured (about 1), and an account whose weekly score is unknown (an unmeasurable week) ranks after every measured one; a tie goes to the account whose week resets soonest.
+An account on [last-known](#quota-readings-from-t3) figures is sized and ranked the same way but only after every account with measured figures, and its line, the decision and the record (`last_known`) say so.
 The last day's weight never piles more work on an account than it holds: a job starts only where it fits on the real figures, counting what the account's running workers still need and the reserve.
 A [planned reset](#planned-resets-configclaude-planned-resets) inflates an account's score on purpose.
 `quota_weekly` in [`bin/fm-quota-axi-lib.sh`](../bin/fm-quota-axi-lib.sh) owns the score and why it departs from quota-axi's.

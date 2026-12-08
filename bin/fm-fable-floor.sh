@@ -37,7 +37,7 @@
 #   exit 0, `uncertain: <why>` on stdout
 #                            the account could not be measured (no quota-axi,
 #                            a failed or invalid read, no T3 reading of that
-#                            login young enough, with fm-quota.sh's reason, no
+#                            login within a week, with fm-quota.sh's reason, no
 #                            claude row, no Fable or weekly window, unreadable
 #                            T3 settings); the launch proceeds and the caller
 #                            records the line.

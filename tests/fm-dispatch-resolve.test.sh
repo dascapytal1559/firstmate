@@ -1761,6 +1761,19 @@ assert_contains "$out" 'candidate: claude:opus  provider=claude  scope=all_model
 assert_contains "$out" 'candidate: cursor:cursor-grok-4.6-high  provider=cursor  scope=all_models  remaining=91%  weeklyScore=1.755  runway=through_reset  -> eligible' "another provider is never inflated"
 pass "a planned reset inflates the marked Claude account's weekly score and names it"
 
+# --- a last-known reading ranks below measured ones --------------------------------
+reset_log
+LAST_KNOWN="$TMP_ROOT/last-known.json"
+# The same figures, but T3 could not read claude again for an hour: its
+# higher weekly score (2.5017) now ranks below cursor's measured 1.755.
+jq --arg at "$(jq -nr 'now - 3600 | floor | todate')" '(.providers[] | select(.provider == "claude")) |= (.state.refreshedAt = $at)' \
+  "$FIVE_HOUR" > "$LAST_KNOWN"
+write_response "$RESPONSE" default 0.88
+TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$LAST_KNOWN" run code out err "$BRIEF"
+assert_contains "$out" 'candidate: claude:opus  provider=claude  scope=all_models  remaining=79%  weeklyScore=2.5017  runway=projected_exhaustion  trust=last-known age=36' "the last-known candidate says so with its age"
+assert_contains "$out" "  profile: --harness 'cursor' --model 'cursor-grok-4.6-high'" "a measured candidate outranks a last-known one with a higher score"
+pass "a candidate on last-known figures ranks below every measured one, and says so"
+
 # --- genuine tie escalates ---------------------------------------------------------
 reset_log
 TIE="$TMP_ROOT/tie.json"

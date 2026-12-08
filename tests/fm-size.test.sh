@@ -508,17 +508,46 @@ test_unmeasured_account_proceeds_with_a_warning() {
   pass "when no measured account fits, an account that could not be measured is used with a warning"
 }
 
-# all_stale_case <name>: the start of 7 Dec (la-review-fixes-1207) as a
-# fixture: three accounts in the file's order claudeThird, claudeSecond,
-# claudeAgent, each with room, and every T3 reading 11 minutes old, so none
-# can be measured.
+# all_stale_case <name> [seconds]: the start of 7 Dec (la-review-fixes-1207)
+# as a fixture: three accounts in the file's order claudeThird, claudeSecond,
+# claudeAgent, each with room, and every T3 reading that old (default eight
+# days, past the last-known week, so none can be measured; 7 Dec's were 11
+# minutes old).
 all_stale_case() {
   new_case "$1"
   sizing_config "[{\"id\":\"$CASE/claudeThird\",\"plan\":\"big\"},{\"id\":\"$CASE/claudeSecond\",\"plan\":\"big\"},{\"id\":\"$CASE/claudeAgent\",\"plan\":\"big\"}]"
   account "$CASE/claudeThird" - 0 90 120
   account "$CASE/claudeSecond" - 0 60 71
   account "$CASE/claudeAgent" - 0 40 47
-  stale_readings 660
+  stale_readings "${2:-691200}"
+}
+
+test_eleven_minute_old_figures_rank_as_last_known() {
+  local out rc
+  all_stale_case last-known 660
+  # 7 Dec's start: every reading 11 minutes old and T3 unable to read again.
+  # The figures still rank: claudeAgent's 40% with two days to go scores
+  # highest, where the file's order once put the worker on claudeThird.
+  out=$(run_tool pick --task lk-0 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "a start on last-known figures goes ahead: $(cat "$CASE/err")"
+  assert_equals "$CASE/claudeAgent" "$out" "the highest weekly score on last-known figures gets the start"
+  assert_contains "$(cat "$CASE/err")" "sizing: $CASE/claudeThird (big) | 5h not reported, unchecked | week 90-0 held-2 reserve, needs 0.6: ok | last known, 11 min old" "each line says its figures are last known and how old"
+  assert_contains "$(cat "$CASE/err")" "on last-known figures 11 min old, as no account that fits has measured ones (claude on T3 instance claudeAgent: T3 reading is 11m old, over the 10m limit; T3 was not asked to read it again: FirstMate is not signed in to T3 (no config/t3code-token); used as last known)" \
+    "the decision says the figures were last known, how old, and why"
+  [ "$(last_record | jq -r '[.decision, .warning, .last_known] | join(" ")')" = "start false true" ] ||
+    fail "the record keeps a plain start flagged last known: $(last_record | jq -c '{decision, warning, last_known}')"
+  [ "$(last_record | jq -r '[.accounts[].reading | "\(.trust) \(.age >= 660)"] | unique | join(",")')" = "last-known true" ] ||
+    fail "each account's reading is flagged last known with its age: $(last_record | jq -c '[.accounts[].reading | {trust, age}]')"
+
+  # One account read again: its measured figures go first, though its score
+  # is lower than the last-known ones.
+  account "$CASE/claudeThird" - 0 90 120
+  out=$(run_tool pick --task lk-1 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err")
+  assert_equals "$CASE/claudeThird" "$out" "a last-known account outranked a measured one: $(cat "$CASE/err")"
+  [ "$(last_record | jq -r '.last_known')" = false ] || fail "a measured pick is flagged last known"
+  [ "$(sed -n 's|^sizing: .*/\([A-Za-z]*\) (big) .*|\1|p' "$CASE/err" | tr '\n' ' ')" = "claudeThird claudeAgent claudeSecond " ] ||
+    fail "the lines rank measured first, then last known by weekly score: $(cat "$CASE/err")"
+  pass "figures T3 could not read again rank as last known, below measured ones, flagged in the lines and the record"
 }
 
 test_no_account_measured_still_honours_planned_resets() {
@@ -527,7 +556,7 @@ test_no_account_measured_still_honours_planned_resets() {
   # With no mark the file's order decides, as it did on 7 Dec.
   out=$(run_tool pick --task stale-0 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
   expect_code 0 "$rc" "an unmeasured start does not block: $(cat "$CASE/err")"
-  assert_contains "$(cat "$CASE/err")" "sizing: $CASE/claudeThird (big) | not measured: claude on T3 instance claudeThird: T3 reading is 11m old, over the 10m limit; reported unknown" "each account names the stale reading"
+  assert_contains "$(cat "$CASE/err")" "sizing: $CASE/claudeThird (big) | not measured: claude on T3 instance claudeThird: T3 reading is 8d old, over the 7d last-known limit;" "each account names the stale reading"
   assert_equals "$CASE/claudeThird" "$out" "with no mark, the first account in the file"
 
   # The captain's marks on accounts one and two: the soonest planned reset
@@ -537,7 +566,7 @@ test_no_account_measured_still_honours_planned_resets() {
   out=$(run_tool pick --task stale-1 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
   expect_code 0 "$rc" "an unmeasured start does not block: $(cat "$CASE/err")"
   assert_equals "$CASE/claudeAgent" "$out" "the start went to an unmarked account while marks stand"
-  assert_contains "$(cat "$CASE/err")" "sizing: $CASE/claudeSecond (big) | not measured: claude on T3 instance claudeSecond: T3 reading is 11m old, over the 10m limit; reported unknown | planned reset standing, its week resets" "a marked account's line names its mark"
+  assert_contains "$(cat "$CASE/err")" "reported unknown | planned reset standing, its week resets" "a marked account's line names its mark"
   assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/claudeAgent - no measured account fits; $CASE/claudeAgent could not be measured, starting there with a warning; a standing planned reset puts it first of the accounts that could not be measured (the soonest: its week resets $(jq -nr --argjson t "$((NOW + 47 * 3600))" '$t | todate'); bin/fm-planned-reset.sh list)" "the decision line says the mark chose it"
   [ "$(last_record | jq -r '[.decision, .warning, (.why | test("standing planned reset"))] | join(" ")')" = "start true true" ] ||
     fail "the record keeps the start, the warning and why: $(last_record | jq -c '{decision, warning, why}')"
@@ -890,18 +919,19 @@ test_pipeline_falls_back_and_never_stops_a_review() {
   pass "a review never waits or stops: no room runs on the highest-ranked account, unreadable quota stays on the most recent pick"
 }
 
-# stale_readings [seconds]: age every saved T3 reading in the case by that
-# many seconds (default an hour), past bin/fm-quota.sh's limit, as on 7 Dec
-# when the readings were hours old.
+# stale_readings [seconds] [instance]: age every saved T3 reading in the case
+# (or that one instance's) by that many seconds (default an hour), past
+# bin/fm-quota.sh's limit, as on 7 Dec when the readings were hours old. No
+# T3 is signed in here, so each stays last known.
 stale_readings() {
   local f at
   at=$(jq -nr --argjson s "${1:-3600}" 'now - $s | strftime("%Y-%m-%dT%H:%M:%S.000Z")')
-  for f in "$T3_FIX"/caches/*.json; do
+  for f in "$T3_FIX"/caches/${2:-*}.json; do
     jq --arg at "$at" '.usageLimits.checkedAt = $at' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
   done
 }
 
-test_pipeline_fallback_never_lands_on_an_account_known_out() {
+test_pipeline_sizes_on_last_known_figures_and_never_lands_on_an_account_known_out() {
   local rec
   pipeline_case pipeline-out
   # As on 7 Dec: the night's reviews went to a1, which then ran out of its week.
@@ -910,33 +940,28 @@ test_pipeline_fallback_never_lands_on_an_account_known_out() {
   launch "$CASE/nm/worktrees/repo/01RUNA"
   assert_equals "a1 " "$(tail -1 "$CASE/launched")" "the first run picks a1"
 
-  # Every reading is now an hour old; a1's last one shows its week gone.
+  # Every reading is now an hour old and T3 cannot read again; a1's last one
+  # shows its week gone. The review is sized on those last-known figures.
   account "$CASE/a1" 90 300 1 48 - 0.9
   account "$CASE/a2" - 0 60 48 - 0.2
   stale_readings
   launch "$CASE/nm/worktrees/repo/01RUNB"
-  assert_equals "a2 " "$(tail -1 "$CASE/launched")" "a rerun with stale readings fell back onto the account they show out"
+  assert_equals "a2 " "$(tail -1 "$CASE/launched")" "a rerun on last-known readings landed on the account they show out"
   rec=$(pipeline_records | tail -1)
-  [ "$(printf '%s' "$rec" | jq -r .fallback)" = true ] || fail "the record does not mark the fallback: $rec"
-  assert_contains "$(printf '%s' "$rec" | jq -r .why)" "over the 10m limit" "the record does not say the fresh readings were too old"
-  assert_contains "$(printf '%s' "$rec" | jq -r .why)" "on saved readings up to a week old, fits;" "the record does not say it sized on the saved readings"
+  [ "$(printf '%s' "$rec" | jq -r '[.fallback, .last_known, .decision] | join(" ")')" = "false true start" ] ||
+    fail "the record does not say it sized on last-known figures, not as a fallback: $rec"
+  assert_contains "$(printf '%s' "$rec" | jq -r .why)" "on last-known figures 60 min old, as no account that fits has measured ones (claude on T3 instance a2: T3 reading is 60m old, over the 10m limit" \
+    "the record does not say how old the figures were and why"
+  [ "$(printf '%s' "$rec" | jq -r '[.accounts[].reading.trust] | unique | join(" ")')" = last-known ] ||
+    fail "each account's reading is not flagged last known: $rec"
 
-  # Nothing fits on the saved readings either: still not the account that is out.
-  account "$CASE/a1" 90 300 1 48 - 0.9
+  # Nothing fits on them either: still not the account that is out.
+  account "$CASE/a1" 90 300 2 1 - 0.9
   account "$CASE/a2" - 0 3 48 - 0.2
   stale_readings
-  printf '01RUNA\n' > "$HOME_DIR/state/worker-sizing/pipeline/.last"
   launch "$CASE/nm/worktrees/repo/01RUNC"
-  assert_equals "a2 " "$(tail -1 "$CASE/launched")" "with nothing fitting, the fallback still stayed on the account that is out"
-  assert_contains "$(pipeline_records | tail -1 | jq -r .why)" "the most recent pick, $CASE/a1, is out of its week on its saved reading, so $CASE/a2" "the record does not say why it left the most recent pick"
-
-  # Every account out: the review still starts, and the record says so.
-  account "$CASE/a1" 90 300 1 48 - 0.9
-  account "$CASE/a2" - 0 2 48 - 0.2
-  stale_readings
-  mkdir -p "$CASE/nm/worktrees/repo/01RUND"
-  launch "$CASE/nm/worktrees/repo/01RUND"
-  assert_contains "$(pipeline_records | tail -1 | jq -r .why)" "every account's saved reading shows its week out" "the record does not say every account is out"
+  assert_equals "a2 " "$(tail -1 "$CASE/launched")" "with nothing fitting, the review started on the account that is out"
+  assert_contains "$(pipeline_records | tail -1 | jq -r .why)" "but $CASE/a1 has no more of its week than the reserve, so $CASE/a2" "the record does not say why it passed over the top account"
 
   # Fresh readings, nothing fits: the highest score is out, so the next one.
   # An hour from its reset, the reserve's 2% left ranks first (7 December's
@@ -947,7 +972,8 @@ test_pipeline_fallback_never_lands_on_an_account_known_out() {
   launch "$CASE/nm/worktrees/repo/01RUNE"
   assert_equals "a2 " "$(tail -1 "$CASE/launched")" "a review that cannot wait started on the account that is out"
   assert_contains "$(pipeline_records | tail -1 | jq -r .why)" "but $CASE/a1 has no more of its week than the reserve, so $CASE/a2" "the record does not say why it passed over the top account"
-  pass "a review's fallback sizes on saved readings when fresh ones are too old and never lands on an account they show out while another is not"
+  [ "$(pipeline_records | tail -1 | jq -r .last_known)" = false ] || fail "a pick on measured figures is flagged last known"
+  pass "a review sizes on last-known figures when T3 cannot read again, and never lands on an account they show out while another is not"
 }
 
 test_pipeline_fallback_honours_planned_resets() {
@@ -959,17 +985,16 @@ test_pipeline_fallback_honours_planned_resets() {
   launch "$CASE/nm/worktrees/repo/01RUNA"
   assert_equals "a1 " "$(tail -1 "$CASE/launched")" "the first run picks a1"
 
-  # Every reading 11 minutes old, as on 7 Dec, and a2 marked: sized on the
-  # saved readings, the mark ranks a2 first.
+  # Every reading 11 minutes old, as on 7 Dec, and a2 marked: on those
+  # last-known figures the mark ranks a2 first.
   mark a2 24
   stale_readings 660
   launch "$CASE/nm/worktrees/repo/01RUNB"
-  assert_equals "a2 " "$(tail -1 "$CASE/launched")" "on stale readings a review ignored the standing mark"
-  assert_contains "$(pipeline_records | tail -1 | jq -r .why)" "on saved readings up to a week old, fits; highest weekly score of the accounts that fit" "the record does not say it sized on the saved readings"
+  assert_equals "a2 " "$(tail -1 "$CASE/launched")" "on last-known readings a review ignored the standing mark"
+  assert_contains "$(pipeline_records | tail -1 | jq -r .why)" "fits; highest weekly score of the accounts that fit" "the record does not say it ranked the accounts"
   assert_contains "$(pipeline_records | tail -1 | jq -r .why)" "inflated by a planned reset" "the record does not name the mark"
 
-  # No reading at all, fresh or saved: the marked account goes before the
-  # most recent pick.
+  # No reading at all: the marked account goes before the most recent pick.
   printf '01RUNA\n' > "$HOME_DIR/state/worker-sizing/pipeline/.last"
   rm -f "$CASE/a1/quota.json" "$CASE/a2/quota.json"
   launch "$CASE/nm/worktrees/repo/01RUNC"
@@ -984,7 +1009,7 @@ test_pipeline_fallback_honours_planned_resets() {
   RUN_TMPDIR="$CASE/no-such-folder" launch "$CASE/nm/worktrees/repo/01RUND"
   assert_equals "a2 " "$(tail -1 "$CASE/launched")" "with no sizing pass a review ignored the standing mark"
   assert_contains "$(pipeline_records | tail -1 | jq -r .why)" "no scratch directory" "the record does not say sizing could not run"
-  pass "a review's fallbacks put an account with a standing planned reset first, with stale readings, no readings, or no sizing pass"
+  pass "a review's fallbacks put an account with a standing planned reset first, with last-known readings, no readings, or no sizing pass"
 }
 
 test_pipeline_runs_count_on_their_own_pick() {
@@ -1034,11 +1059,12 @@ test_running_work_is_counted
 test_pipeline_runs_count_on_the_launchers_account
 test_pipeline_run_picks_once_and_keeps_its_account
 test_pipeline_falls_back_and_never_stops_a_review
-test_pipeline_fallback_never_lands_on_an_account_known_out
+test_pipeline_sizes_on_last_known_figures_and_never_lands_on_an_account_known_out
 test_pipeline_fallback_honours_planned_resets
 test_pipeline_runs_count_on_their_own_pick
 test_fable_allowance_is_checked
 test_unmeasured_account_proceeds_with_a_warning
+test_eleven_minute_old_figures_rank_as_last_known
 test_no_account_measured_still_honours_planned_resets
 test_a_start_sizing_cannot_run_for_still_honours_planned_resets
 test_explicit_account_wins_and_is_recorded

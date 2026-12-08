@@ -2043,8 +2043,40 @@ test_typed_in_rides_send_and_claim() {
   pass "fm-t3-mcp send/usage-claim --typed-in: the browser rides only where declared, and one T3 counts to no device is a refused origin"
 }
 
+test_usage_refresh_asks_and_reports_each_instance() {
+  local call
+  fresh_case usage-refresh '{"usageRefresh":{"instances":{
+    "claudeAgent":{"state":"read","checkedAt":"2026-12-07T06:40:00.000Z","attemptedAt":"2026-12-07T06:40:00.000Z"},
+    "claudeThird":{"state":"waiting","checkedAt":"2026-12-07T06:26:09.000Z","attemptedAt":"2026-12-07T06:39:41.000Z","error":"sign in again","retryAt":"2026-12-07T06:40:41.000Z"}}}}'
+  mcp usage-refresh --max-age 600 --instance claudeAgent --instance claudeThird --instance claudeAgent
+  expect_code 0 "$RC" "usage-refresh should succeed: $ERR"
+  call=$(t3_fake_calls t3_usage_limits_refresh)
+  assert_equals '{"maxAgeSeconds":600,"instanceIds":["claudeAgent","claudeThird"]}' "$call" "one call carries the age and each instance once"
+  assert_equals '[{"instanceId":"claudeAgent","state":"read","checkedAt":"2026-12-07T06:40:00.000Z","attemptedAt":"2026-12-07T06:40:00.000Z","error":null,"retryAt":null},{"instanceId":"claudeThird","state":"waiting","checkedAt":"2026-12-07T06:26:09.000Z","attemptedAt":"2026-12-07T06:39:41.000Z","error":"sign in again","retryAt":"2026-12-07T06:40:41.000Z"}]' \
+    "$(field "$OUT" instances)" "each instance's state, reading time, last try, error and retry time come back as T3 answered"
+  mcp usage-refresh --max-age 600
+  expect_code 0 "$RC" "usage-refresh with no instance should succeed: $ERR"
+  assert_equals '{"maxAgeSeconds":600}' "$(t3_fake_calls t3_usage_limits_refresh | tail -1)" "no --instance asks for every instance"
+  mcp usage-refresh --max-age -1
+  expect_code 2 "$RC" "a negative age is a usage error"
+  mcp usage-refresh --max-age 0 --instance claudeAgent
+  expect_code 0 "$RC" "age 0 reads every instance named: $ERR"
+  mcp usage-refresh
+  expect_code 2 "$RC" "the age is required"
+  t3_fake_set 'w.usageRefreshAnswer = { instances: [{ instanceId: "claudeAgent", state: "read", checkedAt: "yesterday", attemptedAt: null }] }'
+  mcp usage-refresh --max-age 600
+  expect_code 1 "$RC" "an answer that does not read as one is refused"
+  assert_equals usage_refresh_malformed "$(field "$OUT" error.code)" "and typed so"
+  t3_fake_set 'delete w.usageRefresh; delete w.usageRefreshAnswer'
+  mcp usage-refresh --max-age 600
+  expect_code 4 "$RC" "a T3 without the tool refuses"
+  assert_equals usage_refresh_unsupported "$(field "$OUT" error.code)" "and typed so"
+  pass "fm-t3-mcp usage-refresh: one call with the age and instances, each answer checked, a T3 without the tool refused"
+}
+
 t3_fake_start "$TMP_ROOT/server"
 test_typed_in_rides_send_and_claim
+test_usage_refresh_asks_and_reports_each_instance
 test_usage_claim_targets_values_and_refusals
 test_restart_request_names_its_origin
 test_launch_and_send_carry_the_origin

@@ -178,6 +178,23 @@
 //     day than --until-day, exits 1 (usage_reasons_malformed), never an
 //     empty figure; exit 4 (usage_reasons_unsupported) where T3 has no
 //     t3_usage_reasons. Changes nothing.
+//   fm-t3-mcp.mjs usage-refresh --max-age <seconds> [--instance <id>]...
+//     The T3 Code fork's t3_usage_limits_refresh: T3 reads the usage limits
+//     of every enabled instance (or each --instance named) whose saved
+//     reading is older than <seconds> (0 reads every one), now, even while
+//     the host is locked, waiting up to about 15 seconds for the reading to
+//     land; callers at the same moment share one read, and T3 tries a failed
+//     read again no sooner than a minute later. Prints {instances: [{instanceId,
+//     state, checkedAt, attemptedAt, error, retryAt}]} as T3 answered them,
+//     one per instance asked for: state fresh (young enough, not read), read
+//     (read now and saved), failed (read now, nothing new), waiting (failed
+//     under a minute ago, not tried) or unavailable (T3 cannot read it);
+//     checkedAt is the saved reading's time, the old one after failed or
+//     waiting; error why, on failed, waiting and unavailable; retryAt when a
+//     waiting one may be read again. An answer that does not read as that
+//     exits 1 (usage_refresh_malformed); exit 4 (usage_refresh_unsupported)
+//     where T3 has no t3_usage_limits_refresh. bin/fm-quota.sh is its one
+//     caller.
 //   fm-t3-mcp.mjs from-thread-check --json <text>
 //     Local, no T3 call: {fromThread} for <text>, an origin reference: a
 //     JSON object of a non-empty threadId and an optional at, a zoned ISO
@@ -538,7 +555,7 @@ const EFFORT_WORDS = ["low", "medium", "high", "xhigh", "max", "ultra"];
 const EFFORT_OPTION_IDS = ["reasoningEffort", "reasoning_effort", "effort", "thought_level", "thinking", "reasoning", "variant"];
 // A name a thread environment may set; T3 checks names and caps sizes again.
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const REPEATABLE = new Set(["option", "thread", "escalated"]);
+const REPEATABLE = new Set(["option", "thread", "escalated", "instance"]);
 // Flags that take no value: flags[key] is true when given.
 const SWITCHES = new Set(["if-unclaimed", "upkeep", "journal", "incident"]);
 // The usage labels a launch may carry, at most one each.
@@ -1836,6 +1853,48 @@ async function usageReasons(flags) {
   };
 }
 
+// --- usage refresh ----------------------------------------------------------
+// The T3 Code fork's t3_usage_limits_refresh: read a saved usage reading again
+// when it is older than the caller accepts.
+const USAGE_REFRESH_TOOL = "t3_usage_limits_refresh";
+const USAGE_REFRESH_STATES = ["fresh", "read", "failed", "waiting", "unavailable"];
+const USAGE_REFRESH_MAX_AGE = 7 * 24 * 3600;
+const isoOrNull = (v) => v === null || (typeof v === "string" && Number.isFinite(Date.parse(v)));
+const textOrAbsent = (v) => v === undefined || v === null || typeof v === "string";
+
+// A row the fork's on-demand reader answers (its report's call shape).
+function usageRefreshRow(row) {
+  return row !== null && typeof row === "object"
+    && typeof row.instanceId === "string" && row.instanceId !== ""
+    && USAGE_REFRESH_STATES.includes(row.state)
+    && isoOrNull(row.checkedAt ?? null) && isoOrNull(row.attemptedAt ?? null)
+    && textOrAbsent(row.error) && (row.retryAt === undefined || isoOrNull(row.retryAt));
+}
+
+async function usageRefresh(flags) {
+  const maxAge = Number(need(flags, "max-age"));
+  if (!Number.isInteger(maxAge) || maxAge < 0 || maxAge > USAGE_REFRESH_MAX_AGE) usage(`--max-age must be a whole number of seconds from 0 to ${USAGE_REFRESH_MAX_AGE}`);
+  const args = { maxAgeSeconds: maxAge };
+  const instances = flags.all.instance ?? [];
+  if (instances.some((id) => id === "")) usage("--instance needs a T3 instance id");
+  if (instances.length > 0) args.instanceIds = [...new Set(instances)];
+  const { session } = await verifiedSession(flags);
+  if (!session.toolSchemas.has(USAGE_REFRESH_TOOL)) {
+    throw new Refusal("usage_refresh_unsupported", `this T3 cannot refresh usage readings (${USAGE_REFRESH_TOOL} absent)`, 4);
+  }
+  const out = await session.call(USAGE_REFRESH_TOOL, args);
+  if (!(out !== null && typeof out === "object" && Array.isArray(out.instances) && out.instances.every(usageRefreshRow))) {
+    throw new Refusal("usage_refresh_malformed", `T3 answered ${USAGE_REFRESH_TOOL} with a result that does not read as one`, 1);
+  }
+  return {
+    ok: true,
+    instances: out.instances.map((r) => ({
+      instanceId: r.instanceId, state: r.state, checkedAt: r.checkedAt ?? null, attemptedAt: r.attemptedAt ?? null,
+      error: r.error ?? null, retryAt: r.retryAt ?? null,
+    })),
+  };
+}
+
 async function read(flags) {
   const { session } = await verifiedSession(flags);
   const out = await session.call("t3_thread_read", { threadId: need(flags, "thread"), limit: positiveInt(flags, "limit", 1, READ_LIMIT_MAX), runLimit: 1 });
@@ -2838,6 +2897,7 @@ const VERBS = {
   send,
   "usage-claim": usageClaim,
   "usage-reasons": usageReasons,
+  "usage-refresh": usageRefresh,
   "from-thread-check": (flags) => ({ ok: true, fromThread: fromThreadFlag({ "from-thread": need(flags, "json") }) }),
   read,
   capture,

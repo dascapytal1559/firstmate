@@ -45,6 +45,28 @@ FM_QUOTA_ROW_JQ='
     end;
 '
 
+# Freshness: how far a quota reading is trusted. bin/fm-quota.sh owns how a
+# reading gets each level (it asks T3 to read again first); every picker
+# reads the level from a row through quota_trust (FM_QUOTA_WEEKLY_JQ below).
+#   measured    T3 took the reading at most FM_QUOTA_MAX_AGE seconds ago
+#               (fm_quota_max_age, default 600).
+#   last-known  older, up to FM_QUOTA_LAST_KNOWN_SECONDS (a week): T3 could
+#               not read it again, so its figures, any window whose reset
+#               has passed counted as a fresh window, are still used for
+#               ranking and fit, ranked below every measured account, and
+#               flagged in the decision's record.
+#   unknown     no reading, or an older one: left out of the snapshot.
+FM_QUOTA_LAST_KNOWN_SECONDS=604800
+
+# fm_quota_max_age: prints FM_QUOTA_MAX_AGE (default 600); 1 when it is not a
+# whole number of seconds above 0.
+fm_quota_max_age() {
+  local age=${FM_QUOTA_MAX_AGE:-600}
+  case "$age" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$age" -gt 0 ] && [ "$age" -le "$FM_QUOTA_LAST_KNOWN_SECONDS" ] || return 1
+  printf '%s' "$age"
+}
+
 # The weekly score: the one quota number every spawn-time ranking in this fork
 # compares (bin/fm-size.sh's account pick, bin/fm-dispatch-resolve.sh, the
 # per-account readings of bin/fm-account-quota-lib.sh, and bin/fm-quota.sh
@@ -61,6 +83,13 @@ FM_QUOTA_ROW_JQ='
 #   quota_account_mark($marks; $ids)
 #                               the mark naming an account that has no row to
 #                               check it against (no current reading), or null.
+#   quota_trust($row; $now; $maxAge)
+#                               {trust, age}: trust "measured" or "last-known"
+#                               (Freshness above) from the row's
+#                               state.refreshedAt at epoch $now, $maxAge
+#                               being fm_quota_max_age; age in whole seconds,
+#                               null with trust "measured" when the row names
+#                               no time.
 #
 # Per weekly window, read from a --full --json snapshot's pace figures:
 #   d     = days to the window's reset (timeRemainingPercent of cycleSeconds)
@@ -167,6 +196,11 @@ FM_QUOTA_WEEKLY_JQ='
       {value: ($v * 10000 | round / 10000), windows: [$weekly[].id], why: null, inflated: ($mark != null)}
     end;
   def quota_weekly($row; $entry): quota_weekly($row; $entry; null);
+  def quota_trust($row; $now; $maxAge):
+    ($row.state.refreshedAt | quota_epoch) as $at |
+    if $at == null then {trust: "measured", age: null}
+    else ([$now - $at, 0] | max | floor) as $age |
+      {trust: (if $age > $maxAge then "last-known" else "measured" end), age: $age} end;
 '
 
 # fm_quota_axi_version_compatible <version-output>

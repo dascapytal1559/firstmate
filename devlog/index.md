@@ -3351,3 +3351,33 @@ The evidence: in a throwaway Chrome profile launched in the background, the exte
 Through every step, the active tab and the window's focus never changed, and the test browser never came to the front of the screen.
 It also reconnected by itself after the feed restarted, and was still listening after 45 idle seconds.
 The feed's and the extension's own suites cover the same behaviour.
+
+## 122. Usage figures are read again at the moment of a decision (9 December 2026)
+
+![A worker sized while the screen is locked and every saved reading is 23 minutes old: before, the readings were thrown away, every account counted as unknown and the start went to the first account in the settings; now FirstMate asks T3 to read again, a reading T3 cannot refresh is kept as last known, and accounts rank by weekly score with measured figures first](media/usage-read-at-decision.svg)
+
+On the night of 7 December a worker started on the wrong Claude account: all three accounts' usage figures were 23 minutes old, so sizing treated them as unknown and fell back to the first account in the settings instead of the one whose allowance was about to expire.
+A design pass traced the old figures to T3 pausing its regular usage reads while the Mac's screen is locked, and put five calls to him.
+His answer on 9 December:
+
+> Okay, I reviewed it. Yes on all those questions.
+>
+> (9 December 2026)
+
+This is the first stage, the fix for that night's fault, built on both sides at once: T3 gained a tool that reads an account's usage on request even while the screen is locked, and FirstMate now calls it.
+
+What changed in FirstMate:
+
+- Every quota read checks its saved figures first, and when any it needs are older than ten minutes, asks T3 once to read those accounts again, waiting at most 17 seconds, inside sizing's 20-second read.
+- A figure T3 still cannot refresh is no longer thrown away: up to a week old it is kept as "last known", used for ranking and for the fit check, ranked below every account with fresh figures, and flagged with its age and the reason in the sizing line, the decision and the sizing record.
+- A window whose reset has passed since T3 last read it now counts as a fresh window instead of making the whole reading unusable.
+- The review-run launcher's separate pass on week-old figures is gone, since every read now does what it did.
+- Dispatch intake and the per-account quota rows also rank last-known figures below fresh ones and say so.
+
+The choices made:
+
+- The trust level is worked out from the reading's own time, which quota-axi passes through unchanged, so every picker reads it the same way from one shared definition rather than from the quota script's notes.
+- A fresh reading whose window reset a few minutes ago is now rolled forward too, not dropped, so a reset never makes an account unknown.
+- A figure over a week old is still unknown, as he chose.
+
+The evidence: the quota script's suite covers an old reading asking T3 once, a fresh one asking nothing, T3 unreachable or without the tool leaving a last-known figure with its age, a reading past its reset rolled forward, and nothing over a week old used; the sizing suite replays the 7 December start on 11-minute-old figures and now picks the account with the highest weekly score, with a measured account ranked above last-known ones; the T3 client, intake and per-account quota suites cover the new call and the flag.

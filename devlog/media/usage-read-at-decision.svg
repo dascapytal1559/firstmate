@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="330" viewBox="0 0 980 330" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="14">
+  <rect width="980" height="330" fill="#ffffff"/>
+  <text x="20" y="30" font-size="17" font-weight="600" fill="#1f2328">A worker is sized while the screen is locked and every saved reading is 23 minutes old</text>
+
+  <text x="20" y="70" font-size="15" font-weight="600" fill="#57606a">Before</text>
+  <rect x="20" y="82" width="190" height="56" rx="6" fill="#f6f8fa" stroke="#8c959f"/>
+  <text x="34" y="106" fill="#1f2328">Readings over 10 min old</text>
+  <text x="34" y="126" fill="#1f2328">are thrown away</text>
+  <path d="M210 110 H250" stroke="#8c959f" stroke-width="2" marker-end="url(#a)"/>
+  <rect x="254" y="82" width="190" height="56" rx="6" fill="#f6f8fa" stroke="#8c959f"/>
+  <text x="268" y="106" fill="#1f2328">Every account counts</text>
+  <text x="268" y="126" fill="#1f2328">as unknown</text>
+  <path d="M444 110 H484" stroke="#8c959f" stroke-width="2" marker-end="url(#a)"/>
+  <rect x="488" y="82" width="472" height="56" rx="6" fill="#fff1f0" stroke="#cf222e"/>
+  <text x="502" y="106" fill="#1f2328">Start on the first account in the settings,</text>
+  <text x="502" y="126" fill="#1f2328">not the one whose allowance is about to expire</text>
+
+  <text x="20" y="180" font-size="15" font-weight="600" fill="#57606a">Now</text>
+  <rect x="20" y="192" width="190" height="56" rx="6" fill="#f6f8fa" stroke="#8c959f"/>
+  <text x="34" y="216" fill="#1f2328">A reading over 10 min old:</text>
+  <text x="34" y="236" fill="#1f2328">ask T3 to read it now</text>
+  <path d="M210 220 H250" stroke="#8c959f" stroke-width="2" marker-end="url(#a)"/>
+  <rect x="254" y="186" width="190" height="34" rx="6" fill="#eef9f0" stroke="#1a7f37"/>
+  <text x="268" y="208" fill="#1f2328">T3 reads it: measured</text>
+  <rect x="254" y="226" width="190" height="34" rx="6" fill="#fff8e6" stroke="#9a6700"/>
+  <text x="268" y="248" fill="#1f2328">T3 cannot: last known</text>
+  <path d="M444 220 H484" stroke="#8c959f" stroke-width="2" marker-end="url(#a)"/>
+  <rect x="488" y="192" width="472" height="56" rx="6" fill="#eef9f0" stroke="#1a7f37"/>
+  <text x="502" y="216" fill="#1f2328">Rank by weekly score: measured first, then</text>
+  <text x="502" y="236" fill="#1f2328">last known (up to a week old), flagged in the record</text>
+
+  <text x="20" y="300" fill="#57606a">T3 pauses its regular reads while the screen is locked; its new on-demand read does not.</text>
+  <text x="20" y="320" fill="#57606a">A window whose reset has passed since the last reading counts as a fresh window.</text>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#8c959f"/></marker>
+  </defs>
+</svg>

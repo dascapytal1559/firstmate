@@ -63,6 +63,9 @@
 #   quota_weekly from bin/fm-quota-axi-lib.sh, which owns the score and why this
 #   fork ranks by the week alone where upstream ranks by spendPriority over
 #   every bounding window, 5-hour windows included.
+#   A candidate whose row is a last-known reading (quota_trust, bin/fm-quota-axi-lib.sh
+#   "Freshness") ranks below every candidate with measured figures, and its
+#   line says so with the reading's age.
 #   An eligible but wholly unrankable preferred family escalates rather than
 #   authorizing another family.
 #   The model never sees quota, catalogs, approvals, preferred_provider,
@@ -100,7 +103,7 @@
 #     fallback: <runner-up rule taken when the picked rule missed its own floor>
 #     reason: <why the status is not clear>
 #     preferred_provider: <family and preference or fallback decision, when applied>
-#     candidate: <harness>:<model> provider=.. scope=.. remaining=..% weeklyScore=.. runway=.. [inflated=planned-reset] -> eligible | eligible, unranked: <reason> | not eligible: <reason>
+#     candidate: <harness>:<model> provider=.. scope=.. remaining=..% weeklyScore=.. runway=.. [inflated=planned-reset] [trust=last-known age=<n>s] -> eligible | eligible, unranked: <reason> | not eligible: <reason>
 #        (inflated=planned-reset: the score counts an extra week for a standing
 #        planned-reset mark, bin/fm-planned-reset.sh; quota_weekly owns it)
 #        (with the shared-quota opt-out: <harness>:<model> provider=.. -> eligible (quota ranking off: home declares a single shared quota))
@@ -652,7 +655,9 @@ fi
 # ---- resolution: declared gates + quota evidence + argmax, all in jq ------------
 MARKS='[]'
 [ "$SQ" = true ] || MARKS=$(fm_planned_resets_json "$CONFIG") || :
+QUOTA_MAX_AGE=$(fm_quota_max_age) || QUOTA_MAX_AGE=600
 RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg none_criterion "$DEFAULT_WHEN" --argjson pmap "$PMAP" --argjson sq "$SQ" \
+  --argjson now "$(date +%s)" --argjson maxAge "$QUOTA_MAX_AGE" \
   --argjson marks "${MARKS:-[]}" --slurpfile resp "$RESP_FILE" --slurpfile rules "$RULES" --slurpfile quota "$QUOTA" "$FM_QUOTA_ROW_JQ$FM_QUOTA_WEEKLY_JQ"'
   ($resp[0]) as $r | ($rules[0]) as $cfg | ($quota[0]) as $q | ($r.answers.rule) as $a |
   def profiles($v): if ($v | type) == "array" then $v elif ($v | type) == "object" then [$v] else [] end;
@@ -728,9 +733,11 @@ RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg non
         {profile: $c, provider: $p, bounds: $bounds, scope: $bad.scope, pct: $bad.effectivePercentRemaining, runway: $bad.runway.status, eligible: true, unranked: true, reason: "weekly score unknown at \($bad.scope) (\($bad.weekly.why)): not rankable"}
       else
         ($rows | min_by(.weekly.value)) as $limiting |
+        quota_trust($prow; $now; $maxAge) as $t |
         {profile: $c, provider: $p, bounds: $bounds, scope: $limiting.scope, pct: $limiting.effectivePercentRemaining,
          weeklyScore: $limiting.weekly.value, runway: $limiting.runway.status, eligible: true, reason: "ok"}
         + (if $limiting.weekly.inflated then {inflated: "planned-reset"} else {} end)
+        + (if $t.trust == "last-known" then {lastKnown: $t.age} else {} end)
       end
     end;
   def rule_at($c):
@@ -805,8 +812,10 @@ RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg non
         (if ($preferred | length) > 0 then " in preferred provider \($cfg.preferred_provider); uncertainty does not authorize fallback" else "" end)),
       note: $sel.note, candidates: $cands}
     else
-      (if $sq then ($elig | first) else ($elig | max_by(.weeklyScore)) end) as $best |
-      (if $sq then 1 else ([$elig[] | select(.weeklyScore == $best.weeklyScore)] | length) end) as $ties |
+      # Measured figures rank before last-known ones.
+      ([$elig[] | select(.lastKnown == null)] | if length > 0 then . else $elig end) as $ranked |
+      (if $sq then ($elig | first) else ($ranked | max_by(.weeklyScore)) end) as $best |
+      (if $sq then 1 else ([$ranked[] | select(.weeklyScore == $best.weeklyScore)] | length) end) as $ties |
       if $ties > 1 then $ev + {status: "escalate", reason: "genuine weekly score tie", note: $sel.note, candidates: $cands}
       else $ev + {status: "clear", note: $sel.note, candidates: $cands, chosen: $best}
         + (if ($unranked | length) > 0 then
@@ -834,6 +843,7 @@ TEXT=$(jq -r '
       + (if .provider then "  provider=\(.provider | flat)" else "" end)
       + (if .scope then "  scope=\(.scope | flat)  remaining=\(show(.pct))%  weeklyScore=\(show(.weeklyScore))  runway=\(show(.runway))" else "" end)
       + (if .inflated then "  inflated=\(.inflated | flat)" else "" end)
+      + (if .lastKnown != null then "  trust=last-known age=\(.lastKnown)s" else "" end)
       + (if (.bounds // [] | length) > 1 then "  bounds=" + ([.bounds[] | "\(.scope | flat):\(show(.pct))%/\((.runway // .status) | flat)"] | join(",")) else "" end)
       + "  -> " + (if .unranked then "eligible, unranked: \(.reason | flat): disclosed uncertainty" elif .sq then "eligible (quota ranking off: home declares a single shared quota)" elif .eligible then "eligible" else "not eligible: \(.reason | flat)" end)),
   (if .chosen then "  profile: --harness \(.chosen.profile.harness | shell_arg)"

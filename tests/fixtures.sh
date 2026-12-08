@@ -402,7 +402,8 @@ fm_test_t3_reading() {
 # it (state.sourcesTried "t3:<instance>"), logs "<homePath or unset>|<args>",
 # and answers from that instance's <fixture-dir>/quota.json: a file `sleep`
 # there delays the answer by its seconds and a file `exit-1` makes it exit 1
-# after answering. A snapshot no instance answers, or a fixture directory
+# after answering. Each answered row carries the snapshot's refreshedAt, as
+# quota-axi keeps it. A snapshot no instance answers, or a fixture directory
 # with no quota.json, exits 1 with no output.
 fm_test_fake_quota_axi_by_instance() {
   cat > "$1" <<SH
@@ -414,7 +415,8 @@ dir=\$(printf '%s' "\$line" | cut -f3)
 printf '%s|%s\n' "\${label:-none}" "\$*" >> '$3'
 [ -n "\$dir" ] && [ -f "\$dir/quota.json" ] || exit 1
 [ ! -f "\$dir/sleep" ] || sleep "\$(cat "\$dir/sleep")"
-cat "\$dir/quota.json"
+at=\$(jq -r '.providers[0].state.refreshedAt // empty' "\${QUOTA_AXI_SNAPSHOT:-/dev/null}" 2>/dev/null)
+jq --arg at "\$at" 'if \$at == "" then . else .providers |= map(.state.refreshedAt = \$at) end' "\$dir/quota.json"
 [ ! -f "\$dir/exit-1" ] || exit 1
 SH
   chmod +x "$1"
