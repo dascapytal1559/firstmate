@@ -21,6 +21,9 @@
 # it. Equal merge bases anchor on the local <default>, as does a local <default>
 # that already contains the branch, whose empty review says why; two unrelated
 # merge bases are reported and anchor there too.
+# The same opt-in anchors a local-only ship with a recorded base_branch= that
+# way on <base_branch>, the local branch bin/fm-merge-local.sh lands it on; any
+# other task with a recorded base keeps origin/<base_branch>.
 # When state/<id>.meta records pr= as a GitHub pull-request URL, a Forgejo
 # pull-request URL (addressed /pulls/<n> but served by the instance as the
 # same refs/pull/<n>/head ref), or a bare number for an open PR, the compare
@@ -225,7 +228,7 @@ resolve_review_base() {
   fi
   if [ -z "$mb_origin" ] || [ "$mb_local" = "$mb_origin" ] \
     || { [ -n "$mb_local" ] && git -C "$WT" merge-base --is-ancestor "$mb_origin" "$mb_local" 2>/dev/null; }; then
-    printf '%s' "$DEFAULT"
+    printf '%s' "refs/heads/$DEFAULT"
     return 0
   fi
   if [ -z "$mb_local" ] || git -C "$WT" merge-base --is-ancestor "$mb_local" "$mb_origin" 2>/dev/null; then
@@ -233,7 +236,7 @@ resolve_review_base() {
     return 0
   fi
   echo "note: $DEFAULT and origin/$DEFAULT meet $COMPARE_REF at unrelated commits, so neither is the tighter anchor; anchoring on $DEFAULT" >&2
-  printf '%s' "$DEFAULT"
+  printf '%s' "refs/heads/$DEFAULT"
 }
 
 if git -C "$PROJ" remote get-url origin >/dev/null 2>&1; then
@@ -241,24 +244,25 @@ if git -C "$PROJ" remote get-url origin >/dev/null 2>&1; then
   # origin/<default> stale on some Git versions and only refresh FETCH_HEAD.
   git -C "$WT" fetch origin "+refs/heads/$DEFAULT:refs/remotes/origin/$DEFAULT" --quiet
   BASE="origin/$DEFAULT"
-  if [ -z "$RECORDED_BASE" ] && [ -e "$CONFIG/spawn-base-primary-checkout" ]; then
+  if [ -e "$CONFIG/spawn-base-primary-checkout" ] \
+    && { [ -z "$RECORDED_BASE" ] || [ "$MODE" = local-only ]; }; then
     BASE=$(resolve_review_base)
   fi
 else
-  BASE="$DEFAULT"
+  BASE="refs/heads/$DEFAULT"
 fi
 
 git -C "$WT" rev-parse --verify --quiet "$BASE^{commit}" >/dev/null || { echo "error: base $BASE does not exist in $WT" >&2; exit 1; }
 git -C "$WT" rev-parse --verify --quiet "$COMPARE_REF^{commit}" >/dev/null || { echo "error: compare ref $COMPARE_REF does not resolve in $WT" >&2; exit 1; }
 
-echo "diff base: $BASE"
+echo "diff base: ${BASE#refs/heads/}"
 if [ -n "$LATER_COMMITS" ]; then
   echo "diff head: $COMPARE_REF, the commit the newest ready report names, which is what lands"
   [ "$LATER_COMMITS" = 0 ] \
     || echo "left out: $LATER_COMMITS later commit(s) on $SHIP_BRANCH that no ready report names; they do not land"
 fi
 if git -C "$WT" diff --quiet "$BASE...$COMPARE_REF" --; then
-  echo "no changes vs $BASE"
+  echo "no changes vs ${BASE#refs/heads/}"
   exit 0
 fi
 

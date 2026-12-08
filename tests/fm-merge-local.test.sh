@@ -924,6 +924,62 @@ test_switch_on_declarations_that_are_not_ready() {
   pass 'an unnamed, repeated, malformed or tracked-file switch-on makes the ready report not ready'
 }
 
+# A task with a recorded base lands the commit its newest ready report names on
+# that local branch: a checkout on another branch refuses, a ship branch the
+# worker moved past the report still lands only the reported commit there, and
+# the default branch never moves.
+test_recorded_base_lands_the_reported_commit_on_that_branch() {
+  local main out rc
+  make_case based
+  main=$(git -C "$PROJ" branch --show-current)
+  git -C "$PROJ" branch feature "$BASE"
+  printf 'base_branch=feature\n' >> "$META"
+  report
+  accept_line "$(tail -1 "$STATUS")" >/dev/null || fail 'the based ready report was not accepted'
+
+  rc=0
+  out=$(land 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "a based task landed while the checkout was on $main: $out"
+  assert_contains "$out" "recorded base branch 'feature'" 'the wrong-branch refusal did not name the recorded base'
+  [ "$(git -C "$PROJ" rev-parse "$main")" = "$BASE" ] || fail 'the wrong-branch refusal moved the default branch'
+  [ "$(git -C "$PROJ" rev-parse feature)" = "$BASE" ] || fail 'the wrong-branch refusal moved the base branch'
+
+  git -C "$PROJ" checkout -q feature || fail 'could not check out the base branch'
+  commit unreported >/dev/null
+  out=$(land 2>&1) || fail "the reported commit did not land on the recorded base: $out"
+  assert_contains "$out" 'into local feature' 'the landing did not report the base branch'
+  assert_contains "$out" '1 later commit(s) that no ready report names' 'the landing did not count the unreported commit'
+  [ "$(git -C "$PROJ" rev-parse feature)" = "$X" ] || fail 'the base branch was not fast-forwarded to the reported commit'
+  [ "$(git -C "$PROJ" rev-parse "$main")" = "$BASE" ] || fail 'landing on the base branch moved the default branch'
+  [ "$(cat "$PROJ/approved.txt")" = 'approved X' ] || fail 'landing did not update the checkout'
+  pass 'a recorded base lands exactly the reported commit there and refuses any other checkout branch'
+}
+
+# A tag that shares the recorded base's name must not stand in for the branch:
+# the fast-forward starts from the branch tip and leaves a clean checkout.
+test_recorded_base_shadowed_by_a_tag_lands_on_the_branch() {
+  local out tip
+  make_case based-tag
+  git -C "$PROJ" checkout -q -b feature
+  printf 'on the base\n' > "$PROJ/base.txt"
+  git -C "$PROJ" add base.txt
+  git -C "$PROJ" commit -q -m B
+  tip=$(git -C "$PROJ" rev-parse HEAD)
+  git -C "$WT" rebase -q "$tip" >/dev/null || fail 'could not rebase the ship onto the base branch'
+  X=$(git -C "$WT" rev-parse HEAD)
+  git -C "$PROJ" tag feature "$BASE"
+  printf 'base_branch=feature\n' >> "$META"
+  report
+
+  out=$(land 2>&1) || fail "a tag named like the base blocked the landing: $out"
+  assert_contains "$out" "into local feature ($tip -> " 'the landing did not start from the base branch tip'
+  [ "$(git -C "$PROJ" rev-parse refs/heads/feature)" = "$X" ] || fail 'the base branch was not fast-forwarded to X'
+  [ "$(git -C "$PROJ" rev-parse refs/tags/feature)" = "$BASE" ] || fail 'the landing moved the tag'
+  [ -z "$(git -C "$PROJ" status --porcelain)" ] || fail "the landing left a dirty checkout: $(git -C "$PROJ" status --porcelain)"
+  [ "$(cat "$PROJ/base.txt")" = 'on the base' ] || fail 'the landing dropped the base branch content'
+  pass 'a same-named tag does not displace the recorded base branch it lands on'
+}
+
 fm_test_run test_two_tasks_cannot_undo_a_same_tree_landing \
   test_unreported_commits_after_a_landing_do_not_land \
   test_a_caller_built_done_line_cannot_attach_unreported_commits \
@@ -944,4 +1000,6 @@ fm_test_run test_two_tasks_cannot_undo_a_same_tree_landing \
   test_a_nightly_review_lands_only_through_its_reviewed_line \
   test_a_report_without_switch_ons_is_not_ready test_a_report_of_no_switch_ons_lands \
   test_an_unapplied_switch_on_refuses_naming_it test_an_applied_switch_on_lands \
-  test_switch_on_declarations_that_are_not_ready
+  test_switch_on_declarations_that_are_not_ready \
+  test_recorded_base_lands_the_reported_commit_on_that_branch \
+  test_recorded_base_shadowed_by_a_tag_lands_on_the_branch
