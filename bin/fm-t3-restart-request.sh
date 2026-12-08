@@ -151,7 +151,9 @@ MINE=0
 
 # A signal before drained: cancel from a process outside this run's process
 # group and session, so the group KILL that follows a retire's TERM cannot
-# stop it, then exit as the signal.
+# stop it, then exit as the signal. The canceller drops T3 Code's
+# T3CODE_CLAUDE_CLI, so the exit of the Claude CLI it came from cannot kill it
+# either (bin/fm-job.sh start owns why).
 on_signal() {
   trap - TERM INT HUP
   if [ "$MINE" = 1 ]; then
@@ -165,6 +167,7 @@ on_signal() {
       POSIX::_exit(0) if $q;
       open(STDIN, "<", "/dev/null"); open(STDOUT, ">", "/dev/null"); open(STDERR, ">&", \*STDOUT);
       POSIX::close($_) for 3 .. 255;
+      delete $ENV{T3CODE_CLAUDE_CLI};
       exec { $ARGV[0] } @ARGV or POSIX::_exit(127);
     ' "$BASH" "$SELF" cancel --reason "$REASON" || true
   fi

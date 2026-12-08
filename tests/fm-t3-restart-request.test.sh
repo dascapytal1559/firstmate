@@ -157,6 +157,34 @@ test_stop_cancels_even_when_the_group_is_killed() {
   pass "fm-t3-restart-request drain: a retired or timed-out drain cancels its request from outside its process group"
 }
 
+test_stop_cancel_runs_without_the_t3_claude_cli_marker() {
+  local pid i=0 shim="$TMP_ROOT/marker-shim" real_node
+  real_node=$(command -v node)
+  mkdir -p "$shim"
+  # A node that notes, for each restart-cancel call, whether T3's Claude CLI
+  # marker reached it, then runs the real node.
+  cat > "$shim/node" <<SH
+#!/usr/bin/env bash
+case " \$* " in *restart-cancel*) printf '%s\n' "\${T3CODE_CLAUDE_CLI-unset}" >> "$TMP_ROOT/marker-cancel.log" ;; esac
+exec "$real_node" "\$@"
+SH
+  chmod +x "$shim/node"
+  fresh_case marker '{"restartRegistry":true,"activeTurns":1}'
+  T3CODE_CLAUDE_CLI=cli-uuid PATH="$shim:$PATH" FM_HOME="$HOME_DIR" \
+    perl -e 'setpgrp(0, 0); exec @ARGV' "$REQ" drain --reason "install build marker" --interval 1 \
+    > "$TMP_ROOT/marker.out" 2>&1 &
+  pid=$!
+  wait_for 'w.restartRequest' 10 || fail "the request should land"
+  kill -TERM -"$pid" 2>/dev/null
+  sleep 0.2
+  kill -KILL -"$pid" 2>/dev/null
+  wait "$pid" 2>/dev/null
+  wait_for '!w.restartRequest' 15 || fail "a stopped drain must cancel its request: $(cat "$TMP_ROOT/marker.out")"
+  assert_equals unset "$(sort -u "$TMP_ROOT/marker-cancel.log" 2>/dev/null)" "the detached cancel must not carry T3's Claude CLI marker"
+  while [ "$i" -lt 50 ] && pgrep -f "fm-t3-restart-request.sh cancel --reason install build marker" >/dev/null 2>&1; do sleep 0.1; i=$((i + 1)); done
+  pass "fm-t3-restart-request drain: the detached cancel runs without T3's Claude CLI marker"
+}
+
 test_cancel_only_its_own_reason() {
   fresh_case cancel '{"restartRegistry":true,"activeTurns":0,"restartRequest":{"reason":"install build new","requestedAt":"2026-11-13T00:00:00.000Z"}}'
   req cancel --reason "install build old"
@@ -229,5 +257,6 @@ fm_test_run \
   test_cancelled_in_t3_means_no_restart \
   test_foreign_request_is_left_alone_and_own_is_adopted \
   test_stop_cancels_even_when_the_group_is_killed \
+  test_stop_cancel_runs_without_the_t3_claude_cli_marker \
   test_cancel_only_its_own_reason \
   test_unreadable_t3_and_usage

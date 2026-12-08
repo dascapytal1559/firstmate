@@ -44,6 +44,9 @@
 #      touches; `contention`, through the watcher's job tick, raises a queue
 #      past FM_JOB_LOCK_WAIT_ALERT and an idle placeholder holder as one check
 #      wake each, once per episode, and ignores locks outside this home's jobs.
+#  14. A job started with T3 Code's Claude CLI marker (T3CODE_CLAUDE_CLI) set
+#      runs without it, so T3's kill of that CLI's marked processes on exit
+#      cannot reach the job, and keeps the rest of the caller's environment.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -788,6 +791,22 @@ test_firstmate_jobs_are_forgotten_after_keep_and_never_reaped() {
   pass "a delivered job of firstmate's is forgotten after FM_JOB_KEEP, and firstmate's jobs are never reaped"
 }
 
+test_job_runs_without_the_t3_claude_cli_marker() {
+  local h out r
+  h=$(new_home marker)
+  # shellcheck disable=SC2016 # The job's own shell expands these.
+  out=$(T3CODE_CLAUDE_CLI=cli-uuid FM_JOB_TEST_KEPT=kept job "$h" start t1 --cwd "$h/wt" -- \
+    bash -c 'printf "marker=%s\nkept=%s\n" "${T3CODE_CLAUDE_CLI-unset}" "${FM_JOB_TEST_KEPT-unset}"') \
+    || fail "start failed: $out"
+  r=$(rec "$h" 1)
+  remember_runner "$r"
+  wait_outcome "$r" || fail "the job never recorded an outcome"
+  [ "$(field "$r" outcome)" = passed ] || fail "the job should pass: $(cat "$r")"
+  assert_equals $'marker=unset\nkept=kept' "$(cat "$h/state/t1.jobs/1/log")" \
+    "the job runs without T3's Claude CLI marker and keeps the rest of the caller's environment"
+  pass "a job started with T3's Claude CLI marker set runs without it and keeps the rest of its environment"
+}
+
 trap 'cleanup_jobs; fm_test_cleanup' EXIT
 test_start_runs_detached_and_records_the_result
 test_timeout_stop_and_leftovers
@@ -809,3 +828,4 @@ test_detached_guard_tells_a_job_from_a_session_shell
 test_firstmate_job_end_and_loss_wake_firstmate
 test_watcher_tick_wakes_firstmate_for_its_own_job
 test_firstmate_jobs_are_forgotten_after_keep_and_never_reaped
+test_job_runs_without_the_t3_claude_cli_marker

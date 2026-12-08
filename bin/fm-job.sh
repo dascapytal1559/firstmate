@@ -29,7 +29,10 @@
 #          `bash -c '...'` for shell syntax) in <dir> (default: the current
 #          directory) as job <n> of <owner>. Job numbers count up from the
 #          owner's highest recorded job.
-#          The command keeps the caller's environment, reads /dev/null, and
+#          The command keeps the caller's environment, except T3 Code's
+#          T3CODE_CLAUDE_CLI: T3 kills every process carrying the marker of a
+#          Claude CLI when that CLI exits, which would stop a job a Claude
+#          worker started when its session ends. It reads /dev/null and
 #          writes stdout and stderr to the job's log: its own log file, or the
 #          named <file> given by --log, which is appended to (created if
 #          missing, in a directory that must exist). It is started through a
@@ -357,6 +360,7 @@ cmd_start() {
   # so the runner is reparented to init with no controlling terminal and no
   # tie to the caller's process tree, process group, or session. Every
   # descriptor above stderr is closed so the caller's pipes see EOF at once.
+  # T3 Code's Claude CLI marker is dropped (see start above).
   # shellcheck disable=SC2016 # Perl code, not shell.
   perl -MPOSIX -e '
     defined(my $p = fork) or die "fork: $!\n";
@@ -366,6 +370,7 @@ cmd_start() {
     POSIX::_exit(0) if $q;
     open(STDIN, "<", "/dev/null"); open(STDOUT, ">", "/dev/null"); open(STDERR, ">&", \*STDOUT);
     POSIX::close($_) for 3 .. 255;
+    delete $ENV{T3CODE_CLAUDE_CLI};
     exec { $ARGV[0] } @ARGV or POSIX::_exit(127);
   ' "$BASH" "$SELF" _run "$dir" || launched=0
   for ((i = 0; ; i++)); do
