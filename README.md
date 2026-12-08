@@ -45,6 +45,7 @@ Outside T3 Code:
 - [Quick report list](FORK.md#quick-report-list): Bearings lists past reports in one pass, a fraction of a second instead of seconds on a home with a thousand reports.
 - [Reported landings](FORK.md#reported-landings): a `local-only` ready report names its commit and exactly that commit lands, stage after stage, with no stored record to go stale.
 - [Phone screen check](FORK.md#phone-screen-check): a phone-screen change lands only once its before-and-after pictures are taken and every change in them is marked meant, and each night names what changed that no task marked.
+- [Module contract gauges](FORK.md#module-contract-gauges): each night the morning briefing carries the life archive's four module-contract gauges, and every week is kept for a chart of the trend.
 - [Trusted review wakes](FORK.md#trusted-review-wakes): a worker parked on review restarts only for review activity from trusted people.
 - [Codex efforts](FORK.md#codex-efforts): a Codex model's efforts come from Codex's own catalog, not a model name.
 - [Fable quota floor](FORK.md#fable-quota-floor): a Fable worker never starts on a Claude account nearly out of its allowance.

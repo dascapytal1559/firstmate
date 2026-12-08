@@ -3381,3 +3381,34 @@ The choices made:
 - A figure over a week old is still unknown, as he chose.
 
 The evidence: the quota script's suite covers an old reading asking T3 once, a fresh one asking nothing, T3 unreachable or without the tool leaving a last-known figure with its age, a reading past its reset rolled forward, and nothing over a week old used; the sizing suite replays the 7 December start on 11-minute-old figures and now picks the account with the highest weekly score, with a measured account ranked above last-known ones; the T3 client, intake and per-account quota suites cover the new call and the flag.
+
+## 123. The life archive's module contract, measured every night (9 December 2026)
+
+![The four gauges of the life archive's module contract by week: steps made for each new module in its first week (2, 0, 1, 1, 2, then 5, 3 and 2 so far); module edits forced by the core (49 in the week from 25 November, 0 since); the share of module changes that touch nothing else (19%, 14%, 16%, 23%); and changes that broke what another module uses (0, 0, 0, then 6)](media/contract-gauges.svg)
+
+The life archive's repository shape, one public repository or a repository per module, waits on how its module contract moves.
+The contract report of 8 December named four gauges for that, and measured them once with scripts run by hand.
+Offered the choice to wait two more weeks with the gauges reported each night, he said:
+
+> Yeah, okay. I don't think I'm quite ready to make this decision.
+>
+> (9 December 2026)
+
+So the call comes back on 23 December, a Wednesday, the morning a measured week ends.
+
+What changed:
+
+- A nightly step, `fm-contract-gauges.sh`, reads the archive's git history and puts one line in the morning briefing: the last full week's four gauges, with this week's so far beside them.
+- Every week since the archive's first is kept in `data/contract-gauges/weekly.json`, rewritten from the history each night, so the trend can be drawn as a chart on the day of the call.
+- It reads the archive through git alone and writes nothing in it.
+
+The choices made:
+
+- Weeks start on Wednesday, the weekday of the contract's first version, as the report counted them, so the series continues the report's figures.
+- A step lands with the first commit whose record holds that exact entry, so a step a review branch numbered and its merge renumbered counts when the merge lands.
+- Whether a step was "made for" a new module was the report's own reading, by hand; the nightly stand-in counts a step when it adds a name the new module uses and at most one other module does.
+  It agrees with the hand count for six of the report's eight new modules, and gives Attached photos one more and Sleep three fewer.
+- Forced edits count the modules a breaking step's commit changed in this repository, so the week from 25 November reads 49 against the report's 57, which also counted two modules then kept in repositories of their own.
+
+The evidence: run on the archive's history as it stood when the report was written, the script gives the report's six changes that broke what another module uses in the week from 2 December, its 19%, 14% and 16% of module changes that touched nothing else, and none of the contract's steps forcing a module edit since 1 December.
+Its suite builds a made-up archive history and covers each gauge, a step renumbered by a merge, the line written once a night, a home with no archive, and a history it cannot read.

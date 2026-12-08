@@ -546,6 +546,24 @@ Upstream: none.
 
 Upstream: none for landing the commit a report names; open PRs, each by an outside contributor and not merged, for parts of the same problem ([#8281](https://github.com/kunchenguid/firstmate/pull/8281) an identical rebase, [#8282](https://github.com/kunchenguid/firstmate/pull/8282) recording when the worker cannot be read, [#8301](https://github.com/kunchenguid/firstmate/pull/8301) a first report with no commits).
 
+### Module contract gauges
+
+Each night the morning briefing carries one line on the life archive's module contract: four gauges read from the archive's git history, with every week kept for a chart of the trend.
+The captain put off his call on the archive's repository shape, one public repository or one per module, until 23 December, to be made on how these four move; the contract report that named them measured them once, with scripts run by hand.
+[`fm-contract-gauges.sh`](bin/fm-contract-gauges.sh) reads the archive's clone through git alone, writes nothing there, and counts weeks from the weekday of the contract's first version:
+
+- **New modules in their first week**, the contract steps made for each, and how many arrivals in a row needed none (the bar is three).
+- **Module edits forced by the core**, which should stay 0.
+- **The share of module changes that touch nothing else.**
+- **Changes that change or take away what another module uses.**
+
+The line gives the last full week and this week so far, and `data/contract-gauges/weekly.json` holds every week since the archive's first, rewritten from the history each night.
+The report's reading of each step's cause was made by hand and is not here: a step counts for a new module when it adds a name that module uses and at most one other does, which agrees with the report's hand count for six of its eight new modules.
+Asked for by the captain on 2026-12-09.
+Details: [`fm-contract-gauges.mjs`](bin/fm-contract-gauges.mjs).
+
+Upstream: none.
+
 ### Trusted review wakes
 
 A worker parked while its PR waits for review restarts only for review activity from people the repository trusts; anything else is reported to FirstMate instead.
