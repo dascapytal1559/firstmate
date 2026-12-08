@@ -31,13 +31,17 @@ cat > "$FAKEBIN/osv-scanner" <<'SH'
 #!/usr/bin/env bash
 # Fixture osv-scanner: records its arguments, then answers for the project the
 # first lockfile belongs to from $FAKE_OSV_DIR/<project>.json (exit 1) or with
-# no findings (exit 0); <project>.exit overrides the exit status.
+# no findings (exit 0); <project>.exit overrides the exit status. Like the real
+# scanner, it drops a finding whose id the config lists under IgnoredVulns: the
+# --config file when one is given, else an osv-scanner.toml beside the lockfile.
 printf '%s\n' "$*" >> "$FAKE_OSV_LOG"
-first=
+first= config=
 while [ $# -gt 0 ]; do
-  [ "$1" = -L ] && { first=$2; break; }
+  [ "$1" = --config ] && config=$2
+  [ "$1" = -L ] && [ -z "$first" ] && first=$2
   shift
 done
+[ -n "$config" ] || config="${first%/*}/osv-scanner.toml"
 rel=${first#"$FAKE_OSV_PROJECTS"/}
 project=${rel%%/*}
 [ "$rel" = "$first" ] && project=HOME
@@ -46,7 +50,9 @@ if [ -f "$FAKE_OSV_DIR/$project.exit" ]; then
   exit "$(cat "$FAKE_OSV_DIR/$project.exit")"
 fi
 if [ -f "$FAKE_OSV_DIR/$project.json" ]; then
-  cat "$FAKE_OSV_DIR/$project.json"
+  ignored=$(sed -n 's/^id *= *"\(.*\)"$/\1/p' "$config" 2>/dev/null | jq -Rsc 'split("\n") | map(select(. != ""))')
+  jq -c --argjson ig "${ignored:-[]}" '.results[].packages |= map(.groups |= map(select(any(.ids[]; . as $i | $ig | index($i)) | not)) | select(.groups | length > 0))' \
+    "$FAKE_OSV_DIR/$project.json"
   exit 1
 fi
 printf '{"results":[]}'
@@ -286,6 +292,40 @@ test_the_homes_own_repository_is_scanned() {
   pass "fm-osv-scan: a project named like the home is the home's own repository"
 }
 
+test_only_the_homes_exceptions_silence_a_finding() {
+  fresh
+  report shop npm left-pad 1.0.0 GHSA-aaaa-bbbb-cccc > "$FAKE_OSV_DIR/shop.json"
+  report tools Go golang.org/x/net 0.1.0 GO-2099-1 > "$FAKE_OSV_DIR/tools.json"
+  # The project's own config tries to silence its finding.
+  printf '[[IgnoredVulns]]\nid = "GHSA-aaaa-bbbb-cccc"\nreason = "not us"\n' > "$HOME_DIR/projects/shop/osv-scanner.toml"
+  scan >/dev/null
+  expect_code 0 "$?" "a scan with no home exceptions succeeds"
+  assert_grep "| advisory | shop: npm left-pad@1.0.0 |" "$LOG" "a project's own osv-scanner.toml must not silence its finding"
+  assert_contains "$(grep "/shop/" "$FAKE_OSV_LOG")" "--config " "every scan names a config of the home's own, replacing the project's"
+
+  # An exception the home lists with the captain's word silences it everywhere.
+  fresh
+  report tools Go golang.org/x/net 0.1.0 GO-2099-1 GO-2099-2 > "$FAKE_OSV_DIR/tools.json"
+  mkdir -p "$HOME_DIR/config"
+  printf '[[IgnoredVulns]]\nid = "GO-2099-1"\nreason = "8 Dec 2026, captain: fine until the next release"\n' > "$HOME_DIR/config/osv-scanner.toml"
+  scan >/dev/null
+  assert_grep "| advisory | tools: Go golang.org/x/net@0.1.0 | nightly OSV scan: GO-2099-2 | open |" "$LOG" "the home's exception silences only its own id"
+  assert_grep "--config $HOME_DIR/config/osv-scanner.toml" "$FAKE_OSV_LOG" "the home's exception list is the scanner's config"
+
+  # An exception with no reason is not his word: the scan stops.
+  fresh
+  report tools Go golang.org/x/net 0.1.0 GO-2099-1 > "$FAKE_OSV_DIR/tools.json"
+  mkdir -p "$HOME_DIR/config"
+  printf '[[IgnoredVulns]]\nid = "GO-2099-1"\nreason = "8 Dec: yes"\n\n[[IgnoredVulns]]\nid = "GO-2099-9"\nreason = " "\n' > "$HOME_DIR/config/osv-scanner.toml"
+  local out
+  out=$(scan 2>&1)
+  expect_code 1 "$?" "an exception with no reason fails the step"
+  assert_contains "$out" "with no reason recording the captain's word" "the failure says why"
+  assert_absent "$FAKE_OSV_LOG" "no project is scanned under an unapproved exception"
+  assert_grep "- **Dependency scan failed for all:**" "$BRIEFING" "the stopped scan reaches the briefing"
+  pass "fm-osv-scan: only the home's exception list, each entry with his word, can silence a finding"
+}
+
 fm_test_run \
   test_new_findings_are_logged_and_briefed_once \
   test_only_new_ids_for_a_known_version_are_logged \
@@ -297,4 +337,5 @@ fm_test_run \
   test_an_advisory_that_becomes_malware_is_logged_again \
   test_a_lockfile_under_a_non_ascii_folder_is_scanned \
   test_no_write_and_missing_scanner \
-  test_the_homes_own_repository_is_scanned
+  test_the_homes_own_repository_is_scanned \
+  test_only_the_homes_exceptions_silence_a_finding

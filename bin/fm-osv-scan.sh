@@ -26,6 +26,19 @@
 # osv-scanner sends package names and versions to api.osv.dev, whose database
 # includes the OpenSSF malicious-packages list.
 #
+# Exceptions: a project's own osv-scanner.toml never silences a finding.
+# osv-scanner reads that file beside each lockfile by default, so a project
+# could hide a finding from this scan; every run therefore passes --config,
+# which replaces the per-folder lookup, naming the home's own exception list,
+# <config>/osv-scanner.toml (<config> is FM_CONFIG_OVERRIDE, else
+# <FM_HOME>/config), or an empty file when the home has none. That list is
+# osv-scanner's own format ([[IgnoredVulns]] with id and optional ignoreUntil,
+# or [[PackageOverrides]]), applies to every project, and records the captain's
+# word in each entry's reason: his words and the date he gave them, for
+# example reason = "8 Dec 2026, captain: 'ignore it until the fix ships'". An
+# entry with no reason, or an empty one, is not his word: the whole scan stops
+# and is reported as failed rather than run with an unapproved exception.
+#
 # What it writes, for each package version with findings not logged before:
 #   - one security-log row (bin/fm-security-log-lib.sh), kind "malware" when
 #     any finding is a MAL- entry and "advisory" otherwise, naming
@@ -50,6 +63,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_HOME="${FM_HOME:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 export FM_HOME
 DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
+CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 PROJECTS="${FM_PROJECTS_OVERRIDE:-$FM_HOME/projects}"
 # shellcheck source=bin/fm-security-log-lib.sh
 . "$SCRIPT_DIR/fm-security-log-lib.sh"
@@ -115,6 +129,20 @@ command -v jq >/dev/null 2>&1 || fail all "jq is not on PATH"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/fm-osv-scan.XXXXXX") || exit 1
 trap 'rm -rf "$WORK"' EXIT
 
+# The exception list every project is scanned with (header, "Exceptions").
+EXCEPTIONS="$CONFIG/osv-scanner.toml"
+if [ -f "$EXCEPTIONS" ]; then
+  unapproved=$(awk '
+    function close_entry() { if (open && !reason) print header; open = 0 }
+    /^[ \t]*\[/ { close_entry(); header = $0; sub(/^[ \t]+/, "", header); open = 1; reason = 0; next }
+    /^[ \t]*reason[ \t]*=[ \t]*"[^"]*[^" \t][^"]*"/ || /^[ \t]*reason[ \t]*=[ \t]*\047[^\047]*[^\047 \t][^\047]*\047/ { reason = 1 }
+    END { close_entry() }' "$EXCEPTIONS" | head -n 1)
+  [ -z "$unapproved" ] || fail all "$EXCEPTIONS has an exception ($unapproved) with no reason recording the captain's word"
+else
+  EXCEPTIONS="$WORK/no-exceptions.toml"
+  : > "$EXCEPTIONS"
+fi
+
 # Registry entries: "<name>\t<description>", names as fm-project-mode.sh reads them.
 awk '
   /^- / {
@@ -160,7 +188,7 @@ if [ ${#failures[@]} -eq 0 ]; then
     done < "$WORK/$project.files"
     [ ${#args[@]} -gt 0 ] || continue
     out="$WORK/$project.json"
-    osv-scanner scan source --no-resolve --format json "${args[@]}" > "$out" 2> "$WORK/$project.err"
+    osv-scanner scan source --no-resolve --format json --config "$EXCEPTIONS" "${args[@]}" > "$out" 2> "$WORK/$project.err"
     status=$?
     case "$status" in
       0|1) ;;
