@@ -1360,8 +1360,12 @@ test_spawn_leases_slot_creates_thread_and_starts_launch_turn() {
   assert_contains "$(t3_request "$turn" 'r.arguments.message')" "Verify the T3 lifecycle behavior under test." "the first message must carry the brief body"
   assert_present "$wt/.claude/settings.local.json" "spawn must still arm the Claude busy hooks in the worktree before the launch turn"
   local settings="$wt/.claude/settings.local.json"
-  [ "$(t3_json_field "$settings" 'Object.keys(d.hooks).sort().join(" ")')" = "SessionEnd Stop StopFailure UserPromptSubmit" ] \
-    || fail "the worktree settings must carry the busy hooks, got hooks '$(t3_json_field "$settings" 'Object.keys(d.hooks || {})')'"
+  [ "$(t3_json_field "$settings" 'Object.keys(d.hooks).sort().join(" ")')" = "PreToolUse SessionEnd Stop StopFailure UserPromptSubmit" ] \
+    || fail "the worktree settings must carry the busy hooks and the kill guard, got hooks '$(t3_json_field "$settings" 'Object.keys(d.hooks || {})')'"
+  [ "$(t3_json_field "$settings" 'd.hooks.PreToolUse[0].matcher')" = "Bash|Monitor" ] || fail "the kill guard must check every shell command tool"
+  printf '%s' '{"tool_name":"Bash","tool_input":{"command":"pkill -f fm-kill-guard-probe"}}' \
+    | sh -c "$(t3_json_field "$settings" 'd.hooks.PreToolUse[0].hooks[0].command')" >/dev/null 2>&1 \
+    && fail "the worker's kill guard hook must refuse pkill"
   [ "$(t3_json_field "$settings" 'd.env')" = undefined ] || fail "the environment rides the thread, not the settings file"
   t3_excluded "$wt" .claude/settings.local.json || fail "the settings file must be git-excluded"
   [ "$(t3_request "$create" 'r.arguments.environment.GOTMPDIR')" = "/tmp/fm-$id/gotmp" ] || fail "the thread environment must carry GOTMPDIR"
@@ -1373,8 +1377,12 @@ test_spawn_leases_slot_creates_thread_and_starts_launch_turn() {
   [ "$(t3_request "$create" 'r.arguments.environment.GIT_CONFIG_COUNT')" = 1 ] || fail "T3 workers must select one Git config override"
   [ "$(t3_request "$create" 'r.arguments.environment.TRACEPARENT')" = undefined ] || fail "TRACEPARENT must be absent when trace context is off"
   [ "$(t3_request "$create" 'r.arguments.environment.COMPACT_ADVISER_DISABLE')" = 1 ] || fail "the thread environment must carry the compact-adviser kill switch every launch carries"
-  [ "$(t3_request "$create" 'Object.keys(r.arguments.environment).sort().join(" ")')" = "COMPACT_ADVISER_DISABLE FM_HOME FM_TASK_ID FM_TASK_INBOX GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GOTMPDIR" ] \
-    || fail "a worker's thread environment carries the task inbox and Git hook with the launch environment"
+  [ "$(t3_request "$create" 'r.arguments.environment.PATH.split(":")[0]')" = "$ROOT/bin/fm-kill-guard" ] \
+    || fail "a worker's PATH must start with the kill guard's stand-ins"
+  [ "$(t3_request "$create" 'r.arguments.environment.ZDOTDIR')" = "/tmp/fm-$id/zdotdir" ] || fail "a worker's zsh must start from the kill guard's startup folder"
+  assert_present "/tmp/fm-$id/zdotdir/.zprofile" "spawn must write the kill guard's zsh startup folder before the launch"
+  [ "$(t3_request "$create" 'Object.keys(r.arguments.environment).sort().join(" ")')" = "COMPACT_ADVISER_DISABLE FM_HOME FM_TASK_ID FM_TASK_INBOX GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GOTMPDIR PATH ZDOTDIR" ] \
+    || fail "a worker's thread environment carries the task inbox, Git hook and kill guard with the launch environment"
   local instructions
   instructions=$(t3_request "$create" 'r.arguments.instructions')
   assert_contains "$instructions" "task worker launched by Firstmate" "the launch instructions must carry the channel statement"
@@ -1412,7 +1420,9 @@ test_spawn_grok_worker_rides_thread_channels() {
   [ "$(t3_launch_field 'a.environment.FM_TASK_INBOX')" = "$CASE_DIR/state/$id.inbox" ] || fail "the thread environment must carry the steering inbox"
   [ "$(t3_launch_field 'a.environment.GOTMPDIR')" = "/tmp/fm-$id/gotmp" ] || fail "the thread environment must carry GOTMPDIR"
   [ "$(t3_launch_field 'a.environment.GIT_CONFIG_VALUE_0')" = "$CASE_DIR/state/$id.git-hooks" ] || fail "the thread environment must select the installed Git hook"
-  [ "$(t3_launch_field 'Object.keys(a.environment).sort().join(" ")')" = "COMPACT_ADVISER_DISABLE FM_HOME FM_TASK_ID FM_TASK_INBOX GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GOTMPDIR" ] \
+  [ "$(t3_launch_field 'a.environment.PATH.split(":")[0]')" = "$ROOT/bin/fm-kill-guard" ] \
+    || fail "a grok worker, with no hook layer on T3, must still get the kill guard's stand-ins first on PATH"
+  [ "$(t3_launch_field 'Object.keys(a.environment).sort().join(" ")')" = "COMPACT_ADVISER_DISABLE FM_HOME FM_TASK_ID FM_TASK_INBOX GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GOTMPDIR PATH ZDOTDIR" ] \
     || fail "the thread environment holds exactly the pane launch facts, got '$(t3_launch_field 'Object.keys(a.environment)')'"
   assert_contains "$(t3_launch_field 'a.instructions')" "first-party task instructions" "the channel statement rides the launch instructions"
   assert_not_contains "$(t3_launch_field 'a.instructions')" "link_pull_request" "the Claude-only pull-request clause never reaches a grok worker"
@@ -1462,10 +1472,10 @@ test_spawn_claude_worker_rides_thread_channels() {
   assert_contains "$(t3_launch_field 'a.instructions')" "You are a task worker launched by Firstmate" "the channel statement rides the launch instructions"
   settings="$WORKER_WT/.claude/settings.local.json"
   assert_present "$settings" "the claude busy hooks stay in the worktree"
-  [ "$(t3_json_field "$settings" 'Object.keys(d.hooks).sort().join(" ")')" = "SessionEnd Stop StopFailure UserPromptSubmit" ] || fail "the claude busy hooks must be armed"
+  [ "$(t3_json_field "$settings" 'Object.keys(d.hooks).sort().join(" ")')" = "PreToolUse SessionEnd Stop StopFailure UserPromptSubmit" ] || fail "the claude busy hooks and the kill-guard check must be armed"
   [ "$(t3_json_field "$settings" 'd.env')" = undefined ] || fail "the environment rides the thread, not the settings file"
   assert_absent "$WORKER_WT/CLAUDE.local.md" "the channel statement rides the thread, not CLAUDE.local.md"
-  pass "fm-spawn.sh --backend t3code claude: on a T3 with per-thread facts the environment and statement ride the launch and only the busy hooks stay in the worktree"
+  pass "fm-spawn.sh --backend t3code claude: on a T3 with per-thread facts the environment and statement ride the launch and only the busy hooks and the kill-guard check stay in the worktree"
 }
 
 # A worker's thread names its firstmate's T3 thread as its crew parent where

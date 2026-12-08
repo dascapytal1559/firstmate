@@ -168,7 +168,7 @@ assert_contains "$OUT" "active: w1 - its own work is still running" "the running
 kill "$JOB_PID" 2>/dev/null; wait "$JOB_PID" 2>/dev/null
 idle_rc "$H"; rc=$?
 assert_rc "$rc" 0 "once the background job ends the worker is idle again"
-pkill -P "$AGENT_PID" 2>/dev/null; kill "$AGENT_PID" 2>/dev/null; wait "$AGENT_PID" 2>/dev/null
+fm_test_kill_children "$AGENT_PID"; kill "$AGENT_PID" 2>/dev/null; wait "$AGENT_PID" 2>/dev/null
 pass "an idle worker counts while its own work runs in its worktree, never for its agent"
 
 # A harness starts each stdio MCP server its configuration declares as its own

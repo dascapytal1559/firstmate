@@ -25,7 +25,7 @@ live_lab_cleanup() {
   for marker in "$TMP_ROOT/orphan-child" "$TMP_ROOT/late-child" "$TMP_ROOT/reused-child"; do
     [ ! -s "$marker" ] || printf '%s\n' "$(<"$marker")" >> "$TMP_ROOT/pids"
   done
-  while read -r pid; do [ -n "$pid" ] && { pkill -P "$pid" 2>/dev/null || true; kill "$pid" 2>/dev/null || true; }; done < "$TMP_ROOT/pids"
+  while read -r pid; do [ -n "$pid" ] && { fm_test_kill_children "$pid"; kill "$pid" 2>/dev/null || true; }; done < "$TMP_ROOT/pids"
   while read -r dir; do
     [ -n "$dir" ] || continue
     [ -d "$dir" ] || continue
@@ -381,7 +381,7 @@ kill -0 "$STRAY_CHILD" 2>/dev/null || fail "down leaves their descendants alone"
 kill -0 "$UNRELATED" 2>/dev/null || fail "down signalled an unrelated process outside recorded groups"
 assert_absent "$C" "down removes the lab root"
 kill -0 "$SIBLING" 2>/dev/null || fail "down leaves a sibling root's process running"
-pkill -P "$SIBLING" 2>/dev/null
+fm_test_kill_children "$SIBLING"
 kill "$SIBLING" 2>/dev/null
 assert_absent "$C_TMUX" "down removes the private tmux directory"
 assert_absent "/tmp/fm-$WORKER_ID" "down removes the worker's task temp dir, even without its meta"

@@ -638,10 +638,11 @@ run_claude_hook() {  # <settings.json> <hook-event>
 }
 
 test_claude_hooks_semantic_lifecycle() {
-  local rec id=busy-cl-1 out state settings
+  local rec id=busy-cl-1 out state settings pane_log kill_check
   rec=$(make_spawn_case claude-lifecycle claude "$id")
   read_case_record "$rec"
-  out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" "$PROJ_DIR")
+  pane_log="$CASE_DIR/pane-exports.log"
+  out=$(FM_FAKE_PANE_LOG="$pane_log" run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" "$PROJ_DIR")
   expect_code 0 $? "claude spawn should succeed: $out"
   state="$HOME_DIR/state"
   settings="$WT_DIR/.claude/settings.local.json"
@@ -650,6 +651,16 @@ test_claude_hooks_semantic_lifecycle() {
   for ev in UserPromptSubmit Stop StopFailure SessionEnd; do
     jq -e ".hooks[\"$ev\"]" "$settings" >/dev/null || fail "claude hook settings lack $ev"
   done
+  # The worker kill guard (docs/kill-guard.md): its command check rides the
+  # same hook file and its PATH layer rides the pane exports.
+  [ "$(jq -r '.hooks.PreToolUse[0].matcher' "$settings")" = "Bash|Monitor" ] || fail "a claude ship must carry the kill guard's command check"
+  kill_check=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$settings")
+  printf '%s' '{"tool_input":{"command":"killall fm-kill-guard-probe"}}' | sh -c "$kill_check" >/dev/null 2>&1 \
+    && fail "the kill guard hook must refuse killall"
+  printf '%s' '{"tool_input":{"command":"kill 12345"}}' | sh -c "$kill_check" || fail "the kill guard hook must allow an exact pid"
+  assert_grep "export PATH='$ROOT/bin/fm-kill-guard':\"\$PATH\"" "$pane_log" "the pane must put the kill guard's stand-ins first on PATH"
+  assert_grep "export ZDOTDIR='/tmp/fm-$id/zdotdir'" "$pane_log" "the pane must point zsh at the kill guard's startup folder"
+  assert_present "/tmp/fm-$id/zdotdir/.zprofile" "spawn must write the kill guard's zsh startup folder"
 
   out=$(classify claude "$id" "$state")
   [ "$out" = "busy fm-spawn" ] || fail "seed after spawn must be 'busy fm-spawn', got '$out'"

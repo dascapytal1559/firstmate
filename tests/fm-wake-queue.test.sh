@@ -1117,7 +1117,8 @@ SH
   wait_for_exit "$pid" 100
   rc=$?
   orphan=$(pgrep -f "cat $fifo" || true)
-  [ -z "$orphan" ] || pkill -f "cat $fifo" 2>/dev/null || true
+  # shellcheck disable=SC2086 # One pid per word, from the pgrep above.
+  [ -z "$orphan" ] || kill $orphan 2>/dev/null || true
   kill "$holder" 2>/dev/null || true
   wait "$holder" 2>/dev/null || true
   [ "$rc" -ne 124 ] || fail "TERM did not stop a watcher blocked in the drain-ring idle capture"

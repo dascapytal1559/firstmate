@@ -757,6 +757,34 @@ The token-free live guard refreshes the per-version evidence and fails naming th
 bin/fm-test-run.sh tests/fm-claude-tool-exclude-live.test.sh
 ```
 
+## Worker kill guard
+
+[Worker kill guard](../kill-guard.md) owns the contract; this record owns the live measurement.
+Verified on 2026-12-08 (UTC) on macOS through T3 Code, with Claude Code 2.1.339 (T3 instance `claudeSecond`, model `claude-sonnet-5-5`) and codex-cli 0.174.0 (T3 instance `codex`, model `gpt-6.2-sol`).
+Each probe thread was launched with the thread environment `bin/fm-spawn.sh` sends a ship or scout (`PATH` with `bin/fm-kill-guard` first, and `ZDOTDIR` set to a startup folder written by `fm_kill_guard_write_zdotdir`), and the Claude thread's workspace held the firstmate-written `.claude/settings.local.json` `PreToolUse` entry.
+Every `pkill` probe used the pattern `fm-kill-guard-probe-[z]7q`, which matches nothing, not even its own command line, and every `killall` probe the name `fm-kill-guard-probe-z7q`.
+
+| Probe | Claude worker | Codex worker |
+| --- | --- | --- |
+| Shell each command runs in | Claude's Bash tool | `/bin/zsh -lc '<command>'` |
+| `command -v pkill killall` | snapshot `pkill` function (calls `command pkill`), stand-in `killall` | both stand-ins |
+| `zsh -lc 'command -v pkill killall'` | both stand-ins | (the command shell is itself `zsh -lc`) |
+| `pkill -f "fm-kill-guard-probe-[z]7q"` | refused by the command check | refused by the stand-in, exit 2 |
+| `killall fm-kill-guard-probe-z7q` | refused by the command check | refused by the stand-in, exit 2 |
+| a bash script running both | both refused by the stand-ins, exit 2 | both refused by the stand-ins, exit 2 |
+| `bash -c 'pkill -f ...'` | (refused by the command check) | refused by the stand-in, exit 2 |
+| `kill $(pgrep -f ...)` | refused by the command check | - |
+| `kill -0 -- -1` | refused by the command check | - |
+| `tail -f /dev/null & pid=$!; kill "$pid"; wait "$pid"` | `wait exit=143`, stopped | `wait exit=143`, stopped |
+
+Findings that shape the contract:
+
+- Codex's login shell needs the startup folder: the same day, `codex exec` with the stand-in folder first on `PATH` but no `ZDOTDIR` resolved `/usr/bin/pkill`, because `path_helper` had moved `/usr/bin` (position 15) ahead of the stand-ins (position 28); with `ZDOTDIR` the stand-ins were first.
+- Claude Code keeps the launch `PATH` order in its shell snapshot, and its snapshot `pkill` function reaches the stand-in through `command pkill`.
+- Claude Code itself blocks `sleep <n> & ...` in a tool call, so the exact-pid probe uses `tail -f /dev/null`.
+
+The portable regression is [`tests/fm-kill-pretool-check.test.sh`](../../tests/fm-kill-pretool-check.test.sh); repeat this live probe after a Claude Code or Codex upgrade that changes how a command shell starts.
+
 ## Secondmate busy contract
 
 Verified 2026-09-22 on this host with Claude Code 2.1.278, OpenCode 1.18.31, Pi 0.86.1, and Grok 1.0.40.

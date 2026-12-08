@@ -1060,7 +1060,7 @@ test_release_rechecks_away_after_waiting_on_task_lock() {
   FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$ROOT/bin/fm-afk-contract.sh" enter \
     --words 'merge green work' >/dev/null 2>&1 || fail "away entry failed"
   kill "$holder" 2>/dev/null || true
-  pkill -P "$holder" 2>/dev/null || true
+  fm_test_kill_children "$holder"
   rm -rf "$home/state/.control-sample-widget.lock"
   wait "$release_pid" || rc=$?
   [ "$rc" -ne 0 ] || fail "a release that waited on the task lock lifted the hold after away entry"

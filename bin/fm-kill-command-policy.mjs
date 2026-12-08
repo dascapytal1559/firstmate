@@ -1,0 +1,346 @@
+#!/usr/bin/env node
+// Semantic policy for the worker kill guard (bin/fm-kill-pretool-check.sh):
+// does a shell command stop processes chosen by name, pattern or broadcast
+// rather than by an exact process number?
+//
+// docs/kill-guard.md owns the contract and the reasons for each edge. This
+// module is the single owner of the refuse/allow decision. The shell tokenizer
+// and command-position analysis are imported from
+// bin/fm-arm-command-policy.mjs, the sole owner of firstmate's shell
+// classification. This module never evaluates, expands, sources, or runs any
+// byte of the command.
+//
+// Refused, wherever the command runs it (top level, a subshell, a brace group,
+// a command substitution, a `bash -c` / `sh -c` / `zsh -c` payload, an eval or
+// trap action, a command given to ssh, or behind env, exec, command, builtin, sudo, nohup, timeout,
+// nice, caffeinate, time, stdbuf, setsid, xargs, or find -exec):
+//   by-name       pkill or killall in any form, path-qualified included
+//   piped         kill run by xargs, parallel or find -exec: its targets come
+//                 from a pipe or a search
+//   substitution  a kill target that is a command substitution, other than
+//                 $(jobs -p...) (the shell's own children) and $(cat <file>)
+//                 (a pid file the worker wrote)
+//   broadcast     a kill target of 0, 1, or any negative number (-1 is every
+//                 process, 0 and -N whole process groups, 1 launchd), and a
+//                 lone `kill -N`, whose -N reads either as a signal or as -1
+//   found         a kill target held in a variable while the same command
+//                 runs a process finder (pgrep, pidof, lsof or ps without -p,
+//                 fuser), which is how a pid found by name reaches a variable
+//   unreadable    a kill target that is neither a number, a job spec, nor one
+//                 plain variable ($pid, "${pid}", $!, $$, ${pids[@]}): another
+//                 expansion, or a word such as the `{}` xargs fills in
+// Allowed: kill [-SIGNAL | -s SIGNAL | -n NUMBER] <pid>... with literal pids
+// of 2 or more, job specs (%1), plain variables, $(jobs -p) and
+// $(cat <file>); kill -l and kill -L; kill with no target (a usage error).
+//
+// Usage: node fm-kill-command-policy.mjs --command '<cmd>'
+// Prints `allow`, or `deny<TAB><code><TAB><what>` for the first refusal, where
+// <what> names the refused shape in a few words, or `unparsed<TAB><reason>`
+// when the tokenizer cannot read the command (the transport decides).
+
+import { Lexer, splitProgram, commandPosition } from "./fm-arm-command-policy.mjs";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const NAME_KILLERS = new Set(["pkill", "killall"]);
+const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
+const KEYWORDS = new Set(["if", "then", "else", "elif", "while", "until", "do", "!"]);
+// Runners that run their first operand as a command. Each lists the short
+// options that take a separate argument, so `nice -n 5 kill` finds kill.
+const RUNNERS = {
+  nice: new Set(["n"]),
+  caffeinate: new Set(["t", "w"]),
+  time: new Set([]),
+  stdbuf: new Set(["i", "o", "e"]),
+  setsid: new Set([]),
+  doas: new Set(["u", "C"]),
+  builtin: new Set([]),
+};
+// Runners whose command receives operands from a pipe or a search.
+const FEEDERS = {
+  xargs: new Set(["E", "I", "J", "L", "n", "P", "R", "S", "s", "a", "d", "e", "i", "l"]),
+  parallel: new Set(["j", "S", "a"]),
+};
+const FIND_EXEC = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
+// ssh options that take a separate argument; its first operand is the host
+// and the rest is the command the remote shell runs.
+const SSH_ARGUMENT_OPTIONS = new Set(["B", "b", "c", "D", "E", "e", "F", "I", "i", "J", "L", "l", "m", "O", "o", "p", "Q", "R", "S", "W", "w"]);
+const PLAIN_VARIABLE = /^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\}|!|\$)$/;
+const NUMBER = /^[0-9]+$/;
+const NEGATIVE = /^-[0-9]+$/;
+
+const DESCRIPTIONS = {
+  "by-name": (name) => `${name} picks processes by name or pattern`,
+  piped: (runner) => `kill run by ${runner} takes its targets from a pipe or a search`,
+  substitution: () => "kill takes its targets from a command substitution",
+  broadcast: (target) => `kill ${target} signals a whole process group, every process, or launchd, not one process`,
+  found: (finder) => `this command searches for processes (${finder}) and kills a pid held in a variable`,
+  unreadable: (target) => `kill's target ${target} is not a pid, a job, or one variable holding a recorded pid`,
+};
+
+function basename(value) {
+  const parts = String(value).split("/");
+  return parts[parts.length - 1];
+}
+
+function stripKeywords(tokens) {
+  let index = 0;
+  while (index < tokens.length && tokens[index].type === "word" && KEYWORDS.has(tokens[index].value)) index += 1;
+  return tokens.slice(index);
+}
+
+// Index of the first operand after a runner's options, skipping the argument
+// of each short option in <takesArgument>, or -1 when there is none.
+function afterOptions(words, start, takesArgument) {
+  let index = start;
+  while (index < words.length) {
+    const value = words[index].value;
+    if (value === "--") return index + 1 < words.length ? index + 1 : -1;
+    if (!value.startsWith("-") || value === "-") return index;
+    if (value.startsWith("--")) {
+      index += 1;
+      continue;
+    }
+    const last = value[value.length - 1];
+    // A long-option-like word or a cluster ending in an argument-taking letter
+    // with no attached value consumes the next word.
+    index += value.length === 2 && takesArgument.has(last) ? 2 : 1;
+  }
+  return -1;
+}
+
+// `command -v NAME` and `command -V NAME` look NAME up and run nothing.
+function queriesCommand(words, from, to) {
+  let afterCommand = false;
+  let query = false;
+  for (const word of words.slice(from, to)) {
+    if (basename(word.value) === "command") {
+      afterCommand = true;
+      query = false;
+      continue;
+    }
+    if (afterCommand && /^-[^-]*[vV]/.test(word.value)) query = true;
+    else if (!word.value.startsWith("-")) afterCommand = false;
+  }
+  return query;
+}
+
+// The command a node finally runs: its name, its argument words, the feeders
+// (xargs, parallel, find -exec) on the way, and any code payloads to analyze.
+function resolveRun(tokens) {
+  // The shared tokenizer reads any `{` as a brace group, but a shell opens a
+  // group only at `{` followed by a blank: `{}` (xargs -I {}, find -exec) is
+  // an ordinary word, and must count as one for option arguments to line up.
+  const normalized = tokens.map((token) => (token.type === "group" && token.kind === "brace" && !/^\s/.test(token.content)
+    ? { type: "word", value: `{${token.content}}`, literal: true, subs: [], quoted: false, unquotedExpansion: true }
+    : token));
+  const position = commandPosition(stripKeywords(normalized));
+  const payloads = [...position.wrapperPayloads];
+  const feeders = [];
+  let words = position.words;
+  let index = position.index;
+  if (queriesCommand(words, position.prefixAssignments, index)) return { name: "", args: [], feeders, payloads };
+  for (let hops = 0; hops < 16 && index >= 0 && index < words.length; hops += 1) {
+    const name = basename(words[index].value);
+    if (Object.hasOwn(RUNNERS, name)) {
+      index = afterOptions(words, index + 1, RUNNERS[name]);
+      continue;
+    }
+    if (Object.hasOwn(FEEDERS, name)) {
+      feeders.push(name);
+      index = afterOptions(words, index + 1, FEEDERS[name]);
+      continue;
+    }
+    if (["env", "exec", "command", "sudo", "nohup", "timeout", "gtimeout"].includes(name)) {
+      // A wrapper behind a runner (xargs sudo kill): let the shared analysis
+      // skip it from here.
+      const inner = commandPosition(words.slice(index));
+      if (inner.index === 0) break;
+      if (queriesCommand(inner.words, 0, inner.index)) return { name: "", args: [], feeders, payloads };
+      payloads.push(...inner.wrapperPayloads);
+      words = inner.words;
+      index = inner.index;
+      continue;
+    }
+    if (name === "find") {
+      const exec = words.findIndex((word, at) => at > index && FIND_EXEC.has(word.value));
+      if (exec === -1 || exec + 1 >= words.length) break;
+      feeders.push("find -exec");
+      index = exec + 1;
+      continue;
+    }
+    break;
+  }
+  if (index < 0 || index >= words.length) return { name: "", args: [], feeders, payloads };
+  const name = basename(words[index].value);
+  const args = words.slice(index + 1);
+  if (SHELLS.has(name)) {
+    for (let at = 0; at < args.length && args[at].value.startsWith("-"); at += 1) {
+      if (/^-[A-Za-z]*c[A-Za-z]*$/.test(args[at].value)) {
+        if (args[at + 1]) payloads.push(args[at + 1].value);
+        break;
+      }
+    }
+  }
+  if (name === "ssh") {
+    const host = afterOptions(args, 0, SSH_ARGUMENT_OPTIONS);
+    if (host !== -1 && host + 1 < args.length) payloads.push(args.slice(host + 1).map((word) => word.value).join(" "));
+  }
+  if ((name === "eval" || name === "trap") && args.length > 0) {
+    // eval runs its words joined; trap runs its first operand as the action.
+    const operands = name === "trap" ? args.slice(args[0].value === "--" ? 1 : 0, (args[0].value === "--" ? 1 : 0) + 1) : args;
+    payloads.push(operands.map((word) => word.value).join(" "));
+  }
+  return { name, args, feeders, payloads };
+}
+
+function finderIn(run) {
+  if (["pgrep", "pidof", "fuser"].includes(run.name)) return run.name;
+  if (run.name === "ps" || run.name === "lsof") {
+    const selectsPid = run.args.some((word) => /^-[A-Za-z]*p/.test(word.value) || word.value === "--pid");
+    return selectsPid ? "" : run.name;
+  }
+  return "";
+}
+
+// A substitution that names only processes the worker recorded: the shell's
+// own background jobs, or one pid file it wrote.
+function recordedSubstitution(content) {
+  const trimmed = content.trim();
+  if (/^jobs\s+-[A-Za-z]*p[A-Za-z]*(?:\s+%?[A-Za-z0-9+-]+)*$/.test(trimmed)) return true;
+  const lexed = new Lexer(trimmed).tokenize();
+  if (lexed.error) return false;
+  const { nodes } = splitProgram(lexed.tokens);
+  if (nodes.length !== 1) return false;
+  const words = nodes[0];
+  return words.length === 2 && words.every((token) => token.type === "word" && token.literal && token.subs.length === 0)
+    && basename(words[0].value) === "cat" && !words[1].value.startsWith("-");
+}
+
+// The kill targets: the words after its signal and options. kill -l and -L
+// list signals and target nothing.
+function killTargets(args) {
+  if (args.length > 0 && /^-[lL]/.test(args[0].value)) return { list: true, targets: [] };
+  let index = 0;
+  let signal = false;
+  while (index < args.length) {
+    const word = args[index];
+    const value = word.value;
+    if (value === "--") {
+      index += 1;
+      break;
+    }
+    if (!signal && (value === "-s" || value === "-n")) {
+      index += 2;
+      signal = true;
+      continue;
+    }
+    if (!signal && index === 0 && value.startsWith("-") && value.length > 1) {
+      // A lone -N is read as a target below, never as a signal.
+      if (NEGATIVE.test(value) && args.length === 1) break;
+      index += 1;
+      signal = true;
+      continue;
+    }
+    break;
+  }
+  return { list: false, targets: args.slice(index) };
+}
+
+function judgeKill(run, context) {
+  if (run.feeders.length > 0) return ["piped", DESCRIPTIONS.piped(run.feeders[0])];
+  const { list, targets } = killTargets(run.args);
+  if (list) return null;
+  for (const target of targets) {
+    const value = target.value;
+    if (target.subs.length > 0) {
+      // The value holds only the word's text outside its substitutions, so an
+      // empty value is a word that is nothing but substitutions.
+      if (value === "" && target.subs.every((sub) => sub.kind === "command" && recordedSubstitution(sub.content))) continue;
+      return ["substitution", DESCRIPTIONS.substitution()];
+    }
+    if (target.literal) {
+      if (NEGATIVE.test(value) || (NUMBER.test(value) && Number(value) <= 1)) return ["broadcast", DESCRIPTIONS.broadcast(value)];
+      // A pid or a job spec (%1) of this shell; anything else (`{}` filled
+      // in by xargs, a name) is not one recorded pid.
+      if (NUMBER.test(value) || value.startsWith("%")) continue;
+      return ["unreadable", DESCRIPTIONS.unreadable(value)];
+    }
+    if (value.startsWith("-")) return ["broadcast", DESCRIPTIONS.broadcast(value)];
+    if (!PLAIN_VARIABLE.test(value)) return ["unreadable", DESCRIPTIONS.unreadable(value)];
+    if (context.finder) return ["found", DESCRIPTIONS.found(context.finder)];
+  }
+  return null;
+}
+
+// A payload inherits the feeders of the run that carries it, so the kill in
+// `xargs sh -c 'kill "$1"'` still reads as fed by xargs.
+function collect(command, runs, depth = 0, feeders = []) {
+  if (depth > 12) return { error: "" };
+  const lexed = new Lexer(command).tokenize();
+  if (lexed.error) return { error: lexed.error };
+  const { nodes } = splitProgram(lexed.tokens);
+  for (const tokens of nodes) {
+    const run = resolveRun(tokens);
+    run.feeders.unshift(...feeders);
+    runs.push(run);
+    for (const payload of run.payloads) {
+      const nested = collect(payload, runs, depth + 1, run.feeders);
+      if (nested.error) return nested;
+    }
+    for (const token of tokens) {
+      const nestedSources = token.type === "group" ? [token.content] : token.type === "word" ? token.subs.map((sub) => sub.content) : [];
+      for (const source of nestedSources) {
+        const nested = collect(source, runs, depth + 1);
+        if (nested.error) return nested;
+      }
+    }
+  }
+  return { error: "" };
+}
+
+export function decide(command) {
+  const runs = [];
+  const { error } = collect(command, runs);
+  if (error) return { decision: "unparsed", reason: error };
+  const context = { finder: runs.map(finderIn).find(Boolean) || "" };
+  for (const run of runs) {
+    if (NAME_KILLERS.has(run.name)) return { decision: "deny", code: "by-name", what: DESCRIPTIONS["by-name"](run.name) };
+    if (run.name === "kill") {
+      const verdict = judgeKill(run, context);
+      if (verdict) return { decision: "deny", code: verdict[0], what: verdict[1] };
+    }
+  }
+  return { decision: "allow" };
+}
+
+function invokedDirectly() {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (invokedDirectly()) {
+  const args = process.argv.slice(2);
+  let command = null;
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] === "--command" && index + 1 < args.length) {
+      command = args[index + 1];
+      index += 1;
+    } else if (args[index].startsWith("--command=")) {
+      command = args[index].slice("--command=".length);
+    }
+  }
+  if (command === null) {
+    process.stderr.write("usage: fm-kill-command-policy.mjs --command '<cmd>'\n");
+    process.exit(2);
+  }
+  const result = decide(command);
+  if (result.decision === "deny") process.stdout.write(`deny\t${result.code}\t${result.what}\n`);
+  else if (result.decision === "unparsed") process.stdout.write(`unparsed\t${result.reason}\n`);
+  else process.stdout.write("allow\n");
+}

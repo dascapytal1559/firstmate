@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stand-in for pkill, first on every worker's PATH: it always refuses and never
+# runs the real program. docs/kill-guard.md owns the contract.
+exec "$(dirname -- "$0")/../fm-kill-pretool-check.sh" --standin pkill

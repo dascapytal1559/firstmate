@@ -487,7 +487,7 @@ test_now_tells_a_job_waiting_for_its_lock_from_a_running_one() {
   out=$(job "$h" now t1)
   assert_contains "$out" "job 1 waiting " "a job whose lock wrapper has not started its command must read as waiting"
   assert_contains "$out" " for its lock $lock, held by pid $holder for " "a waiting job names its lock and a holder outside every job by its pid"
-  pkill -P "$holder" 2>/dev/null || true
+  fm_test_kill_children "$holder"
   kill "$holder" 2>/dev/null || true
   wait "$holder" 2>/dev/null || true
   out=
@@ -664,8 +664,7 @@ test_contention_ignores_locks_outside_this_homes_jobs() {
   out=$(FM_JOB_LOCK_WAIT_ALERT=1 FM_JOB_LOCK_IDLE_ALERT=1 job "$h" contention) || fail "contention failed"
   assert_equals "" "$out" "a lock no job of this home touches raises nothing"
   assert_equals "job 1 running" "$(job "$h" now t1)" "a job that waits on no lock reads as running"
-  pkill -P "$holder" 2>/dev/null || true
-  pkill -P "$waiter" 2>/dev/null || true
+  fm_test_kill_children "$holder" "$waiter"
   kill "$holder" "$waiter" 2>/dev/null || true
   wait "$holder" "$waiter" 2>/dev/null || true
   job "$h" stop t1 1 >/dev/null || fail "unrelated job did not stop"

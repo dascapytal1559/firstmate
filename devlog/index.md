@@ -3259,3 +3259,34 @@ The choices made:
 - Boards built from a fixed template, Bearings and the page snapshots, keep their own look, and the boards already open are being re-laid separately.
 
 The evidence is the guide itself and its check step; the change is to instructions only, so there is no suite to run.
+
+## 119. Workers can no longer stop processes by name (9 December 2026)
+
+![Three worker commands meet the kill guard: a typed pkill is refused by the command check before it runs, a pkill inside a script is refused by the stand-in program first on the worker's PATH, and kill of the worker's own recorded pid runs as before](media/worker-kill-guard.svg)
+
+Just after midnight a worker tried to stop its own hidden browser windows with `pkill -f "<name>" -P 1`.
+macOS `pkill` takes options only before the pattern, so `-P` and `1` became extra patterns, and `1` matched nearly every process on the Mac: T3 Code's window crashed and reloaded, Chrome's tabs died, other workers were cut off, and the review-board server and several local services went down.
+Every worker's instructions already said to stop only servers it started, by their pid; this was the second time the written rule failed.
+Asked whether to add a check or keep the written rule, he said:
+
+> Yeah, we definitely need to stop this for good.
+>
+> (9 December 2026)
+
+What was built: every ship and scout, in every project, now launches with two guards that refuse any command stopping processes chosen by name, pattern or broadcast, and tell the worker to stop only what it started, by the exact pid it recorded.
+
+- A check reads each command a Claude worker runs before it runs: `pkill` and `killall` in any form, `kill` of a command substitution or of what `xargs` or `find -exec` feeds it, `kill 0`, `kill -1` and any process group, and a `kill "$pid"` when the same command searched for that pid by name.
+- Stand-in `pkill` and `killall` programs sit first on every worker's PATH, so a script, a Makefile or a worker without hooks (Codex runs with them off) gets the same refusal and the real program never starts.
+- A macOS login shell moves the system folders back in front of the stand-ins, and Codex runs every command in one, so each worker also gets a small zsh startup folder that reads the user's own startup files and then puts the stand-ins first again.
+
+The choices made:
+
+- Process groups are refused too: a group number names many processes, and a mistaken one is the same accident.
+- `kill $(jobs -p)` and `kill $(cat <pid file>)` stay allowed, because both name only processes the worker started; every other substitution is refused.
+- A command the check cannot read, but which mentions kill, is refused rather than let through.
+- Both guards ride the launch firstmate controls (the per-worker hook file and the launch environment), never a project's own settings, so they reach every project.
+- The main firstmate session and secondmates are not covered by this change.
+
+The evidence: a new suite checks every refused and allowed shape through the check's own input mode without running any of them, proves the stand-ins refuse, and proves the zsh startup folder keeps them first in login and interactive shells; the launch suites prove a worker carries both guards on T3 and in a terminal pane.
+Live on T3, a Claude worker and a Codex worker each had `pkill` and `killall` refused (typed, in a script, and through `bash -c`, every probe using a pattern that matches nothing), and each stopped its own test process by its pid as before.
+The first live run found one false refusal, `command -v pkill` (a lookup), which was fixed and re-proved before landing.

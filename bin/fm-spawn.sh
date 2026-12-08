@@ -375,6 +375,9 @@
 #   bin/fm-test-run.sh refuses to execute the behavior suite from the repository
 #   primary checkout while it is set (its header owns the refusal). A secondmate runs in its own home and is
 #   not marked.
+#   The same channel carries every ship and scout's worker kill guard PATH layer
+#   (PATH with bin/fm-kill-guard/ first, and ZDOTDIR), and its Claude hook file
+#   carries the guard's command check; docs/kill-guard.md owns that contract.
 #   Only after this isolation check, every fresh ship or scout requires a clean
 #   task worktree. When an origin configuration is detected, spawn fetches it,
 #   resolves the current remote default branch (or uses --base-branch, described
@@ -447,7 +450,8 @@
 #   REX_BLOCK REX_SERVER REX_BIN_DIR TERN_IDENTITY TERN_PANE
 #   TERN_PANE_SOCKET TERN_WINDOW_KEY TERN_WINDOW_SOCKET HC_SESSION
 #   HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SCOPE, plus the task
-#   marker FM_TASK_ID that ship and scout panes receive above, plus the
+#   marker FM_TASK_ID that ship and scout panes receive above, plus ZDOTDIR,
+#   the worker kill guard's zsh startup folder (docs/kill-guard.md), plus the
 #   compact-adviser kill switch COMPACT_ADVISER_DISABLE, which the floor also
 #   pins to 1 with a literal assignment so it survives the cleared environment
 #   even on a host that never had it set.
@@ -1084,6 +1088,8 @@ fm_backlog_directory_present "$STATE" "state directory" || {
 . "$SCRIPT_DIR/fm-role-lib.sh"
 # shellcheck source=bin/fm-trace-context-lib.sh
 . "$SCRIPT_DIR/fm-trace-context-lib.sh"
+# shellcheck source=bin/fm-kill-guard-lib.sh
+. "$SCRIPT_DIR/fm-kill-guard-lib.sh"
 # shellcheck source=bin/fm-t3-origin-lib.sh
 . "$SCRIPT_DIR/fm-t3-origin-lib.sh"
 # shellcheck source=bin/fm-remote-readiness-lib.sh
@@ -6837,6 +6843,21 @@ else
   fi
 fi
 mkdir -p "$TASK_TMP/gotmp"
+# The worker kill guard's PATH layer (docs/kill-guard.md): every ship and scout
+# gets the pkill and killall stand-ins first on its PATH and a zsh startup
+# folder that keeps them first in login shells, both on the launch's own
+# environment channel below (the T3 thread environment or the pane exports).
+# A secondmate is a supervisor in its own home, not a worker, and gets neither.
+KILL_GUARD_BIN=
+KILL_GUARD_ZDOTDIR=
+if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
+  KILL_GUARD_BIN=$(fm_kill_guard_bin "$FM_ROOT")
+  KILL_GUARD_ZDOTDIR="$TASK_TMP/zdotdir"
+  fm_kill_guard_write_zdotdir "$KILL_GUARD_ZDOTDIR" "$KILL_GUARD_BIN" "$(fm_kill_guard_user_zdotdir)" || {
+    echo "error: could not write the kill guard's zsh startup folder $KILL_GUARD_ZDOTDIR for $ID" >&2
+    exit 1
+  }
+fi
 
 # Per-harness turn-end hook where enabled: a file that touches
 # state/<id>.turn-ended when the agent finishes a turn. Worktree-resident hooks
@@ -6890,6 +6911,9 @@ spawn_t3code_env_assemble() {
   fi
   if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
     T3CODE_ENV+=("FM_TASK_ID=$ID" "FM_HOME=$FM_HOME")
+    # T3 replaces a variable outright, so PATH is this spawn's own PATH with
+    # the kill-guard stand-ins put first.
+    T3CODE_ENV+=("PATH=$(fm_kill_guard_path "$KILL_GUARD_BIN" "$PATH")" "ZDOTDIR=$KILL_GUARD_ZDOTDIR")
   fi
   # Gemini refuses an untrusted folder; the variable, unlike --skip-trust,
   # still loads project skills, as the pane launch relies on.
@@ -7150,6 +7174,10 @@ BUSY_GEN=
       fi
       printf '{%s%s}\n' "$session_keys" "$hooks_json" >"$STATE_REAL/$ID.claude-settings.json"
     else
+      # A ship or scout also gets the worker kill guard's command check
+      # (docs/kill-guard.md) on every shell command, in every project.
+      j_kill=$(json_escape "$(shell_quote "$FM_ROOT/bin/fm-kill-pretool-check.sh")")
+      hooks_json="${hooks_json%\}},\"PreToolUse\":[{\"matcher\":\"Bash|Monitor\",\"hooks\":[{\"type\":\"command\",\"command\":\"$j_kill\"}]}]}"
       mkdir -p "$WT/.claude"
       printf '{%s}\n' "$hooks_json" >"$WT/.claude/settings.local.json"
       exclude_path '.claude/settings.local.json'
@@ -8491,6 +8519,10 @@ fi
 # syntax of its own.
 if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   spawn_send_text_line "$T" "export FM_TASK_ID=$ID"
+  # The kill guard's PATH layer (written above, docs/kill-guard.md), on the
+  # same pre-launch channel; the pane's own PATH expands in the pane.
+  spawn_send_text_line "$T" "export PATH=$(shell_quote "$KILL_GUARD_BIN"):\"\$PATH\""
+  spawn_send_text_line "$T" "export ZDOTDIR=$(shell_quote "$KILL_GUARD_ZDOTDIR")"
 fi
 # Export FM_HOME into the pane shell on the same pre-launch channel as GOTMPDIR
 # and COMPACT_ADVISER_DISABLE so the worker window never inherits another home's
@@ -8533,7 +8565,7 @@ if [ "$LAUNCH_ENV_ENABLED" = 1 ]; then
     TERM_PROGRAM REX_BLOCK REX_SERVER REX_BIN_DIR \
     TERN_IDENTITY TERN_PANE TERN_PANE_SOCKET TERN_WINDOW_KEY TERN_WINDOW_SOCKET \
     HC_SESSION HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SCOPE \
-    FM_TASK_ID COMPACT_ADVISER_DISABLE LAVISH_AXI_HOST \
+    FM_TASK_ID ZDOTDIR COMPACT_ADVISER_DISABLE LAVISH_AXI_HOST \
     $LAUNCH_ENV_FORWARD_NAMES; do
     if [ "$ORCA_LAUNCH_ENV_ENABLED" = 1 ]; then
       case $'\n'"$LAUNCH_ENV_NAMES"$'\n' in

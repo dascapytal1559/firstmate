@@ -265,6 +265,23 @@ FM_TEST_TMPDIR=$(fm_test_tmpdir) || return 1
 FM_TEST_CLEANUP_DIRS=()
 FM_TEST_CLEANUP_REGISTRY=$(mktemp "$FM_TEST_TMPDIR/.fm-test-cleanup.$$.XXXXXX") || return 1
 
+# fm_test_kill_children [-SIGNAL] <pid>...: send each direct child of the
+# given pids, processes the test started, the signal (TERM by default), one
+# child at a time by its own pid. Never pkill: a worker's PATH holds a pkill
+# stand-in that refuses (docs/kill-guard.md), which would leave the children
+# running. Always returns 0, for use in cleanup.
+fm_test_kill_children() {
+  local signal=-TERM parent child
+  case "${1:-}" in -*) signal=$1; shift ;; esac
+  for parent in "$@"; do
+    [ -n "$parent" ] || continue
+    for child in $(pgrep -P "$parent" 2>/dev/null); do
+      kill "$signal" "$child" 2>/dev/null || true
+    done
+  done
+  return 0
+}
+
 fm_test_pid_identity() {
   local pid=$1
   FM_STATE_OVERRIDE="$FM_TEST_TMPDIR" bash -c \

@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 330" font-family="Helvetica, Arial, sans-serif" font-size="13">
+  <title>Three worker commands meet the kill guard: a typed pkill is refused by the command check before it runs, a pkill inside a script is refused by the stand-in program first on the worker's PATH, and kill of the worker's own recorded pid runs as before.</title>
+  <rect width="640" height="330" fill="#f6f7f9"/>
+  <text x="24" y="30" font-weight="bold" fill="#333">A worker's command on the shared Mac</text>
+  <text x="300" y="30" font-weight="bold" fill="#333">Guard</text>
+  <text x="500" y="30" font-weight="bold" fill="#333">Result</text>
+
+  <g transform="translate(24,50)">
+    <rect width="250" height="60" rx="6" fill="#fff" stroke="#ccd"/>
+    <text x="12" y="25" font-family="Menlo, monospace" font-size="12" fill="#333">pkill -f "chrome-" -P 1</text>
+    <text x="12" y="45" fill="#667" font-size="11">typed by the agent</text>
+    <path d="M250 30 H276" stroke="#889" stroke-width="2"/>
+    <rect x="276" y="6" width="176" height="48" rx="6" fill="#fde8e6" stroke="#d9837a"/>
+    <text x="364" y="27" text-anchor="middle" fill="#8a2d24">Command check</text>
+    <text x="364" y="44" text-anchor="middle" fill="#8a2d24" font-size="11">reads it before it runs</text>
+    <path d="M452 30 H476" stroke="#889" stroke-width="2"/>
+    <text x="478" y="27" fill="#8a2d24" font-weight="bold">Refused</text>
+    <text x="478" y="44" fill="#667" font-size="11">nothing was signalled</text>
+  </g>
+
+  <g transform="translate(24,140)">
+    <rect width="250" height="60" rx="6" fill="#fff" stroke="#ccd"/>
+    <text x="12" y="25" font-family="Menlo, monospace" font-size="12" fill="#333">make clean  (runs pkill)</text>
+    <text x="12" y="45" fill="#667" font-size="11">a script, or a worker with no hooks</text>
+    <path d="M250 30 H276" stroke="#889" stroke-width="2"/>
+    <rect x="276" y="6" width="176" height="48" rx="6" fill="#fde8e6" stroke="#d9837a"/>
+    <text x="364" y="27" text-anchor="middle" fill="#8a2d24">Stand-in pkill</text>
+    <text x="364" y="44" text-anchor="middle" fill="#8a2d24" font-size="11">first on the worker's PATH</text>
+    <path d="M452 30 H476" stroke="#889" stroke-width="2"/>
+    <text x="478" y="27" fill="#8a2d24" font-weight="bold">Refused</text>
+    <text x="478" y="44" fill="#667" font-size="11">real pkill never starts</text>
+  </g>
+
+  <g transform="translate(24,230)">
+    <rect width="250" height="60" rx="6" fill="#fff" stroke="#ccd"/>
+    <text x="12" y="25" font-family="Menlo, monospace" font-size="12" fill="#333">server &amp; pid=$!; kill "$pid"</text>
+    <text x="12" y="45" fill="#667" font-size="11">its own process, by its number</text>
+    <path d="M250 30 H476" stroke="#889" stroke-width="2"/>
+    <rect x="276" y="6" width="176" height="48" rx="6" fill="#e6f4ea" stroke="#7fb58d"/>
+    <text x="364" y="27" text-anchor="middle" fill="#2d6a3e">Allowed</text>
+    <text x="364" y="44" text-anchor="middle" fill="#2d6a3e" font-size="11">an exact recorded pid</text>
+    <text x="478" y="27" fill="#2d6a3e" font-weight="bold">Stopped</text>
+    <text x="478" y="44" fill="#667" font-size="11">only that process</text>
+  </g>
+</svg>

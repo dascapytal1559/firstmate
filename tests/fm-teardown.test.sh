@@ -6044,7 +6044,7 @@ test_codex_mcp_servers_do_not_hold_cleanup() {
   extra_pid=$(child_with_args "$agent" "$server 301")
   off_pid=$(child_with_args "$agent" "$server 302")
   [ -n "$fixture_pid" ] && [ -n "$extra_pid" ] && [ -n "$off_pid" ] \
-    || { pkill -KILL -P "$agent" 2>/dev/null; kill -KILL "$agent" 2>/dev/null; fail "mcp-codex: fixture did not start"; }
+    || { fm_test_kill_children -KILL "$agent"; kill -KILL "$agent" 2>/dev/null; fail "mcp-codex: fixture did not start"; }
 
   rc=0
   run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
@@ -6103,7 +6103,7 @@ test_t3_acp_bridge_does_not_hold_cleanup() {
   fake_pid=$(child_with_args "$agent" "$other $entry acp-mcp-bridge")
   work_pid=$(child_with_args "$agent" "sleep 301")
   [ -n "$agent" ] && [ -n "$bridge_pid" ] && [ -n "$fake_pid" ] && [ -n "$work_pid" ] \
-    || { pkill -KILL -P "${agent:-0}" 2>/dev/null; kill -KILL "$t3" ${agent:+"$agent"} 2>/dev/null; fail "mcp-t3: fixture did not start"; }
+    || { fm_test_kill_children -KILL "${agent:-}"; kill -KILL "$t3" ${agent:+"$agent"} 2>/dev/null; fail "mcp-t3: fixture did not start"; }
 
   rc=0
   run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
