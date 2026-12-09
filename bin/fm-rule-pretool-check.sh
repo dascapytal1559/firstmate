@@ -53,7 +53,8 @@
 # (PostToolUse and Claude's PostToolUseFailure), it compares them again, and a
 # rule file created, removed or changed in between is reported to the session
 # naming the files, so it runs the intake or undoes the change; a change made
-# by a landing (bin/fm-reviewed-line.sh or bin/fm-merge-local.sh) is reviewed
+# by a landing (bin/fm-reviewed-line.sh land or land-run, or
+# bin/fm-merge-local.sh) is reviewed
 # work, so the report asks for the intake only and never an undo. A record
 # left by a command that never reached its after-command check (a later hook
 # refused it) is removed once it is RULE_MARK_TTL_MINUTES old. A task worker
@@ -593,7 +594,7 @@ if [ "$MODE" = post ]; then
   reason="[rule-file-after] $changed changed while this command ran, a write the rule-file gate could not see, and the $RULES_SKILL skill was not loaded (or was loaded over $RULE_MARK_TTL_MINUTES minutes ago). If this command made the change, load $RULES_SKILL ($FM_HOME/.agents/skills/$RULES_SKILL/SKILL.md) and run its intake on it now, or undo it; a change someone else made meanwhile is theirs to keep."
   CMD=$(printf '%s' "$PAYLOAD" | jq -r '.tool_input.command // empty' 2>/dev/null) || CMD=
   if [ -n "$CMD" ] && [ -f "$POLICY" ] && command -v node >/dev/null 2>&1 \
-    && node "$POLICY" --command "$CMD" 2>/dev/null | grep -Eq '^invoked'$'\t''(fm-reviewed-line|fm-merge-local)\.sh'$'\t'; then
+    && node "$POLICY" --command "$CMD" 2>/dev/null | grep -Eq '^invoked'$'\t''[^'$'\t'']*'$'\t''([^,]*,)*land(,|$)'; then
     reason="[rule-file-after] $changed changed while this command ran, which landed reviewed work, and the $RULES_SKILL skill was not loaded (or was loaded over $RULE_MARK_TTL_MINUTES minutes ago). Keep the landed change: load $RULES_SKILL ($FM_HOME/.agents/skills/$RULES_SKILL/SKILL.md) and run its intake on it now."
   fi
   EVENT=$(printf '%s' "$PAYLOAD" | jq -r '.hook_event_name // empty' 2>/dev/null) || EVENT=

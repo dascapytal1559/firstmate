@@ -601,6 +601,11 @@ test_after_command_follows_a_failed_command_and_never_undoes_a_landing() {
   out=$(printf '%s' "$STDOUT" | jq -r '.reason')
   assert_contains "$out" 'run its intake on it now' "a reviewed-line landing's change must be sent to the intake"
   assert_not_contains "$out" 'undo' "a reviewed-line landing's change must never be offered for undoing"
+  home_call "$home" "$(call_payload s1 l3 "$home" 'bin/fm-reviewed-line.sh status nightly')"
+  printf -- '- written beside a status read\n' >> "$home/preferences/crew.md"
+  home_call "$home" "$(call_payload s1 l3 "$home" 'bin/fm-reviewed-line.sh status nightly')" --post
+  out=$(printf '%s' "$STDOUT" | jq -r '.reason')
+  assert_contains "$out" 'or undo it' "a reviewed-line command that lands nothing must still offer undoing the change"
 
   # A record whose after-command check never came is swept once it is stale.
   mkdir -p "$home/state/.skill-gate/old-session"

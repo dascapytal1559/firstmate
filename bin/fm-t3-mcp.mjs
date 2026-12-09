@@ -109,18 +109,9 @@
 //     gate, before t3_thread_launch is requested, exits 8: no thread was
 //     launched. Without --message-file the thread is created idle.
 //   fm-t3-mcp.mjs send --thread <id> --message-file <file> --client-request-id <id>
-//       [--mode auto|restart]
 //       [--from-thread <reference> | --caused-by <cause-json> | --typed-in <typed-in-json>]
-//     t3_thread_send in that mode (default auto). auto starts an idle
-//     thread's next turn or steers the running one; while a turn is only
-//     starting, T3 queues it behind whatever is already queued. restart stops
-//     the running turn and runs this message next, ahead of every queued
-//     message, in one command (delivery restarted). A thread with no running
-//     turn refuses restart with thread_not_sendable, exit 3, before anything
-//     is committed: T3 refuses only when it holds no receipt for this client
-//     request id, and the id, not the mode, names the delivery, so a fallback
-//     send under the same client request id (auto, after an interrupt) is
-//     still one delivery. --from-thread rides as fromThread, --caused-by as
+//     t3_thread_send mode auto: start an idle thread's next turn or steer the
+//     running one. --from-thread rides as fromThread, --caused-by as
 //     causedBy, and --typed-in as typedIn, where the send schema declares
 //     it; T3 refusing that reference, cause, or typed-in value is exit 3
 //     (origin_refused, or cause_refused for a cause), proven non-delivery.
@@ -1533,14 +1524,8 @@ async function launch(flags) {
   };
 }
 
-// The t3_thread_send modes send offers (the header's send entry owns what
-// each does).
-const SEND_MODES = ["auto", "restart"];
-
 async function send(flags) {
-  const mode = flags.mode ?? "auto";
-  if (!SEND_MODES.includes(mode)) usage(`--mode must be one of ${SEND_MODES.join(", ")}`);
-  const args = { threadId: need(flags, "thread"), message: readMessage(flags), mode, clientRequestId: need(flags, "client-request-id") };
+  const args = { threadId: need(flags, "thread"), message: readMessage(flags), mode: "auto", clientRequestId: need(flags, "client-request-id") };
   const wanted = originFlags(flags);
   let session;
   try {

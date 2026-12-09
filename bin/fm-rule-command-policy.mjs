@@ -15,8 +15,10 @@
 // Prints one TAB-separated fact per line, and nothing when there is none:
 //   invoked<TAB><fm-*.sh basename><TAB><flags>   a firstmate script run here;
 //                     flags is a comma list of help (a -h/--help argument),
-//                     secondmate (a --secondmate argument) and ack (an
-//                     --ack-through or --preview argument), or -
+//                     secondmate (a --secondmate argument), ack (an
+//                     --ack-through or --preview argument) and land (a
+//                     landing: fm-merge-local.sh, or fm-reviewed-line.sh land
+//                     or land-run, without help), or -
 //   drain-filtered<TAB><filter>   bin/fm-wake-drain.sh piped into a filter
 //                     (grep, egrep, fgrep, rg, head, tail, cut, sed, awk)
 //   guarded-pipe<TAB><script>    a guarded step (fm-merge-local.sh,
@@ -86,9 +88,10 @@ function stripKeywords(tokens) {
   return tokens.slice(index);
 }
 
-function flagsFor(args) {
+function flagsFor(name, args) {
   const flags = [];
   if (args.some((word) => word === "-h" || word === "--help")) flags.push("help");
+  else if (name === "fm-merge-local.sh" || (name === "fm-reviewed-line.sh" && (args[0] === "land" || args[0] === "land-run"))) flags.push("land");
   if (args.includes("--secondmate")) flags.push("secondmate");
   if (args.some((word) => word === "--ack-through" || word.startsWith("--ack-through=") || word === "--preview" || word.startsWith("--preview="))) flags.push("ack");
   return flags;
@@ -294,7 +297,7 @@ export function analyze(command, facts = [], depth = 0, directory = "") {
     if (CD_BUILTINS.has(run.name)) directory = nextDirectory(run, directory);
     if (setsPipefail(stripKeywords(tokens))) pipefail = true;
     if (SCRIPT_RE.test(run.name)) {
-      const flags = flagsFor(run.args);
+      const flags = flagsFor(run.name, run.args);
       facts.push(["invoked", run.name, flags.length ? flags.join(",") : "-"]);
     }
     // An in-place edit of a SKILL.md is a write, never a load of that skill.
@@ -314,7 +317,7 @@ export function analyze(command, facts = [], depth = 0, directory = "") {
       if (token.type === "group") analyze(token.content, facts, depth + 1, directory);
       if (token.type === "word") for (const substitution of token.subs) analyze(substitution.content, facts, depth + 1, directory);
     }
-    if (piped && run.name === "fm-wake-drain.sh" && !flagsFor(run.args).includes("ack")) {
+    if (piped && run.name === "fm-wake-drain.sh" && !flagsFor(run.name, run.args).includes("ack")) {
       const next = runs[index + 1];
       if (next && FILTERS.has(next.name)) facts.push(["drain-filtered", next.name]);
     }
