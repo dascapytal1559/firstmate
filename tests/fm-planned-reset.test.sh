@@ -53,6 +53,9 @@ reading() {
     > "$T3/caches/$1.json"
 }
 
+# What every digest line with a standing mark says a mark does.
+DIGEST_MEANING="the captain plans to apply each one's banked weekly reset, so its allowance left this week is to be used up: while a mark holds a banked reset, every job starts there whether or not it fits, and the reset is due when it runs out. Their weekly scores read inflated on purpose; not a bug. bin/fm-planned-reset.sh list"
+
 run_tool() {
   env -i HOME="$CASE/user-home" PATH="$PATH" FM_HOME="$HOME_DIR" FM_PLANNED_RESET_NOW="${AT:-$NOW}" FM_QUOTA_NOW="$NOW" \
     ${TZ+TZ="$TZ"} "$TOOL" "$@" --t3-home "$T3"
@@ -66,6 +69,14 @@ marks_json() {
   env -i HOME="$CASE/user-home" PATH="$PATH" FM_PLANNED_RESET_NOW="${AT:-$NOW}" \
     bash -c '. "$1/bin/fm-planned-reset-lib.sh"; fm_planned_resets_json "$2" "$3"' _ "$ROOT" "$HOME_DIR/config" "$T3" |
     jq -c '[.[].instance]'
+}
+
+# marks_banked: each mark's banked count as the ranking reads it.
+marks_banked() {
+  # shellcheck disable=SC2016  # the inner script reads its own positional arguments.
+  env -i HOME="$CASE/user-home" PATH="$PATH" FM_PLANNED_RESET_NOW="${AT:-$NOW}" \
+    bash -c '. "$1/bin/fm-planned-reset-lib.sh"; fm_planned_resets_json "$2" "$3"' _ "$ROOT" "$HOME_DIR/config" "$T3" |
+    jq -c '[.[].banked]'
 }
 
 test_set_list_digest_and_clear() {
@@ -102,11 +113,13 @@ test_set_list_digest_and_clear() {
   out=$(run_tool list)
   assert_contains "$out" "claudeAgent state=standing reset=$RESET_A now=$RESET_A expires=$EXPIRY " "a matching reset stands"
   assert_contains "$out" "claudeSecond state=standing reset=$RESET_B now=$RESET_B " "both stand"
+  assert_contains "$out" "claudeAgent state=standing reset=$RESET_A now=$RESET_A expires=$EXPIRY banked=1 set=" "list names the banked resets held"
   assert_equals '["claudeSecond","claudeAgent"]' "$(marks_json)" "the ranking reads both marks"
+  assert_equals '[1,1]' "$(marks_banked)" "the ranking reads each mark's banked resets"
 
   out=$(run_tool digest)
-  assert_equals "PLANNED RESETS: claudeSecond (inflated until $EXPIRY), claudeAgent (inflated until $EXPIRY) - these Claude accounts' weekly scores read inflated ON PURPOSE: the captain plans to apply a banked weekly reset on each before it expires, so their allowance left this week would be thrown away. Not a bug; fit checks still use real figures. bin/fm-planned-reset.sh list" \
-    "$out" "digest prints one line naming each marked account, until when, and why"
+  assert_equals "PLANNED RESETS: claudeSecond (standing until $EXPIRY), claudeAgent (standing until $EXPIRY) - $DIGEST_MEANING" \
+    "$out" "digest prints one line naming each marked account, until when, and what a mark does"
 
   out=$(run_clear claudeAgent); rc=$?
   expect_code 0 "$rc" "clear succeeds"
@@ -193,6 +206,39 @@ test_a_mark_ends_by_itself() {
   pass "a mark ends by itself at the banked reset's expiry, when the reset is applied, or when the week moves on, read or not"
 }
 
+test_the_digest_names_banked_resets_and_ended_marks() {
+  local out file
+  new_case digest
+  file="$HOME_DIR/config/claude-planned-resets"
+  instance claudeAgent
+  instance claudeSecond
+  # claudeAgent: a mark given by hand with no banked reset; claudeSecond: one
+  # holding a banked reset.
+  reading claudeAgent "$RESET_A" 0
+  reading claudeSecond "$RESET_B" 1 "$EXPIRY"
+  run_tool set claudeAgent --words "use account 1" --expires "$EXPIRY" >/dev/null 2>&1
+  run_tool set claudeSecond --words "use account 2" >/dev/null 2>&1
+  assert_equals '[0,1]' "$(marks_banked)" "the ranking reads a hand-given mark as holding no banked reset"
+  out=$(run_tool digest)
+  assert_equals "PLANNED RESETS: claudeAgent (standing until $EXPIRY, no banked reset: ranks first only), claudeSecond (standing until $EXPIRY) - $DIGEST_MEANING" \
+    "$out" "a mark with no banked reset is named as ranking first only"
+  assert_not_contains "$(cat "$file")" "still checked on real figures" "the note still says fit is checked on real figures"
+  assert_grep "every" "$file" "the note says a mark holding a banked reset takes every job"
+
+  # claudeSecond's reset was applied: it is listed to clear beside the one standing.
+  reading claudeSecond "$RESET_B" 0
+  out=$(run_tool digest)
+  assert_equals "PLANNED RESETS: claudeAgent (standing until $EXPIRY, no banked reset: ranks first only) - ${DIGEST_MEANING% bin/fm-planned-reset.sh list} Ended marks to clear: claudeSecond: a banked reset was applied (0 left of 1). bin/fm-planned-reset.sh list" \
+    "$out" "an ended mark beside a standing one is named to clear"
+
+  # Every mark has ended: nothing reads inflated, and the line says so.
+  out=$(AT=$(( $(jq -nr --arg e "$EXPIRY" '$e | sub("\\.[0-9]+"; "") | fromdateiso8601') + 1 )) run_tool digest)
+  assert_equals "PLANNED RESETS: none standing; ended marks to clear: claudeAgent: its banked reset expired at $EXPIRY; claudeSecond: its banked reset expired at $EXPIRY (bin/fm-planned-reset.sh clear <account>)" \
+    "$out" "with every mark ended the digest names those to clear"
+  assert_not_contains "$out" "inflated" "an all-ended digest says accounts read inflated"
+  pass "the digest names whether each standing mark holds a banked reset, and the ended marks to clear"
+}
+
 test_digest_reads_only_saved_readings() {
   local out rc
   new_case digest-cached
@@ -208,7 +254,7 @@ test_digest_reads_only_saved_readings() {
   out=$(env -i HOME="$CASE/user-home" PATH="$CASE/fakebin:$PATH" FM_HOME="$HOME_DIR" FM_PLANNED_RESET_NOW="$NOW" \
     FM_QUOTA_NOW="$((NOW + 3600))" "$TOOL" digest --t3-home "$T3"); rc=$?
   expect_code 0 "$rc" "digest succeeds"
-  assert_contains "$out" "PLANNED RESETS: claudeAgent (inflated until $EXPIRY)" "digest reads the saved reading, kept as last known"
+  assert_contains "$out" "PLANNED RESETS: claudeAgent (standing until $EXPIRY)" "digest reads the saved reading, kept as last known"
   assert_absent "$CASE/node-calls" "digest never asks T3 to read again"
   env -i HOME="$CASE/user-home" PATH="$CASE/fakebin:$PATH" FM_HOME="$HOME_DIR" FM_PLANNED_RESET_NOW="$NOW" \
     FM_QUOTA_NOW="$((NOW + 3600))" "$TOOL" list --t3-home "$T3" >/dev/null
@@ -308,6 +354,7 @@ test_set_list_digest_and_clear
 test_a_login_folder_with_quotes_keeps_its_mark
 test_set_refuses_without_an_instance_a_reset_or_an_expiry
 test_a_mark_ends_by_itself
+test_the_digest_names_banked_resets_and_ended_marks
 test_digest_reads_only_saved_readings
 test_no_marks_print_nothing_without_jq
 test_a_zoned_time_is_the_same_instant_on_any_host

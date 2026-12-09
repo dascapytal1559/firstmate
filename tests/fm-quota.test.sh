@@ -479,13 +479,17 @@ SH
   out=$(run_tool weekly 2>/dev/null)
   assert_equals "weekly:
   provider=claude account=claudeagent scope=all_models weeklyScore=1.5 windows=seven_day inflated=planned-reset
-  provider=claude account=default scope=all_models weeklyScore=0.5 windows=seven_day" "$out" \
-    "the marked lane counts an extra week and says so; a mark set against a reset over an hour from the row's counts nothing"
+  provider=claude account=claudesecond scope=all_models weeklyScore=0.5 windows=seven_day" "$out" \
+    "the marked lane counts an extra week and says so; a mark set against a reset over an hour from the row's counts nothing; the standing row is named by its instance"
   sed -i.bak 's/reset=2026-12-10T07:00:01Z/reset=2026-12-10T06:59:00Z/' "$HOME_DIR/config/claude-planned-resets"
   out=$(run_tool weekly 2>/dev/null)
-  assert_contains "$out" "provider=claude account=default scope=all_models weeklyScore=1.5 windows=seven_day inflated=planned-reset" \
+  assert_contains "$out" "provider=claude account=claudesecond scope=all_models weeklyScore=1.5 windows=seven_day inflated=planned-reset" \
     "a mark set against a reset within the hour of the row's counts the extra week"
-  pass "weekly marks a planned-reset account's inflated score while its reset matches within an hour"
+  # No T3 reading answers the standing row: with no instance to name, it stays default.
+  rm -f "$T3/caches/claudeSecond.json"
+  out=$(run_tool weekly 2>/dev/null)
+  assert_contains "$out" "provider=claude account=default scope=all_models" "a standing row no instance answered lost its default name"
+  pass "weekly marks a planned-reset account's inflated score while its reset matches within an hour, and names the standing Claude row by its instance"
 }
 
 test_weekly_marks_the_instance_that_answered_an_unkeyed_row() {
@@ -621,7 +625,7 @@ test_real_quota_axi_reads_the_snapshot() {
   assert_contains "$out" ",reused,\"last refreshed " "the TOON names the reading's real age"
   out=$(env -i HOME="$CASE/user-home" PATH="$(dirname "$real"):$PATH" FM_HOME="$HOME_DIR" \
     "$TOOL" weekly --t3-home "$T3" 2>/dev/null)
-  printf '%s\n' "$out" | grep -Eq '^  provider=claude account=default scope=all_models weeklyScore=-?[0-9.]+ windows=seven_day$' ||
+  printf '%s\n' "$out" | grep -Eq '^  provider=claude account=claudeagent scope=all_models weeklyScore=-?[0-9.]+ windows=seven_day$' ||
     fail "the weekly score is computed from the real full report's week alone: $out"
   printf '%s\n' "$out" | grep -Eq '^  provider=claude account=claudelate scope=all_models weeklyScore=[0-9.]+ windows=seven_day trust=last-known age=2[89][0-9]{3}s$' ||
     fail "a last-known reading whose 5-hour reset passed still has a weekly score: $out"

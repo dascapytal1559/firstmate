@@ -147,7 +147,10 @@
 # `quota-axi --full --json` run on the same snapshot:
 #   weekly:
 #     provider=<p> [account=<key>] scope=<scope> weeklyScore=<n|unknown> windows=<ids> [inflated=planned-reset] [trust=last-known age=<n>s] [why=<reason>]
-# account= is the row's accountKey when the snapshot names one. quota_weekly
+# account= is the row's accountKey when the snapshot names one; the standing
+# Claude account's row, which quota-axi keys `default`, is printed by the T3
+# instance that answered it (t3Instance) in lowercase, as the other lanes
+# are (claudesecond), else `default` when no instance is known. quota_weekly
 # in bin/fm-quota-axi-lib.sh owns the score; inflated=planned-reset marks a
 # score counting an extra week for a standing planned-reset mark
 # (bin/fm-planned-reset.sh) on any of the row's t3Instances; trust=last-known marks a
@@ -572,10 +575,13 @@ MARKS=$(fm_planned_resets_json "$CONFIG" "$T3_HOME_SETTING") || :
 printf '%s\n' "$REPORT" | jq -r --argjson marks "${MARKS:-[]}" \
   --argjson now "$NOW" --argjson maxAge "$MAX_AGE" "$FM_QUOTA_WEEKLY_JQ"'
   def flat: tostring | gsub("[\t\r\n ]"; "_");
+  # The name printed for the row: the standing Claude account by its instance.
+  def shown($row): if $row.provider == "claude" and $row.accountKey == "default" and ($row.t3Instance | type) == "string"
+    then $row.t3Instance | ascii_downcase | gsub("[^a-z0-9:_-]"; "-") | .[0:96] else $row.accountKey end;
   "weekly:",
   (.providers[]? as $row | quota_planned_reset($marks; $row; $row.t3Instances // []) as $mark | quota_trust($row; $now; $maxAge) as $t |
     $row.quotaSemantics.effectiveAvailability[]? | quota_weekly($row; .; $mark) as $w |
-    "  provider=\($row.provider | flat)\(if $row.accountKey then " account=\($row.accountKey | flat)" else "" end)"
+    "  provider=\($row.provider | flat)\(if $row.accountKey then " account=\(shown($row) | flat)" else "" end)"
     + " scope=\(.scope | flat) weeklyScore=\($w.value // "unknown")"
     + " windows=\(if ($w.windows | length) > 0 then ($w.windows | map(flat) | join(",")) else "-" end)"
     + (if $w.inflated then " inflated=planned-reset" else "" end)

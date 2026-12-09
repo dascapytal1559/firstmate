@@ -3551,3 +3551,41 @@ The choices made:
 
 The evidence: the sizing suite now starts a job on a marked account with 2 percent of its week left, where it does not fit, and says so; passes the marked account over while its 5-hour window is spent and takes it again once some is left; starts on a marked account it cannot measure over a measured one that fits; keeps an explicit choice; and lets fit decide again after the reset.
 The review-run test shows a review following the mark on last-known figures.
+
+## 128. A marked account's guards, and three reads that pointed the wrong way (9 December 2026)
+
+![What a new session now reads about a marked account: the planned-reset line in its startup summary, the quota list naming the account claudesecond rather than default, and the spawn line ending with the pick's reason; and the three cases where the mark steps aside: a spent 5-hour window, a spent week, and no banked reset left](media/marked-account-reads.svg)
+
+The change in entry 127 made a marked account take every job.
+A review of the 9 December miss found two gaps in it, and three things a new session read that pointed it away from account two.
+His words, after the review asked whether the fit check should stop blocking the top-ranked account in general:
+
+> actually our weekly scoring should have put both on account2 without the reset anyway. only size-of-job would have stopped us.
+>
+> no this is not needed
+>
+> (9 December 2026)
+
+What changed in the account chooser, shared by workers and review runs:
+
+- A marked account whose week shows 0% left is passed over for that start, as one with a spent 5-hour window already was, so a reset that failed to apply cannot send every new start to an empty account.
+- The mark skips the fit check only while T3's saved reading still shows a banked weekly reset on that account. A mark with none left, such as one given by hand, only ranks its account first: the job must fit there, and the decision names the account it passed over.
+- The decision line now says how many banked resets the marked account holds.
+
+What a new session reads:
+
+- The Claude startup summary prints the planned-reset line, right after the away line. Before, only the full digest had it, which a Claude session never gets.
+- The line now says what a mark does ("while a mark holds a banked reset, every job starts there whether or not it fits"), marks one with no banked reset as ranking first only, and when every mark has ended says "none standing" and names the marks to clear, instead of calling the accounts inflated on purpose. The note at the top of the marks file says the same.
+- `bin/fm-quota.sh weekly` names the standing Claude account by its instance, such as `account=claudesecond`, where it used to say `default`. Other providers' rows are unchanged.
+- The spawn's last line ends with the pick's reason, `sizing="..."`, so a session that keeps only that line still sees why the account was chosen.
+
+The choices made:
+
+- The startup line reads T3's saved readings only (`bin/fm-quota.sh --cached`), so a session's start never waits on T3 to read again.
+- "No banked reset" includes the case where T3's reading says nothing about resets, since the rule is to skip the fit check only while a banked reset is shown.
+- When sizing cannot run at all, the start still goes to the soonest marked account, banked reset or not: with no sizing there is no fit to check, so ranking first is the whole pick.
+- The line says the banked reset "is due when it runs out" rather than who applies it, since that rule is still his call.
+
+The evidence: the sizing suite passes a marked account over when its week is spent and names it; with a mark holding no banked reset, sends a job that does not fit elsewhere and says why, still ranks that account first when the job fits, and takes every job again once T3 shows a banked reset; and checks the spawn line ends with the recorded reason.
+The planned-reset suite checks the line for standing, no-banked, mixed and all-ended marks.
+The quota suite checks the claudesecond name, that a mark on the standing account still matches its row, and that a row no instance answered stays `default`; the startup suite checks the summary prints the line once, inside its first 2,000 characters.

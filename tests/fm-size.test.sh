@@ -100,6 +100,19 @@ account() {
         selection: (if ($spend | test("^-?[0-9.]+$") | not) then {status: "unknown"} else {status: "known", spendPriority: ($spend | tonumber)} end)}]}}]}' > "$dir/quota.json"
   [ -z "$T3_FIX" ] || fm_test_t3_reading "$T3_FIX" "$(basename "$dir")" claudeAgent \
     "$([ "$dir" = "$CASE/ordinary" ] || printf '%s' "$dir")" "$CASE/t3-map" "$dir"
+  [ -z "$T3_FIX" ] || bank "$(basename "$dir")"
+}
+
+# bank <instance> [count]: T3's saved reading of that instance shows <count>
+# banked weekly resets (the case keeps it, so a later `account` keeps it too);
+# with no count, the one the case last gave it, if any.
+bank() {
+  local f="$T3_FIX/caches/$1.json" count=${2-}
+  if [ -n "$count" ]; then printf '%s\n' "$count" > "$CASE/banked.$1"; else count=$(cat "$CASE/banked.$1" 2>/dev/null) || return 0; fi
+  [ -f "$f" ] || return 0
+  jq --argjson n "$count" '.usageLimits.resetCredits = {availableCount: $n,
+    options: (if $n > 0 then [{kind: "weekly", availableCount: $n, expiresAt: "2099-01-01T00:00:00Z"}] else [] end)}' \
+    "$f" > "$f.tmp" && mv "$f.tmp" "$f"
 }
 
 # RUN_TMPDIR, when set, is the tool's TMPDIR: a folder that does not exist
@@ -260,12 +273,16 @@ test_the_last_day_never_piles_work_past_what_fits() {
   pass "the last day's weight changes which account ranks first, never whether a job fits on real figures and running work"
 }
 
-# mark <instance> <week-reset-hours>: a planned-reset mark for that T3
-# instance, set against a weekly reset that many hours after NOW.
+# mark <instance> <week-reset-hours> [banked]: a planned-reset mark for that
+# T3 instance, set against a weekly reset that many hours after NOW, with
+# <banked> (default 1) banked weekly resets in T3's reading of it; 0 is a mark
+# given by hand with none.
 mark() {
-  printf '# Planned resets - test marks.\n%s reset=%s expires=2099-01-01T00:00:00Z credits=- set=%s words=use it before the reset\n' \
-    "$1" "$(jq -nr --argjson t "$((NOW + $2 * 3600))" '$t | todate')" "$(jq -nr --argjson t "$NOW" '$t | todate')" \
+  local banked=${3:-1}
+  printf '# Planned resets - test marks.\n%s reset=%s expires=2099-01-01T00:00:00Z credits=%s set=%s words=use it before the reset\n' \
+    "$1" "$(jq -nr --argjson t "$((NOW + $2 * 3600))" '$t | todate')" "$banked" "$(jq -nr --argjson t "$NOW" '$t | todate')" \
     >> "$HOME_DIR/config/claude-planned-resets"
+  bank "$1" "$banked"
 }
 
 test_a_planned_reset_takes_the_job_without_the_fit() {
@@ -289,7 +306,7 @@ test_a_planned_reset_takes_the_job_without_the_fit() {
   expect_code 0 "$rc" "a marked start goes ahead: $(cat "$CASE/err")"
   assert_equals "$CASE/a2" "$out" "a standing mark takes the job"
   assert_contains "$(cat "$CASE/err")" "sizing: $CASE/a2 (big) | 5h not reported, unchecked | week 30-0 held-2 reserve, needs 0.6: ok | 0 running | weekly score 8.5514 (all_models), inflated by a planned reset" "the account line names the inflation, the fit still on the real 30%"
-  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/a2 - planned reset standing; fit not required (its week resets $reset; bin/fm-planned-reset.sh list); it fits (ship" "the decision says the mark chose it"
+  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/a2 - planned reset standing; fit not required (its week resets $reset, 1 banked reset held; bin/fm-planned-reset.sh list); it fits (ship" "the decision says the mark chose it"
   [ "$(last_record | jq -r '.accounts[] | select(.id | endswith("/a2")) | .reading.planned_reset.instance')" = a2 ] ||
     fail "the record keeps the mark: $(last_record | jq -c '.accounts')"
   [ "$(last_record | jq -r '.accounts[] | select(.id | endswith("/a2")) | .reading.week.left')" = 30 ] ||
@@ -323,13 +340,44 @@ test_a_planned_reset_takes_the_job_without_the_fit() {
   out=$(run_tool pick --task pr-6 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err")
   assert_equals "$CASE/a2" "$out" "a marked account with 5-hour room left was passed over: $(cat "$CASE/err")"
 
+  # Its week spent right now (a reset that failed to apply): passed over too,
+  # so no start dies on an empty account.
+  account "$CASE/a2" - 0 0 47
+  out=$(run_tool pick --task pr-8 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
+  assert_equals "$CASE/a1" "$out" "a marked account with a spent week took the job"
+  assert_contains "$(cat "$CASE/err")" "a standing planned reset passed over for this start: $CASE/a2, its week spent until $(jq -nr --argjson t "$((NOW + 47 * 3600))" '$t | strftime("%Y-%m-%dT%H:%MZ")')" "the decision names the spent week"
+
+  # A mark with no banked reset left (given by hand, credits=0) only ranks
+  # its account first: on its real 2% the job does not fit, so a1 gets it.
+  rm -f "$HOME_DIR/config/claude-planned-resets"
+  mark a2 47 0
+  account "$CASE/a2" - 0 2 47
+  out=$(run_tool pick --task pr-9 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
+  assert_equals "$CASE/a1" "$out" "a mark with no banked reset took a job that does not fit"
+  assert_contains "$(cat "$CASE/err")" "weekly score 6.7096 (all_models), inflated by a planned reset with no banked reset: ranks first only" "the line says the mark only ranks"
+  assert_contains "$(cat "$CASE/err")" "a standing planned reset passed over for this start: $CASE/a2, its mark holds no banked reset and the job does not fit" "the decision says why the marked account was passed over"
+  # Where the job fits, that mark's inflated score still ranks it first.
+  account "$CASE/a2" - 0 30 47
+  out=$(run_tool pick --task pr-10 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err")
+  assert_equals "$CASE/a2" "$out" "a mark with no banked reset no longer ranked its account first: $(cat "$CASE/err")"
+  assert_contains "$(last_record | jq -r .why)" "fits; highest weekly score of the accounts that fit, 8.5514 on all_models, inflated by a planned reset" "a fitting mark-ranked start is a plain fit"
+  # T3 later shows a banked reset again: the mark takes every job once more.
+  bank a2 1
+  account "$CASE/a2" - 0 2 47
+  out=$(run_tool pick --task pr-11 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err")
+  assert_equals "$CASE/a2" "$out" "a mark whose account shows a banked reset was fit-checked: $(cat "$CASE/err")"
+  rm -f "$HOME_DIR/config/claude-planned-resets"
+  mark a2 47
+
   # Unmeasured, the mark is matched by name and still takes the job over
   # a measured account that fits.
   rm -f "$CASE/a2/quota.json"
   out=$(run_tool pick --task pr-7 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
   expect_code 0 "$rc" "a marked start goes ahead: $(cat "$CASE/err")"
   assert_equals "$CASE/a2" "$out" "an unmeasured marked account lost the job to one that fits"
-  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/a2 - planned reset standing; fit not required (its week resets $reset; bin/fm-planned-reset.sh list); could not be measured, starting there with a warning" "the decision says the mark chose it unmeasured"
+  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/a2 - planned reset standing; fit not required (its week resets $reset, 1 banked reset held; bin/fm-planned-reset.sh list); could not be measured, starting there with a warning" "the decision says the mark chose it unmeasured"
   [ "$(last_record | jq -r .warning)" = true ] || fail "an unmeasured marked start carries the warning: $(last_record | jq -c '{warning, why}')"
 
   # The reset was applied: a2's week now resets a week out, so the mark no
@@ -339,7 +387,7 @@ test_a_planned_reset_takes_the_job_without_the_fit() {
   expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
   assert_not_contains "$(cat "$CASE/err")" "planned reset" "an ended mark inflates nothing"
   assert_equals "$CASE/a1" "$out" "after the reset the real figures rank again"
-  pass "a standing planned reset takes the job whether or not it fits, unless its 5-hour window is spent, and ends when the reset moves"
+  pass "a standing planned reset holding a banked reset takes the job whether or not it fits, unless its 5-hour window or week is spent; one with none only ranks first; it ends when the reset moves"
 }
 
 test_a_malformed_planned_reset_file_ranks_on_real_figures() {
@@ -598,7 +646,7 @@ test_no_account_measured_still_honours_planned_resets() {
   expect_code 0 "$rc" "an unmeasured start does not block: $(cat "$CASE/err")"
   assert_equals "$CASE/claudeAgent" "$out" "the start went to an unmarked account while marks stand"
   assert_contains "$(cat "$CASE/err")" "reported unknown | planned reset standing, its week resets" "a marked account's line names its mark"
-  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/claudeAgent - planned reset standing; fit not required (its week resets $(jq -nr --argjson t "$((NOW + 47 * 3600))" '$t | todate'); bin/fm-planned-reset.sh list); could not be measured, starting there with a warning" "the decision line says the mark chose it"
+  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/claudeAgent - planned reset standing; fit not required (its week resets $(jq -nr --argjson t "$((NOW + 47 * 3600))" '$t | todate'), 1 banked reset held; bin/fm-planned-reset.sh list); could not be measured, starting there with a warning" "the decision line says the mark chose it"
   [ "$(last_record | jq -r '[.decision, .warning, (.why | test("planned reset standing"))] | join(" ")')" = "start true true" ] ||
     fail "the record keeps the start, the warning and why: $(last_record | jq -c '{decision, warning, why}')"
   [ "$(last_record | jq -c '[.accounts[] | .planned_reset.instance]')" = '[null,"claudeSecond","claudeAgent"]' ] ||
@@ -795,7 +843,7 @@ spawn_ship() {  # <id> [fm-spawn args...]
 }
 
 test_spawn_starts_on_the_pick_or_defers() {
-  local out rc
+  local out rc line why
   new_spawn_case spawn
   sizing_config
   account "$CASE/a1" 50 300 50 48
@@ -804,6 +852,10 @@ test_spawn_starts_on_the_pick_or_defers() {
   expect_code 0 "$rc" "a sized start launches: $out"
   assert_contains "$out" "sizing: start $CASE/a2" "the sizing lines reach the caller"
   assert_grep "account=$CASE/a2" "$HOME_DIR/state/sz-pick.meta" "the worker starts on the picked account"
+  line=$(printf '%s\n' "$out" | grep '^spawned sz-pick ')
+  why=$(jq -r 'select(.task == "sz-pick") | .why' "$HOME_DIR/data/worker-sizing/records.jsonl" | tail -1)
+  case "$line" in *" sizing=\"$why\"") ;; *) fail "the spawned line does not end with the pick's reason \"$why\": $line" ;; esac
+  assert_contains "$why" "fits; highest weekly score" "the reason is the decision's why"
   account "$CASE/a1" 12 90 50 48
   account "$CASE/a2" - 0 2 24
   out=$(spawn_ship sz-queue --model claude-opus-5-5 --effort high); rc=$?
@@ -814,6 +866,7 @@ test_spawn_starts_on_the_pick_or_defers() {
   out=$(spawn_ship sz-explicit --model claude-opus-5-5 --effort high --account "$CASE/a1"); rc=$?
   expect_code 0 "$rc" "an explicit account starts anyway: $out"
   assert_grep "account=$CASE/a1" "$HOME_DIR/state/sz-explicit.meta" "the explicit account is used"
+  assert_contains "$(printf '%s\n' "$out" | grep '^spawned sz-explicit ')" ' sizing="chosen by firstmate; does not fit, starting anyway as chosen"' "the spawned line names an explicit choice"
   out=$(spawn_ship sz-t3flag --model claude-opus-5-5 --t3-instance claudeThird); rc=$?
   expect_code 1 "$rc" "--t3-instance refuses on a pane backend"
   assert_contains "$out" "--t3-instance applies only to backend=t3code" "the refusal names the backend"
@@ -821,7 +874,8 @@ test_spawn_starts_on_the_pick_or_defers() {
   out=$(spawn_ship sz-off --model claude-opus-5-5 --account "$CASE/a1"); rc=$?
   expect_code 0 "$rc" "without the file the spawn is unchanged: $out"
   assert_not_contains "$out" "sizing:" "without the file nothing is sized"
-  pass "fm-spawn starts on the picked account, defers a start with no room, and keeps an explicit choice"
+  assert_not_contains "$out" "sizing=" "without the file the spawned line names no sizing reason"
+  pass "fm-spawn starts on the picked account and names why on its spawned line, defers a start with no room, and keeps an explicit choice"
 }
 
 test_t3_spawn_instance_rides_the_backend_lookup() {

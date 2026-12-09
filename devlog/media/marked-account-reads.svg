@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="400" viewBox="0 0 820 400" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="13">
+  <rect width="820" height="400" fill="#ffffff"/>
+  <text x="20" y="30" font-size="17" font-weight="600" fill="#222">What a new session reads about a marked account, and when the mark steps aside</text>
+  <text x="20" y="62" font-weight="600" fill="#222">Startup summary</text>
+  <rect x="20" y="72" width="780" height="46" rx="8" fill="#e8f4ec" stroke="#8c9"/>
+  <text x="34" y="92" font-family="Menlo, monospace" font-size="12" fill="#222">PLANNED RESETS: claudeSecond (standing until 10 Dec) - ... while a mark holds a banked</text>
+  <text x="34" y="109" font-family="Menlo, monospace" font-size="12" fill="#222">reset, every job starts there whether or not it fits ...      (before: no line at all)</text>
+  <text x="20" y="144" font-weight="600" fill="#222">Quota list</text>
+  <rect x="20" y="154" width="780" height="30" rx="8" fill="#e8f4ec" stroke="#8c9"/>
+  <text x="34" y="174" font-family="Menlo, monospace" font-size="12" fill="#222">provider=claude account=claudesecond ... inflated=planned-reset      (before: account=default)</text>
+  <text x="20" y="210" font-weight="600" fill="#222">Spawn line, even through | tail -1</text>
+  <rect x="20" y="220" width="780" height="30" rx="8" fill="#e8f4ec" stroke="#8c9"/>
+  <text x="34" y="240" font-family="Menlo, monospace" font-size="12" fill="#222">spawned fm-x ... t3_instance=claudeSecond sizing="planned reset standing; fit not required ..."</text>
+  <text x="20" y="282" font-weight="600" fill="#222">The mark takes every job, except</text>
+  <rect x="20" y="292" width="250" height="88" rx="8" fill="#f6efe2" stroke="#cb9"/>
+  <text x="34" y="314" fill="#222">5-hour window spent now</text>
+  <text x="34" y="334" fill="#555">this start goes to the</text>
+  <text x="34" y="352" fill="#555">normal pick (as before)</text>
+  <rect x="285" y="292" width="250" height="88" rx="8" fill="#f6efe2" stroke="#cb9"/>
+  <text x="299" y="314" fill="#222">Week spent now (0% left)</text>
+  <text x="299" y="334" fill="#555">a reset that failed to apply</text>
+  <text x="299" y="352" fill="#555">no longer strands every start</text>
+  <rect x="550" y="292" width="250" height="88" rx="8" fill="#f6efe2" stroke="#cb9"/>
+  <text x="564" y="314" fill="#222">No banked reset left</text>
+  <text x="564" y="334" fill="#555">the mark only ranks it first;</text>
+  <text x="564" y="352" fill="#555">the job must fit there</text>
+</svg>

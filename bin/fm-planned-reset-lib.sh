@@ -48,7 +48,12 @@
 #
 # fm_planned_resets_json <config-dir> [t3-home-setting]
 #   The marks that have not ended as the JSON array quota_planned_reset reads:
-#     [{instance, reset, expires, set, words, ids: [...]}]
+#     [{instance, reset, expires, set, words, banked, ids: [...]}]
+#   banked is how many banked weekly resets T3's saved reading shows the
+#   account holding now (fm_planned_reset_banked; 0 when T3 reports none),
+#   or null when T3's settings for it are not the signed-in server's or its
+#   reading says nothing about resets. Sizing skips the fit check for a
+#   marked account only while banked is at least 1 (bin/fm-size.sh pick).
 #   ids are every name a quota reader may know that account by: the instance
 #   id (a full read's row names it as t3Instance, bin/fm-quota.sh), and
 #   `root:<login folder>` (fm_claude_login_t3_root, normalized, so the
@@ -171,8 +176,9 @@ fm_planned_resets_json() {  # <config-dir> [t3-home-setting]
     fi
     ! fm_planned_reset_ended "$reset" "$expires" "$credits" "$count" "$now" >/dev/null || continue
     json=$(jq -c --arg i "$instance" --arg r "$reset" --arg e "$expires" --arg s "$set" --arg w "$words" \
-      --arg root "$root" '
+      --arg root "$root" --arg b "$count" '
       . + [{instance: $i, reset: $r, expires: $e, set: $s, words: $w,
+            banked: (if $b == "" then null else ($b | tonumber) end),
             ids: ([$i] + (if $root != "" then [$root] else [] end))}]' <<< "$json") || {
       printf '[]\n'
       return 1

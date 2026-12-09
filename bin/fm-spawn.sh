@@ -565,7 +565,8 @@
 #   account is resolved; the account it picks becomes this start's
 #   --t3-instance on backend t3code, or its --account elsewhere, so the home's
 #   standing mapping is never rewritten. An explicit --t3-instance or --account
-#   is still sized and recorded, and wins. When no account has room the spawn
+#   is still sized and recorded, and wins; the spawned line ends with the
+#   pick's reason as sizing="<why>". When no account has room the spawn
 #   exits 76 with nothing leased or launched and the item stays queued;
 #   bin/fm-size.sh has arranged the wake that retries it. --t3-instance alone
 #   (sizing off) starts on that T3 provider instance for this one start; it is
@@ -788,7 +789,10 @@
 # keeps no data/backlog.md. A configured non-markdown adapter remains
 # active without a markdown file; any active automatic backend without
 # compatible tasks-axi refuses before creating lifecycle state.
-# On success prints: spawned <id> harness=<name> kind=<ship|scout|secondmate> [mode=<mode> yolo=<on|off>] window=<backend-target> worktree=<path>
+# On success prints: spawned <id> harness=<name> kind=<ship|scout|secondmate> [mode=<mode> yolo=<on|off>] window=<backend-target> worktree=<path> [account and instance fields] [sizing="<why>"]
+# sizing= is the worker sizing pick's reason (Worker sizing above), always last
+# and double-quoted, so a reader that keeps only the last line still sees why
+# the account was chosen.
 # A ship task records the explicit mode/yolo it was passed; a secondmate spawn records
 # mode=secondmate, yolo=off, home=, and projects=; a scout records neither, and both the
 # success line and state/<id>.meta omit them.
@@ -3902,6 +3906,7 @@ if [ "$T3_INSTANCE_SET" -eq 1 ]; then
 fi
 # Worker sizing (header above): before the account is resolved, so the pick
 # becomes this start's --t3-instance on T3 Code or its --account elsewhere.
+SIZING_WHY=
 if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ "$HARNESS" = claude ] && [ -f "$CONFIG/worker-sizing.json" ]; then
   sizing_explicit=
   if [ "$BACKEND" = t3code ]; then
@@ -3921,6 +3926,13 @@ if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ "$HARNESS" = claude ]
       ;;
     *) exit 1 ;;
   esac
+  # The pick's reason, for the spawned line: the why of this start's sizing
+  # record (fm-size.sh pick writes it before printing the account, and its
+  # stdout is the account alone), quotes and line breaks made safe, at most 240
+  # characters.
+  [ -z "$sizing_pick" ] || SIZING_WHY=$(tail -n 50 "$DATA/worker-sizing/records.jsonl" 2>/dev/null |
+    jq -Rr --arg t "$ID" --arg a "$sizing_pick" 'fromjson? | select(type == "object" and .event == "start" and .task == $t and .account == $a)
+      | .why // empty | tostring | gsub("\""; "'"'"'") | gsub("[\r\n\t]+"; " ") | .[0:240]' 2>/dev/null | tail -n 1) || SIZING_WHY=
   if [ -n "$sizing_pick" ] && [ -z "$sizing_explicit" ]; then
     if [ "$BACKEND" = t3code ]; then
       T3_INSTANCE_ARG=$sizing_pick
@@ -8921,6 +8933,7 @@ SPAWN_ACCOUNT=
 [ -z "$WORKER_ACCOUNT_PROVIDER" ] || SPAWN_ACCOUNT="$SPAWN_ACCOUNT account_provider=$WORKER_ACCOUNT_PROVIDER"
 [ -z "$OMP_PROFILE_PIN" ] || SPAWN_ACCOUNT="$SPAWN_ACCOUNT omp_profile=$OMP_PROFILE_PIN"
 [ -z "$T3_INSTANCE_ARG" ] || SPAWN_ACCOUNT="$SPAWN_ACCOUNT t3_instance=$T3_INSTANCE_ARG"
+[ -z "$SIZING_WHY" ] || SPAWN_ACCOUNT="$SPAWN_ACCOUNT sizing=\"$SIZING_WHY\""
 # Opt-in fleet activity ledger (docs/fleet-ledger.md); off costs one file test.
 [ ! -e "$CONFIG/fleet-ledger" ] || [ "$RELAUNCH" -eq 1 ] || FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-fleet-ledger.sh" dispatched "$ID" "$KIND" "${PROJ_ABS##*/}" "$HARNESS" "$MODEL" || true
 # Opt-in Herdr project groups (docs/herdr-backend.md "Project groups") tag the

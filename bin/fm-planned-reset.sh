@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # fm-planned-reset.sh - mark a Claude account whose weekly allowance the
-# captain plans to throw away by applying a banked weekly reset, so ranking
-# sends work there first (docs/configuration.md "Planned resets").
+# captain plans to throw away by applying a banked weekly reset, so sizing
+# sends every job there, fit or not, while it holds that reset, and ranks it
+# first once it holds none (docs/configuration.md "Planned resets").
 #
 # Usage:
 #   fm-planned-reset.sh set <account> --words <text> [--expires <iso>] [--t3-home <dir>]
@@ -25,8 +26,10 @@
 #   The file opens with a note saying why the listed accounts read inflated
 #   and until when each one does.
 # list prints one line per mark with its state:
-#   <instance> state=<standing|ended|unread> reset=<recorded> now=<current reset or -> expires=<time> set=<time> words=<text> [why=<why it ended>]
-#   standing: inflated now; ended: the banked reset expired or was applied,
+#   <instance> state=<standing|ended|unread> reset=<recorded> now=<current reset or -> expires=<time> banked=<n|-> set=<time> words=<text> [why=<why it ended>]
+#   banked: the banked weekly resets T3's saved reading shows it holding now
+#   (- when T3 does not say); standing: inflated now; ended: the banked
+#   reset expired or was applied,
 #   or the week moved on (bin/fm-planned-reset-lib.sh says when a mark ends),
 #   so the mark is ignored and may be cleared; unread: T3 has no current
 #   reading, so nothing is inflated until one matches, though a pick that
@@ -34,9 +37,11 @@
 #   (bin/fm-size.sh). quota_planned_reset in bin/fm-quota-axi-lib.sh owns the
 #   weekly reset match.
 # clear removes the account's mark, and the file with its last mark.
-# digest prints the one session-start line naming the marked accounts, until
-#   when each reads inflated, and why, or nothing when no mark is recorded.
-#   It reads T3's saved readings alone (bin/fm-quota.sh --cached), so it
+# digest prints the one session-start line naming the standing marks, until
+#   when each stands and whether it still holds a banked reset (one with none
+#   only ranks first), what a mark does to sizing, and any ended marks to
+#   clear; when every mark has ended it says none stands and names those to
+#   clear; nothing when no mark is recorded. It reads T3's saved readings alone (bin/fm-quota.sh --cached), so it
 #   never waits on T3; list asks T3 to read an old reading again first.
 #   With no mark recorded, list and digest print nothing even without jq.
 #
@@ -77,7 +82,9 @@ header() {
 # allowance it has left this week will be thrown away; while a mark stands, its
 # weekly score counts a full extra week as remaining (percent left + 100), so
 # work goes there first. High weekly scores for these accounts are not a bug.
-# Only ranking changes: whether a job fits is still checked on real figures.
+# While a mark stands and T3 shows its account holding a banked reset, every
+# job starts there whether or not it fits, and the reset is due when the
+# account runs out; a mark with no banked reset left only ranks it first.
 # Each mark ends by itself, with no one touching anything: at expires= (when
 # the banked reset expires), or once the reset is applied (T3 shows fewer
 # banked resets, or a fresh week starts). Change marks with
@@ -154,7 +161,8 @@ lines_without() {  # <instance>
   done
 }
 
-# One JSON object per mark: {instance, reset, expires, set, words, state, now, why}.
+# One JSON object per mark: {instance, reset, expires, banked, set, words,
+# state, now, why}; banked is null when T3 does not say.
 states() {  # <t3-home> [--cached]
   local t3_home=$1 cached=${2-} instance reset expires credits set words current t count why
   t=$(fm_planned_reset_now)
@@ -164,8 +172,9 @@ states() {  # <t3-home> [--cached]
     count=${count#*	}
     why=$(fm_planned_reset_ended "$reset" "$expires" "$credits" "$count" "$t") || why=''
     jq -cn --argjson t "$t" --arg i "$instance" --arg r "$reset" --arg e "$expires" --arg s "$set" --arg w "$words" \
-      --arg c "$current" --arg why "$why" "$FM_QUOTA_WEEKLY_JQ"'
-      {instance: $i, reset: $r, expires: $e, set: $s, words: $w, now: (if $c == "" then null else $c end),
+      --arg c "$current" --arg why "$why" --arg b "$count" "$FM_QUOTA_WEEKLY_JQ"'
+      {instance: $i, reset: $r, expires: $e, banked: (if $b == "" then null else ($b | tonumber) end),
+       set: $s, words: $w, now: (if $c == "" then null else $c end),
        why: (if $why == "" then null else $why end)} |
       if .why != null then .state = "ended"
       elif .now == null then .state = "unread"
@@ -237,15 +246,25 @@ case "$MODE" in
     printf 'planned reset: %s cleared\n' "$instance"
     ;;
   list)
-    states "$T3_HOME" | jq -r '"\(.instance) state=\(.state) reset=\(.reset) now=\(.now // "-") expires=\(.expires) set=\(.set) words=\(.words)"
+    states "$T3_HOME" | jq -r '"\(.instance) state=\(.state) reset=\(.reset) now=\(.now // "-") expires=\(.expires) banked=\(.banked // "-") set=\(.set) words=\(.words)"
       + (if .why then " why=\(.why)" else "" end)'
     ;;
   digest)
     states "$T3_HOME" --cached | jq -rs '
-      "PLANNED RESETS: " + ([.[] | "\(.instance) (" + (if .state == "standing" then "inflated until \(.expires)"
-          elif .state == "unread" then "no current reading; marked until \(.expires)"
-          else "ended: \(.why)" end) + ")"] | join(", "))
-      + " - these Claude accounts'"'"' weekly scores read inflated ON PURPOSE: the captain plans to apply a banked weekly reset on each before it expires, so their allowance left this week would be thrown away. Not a bug; fit checks still use real figures. bin/fm-planned-reset.sh list"'
+      [.[] | select(.state != "ended")] as $up | [.[] | select(.state == "ended")] as $ended |
+      ([$ended[] | "\(.instance): \(.why)"] | join("; ")) as $clear |
+      if ($up | length) == 0 then
+        "PLANNED RESETS: none standing; ended marks to clear: \($clear) (bin/fm-planned-reset.sh clear <account>)"
+      else
+        "PLANNED RESETS: " + ([$up[] | "\(.instance) (" + (if .state == "standing" then "standing until \(.expires)"
+            else "no current reading; marked until \(.expires)" end)
+          + (if (.banked // 0) >= 1 then "" else ", no banked reset: ranks first only" end) + ")"] | join(", "))
+        + " - the captain plans to apply each one'"'"'s banked weekly reset, so its allowance left this week is to be used up:"
+        + " while a mark holds a banked reset, every job starts there whether or not it fits, and the reset is due when it runs out."
+        + " Their weekly scores read inflated on purpose; not a bug."
+        + (if $clear == "" then "" else " Ended marks to clear: \($clear)." end)
+        + " bin/fm-planned-reset.sh list"
+      end'
     ;;
   *) die "unknown command: $MODE (set, list, clear, digest)" ;;
 esac

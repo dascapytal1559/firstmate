@@ -66,15 +66,21 @@
 #      Every check reads the real figures, a planned-reset mark's included.
 #   5. An account with a standing planned-reset mark (bin/fm-planned-reset.sh;
 #      bin/fm-planned-reset-lib.sh decides when one ends), measured or not
-#      (quota_account_mark, by name, when no reading can confirm it), takes
-#      the job whether or not it fits, as firstmate applies its banked reset
-#      when it runs out: the soonest planned reset first, then the
-#      ranking below. A measured one whose 5-hour window is spent right now
-#      (left at or below 0 before its reset) is passed over for this start,
-#      as a stopped worker helps no one. The decision says "planned reset
-#      standing; fit not required", whether it fits, and any account passed
-#      over. With no such account, the pick is the account that fits, a
-#      measured one before any last-known one, with the highest weekly score
+#      (quota_account_mark, by name, when no reading can confirm it), whose
+#      mark still holds a banked weekly reset (T3's saved reading shows at
+#      least one: the mark's banked count) takes the job whether or not it
+#      fits, as its banked reset is due when it runs out: the soonest planned
+#      reset first, then the ranking below. A measured one whose 5-hour
+#      window or week is spent right now (left at or below 0 before its
+#      reset) is passed over for this start, as a stopped worker helps no
+#      one and a reset that failed to apply must not send every start to an
+#      empty account. The decision says "planned reset standing; fit not
+#      required", how many banked resets it holds, whether it fits, and any
+#      account passed over. A mark with no banked reset left (or none T3
+#      shows) only ranks its account first, through the inflated score
+#      below: its fit is checked as for any account, and a pick that passes
+#      it over says so. With no such account, the pick is the account that
+#      fits, a measured one before any last-known one, with the highest weekly score
 #      on its limiting scope: the share of the week's allowance left over the
 #      share of the week left, weighted toward the reset (heavily in its last
 #      day), over the scope's weekly windows only, so the 5-hour window is
@@ -136,8 +142,8 @@
 # Records: every pick appends one JSON line to data/worker-sizing/records.jsonl
 # (event start or queue: task, kind, model, effort, the class used, account,
 # why, the weekly score and scope the pick used, the estimate, every account's
-# reading, weekly score, standing planned-reset mark (planned_reset) and held
-# amount, skipped true for a start sizing could not run for, last_known true
+# reading, weekly score, standing planned-reset mark (planned_reset, with its
+# banked count) and held amount, skipped true for a start sizing could not run for, last_known true
 # when the account picked was sized on last-known figures, the running work
 # counted, and the sizing step's own time and printed lines; event pipeline:
 # the run, account, launcher, why, fallback true when quota could not be
@@ -297,7 +303,7 @@ JQ_CONFIG="$JQ_DEFS"'
 # match. Prepend FM_QUOTA_WEEKLY_JQ.
 # shellcheck disable=SC2016  # jq program text: its $names are jq variables.
 JQ_MARK='
-  def mark_record: if . == null then null else {instance, reset, set, words} end;
+  def mark_record: if . == null then null else {instance, reset, set, words, banked} end;
   def mark($marks; $ids): quota_account_mark($marks; $ids) | mark_record;'
 
 # A quota-axi snapshot reduced to what sizing reads. $marks is
@@ -418,14 +424,14 @@ JQ_DECIDE="$JQ_DEFS"'
   def line($e):
     "sizing: \($e.id) (\($e.plan))" +
     (if $e.measured | not then " | not measured: \($e.reading.why)" +
-       (if $e.planned_reset then " | planned reset standing, its week resets \($e.planned_reset.reset)" else "" end)
+       (if $e.planned_reset then " | planned reset standing, its week resets \($e.planned_reset.reset)\(if ($e.planned_reset.banked // 0) >= 1 then "" else ", no banked reset: ranks first only" end)" else "" end)
      else ([$e.checks[] |
         if .unreported then " | \(.limit) not reported, unchecked"
         elif .unsized then " | \(.limit) \(.left | r1)% left, unsized"
         else " | \(.limit) \(.left | r1)-\(.held | r1) held-\(.reserve) reserve, needs \(.need | r1)\(if .rate == "weekly" then " (weekly rate)" else "" end): \(if .ok then "ok" else "short" end)" end] | join("")) +
        (if $e.reading.trust == "last-known" then " | last known, \((($e.reading.age // 0) / 60) | floor) min old" else "" end) +
        " | \($e.running) running | weekly score \($e.weekly | sp)\(if $e.weekly.scope then " (\($e.weekly.scope))" else "" end)"
-       + (if $e.weekly.inflated then ", inflated by a planned reset" else "" end) end);
+       + (if $e.weekly.inflated then ", inflated by a planned reset\(if ($e.planned_reset.banked // 0) >= 1 then "" else " with no banked reset: ranks first only" end)" else "" end) end);
   [$acc[] | evaluate(.)] as $ev |
   # Measured figures before last-known ones; within each, highest known
   # weekly score first, unknown after every known one, a tie by soonest
@@ -438,15 +444,24 @@ JQ_DECIDE="$JQ_DEFS"'
   ($ev | map(select(.measured | not))
        | sort_by([(if .planned_reset == null then 1 else 0 end), (.planned_reset.reset | ep // 9999999999)])) as $unmeasured |
   ($measured + $unmeasured) as $ordered |
-  # A standing planned-reset mark takes the job without the fit check: the
-  # soonest planned reset first, then the order above. One whose 5-hour
-  # window is spent right now is passed over, as a stopped worker helps no one.
-  def spent_now($e): $e.measured and $e.reading.five != null and $e.reading.five.left <= 0
-    and ($e.reading.five.reset == null or $e.reading.five.reset > $now);
-  ([$ordered | to_entries[] | select(.value.planned_reset != null)]
+  # A standing planned-reset mark that still holds a banked weekly reset takes
+  # the job without the fit check: the soonest planned reset first, then the
+  # order above. One whose 5-hour window or week is spent right now is passed
+  # over, as a stopped worker helps no one (and a reset that failed to apply
+  # must not send every start to an empty account). A mark with no banked
+  # reset left only ranks its account first: its fit decides as for any other.
+  def banked($e): ($e.planned_reset.banked // 0) >= 1;
+  def spent($e; $w): $e.measured and $w != null and $w.left <= 0 and ($w.reset == null or $w.reset > $now);
+  def spent_why($e):
+    if spent($e; $e.reading.five) then "its 5-hour window spent until \($e.reading.five.reset | if . == null then "its reset" else iso end)"
+    elif spent($e; $e.reading.week) then "its week spent until \($e.reading.week.reset | if . == null then "its reset" else iso end)"
+    else null end;
+  ([$ordered | to_entries[] | select(.value.planned_reset != null and banked(.value))]
      | sort_by([(.value.planned_reset.reset | ep // 9999999999), .key]) | map(.value)) as $marked |
-  ([$marked[] | select(spent_now(.) | not)]) as $open |
-  ([$marked[] | select(spent_now(.)) | "\(.id), its 5-hour window spent until \(.reading.five.reset | if . == null then "its reset" else iso end)"]
+  ([$marked[] | select(spent_why(.) == null)]) as $open |
+  ([($marked[] | select(spent_why(.) != null) | "\(.id), \(spent_why(.))"),
+    ($ordered[] | select(.planned_reset != null and (banked(.) | not) and .fits == false)
+      | "\(.id), its mark holds no banked reset and the job does not fit")]
      | join("; ")) as $passed |
   (if $explicit != "" then
      (([$ordered[] | select(.id == $explicit)] | first) // null) as $e |
@@ -458,7 +473,7 @@ JQ_DECIDE="$JQ_DEFS"'
    elif ($open | length) > 0 then
      $open[0] as $m |
      {decision: "start", account: $m.id, weekly: ($m.weekly // null), planned_reset: true, warning: ($m.measured | not),
-      why: ("planned reset standing; fit not required (its week resets \($m.planned_reset.reset); bin/fm-planned-reset.sh list)" +
+      why: ("planned reset standing; fit not required (its week resets \($m.planned_reset.reset), \($m.planned_reset.banked) banked reset\(if $m.planned_reset.banked == 1 then "" else "s" end) held; bin/fm-planned-reset.sh list)" +
         (if ($m.measured | not) then "; could not be measured, starting there with a warning"
          elif $m.fits then "; it fits"
          else "; it does not fit on its real figures, so its banked reset is due when it runs out" end) +

@@ -270,9 +270,10 @@
 # When all of it holds, a short summary replaces the full digest. The lines a
 # session relies on come first, inside the head a harness shows (Claude: about
 # 2,000 characters): lock, role, RULES, the wake-queue verdict, the SUPERVISION
-# state line (fm-supervision-instructions.sh --state-line), the away posture and
-# the network checks. Then what waits (bootstrap diagnostics, T3 restart
-# recovery, and fm-wake-drain.sh --preview --compact: the waiting list's totals
+# state line (fm-supervision-instructions.sh --state-line), the away posture,
+# the planned-reset line (print_planned_resets) and the network checks. Then
+# what waits (bootstrap diagnostics, T3 restart recovery, and
+# fm-wake-drain.sh --preview --compact: the waiting list's totals
 # and names, and each open decision the captain has not parked or put off at its newest
 # state with the time of that state, then, as a trial to 13 Dec 2026, his
 # answers of the last 24 hours: print_recent_answers), the count of live workers and the work
@@ -1338,6 +1339,19 @@ print_recent_answers() {
   [ -z "$answers" ] || printf '\n%s\n' "$answers"
 }
 
+# One line naming the standing planned-reset marks (config/claude-planned-resets)
+# and what they do to sizing, so a new session knows which account takes every
+# job and never mistakes its high score for a bug; nothing when no mark is
+# recorded. The digest reads T3's saved readings only and is bounded here, so
+# it never holds up a session's start. Both the full digest and the summary
+# print it.
+print_planned_resets() {
+  local line
+  line=$(fm_run_timed "$ENDPOINT_TIMEOUT" env FM_HOME="$FM_HOME" FM_CONFIG_OVERRIDE="$CONFIG" \
+    "$SCRIPT_DIR/fm-planned-reset.sh" digest 2>&1) || line="PLANNED RESETS: could not read config/claude-planned-resets: ${line:-no reason given}"
+  [ -z "$line" ] || printf '%s\n' "$line"
+}
+
 # The rest of the summary, after the supervision arguments are known. The
 # SUMMARY note in this file's header owns this order: every line a session
 # relies on first, then what waits, then the fleet.
@@ -1347,6 +1361,7 @@ print_summary_tail() {
     || printf 'SUPERVISION: the state could not be read (bin/fm-supervision-instructions.sh --state-line failed); run bin/fm-supervision-instructions.sh for the full protocol before supervising.\n'
   printf 'AWAY: '
   print_away_posture
+  print_planned_resets
 
   stage network-checks
   printf 'NETWORK CHECKS: '
@@ -1879,11 +1894,7 @@ done
 subsection "AFK"
 print_away_posture
 
-# One line naming the Claude accounts whose weekly scores read inflated on
-# purpose (config/claude-planned-resets), so a new session never mistakes the
-# high figures for a bug; nothing when no mark is recorded. Local reads only.
-PLANNED_RESETS=$(fm_run_timed "$ENDPOINT_TIMEOUT" env FM_HOME="$FM_HOME" FM_CONFIG_OVERRIDE="$CONFIG" \
-  "$SCRIPT_DIR/fm-planned-reset.sh" digest 2>&1) || PLANNED_RESETS="PLANNED RESETS: could not read config/claude-planned-resets: ${PLANNED_RESETS:-no reason given}"
+PLANNED_RESETS=$(print_planned_resets)
 [ -z "$PLANNED_RESETS" ] || printf '\n%s\n' "$PLANNED_RESETS"
 
 print_public_commitments

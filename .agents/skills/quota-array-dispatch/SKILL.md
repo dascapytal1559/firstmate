@@ -74,7 +74,7 @@ When the home declares the [shared-quota opt-out](#shared-quota-opt-out), skip t
 Start each intake by running `bin/fm-quota.sh` once with no `--json`, and reuse that TOON for every candidate.
 It is quota-axi's own TOON, computed from the usage readings T3 Code already keeps ([`docs/configuration.md`](../../../docs/configuration.md#quota-readings-from-t3) owns that contract), so never run `quota-axi` itself for limits.
 Each `fm-quota: <reason>` line it prints on standard error names an account with no usable reading; that account is missing from the TOON, which is disclosed uncertainty, never a fresh figure.
-Several accounts of one provider, such as several Claude T3 instances, are separate `accountKey` lanes, the standing instance's account being the `default` row.
+Several accounts of one provider, such as several Claude T3 instances, are separate `accountKey` lanes, the standing instance's account being the `default` row, which `bin/fm-quota.sh weekly` prints by its instance id in lower case (such as `claudesecond`).
 Post-consolidation quota-axi (the floor owned by `bin/fm-quota-axi-lib.sh`) puts `spendPriority` in the default `quota[]` block beside `effectivePercentRemaining`, `runway`, `confidence`, `limitedBy`, and `resetsAt`; this fork does not rank by that column.
 Sparse `exhaustion[]` carries finite-runway seconds only for `projected_exhaustion` and `exhausted_now`.
 Sparse `attention[]` names auth, stale, and unmeasurable facts.
