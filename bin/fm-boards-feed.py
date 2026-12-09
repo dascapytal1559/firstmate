@@ -5,8 +5,9 @@ A board is open while its Lavish process-event source is registered in
 state/procevent (one `lavish-<key>.source` record per board, written when the
 board is armed and removed when it retires) and its Lavish session is not
 ended. The board's address is the `url` Lavish saved for that session key in
-its own session store, ~/.lavish-axi/state.json. Nothing here changes either
-record; it only reads them.
+its own session store, state.json in LAVISH_AXI_STATE_DIR when that is set and
+in ~/.lavish-axi otherwise, the folder lavish-axi itself uses. Nothing here
+changes either record; it only reads them.
 
 The feed is event-driven end to end. A kqueue watch on the source folder and
 on Lavish's state folder wakes it when a board is armed, retired, or its
@@ -50,7 +51,7 @@ SETTLE_SECONDS = 0.2
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 SOURCE_RE = re.compile(r"\Alavish-([0-9a-f]{16})\.source\Z")
 URL_RE = re.compile(r"\Ahttps?://[A-Za-z0-9.\-\[\]:]+/session/[0-9a-f]{16}\Z")
-LAVISH_STATE = os.path.expanduser("~/.lavish-axi/state.json")
+LAVISH_STATE = os.path.join(os.environ.get("LAVISH_AXI_STATE_DIR") or os.path.expanduser("~/.lavish-axi"), "state.json")
 
 
 def log(msg):
@@ -195,8 +196,7 @@ def serve_client(feed, sock):
     client = Client(sock)
     with feed.lock:
         feed.clients.add(client)
-        msg = feed.message()
-    client.send_text(msg)
+        client.send_text(feed.message())
     try:
         while client.alive:
             b1, b2 = recv_exact(sock, 2)

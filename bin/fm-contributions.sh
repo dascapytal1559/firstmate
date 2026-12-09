@@ -148,9 +148,9 @@
 # A crash after enqueue can duplicate a wake but cannot consume the pending signal.
 #
 # An unanswered condition holds per owned open pull request when the latest
-# comment, review or review-thread reply from someone other than our own
-# account is newer than our latest reply on that PR (or our latest push after
-# it). While that condition holds, poll wakes firstmate after a re-raise
+# comment, review or review-thread reply from a maintainer (author association
+# OWNER, MEMBER or COLLABORATOR) or a configured review bot is newer than our
+# latest reply on that PR (or our latest push after it). While that condition holds, poll wakes firstmate after a re-raise
 # interval, even if an earlier signal was acknowledged. The interval is opt-in:
 # FM_CONTRIBUTIONS_RERAISE_INTERVAL, else config/contribution-reraise-interval,
 # in whole seconds as digits only; unset, 0 or off disables it. Only poll and
@@ -164,7 +164,9 @@
 # the pull-request reminder.
 # A verdict recording actor nobody (e.g. thanks-only) for that comment clears
 # it. The condition clears automatically once we reply or push after it (push
-# evidence tied to this pull request's head sha changing). The wake text names
+# evidence: the pull request's head commit, authored by our own account, with a
+# commit time after it; a head commit someone else made, such as a maintainer's
+# branch update, never clears it). The wake text names
 # the PR URL, who commented and how long it has waited:
 # "check: contributions <task> <key> unanswered <url> <author> <age>".
 #
@@ -565,7 +567,7 @@ observe() { # canonical GitHub URL -> normalized JSON
            | {author:.user.login, at:.submitted_at, source:(.html_url // ($c.html_url + "#pullrequestreview-" + (.id|tostring))), id:.id}
                + (if ((.user.login // "") | IN($bots[])) then {review_bot:true} else {} end)])
          | sort_by([.at, .id]) | last // null) as $latest_external
-      | (($after[0].commits // [] | map(select(.oid == $c.head.sha)) | last | (.committedDate // .pushedDate)) // null) as $pushed_at
+      | (($after[0].commits // [] | map(select(.oid == $c.head.sha and any(.authors[]?; .login == $c.user.login))) | last | .committedDate) // null) as $pushed_at
       | {head:$c.head.sha,state:(if $c.merged_at != null then "merged" else $c.state end),
           draft:$c.draft,mergeable:(if $c.mergeable == true then "mergeable" elif $c.mergeable == false then "conflicting" else "unknown" end),
           can_merge:($repo[0].permissions.push // false),

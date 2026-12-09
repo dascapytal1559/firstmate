@@ -406,6 +406,19 @@ test_sweep_undeterminable_lane_capacity_still_orphans() {
   pass "sweep: an undeterminable lane capacity still reports the ready row as an orphan"
 }
 
+# fm-capacity.sh reports free_lanes=0 reason=auto-unavailable when the auto
+# budget cannot be computed (here: no temporary directory). That is capacity
+# nobody measured, so the idle ready row is still an orphan.
+test_sweep_unmeasured_auto_capacity_still_orphans() {
+  local home out line envs=()
+  home=$(make_home pred-lanes-auto)
+  seed_full_lanes "$home" auto
+  while IFS= read -r line; do envs+=("$line"); done < <(full_lane_env)
+  out=$(run_sweep "$home" "${envs[@]}" TMPDIR="$home/no-such-tmp") || fail "sweep failed: $out"
+  assert_equals "orphan queued-ready" "$(row_of "$out" next-unit)" "an auto budget nobody could compute must never make an idle ready row look held"
+  pass "sweep: an auto lane budget that could not be computed still reports the ready row as an orphan"
+}
+
 # --- watcher heartbeat --------------------------------------------------------
 
 # The 31 October events had already been surfaced and handled: every status
@@ -567,6 +580,7 @@ fm_test_run \
   test_sweep_unquotes_numeric_and_boolean_ids \
   test_sweep_full_lane_capacity_is_a_reason \
   test_sweep_undeterminable_lane_capacity_still_orphans \
+  test_sweep_unmeasured_auto_capacity_still_orphans \
   test_heartbeat_wakes_on_oct31_orphan \
   test_heartbeat_requeue_skips_unacknowledged_orphan \
   test_heartbeat_absorbs_paused_held_blocked_rows \

@@ -1363,9 +1363,12 @@ test_spawn_leases_slot_creates_thread_and_starts_launch_turn() {
   [ "$(t3_json_field "$settings" 'Object.keys(d.hooks).sort().join(" ")')" = "PreToolUse SessionEnd Stop StopFailure UserPromptSubmit" ] \
     || fail "the worktree settings must carry the busy hooks and the kill guard, got hooks '$(t3_json_field "$settings" 'Object.keys(d.hooks || {})')'"
   [ "$(t3_json_field "$settings" 'd.hooks.PreToolUse[0].matcher')" = "Bash|Monitor" ] || fail "the kill guard must check every shell command tool"
-  printf '%s' '{"tool_name":"Bash","tool_input":{"command":"pkill -f fm-kill-guard-probe"}}' \
-    | sh -c "$(t3_json_field "$settings" 'd.hooks.PreToolUse[0].hooks[0].command')" >/dev/null 2>&1 \
-    && fail "the worker's kill guard hook must refuse pkill"
+  local refusal refusal_status
+  refusal=$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"pkill -f fm-kill-guard-probe"}}' \
+    | sh -c "$(t3_json_field "$settings" 'd.hooks.PreToolUse[0].hooks[0].command')" 2>&1 >/dev/null)
+  refusal_status=$?
+  expect_code 2 "$refusal_status" "the worker's kill guard hook must block pkill with Claude's blocking exit code: $refusal"
+  assert_contains "$refusal" "Refused before it ran: pkill picks processes by name or pattern." "the kill guard hook must name why pkill was refused"
   [ "$(t3_json_field "$settings" 'd.env')" = undefined ] || fail "the environment rides the thread, not the settings file"
   t3_excluded "$wt" .claude/settings.local.json || fail "the settings file must be git-excluded"
   [ "$(t3_request "$create" 'r.arguments.environment.GOTMPDIR')" = "/tmp/fm-$id/gotmp" ] || fail "the thread environment must carry GOTMPDIR"
@@ -1379,8 +1382,10 @@ test_spawn_leases_slot_creates_thread_and_starts_launch_turn() {
   [ "$(t3_request "$create" 'r.arguments.environment.COMPACT_ADVISER_DISABLE')" = 1 ] || fail "the thread environment must carry the compact-adviser kill switch every launch carries"
   [ "$(t3_request "$create" 'r.arguments.environment.PATH.split(":")[0]')" = "$ROOT/bin/fm-kill-guard" ] \
     || fail "a worker's PATH must start with the kill guard's stand-ins"
-  [ "$(t3_request "$create" 'r.arguments.environment.ZDOTDIR')" = "/tmp/fm-$id/zdotdir" ] || fail "a worker's zsh must start from the kill guard's startup folder"
-  assert_present "/tmp/fm-$id/zdotdir/.zprofile" "spawn must write the kill guard's zsh startup folder before the launch"
+  local task_tmp
+  task_tmp=$(dirname "$(t3_request "$create" 'r.arguments.environment.GOTMPDIR')")
+  [ "$(t3_request "$create" 'r.arguments.environment.ZDOTDIR')" = "$task_tmp/zdotdir" ] || fail "a worker's zsh must start from the kill guard's startup folder in the task's temp root"
+  assert_present "$task_tmp/zdotdir/.zprofile" "spawn must write the kill guard's zsh startup folder before the launch"
   [ "$(t3_request "$create" 'Object.keys(r.arguments.environment).sort().join(" ")')" = "COMPACT_ADVISER_DISABLE FM_HOME FM_TASK_ID FM_TASK_INBOX GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GOTMPDIR PATH ZDOTDIR" ] \
     || fail "a worker's thread environment carries the task inbox, Git hook and kill guard with the launch environment"
   local instructions

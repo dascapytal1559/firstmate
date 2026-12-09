@@ -25,9 +25,10 @@
 //   broadcast     a kill target of 0, 1, or any negative number (-1 is every
 //                 process, 0 and -N whole process groups, 1 launchd), and a
 //                 lone `kill -N`, whose -N reads either as a signal or as -1
-//   found         a kill target held in a variable while the same command
-//                 runs a process finder (pgrep, pidof, lsof or ps without -p,
-//                 fuser), which is how a pid found by name reaches a variable
+//   found         a kill target held in a variable or read by $(cat <file>)
+//                 while the same command runs a process finder (pgrep, pidof,
+//                 lsof or ps without -p, fuser), which is how a pid found by
+//                 name reaches a variable or a file
 //   unreadable    a kill target that is neither a number, a job spec, nor one
 //                 plain variable ($pid, "${pid}", $!, $$, ${pids[@]}): another
 //                 expansion, or a word such as the `{}` xargs fills in
@@ -93,7 +94,7 @@ const DESCRIPTIONS = {
   piped: (runner) => `kill run by ${runner} takes its targets from a pipe or a search`,
   substitution: () => "kill takes its targets from a command substitution",
   broadcast: (target) => `kill ${target} signals a whole process group, every process, or launchd, not one process`,
-  found: (finder) => `this command searches for processes (${finder}) and kills a pid held in a variable`,
+  found: (finder) => `this command searches for processes (${finder}) and kills a pid held in a variable or a file`,
   unreadable: (target) => `kill's target ${target} is not a pid, a job, or one variable holding a recorded pid`,
   stdin: (shell) => `${shell} reads its commands from a pipe, a file or the terminal, which this check cannot read`,
 };
@@ -287,29 +288,44 @@ function resolveRun(tokens) {
   return { name, args, feeders, payloads, stdin };
 }
 
+// The option letters of ps and lsof after which the rest of the word is that
+// option's argument, so the p in `ps -eopid` names a column, not a pid.
+const ARGUMENT_LETTERS = { ps: "CGgOopqstUu", lsof: "ADFKLSTZcdegikmoprsuxz" };
+
+function selectsPid(name, value) {
+  if (value === "--pid" || value.startsWith("--pid=")) return true;
+  if (!/^-[A-Za-z]/.test(value)) return false;
+  for (const letter of value.slice(1)) {
+    if (letter === "p") return true;
+    if (ARGUMENT_LETTERS[name].includes(letter)) return false;
+  }
+  return false;
+}
+
 function finderIn(run) {
   if (["pgrep", "pidof", "fuser"].includes(run.name)) return run.name;
   if (run.name === "ps" || run.name === "lsof") {
-    const selectsPid = run.args.some((word) => /^-[A-Za-z]*p/.test(word.value) || word.value === "--pid");
-    return selectsPid ? "" : run.name;
+    return run.args.some((word) => selectsPid(run.name, word.value)) ? "" : run.name;
   }
   return "";
 }
 
-// A substitution that names only processes the worker recorded: the shell's
-// own background jobs, or one pid file it wrote.
+// A substitution that names only processes the worker recorded: "jobs" for
+// the shell's own background jobs, "file" for one pid file it wrote, and ""
+// for anything else.
 function recordedSubstitution(content) {
   const trimmed = content.trim();
-  if (/^jobs\s+-[A-Za-z]*p[A-Za-z]*(?:\s+%?[A-Za-z0-9+-]+)*$/.test(trimmed)) return true;
+  if (/^jobs\s+-[A-Za-z]*p[A-Za-z]*(?:\s+%?[A-Za-z0-9+-]+)*$/.test(trimmed)) return "jobs";
   const lexed = new Lexer(trimmed).tokenize();
-  if (lexed.error) return false;
+  if (lexed.error) return "";
   const { nodes } = splitProgram(lexed.tokens);
-  if (nodes.length !== 1) return false;
+  if (nodes.length !== 1) return "";
   const words = nodes[0];
   const [program, file] = words;
-  return words.length === 2 && words.every((token) => token.type === "word" && token.subs.length === 0)
+  const pidFile = words.length === 2 && words.every((token) => token.type === "word" && token.subs.length === 0)
     && program.literal && basename(program.value) === "cat"
     && (file.literal ? !file.value.startsWith("-") : PLAIN_VARIABLE.test(file.value));
+  return pidFile ? "file" : "";
 }
 
 // The kill targets: the words after its signal and options. kill -l and -L
@@ -351,8 +367,10 @@ function judgeKill(run, context) {
     if (target.subs.length > 0) {
       // The value holds only the word's text outside its substitutions, so an
       // empty value is a word that is nothing but substitutions.
-      if (value === "" && target.subs.every((sub) => sub.kind === "command" && recordedSubstitution(sub.content))) continue;
-      return ["substitution", DESCRIPTIONS.substitution()];
+      const kinds = value === "" ? target.subs.map((sub) => (sub.kind === "command" ? recordedSubstitution(sub.content) : "")) : [""];
+      if (kinds.includes("")) return ["substitution", DESCRIPTIONS.substitution()];
+      if (context.finder && kinds.includes("file")) return ["found", DESCRIPTIONS.found(context.finder)];
+      continue;
     }
     if (target.literal) {
       if (NEGATIVE.test(value) || (NUMBER.test(value) && Number(value) <= 1)) return ["broadcast", DESCRIPTIONS.broadcast(value)];

@@ -226,18 +226,36 @@ test_the_score_counts_an_extra_week_while_a_mark_stands() {
                {id: "seven_day", kind: "weekly", percentRemaining: 30, resetsAt: "2026-12-09T01:59:59.771+00:00",
                 pace: {timeRemainingPercent: (200 / 7), cycleSeconds: 604800}}]} as $row |
     {boundedBy: ["five_hour", "seven_day"]} as $e |
-    [{instance: "claudeAgent", ids: ["claudeAgent", "claudeagent"], reset: "2026-12-09T02:00:00Z"}] as $marks |
+    [{instance: "claudeAgent", ids: ["claudeAgent"], reset: "2026-12-09T02:00:00Z"}] as $marks |
     [quota_weekly($row; $e),
-     quota_weekly($row; $e; quota_planned_reset($marks; $row; ["claudeagent"])),
-     quota_planned_reset($marks; $row; ["default"]),
-     quota_planned_reset($marks; $row | .windows[1].resetsAt = "2026-12-16T02:00:00Z"; ["claudeagent"]),
-     quota_planned_reset($marks; $row | .provider = "codex"; ["claudeagent"])]'"'"'' _ "$ROOT")
+     quota_weekly($row; $e; quota_planned_reset($marks; $row; ["claudeAgent"])),
+     quota_planned_reset($marks; $row; ["claudeSecond"]),
+     quota_planned_reset($marks; $row | .windows[1].resetsAt = "2026-12-16T02:00:00Z"; ["claudeAgent"]),
+     quota_planned_reset($marks; $row | .provider = "codex"; ["claudeAgent"])]'"'"'' _ "$ROOT")
   assert_equals '[{"value":1.925,"windows":["seven_day"],"why":null,"inflated":false},{"value":8.3417,"windows":["seven_day"],"why":null,"inflated":true},null,null,null]' \
     "$out" "a standing mark adds 100 to the week; another account, a moved reset, or another provider gets none"
   pass "quota_weekly counts an extra week only for the marked Claude account while its reset matches"
 }
 
+test_a_login_folder_with_quotes_keeps_its_mark() {
+  local folder out rc
+  new_case odd-folder
+  folder="$CASE/a \"quoted\" \\ folder"
+  instance claudeOdd "$folder"
+  reading claudeOdd "$RESET_A" 1 "$EXPIRY"
+  printf 'claudeOdd reset=%s expires=%s credits=1 set=2026-12-06T23:33:20Z words=a folder with quotes\n' "$RESET_A" "$EXPIRY" \
+    > "$HOME_DIR/config/claude-planned-resets"
+  # shellcheck disable=SC2016  # the inner script reads its own positional arguments.
+  out=$(env -i HOME="$CASE/user-home" PATH="$PATH" FM_PLANNED_RESET_NOW="$NOW" \
+    bash -c '. "$1/bin/fm-planned-reset-lib.sh"; fm_planned_resets_json "$2" "$3"' _ "$ROOT" "$HOME_DIR/config" "$T3" 2>&1); rc=$?
+  expect_code 0 "$rc" "a login folder with a double quote and a backslash reads: $out"
+  assert_equals "$(jq -cn --arg root "root:$folder" '["claudeOdd", $root]')" "$(jq -c '.[0].ids' <<< "$out")" \
+    "the mark keeps its instance id and its login folder exactly as T3's settings name it"
+  pass "a mark on a login folder whose path holds a double quote or a backslash still stands"
+}
+
 test_set_list_digest_and_clear
+test_a_login_folder_with_quotes_keeps_its_mark
 test_set_refuses_without_an_instance_a_reset_or_an_expiry
 test_a_mark_ends_by_itself
 test_a_zoned_time_is_the_same_instant_on_any_host

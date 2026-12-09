@@ -606,6 +606,12 @@ test_after_command_follows_a_failed_command_and_never_undoes_a_landing() {
   home_call "$home" "$(call_payload s1 l3 "$home" 'bin/fm-reviewed-line.sh status nightly')" --post
   out=$(printf '%s' "$STDOUT" | jq -r '.reason')
   assert_contains "$out" 'or undo it' "a reviewed-line command that lands nothing must still offer undoing the change"
+  cmd='bin/fm-merge-local.sh ship-1 --yes; git checkout HEAD~1 -- preferences/crew.md'
+  home_call "$home" "$(call_payload s1 l4 "$home" "$cmd")"
+  printf -- '- restored beside a landing\n' >> "$home/preferences/crew.md"
+  home_call "$home" "$(call_payload s1 l4 "$home" "$cmd")" --post
+  out=$(printf '%s' "$STDOUT" | jq -r '.reason')
+  assert_contains "$out" 'or undo it' "a landing followed by another command must still offer undoing the change"
 
   # A record whose after-command check never came is swept once it is stale.
   mkdir -p "$home/state/.skill-gate/old-session"
@@ -616,26 +622,41 @@ test_after_command_follows_a_failed_command_and_never_undoes_a_landing() {
   home_call "$home" "$(call_payload s1 n1 "$home" 'true')"
   assert_absent "$stale" "a record over an hour old must be swept"
   [ -e "$fresh" ] || fail "a record of a command still running must be kept"
-  pass "the after-command check follows a failed command too, asks only for the intake after a landing, and sweeps stale records"
+  pass "the after-command check follows a failed command too, asks only for the intake after a command that is only a landing, and sweeps stale records"
 }
 
 test_after_command_reads_gnu_stat() {
-  local home="$TMP_ROOT/rules-after-gnu" fake="$TMP_ROOT/gnu-stat" real
+  local home="$TMP_ROOT/rules-after-gnu" fake="$TMP_ROOT/gnu-stat"
   make_rules_home "$home"
-  real=$(command -v stat)
   mkdir -p "$fake"
-  cat > "$fake/stat" <<STUB
+  # GNU coreutils stat: -f is file-system mode, so a BSD format string is read
+  # as a file name and the call fails after printing file-system blocks; -c
+  # takes the format, with %i inode, %s size, %.9Y modification time in
+  # seconds with nine decimals, %n file name (coreutils stat(1)).
+  cat > "$fake/stat" <<'STUB'
 #!/usr/bin/env bash
-case "\$1" in
-  -f) printf '  File: "%s"\n    ID: 0 Namelen: 255 Free: %s\n' "\$3" "\$RANDOM\$RANDOM"; exit 1 ;;
+case "$1" in
+  -f) printf '  File: "%s"\n    ID: 0 Namelen: 255 Free: %s\n' "$3" "$RANDOM$RANDOM"; exit 1 ;;
   -c)
-    fmt=\$2; shift 2
-    if "$real" -c '%i' / >/dev/null 2>&1; then exec "$real" -c "\$fmt" "\$@"; fi
-    fmt=\${fmt//%s/%z}; fmt=\${fmt//%.9Y/%Fm}; fmt=\${fmt//%n/%N}
-    exec "$real" -f "\$fmt" "\$@"
+    exec python3 -I -c '
+import os, re, sys
+fmt, status = sys.argv[1], 0
+def render(path, st):
+    fields = {"i": str(st.st_ino), "s": str(st.st_size), "n": path,
+              ".9Y": "%d.%09d" % divmod(st.st_mtime_ns, 10**9), "%": "%"}
+    return re.sub(r"%(\.9Y|[isn%])", lambda m: fields[m.group(1)], fmt)
+for path in sys.argv[2:]:
+    try:
+        print(render(path, os.stat(path)))
+    except OSError:
+        print("stat: cannot statx %r: No such file or directory" % path, file=sys.stderr)
+        status = 1
+sys.exit(status)
+' "$2" "${@:3}"
     ;;
 esac
-exec "$real" "\$@"
+echo "stat: unsupported in this GNU stand-in: $*" >&2
+exit 1
 STUB
   chmod +x "$fake/stat"
   PATH="$fake:$PATH" home_call "$home" "$(call_payload s1 g1 "$home" 'true')"

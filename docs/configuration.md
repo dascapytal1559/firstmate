@@ -138,7 +138,7 @@ Untracked files and directories whose names begin with `scratchpad` are also git
 
 - `bin/fm-spawn.sh` owns the base task-metadata fields it emits, while the runtime-backend section below owns backend-specific fields and selector interpretation.
 
-- [`bin/fm-contributions.sh`](../bin/fm-contributions.sh) owns durable published-contribution records under each task, poll scheduling state in `state/contributions-poll.json`, observation bounds, equivalent triage-label configuration, the [review-bot](#contribution-review-bots-configcontribution-review-bots) and [issue-reply](#issue-replies-configcontribution-issue-replies) settings above, the opt-in `FM_CONTRIBUTIONS_REPLY_AGE` setting (seconds, unset by default) that turns on re-raising unanswered review threads after that age, the opt-in `FM_CONTRIBUTIONS_RERAISE_INTERVAL` / `config/contribution-reraise-interval` setting (whole seconds as digits only, `0` or `off` disables, and only poll and arm read it, refusing any other value) that re-raises unanswered pull request contributions after that interval (independent of `FM_CONTRIBUTIONS_REPLY_AGE`), and the authenticated contribution check.
+- [`bin/fm-contributions.sh`](../bin/fm-contributions.sh) owns durable published-contribution records under each task, poll scheduling state in `state/contributions-poll.json`, observation bounds, equivalent triage-label configuration, the [review-bot](#contribution-review-bots-configcontribution-review-bots) and [issue-reply](#issue-replies-configcontribution-issue-replies) settings above, the opt-in `FM_CONTRIBUTIONS_REPLY_AGE` setting (seconds, unset by default) that turns on re-raising unanswered review threads after that age, the opt-in `FM_CONTRIBUTIONS_RERAISE_INTERVAL` / `config/contribution-reraise-interval` setting (whole seconds as digits only, `0` or `off` disables, and only poll and arm read it, refusing any other value) that re-raises unanswered pull request contributions after that interval (independent of `FM_CONTRIBUTIONS_REPLY_AGE`; unanswered means the latest comment, review or thread reply from a maintainer, by author association OWNER, MEMBER or COLLABORATOR, or from a configured review bot is newer than both our latest reply and the pull request's head commit when our own account authored that commit), and the authenticated contribution check.
 
 - The producing PR and Relay helpers own the fields they append, [`bin/fm-classify-lib.sh`](../bin/fm-classify-lib.sh) owns status-event vocabulary, optional emission-time syntax, and legacy unknown-time handling, and `bin/fm-crew-state.sh` owns current-state reconciliation.
 
@@ -905,7 +905,8 @@ The flag is a home-local preference and is not inherited by secondmate homes.
 The optional local, gitignored `config/done-head-latch` presence flag opts this home into letting a finished Codex ship reach the named-head done gate.
 It is off by default: with the file absent, a Codex pane, which is unverified by design, keeps reading unknown and `bin/fm-crew-state.sh` records nothing, as before.
 With it present, when the pane verdict is `unknown codex-unverified` and the worker's current status line is a ship `done:`, the reading runs the same named-head gate an idle pane runs: an accepted claim reads done from the status log and names the unverified pane, while a refused claim stays unknown and carries the refusal reason.
-This fork records no landing head: a local-only lane lands the commit its ready report names ([`fm-dod-lib.sh`](../bin/fm-dod-lib.sh)), so the flag only changes the reading.
+The flag's name comes from upstream, where it also latches the ready commit as the lane's landing head.
+This fork latches nothing and records no landing head: a local-only lane lands the commit its ready report names ([`fm-dod-lib.sh`](../bin/fm-dod-lib.sh)), so here the flag only changes the reading.
 Because the Codex pane cannot show whether the worker resumed after its `done:`, the gate runs only while the worker's worktree is clean and the `done:` line is still the status log's last line.
 A dirty tree or a newer status line keeps the pane reading unknown with the reason `work resumed after done` and runs no gate.
 The residual: a worker that is only thinking, without touching files or writing a status line, is indistinguishable from a finished one.
@@ -2090,6 +2091,8 @@ Which readings count:
 - Several instances signed in to one account are one account, answered by its freshest reading.
 - When a provider has several accounts, the standing one is the provider's ordinary row: for Claude the instance `config/t3code-instances` names, else T3's default instance, and for another provider its `config/t3code-instances` line.
 - Every other account of that provider is its own quota lane, keyed by its instance id in lower case.
+- With `--json`, every row of quota-axi's report also names `t3Instance`, the T3 instance whose reading answered it, so a [planned reset](#planned-resets-configclaude-planned-resets) applies to exactly the account its mark names, an unkeyed row included.
+- An instance T3's settings list with no saved reading at all is an account with no reading, like one T3 saved without its usage limits.
 - `bin/fm-quota.sh --instance <id>` or `--login claude:<dir>` reads one account; its header owns every option.
 
 Each reading keeps its real age, shown in quota-axi's output as `reused` and `last refreshed <time>`.
@@ -2433,7 +2436,8 @@ The captain's open review boards can be kept in one Chrome tab group titled "Boa
 Two parts do it, and neither changes how boards are made or served.
 
 - **The feed**, `bin/fm-boards-feed.sh serve` (launch agent `local.firstmate.boards-feed`, installed with `bin/fm-boards-feed.sh install`), serves this home's open boards on `ws://127.0.0.1:4391/boards`, the only address the extension connects to.
-  A board is open while its Lavish process-event source is registered and its Lavish session is not ended; its address is the one Lavish saved for that session in `~/.lavish-axi/state.json`.
+  A board is open while its Lavish process-event source is registered and its Lavish session is not ended; its address is the one Lavish saved for that session in `state.json` in Lavish's own state folder, `LAVISH_AXI_STATE_DIR` when set and `~/.lavish-axi` otherwise.
+  `bin/fm-boards-feed.sh install` passes the installing shell's `LAVISH_AXI_STATE_DIR`, when set, to the launch agent.
   The feed watches those records with kqueue and pushes the list only when it changed; it never polls and never writes to either record.
   It accepts only browser-extension origins, so an ordinary web page cannot read the list.
   When a folder it watches is missing or its watch fails, the feed exits and the launch agent starts it again, so it never keeps serving a list it can no longer update.
@@ -2441,6 +2445,7 @@ Two parts do it, and neither changes how boards are made or served.
 - **The extension**, `chrome-extension/boards/` (permissions `tabs` and `tabGroups`, host access to the feed's address only), is loaded unpacked in the captain's Chrome profile.
   It adopts the open group titled exactly "Boards", or makes one in the last focused window when none is open and a board exists.
   It opens each open board there as a background tab and closes a board page (a `/session/<16 hex>` page) in that group once its board is no longer open.
+  It keeps one tab per board, matched by the board's key, and points that tab at the board's current address in the background when the address changes.
   It never focuses or raises a window, never makes a tab active itself, and never touches another tab or group.
   Closing a retired board page that is the window's active tab lets Chrome show the tab beside it, as closing any active tab does.
   Its header comment owns that behavior.

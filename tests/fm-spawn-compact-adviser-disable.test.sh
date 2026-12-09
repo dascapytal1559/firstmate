@@ -290,9 +290,16 @@ printf '%s\n' \"\${FM_HOME-unset}\"") \
   pass "ship, scout, and secondmate launches export FM_HOME into the pane and launch environment, overriding any inherited value"
 }
 
+# The task's temp root, as the spawn told the pane through its GOTMPDIR export.
+task_tmp_root() {  # <pane-log>
+  local gotmp
+  gotmp=$(sed -n "s/^export GOTMPDIR=//p" "$1" | tail -1)
+  printf '%s' "${gotmp%/gotmp}"
+}
+
 # The kill guard's zsh startup folder is for workers only (docs/kill-guard.md):
-# under an enabled allowlist a ship keeps the ZDOTDIR its pane export set, and
-# a secondmate's cleared launch environment must not revive the pane's own.
+# under an enabled allowlist a ship starts with the guard's ZDOTDIR, and a
+# secondmate's cleared launch environment must not revive the pane's own.
 test_kill_guard_zdotdir_floor_is_for_workers_only() {
   local kind rec id sm out status seen want preamble launch user_zdotdir="$TMP_ROOT/user-zdotdir"
   for kind in ship secondmate; do
@@ -302,11 +309,12 @@ test_kill_guard_zdotdir_floor_is_for_workers_only() {
     : > "$HOME_DIR/config/launch-env-allowlist"
     case "$kind" in
     ship)
-      want="/tmp/fm-$id/zdotdir"
       out=$(run_case_spawn "$id" "$PROJ_DIR" --mode no-mistakes --yolo off)
+      want="$(task_tmp_root "$PANE_LOG")/zdotdir"
+      [ -d "$want" ] || fail "the ship spawn did not write the kill guard's startup folder $want: $out"
       ;;
     secondmate)
-      want=unset
+      want='unset'
       sm="$CASE_DIR/secondmate-home"
       mkdir -p "$sm/bin" "$sm/data"
       printf '# Firstmate\n' > "$sm/AGENTS.md"
@@ -329,6 +337,32 @@ $launch") || fail "$kind: the emitted launch failed to run"
     assert_equals "$want" "$seen" "a $kind agent under an enabled allowlist must start with ZDOTDIR $want"
   done
   pass "only a ship or scout launch carries ZDOTDIR through the cleared allowlist environment"
+}
+
+# An allowlist that forwards PATH and ZDOTDIR must not replace the kill guard's
+# values (docs/kill-guard.md): the launch alone, run in a pane whose exports
+# never landed and whose own PATH and ZDOTDIR are the user's, still starts a
+# ship with the stand-ins first on PATH and the guard's startup folder.
+test_kill_guard_survives_an_allowlisted_path_and_zdotdir() {
+  local rec id=zdot-allow-a1 out status seen want_zdotdir user_zdotdir="$TMP_ROOT/user-zdotdir"
+  rec=$(make_case zdot-allow codex "$id")
+  read_case "$rec"
+  printf 'PATH\nZDOTDIR\n' > "$HOME_DIR/config/launch-env-allowlist"
+  out=$(run_case_spawn "$id" "$PROJ_DIR" --mode no-mistakes --yolo off)
+  status=$?
+  expect_code 0 "$status" "ship spawn under a PATH and ZDOTDIR allowlist should succeed: $out"
+  want_zdotdir="$(task_tmp_root "$PANE_LOG")/zdotdir"
+  cat > "$FAKEBIN_DIR/codex" <<'SH'
+#!/bin/sh
+printf '%s\n' "${PATH%%:*}" "${ZDOTDIR-unset}"
+SH
+  chmod +x "$FAKEBIN_DIR/codex"
+  seen=$(env -i HOME="$TMP_ROOT/pane-home" PATH="$FAKEBIN_DIR:$PATH" TERM=xterm \
+    TMUX=synthetic-pane ZDOTDIR="$user_zdotdir" \
+    /bin/sh -c "$(cat "$LAUNCH_LOG")") || fail "the emitted launch failed to run"
+  assert_equals "$ROOT/bin/fm-kill-guard"$'\n'"$want_zdotdir" "$seen" \
+    "an allowlisted PATH and ZDOTDIR must not displace the kill guard's stand-ins or startup folder"
+  pass "the kill guard's PATH and ZDOTDIR win over allowlisted values in the launch itself"
 }
 
 # --- relaunch ---------------------------------------------------------------
@@ -537,5 +571,6 @@ test_secondmate_launch
 test_launch_exports_task_inbox
 test_launch_exports_active_home
 test_kill_guard_zdotdir_floor_is_for_workers_only
+test_kill_guard_survives_an_allowlisted_path_and_zdotdir
 test_relaunch_rebuilds_the_switch
 test_raw_compound_launch_command_carries_the_switch

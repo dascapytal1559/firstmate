@@ -9,8 +9,10 @@
 // - Inside that group it opens each open board as a background tab
 //   (active: false) and closes a tab only when it is a board page - a
 //   /session/<16 hex> page with no query or fragment - whose board is no
-//   longer open. Other tabs in the group, and every tab and group outside it,
-//   are left alone.
+//   longer open. A board page is matched to its board by key, so each board
+//   keeps one tab; when the board's address changes, that tab is pointed at
+//   the new address in the background. Other tabs in the group, and every tab
+//   and group outside it, are left alone.
 // - It never focuses or raises a window and never makes a tab active itself;
 //   closing a retired board page that is the window's active tab lets Chrome
 //   show the tab beside it, as closing any active tab does.
@@ -96,10 +98,15 @@ async function sync() {
   const shown = new Set();
   const retired = [];
   for (const tab of tabs) {
-    const key = boardKey(tab.pendingUrl || tab.url || "");
+    const current = tab.pendingUrl || tab.url || "";
+    const key = boardKey(current);
     if (key === null) continue;
-    if (open.has(key)) shown.add(key);
-    else retired.push(tab.id);
+    if (!open.has(key)) {
+      retired.push(tab.id);
+      continue;
+    }
+    shown.add(key);
+    if (new URL(current).href !== new URL(open.get(key)).href) await chrome.tabs.update(tab.id, { url: open.get(key) });
   }
   // Open before closing, so the group never empties (Chrome deletes an empty group).
   let index = Math.max(...tabs.map((t) => t.index));

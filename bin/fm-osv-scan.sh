@@ -138,8 +138,12 @@ if [ -f "$EXCEPTIONS" ]; then
   unapproved=$(awk '
     function close_entry() { if (open && !reason) print header; open = 0 }
     tolower($0) ~ /^[ \t]*["\047]?(ignoredvulns|packageoverrides)["\047]?[ \t]*=/ { line = $0; sub(/^[ \t]+/, "", line); print line; exit }
-    /^[ \t]*\[/ { close_entry(); header = $0; sub(/^[ \t]+/, "", header); open = 1; reason = 0; next }
-    /^[ \t]*reason[ \t]*=[ \t]*"[^"]*[^" \t][^"]*"/ || /^[ \t]*reason[ \t]*=[ \t]*\047[^\047]*[^\047 \t][^\047]*\047/ { reason = 1 }
+    /^[ \t]*\[/ {
+      name = tolower($0); gsub(/[][ \t"\047]/, "", name); sub(/#.*/, "", name)
+      if (open && $0 ~ /^[ \t]*\[[^[]/ && index(name, kind ".") == 1) { nested = 1; next }
+      close_entry(); header = $0; sub(/^[ \t]+/, "", header); kind = name; open = 1; reason = 0; nested = 0; next
+    }
+    !nested && (/^[ \t]*reason[ \t]*=[ \t]*"[^"]*[^" \t][^"]*"/ || /^[ \t]*reason[ \t]*=[ \t]*\047[^\047]*[^\047 \t][^\047]*\047/) { reason = 1 }
     END { close_entry() }' "$EXCEPTIONS" | head -n 1)
   [ -z "$unapproved" ] || fail all "$EXCEPTIONS has an exception ($unapproved) with no reason recording the captain's word in its own [[IgnoredVulns]] or [[PackageOverrides]] entry"
 else

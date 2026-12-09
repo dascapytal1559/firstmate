@@ -53,9 +53,9 @@
 # (PostToolUse and Claude's PostToolUseFailure), it compares them again, and a
 # rule file created, removed or changed in between is reported to the session
 # naming the files, so it runs the intake or undoes the change; a change made
-# by a landing (bin/fm-reviewed-line.sh land or land-run, or
-# bin/fm-merge-local.sh) is reviewed
-# work, so the report asks for the intake only and never an undo. A record
+# by a command that is a landing and nothing else (bin/fm-reviewed-line.sh
+# land or land-run, or bin/fm-merge-local.sh) is reviewed work, so the report
+# asks for the intake only and never an undo. A record
 # left by a command that never reached its after-command check (a later hook
 # refused it) is removed once it is RULE_MARK_TTL_MINUTES old. A task worker
 # watches only its own checkout's rule files. With

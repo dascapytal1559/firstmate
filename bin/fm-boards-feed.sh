@@ -13,10 +13,10 @@
 #            launch agent's command.
 # install    Write and load the launch agent local.firstmate.boards-feed
 #            (~/Library/LaunchAgents/local.firstmate.boards-feed.plist), which
-#            runs `serve` at login with the installing shell's PATH and
-#            restarts it if it exits. Its log is $STATE/boards-feed.log.
-#            Idempotent: an existing agent is reloaded with the current
-#            settings.
+#            runs `serve` at login with the installing shell's PATH (and its
+#            LAVISH_AXI_STATE_DIR when set) and restarts it if it exits. Its
+#            log is $STATE/boards-feed.log. Idempotent: an existing agent
+#            is reloaded with the current settings.
 # uninstall  Unload and delete that launch agent and its log.
 #
 # Environment: FM_HOME selects the home (FM_STATE_OVERRIDE its state folder).
@@ -42,7 +42,9 @@ cmd_serve() {
 xml_escape() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' <<<"$1"; }
 
 cmd_install() {
-  local tmp
+  local tmp lavish_env=''
+  [ -z "${LAVISH_AXI_STATE_DIR-}" ] || lavish_env="
+    <key>LAVISH_AXI_STATE_DIR</key><string>$(xml_escape "$LAVISH_AXI_STATE_DIR")</string>"
   command -v python3 >/dev/null 2>&1 || die "python3 not found"
   mkdir -p "$STATE" "$(dirname "$PLIST")" || die "cannot create the agent folders"
   tmp="$PLIST.tmp.$$"
@@ -61,7 +63,7 @@ cmd_install() {
   <dict>
     <key>FM_HOME</key><string>$(xml_escape "$FM_HOME")</string>
     <key>FM_STATE_OVERRIDE</key><string>$(xml_escape "$STATE")</string>
-    <key>PATH</key><string>$(xml_escape "$PATH")</string>
+    <key>PATH</key><string>$(xml_escape "$PATH")</string>$lavish_env
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>

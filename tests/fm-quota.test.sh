@@ -191,12 +191,12 @@ test_an_old_reading_asks_t3_to_read_again() {
   command -v node >/dev/null 2>&1 || { pass "skip: node absent"; return 0; }
   new_case refresh
   instance claudeAgent claudeAgent ""
-  instance claudeSecond claudeAgent "$CASE/second"
-  instance claudeThird claudeAgent "$CASE/third"
   reading claudeAgent claudeAgent a@example.test "$(ago 60)" "$CLAUDE_W"
   t3_case_signed_in '{"usageRefresh":{}}'
   out=$(run_tool snapshot 2>"$CASE/err")
   assert_equals '' "$(t3_fake_calls t3_usage_limits_refresh)" "a fresh reading asks T3 for nothing"
+  instance claudeSecond claudeAgent "$CASE/second"
+  instance claudeThird claudeAgent "$CASE/third"
   reading claudeSecond claudeAgent b@example.test "$(ago 1380)" "$CLAUDE_W"
   reading claudeThird claudeAgent c@example.test "$(ago 1380)" "$CLAUDE_W"
   fresh=$(jq -c --arg at "$(ago 1)" '{checkedAt: $at, windows: [{id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 10, windowDurationMins: 10080}]}' <<< null)
@@ -221,6 +221,8 @@ test_an_old_reading_asks_t3_to_read_again() {
   assert_equals '{"maxAgeSeconds":600,"instanceIds":["claudeThird"]}' "$(t3_fake_calls t3_usage_limits_refresh)" \
     "an old reading of an account another reading answers fresh is not asked for, nor one T3 already read again"
   rm -f "$T3/caches/claudeAgentOld.json"
+  jq 'del(.providerInstances.claudeAgentOld)' "$T3/userdata/settings.json" > "$T3/userdata/settings.json.tmp" &&
+    mv "$T3/userdata/settings.json.tmp" "$T3/userdata/settings.json"
   : > "$T3_FAKE_LOG"
   out=$(run_tool snapshot --login claude:ordinary 2>/dev/null)
   assert_equals '' "$(t3_fake_calls t3_usage_limits_refresh)" "one account's fresh reading asks nothing for the others"
@@ -236,6 +238,24 @@ test_an_old_reading_asks_t3_to_read_again() {
   run_tool --json --provider=claude >/dev/null 2>&1
   assert_equals '{"maxAgeSeconds":600,"instanceIds":["claudeThird"]}' "$(t3_fake_calls t3_usage_limits_refresh)" "--provider=claude asks about Claude readings alone"
   pass "an old reading asks T3 once to read it again, only for the providers asked about, and a fresh one asks nothing"
+}
+
+test_an_instance_t3_never_saved_is_asked_for() {
+  local err
+  command -v node >/dev/null 2>&1 || { pass "skip: node absent"; return 0; }
+  new_case never-saved
+  instance claudeAgent claudeAgent ""
+  instance claudeSecond claudeAgent "$CASE/second"
+  instance claudeOff claudeAgent "$CASE/off" '{"enabled":false}'
+  instance codexWork codex "$CASE/codex-work"
+  reading claudeAgent claudeAgent a@example.test "$(ago 60)" "$CLAUDE_W"
+  t3_case_signed_in '{"usageRefresh":{"instances":{"claudeSecond":{"state":"failed","error":"sign in again"}}}}'
+  run_tool --json --provider claude >/dev/null 2>"$CASE/err"; err=$(cat "$CASE/err")
+  assert_equals '{"maxAgeSeconds":600,"instanceIds":["claudeSecond"]}' "$(t3_fake_calls t3_usage_limits_refresh)" \
+    "an enabled instance of the provider asked about that T3 never saved a reading for is asked for; a disabled one and another provider's are not"
+  assert_contains "$err" "fm-quota: claude on T3 instance claudeSecond: T3 has no usage reading; T3 could not read it again (failed): sign in again; reported unknown" \
+    "it is reported unknown with T3's answer"
+  pass "an instance T3 lists but never saved a reading for is asked for and reported unknown"
 }
 
 test_t3_unreachable_leaves_last_known() {
@@ -391,8 +411,10 @@ test_weekly_marks_a_planned_reset() {
   instance claudeSecond claudeAgent
   printf 'claude=claudeSecond\n' > "$HOME_DIR/config/t3code-instances"
   reading claudeAgent claudeAgent a@example.test "$(ago 60)" "$CLAUDE_W"
+  reading claudeSecond claudeAgent b@example.test "$(ago 60)" "$CLAUDE_W"
   # Two Claude lanes, each with half its week left and the whole week to go
-  # (score 0.5): claudeagent and the standing account (default).
+  # (score 0.5): claudeagent and the standing account (default), answered by
+  # claudeAgent and claudeSecond.
   cat > "$CASE/report.json" <<'JSON'
 {"schemaVersion": 6, "providers": [
   {"provider": "claude", "accountKey": "claudeagent", "windows": [
@@ -425,6 +447,44 @@ SH
   assert_contains "$out" "provider=claude account=default scope=all_models weeklyScore=1.5 windows=seven_day inflated=planned-reset" \
     "a mark set against a reset within the hour of the row's counts the extra week"
   pass "weekly marks a planned-reset account's inflated score while its reset matches within an hour"
+}
+
+test_weekly_marks_the_instance_that_answered_an_unkeyed_row() {
+  local out
+  new_case weekly-unkeyed
+  instance claudeSecond claudeAgent "$CASE/second"
+  printf 'claude=claudeAgent\n' > "$HOME_DIR/config/t3code-instances"
+  reading claudeSecond claudeAgent b@example.test "$(ago 60)" "$CLAUDE_W"
+  # T3 reads one Claude account, from claudeSecond, though the standing
+  # instance is claudeAgent: the provider's one row is unkeyed. Half its week
+  # left with the whole week to go scores 0.5.
+  cat > "$CASE/report.json" <<'JSON'
+{"schemaVersion": 5, "providers": [
+  {"provider": "claude", "windows": [
+     {"id": "seven_day", "kind": "weekly", "percentRemaining": 50, "resetsAt": "2026-12-10T06:00:00Z",
+      "pace": {"status": "behind", "timeRemainingPercent": 100, "cycleSeconds": 604800}}],
+   "quotaSemantics": {"status": "known", "effectiveAvailability": [
+     {"scope": "all_models", "status": "known", "boundedBy": ["seven_day"], "selection": {"status": "known", "spendPriority": 0}}]}}]}
+JSON
+  cat > "$FAKEBIN/quota-axi" <<SH
+#!/usr/bin/env bash
+cat '$CASE/report.json'
+SH
+  printf '%s\n' 'claudeAgent reset=2026-12-10T06:00:00Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-06T04:00:00Z words=the standing account' \
+    > "$HOME_DIR/config/claude-planned-resets"
+  out=$(run_tool weekly 2>/dev/null)
+  assert_equals "weekly:
+  provider=claude scope=all_models weeklyScore=0.5 windows=seven_day" "$out" \
+    "the standing instance's mark never applies to a row another instance answered"
+  printf '%s\n' 'claudeSecond reset=2026-12-10T06:00:00Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-06T04:00:00Z words=the answering account' \
+    > "$HOME_DIR/config/claude-planned-resets"
+  out=$(run_tool weekly 2>/dev/null)
+  assert_equals "weekly:
+  provider=claude scope=all_models weeklyScore=1.5 windows=seven_day inflated=planned-reset" "$out" \
+    "the mark on the instance that answered the unkeyed row counts its extra week"
+  assert_equals '"claudeSecond"' "$(run_tool --json 2>/dev/null | jq -c '.providers[0].t3Instance')" \
+    "a --json read names the row's answering instance"
+  pass "a planned-reset mark applies to exactly the instance whose reading answered the row"
 }
 
 test_another_t3_environment_is_never_read() {
@@ -468,6 +528,9 @@ test_real_quota_axi_reads_the_snapshot() {
     "every Claude account answers, one of them rolled past its reset"
   assert_equals '100' "$(jq -r '.providers[] | select(.provider == "claude" and .accountKey == "claudesecond") | .windows[] | select(.id == "five_hour") | .percentRemaining' <<< "$out")" \
     "quota-axi takes the rolled window as a fresh one"
+  assert_equals '[["claudesecond","claudeSecond"],["default","claudeAgent"]]' \
+    "$(jq -c '[.providers[] | select(.provider == "claude") | [.accountKey, .t3Instance]] | sort' <<< "$out")" \
+    "each Claude row of the real report names the instance whose reading answered it"
   assert_equals 'known' "$(jq -r '.providers[] | select(.provider == "agy") | .quotaSemantics.effectiveAvailability[]
     | select(.scope | test("gemini")) | .status' <<< "$out" | sort -u)" "the agy Gemini scope is known"
   assert_contains "$(jq -c '[.providers[] | select(.provider == "agy") | .quotaSemantics.effectiveAvailability[].scope]' <<< "$out")" \
@@ -489,12 +552,14 @@ test_old_unavailable_and_unmappable_readings_are_unknown
 test_an_old_reading_is_used_as_last_known
 test_a_reading_past_its_reset_is_rolled_forward
 test_an_old_reading_asks_t3_to_read_again
+test_an_instance_t3_never_saved_is_asked_for
 test_t3_unreachable_leaves_last_known
 test_claude_accounts_are_lanes_with_the_standing_one_default
 test_one_account_is_selected_by_instance_or_login
 test_quota_axi_answers_from_the_snapshot_alone
 test_weekly_prints_the_weeks_score_of_every_scope
 test_weekly_marks_a_planned_reset
+test_weekly_marks_the_instance_that_answered_an_unkeyed_row
 test_another_t3_environment_is_never_read
 test_real_quota_axi_reads_the_snapshot
 

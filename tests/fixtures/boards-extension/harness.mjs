@@ -37,6 +37,14 @@ const chrome = {
       for (const id of [].concat(tabIds)) tabs.find((t) => t.id === id).groupId = g.id;
       return g.id;
     },
+    update: async (id, props) => {
+      log.push(`update active=${props.active}`);
+      if (props.active) win.focused = true;
+      const t = tabs.find((x) => x.id === id);
+      if (props.url) t.url = props.url;
+      if (props.active) { tabs.forEach((x) => { x.active = false; }); t.active = true; }
+      return { ...t };
+    },
     query: async ({ groupId }) => tabs.filter((t) => t.groupId === groupId).map((t) => ({ ...t })),
     remove: async (ids) => {
       for (const id of [].concat(ids)) { const i = tabs.findIndex((t) => t.id === id); if (i >= 0) tabs.splice(i, 1); }
@@ -84,5 +92,5 @@ for (const step of scenario.steps) {
     socket.onmessage({ data: JSON.stringify({ type: "boards", boards }) });
   }
   await settle();
-  console.log(JSON.stringify({ tabs: snapshot(), focused: win.focused, creates: log.splice(0) }));
+  console.log(JSON.stringify({ tabs: snapshot(), focused: win.focused, calls: log.splice(0) }));
 }

@@ -12,13 +12,18 @@
 # docs/configuration.md "Freshness gate" owns the config contract.
 #
 # Reads every markdown table in <report.md> (a header row, a `|---|` separator
-# row, then body rows) outside fenced code blocks, where an opening fence
+# row with as many cells as the header, then body rows; GitHub renders no table
+# when the counts differ) outside fenced code blocks, where an opening fence
 # follows CommonMark (at most 3 spaces of indent, then 3+ backticks with no
 # backtick after them, or 3+ tildes), and checks each table whose header has the timestamp
 # column, matched case-insensitively with surrounding backticks or emphasis
 # ignored. A table's body runs to the next blank line or to whatever starts a
 # new markdown block there (an ATX heading, a fence, a thematic break, a
-# blockquote, a list item, or an HTML block) on a line with no unescaped pipe,
+# blockquote, a list item, or the start of an HTML block as GitHub's markdown
+# defines it: a comment, `<?`, `<!X`, CDATA, `<script>`, `<pre>`, `<style>`, or
+# a block-level tag such as `<div>`, `<p>` or `<table>`, while an inline tag
+# such as `<b>`, `<span>` or `<br/>` continues the body) on a line with no
+# unescaped pipe,
 # so a line holding a pipe is always checked as a row, and so a short row with no outer pipes or fewer
 # cells than the header is still checked, while the block that follows a table
 # directly is not mistaken for a row. A missing timestamp cell is unreadable.
@@ -205,7 +210,15 @@ HEADING = re.compile(r"#{1,6}(?:\s|$)")
 FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})")
 THEMATIC = re.compile(r"(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})")
 LIST_ITEM = re.compile(r"(?:[-+*]|\d{1,9}[.)])(?:\s|$)")
-HTML_BLOCK = re.compile(r"(?:<!--|</?[A-Za-z][A-Za-z0-9-]*(?:\s|>|/))")
+BLOCK_TAGS = (
+    "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|"
+    "dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|"
+    "main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|section|source|summary|table|tbody|td|tfoot|th|"
+    "thead|title|tr|track|ul"
+)
+HTML_BLOCK = re.compile(
+    r"<(?:(?i:script|pre|style)(?:\s|>|$)|!--|\?|![A-Z]|!\[CDATA\[|/?(?i:" + BLOCK_TAGS + r")(?:\s|/?>|$))"
+)
 
 
 def starts_new_block(line):
@@ -230,7 +243,7 @@ if max_age is None:
     die("--max-age '%s' is not a duration (use seconds, or parts like 2h, 90m, 1h30m)" % max_age_text)
 
 try:
-    with open(report, encoding="utf-8") as handle:
+    with open(report, encoding="utf-8-sig") as handle:
         lines = handle.read().splitlines()
 except (OSError, UnicodeDecodeError) as error:
     die("report '%s' cannot be read: %s" % (report, error))
@@ -251,7 +264,7 @@ while i < len(lines):
     elif fence is not None:
         if re.fullmatch(" {0,3}" + re.escape(fence[0]) + "{%d,}[ \\t]*" % len(fence), line):
             fence = None
-    elif "|" in line and i + 1 < len(lines) and is_separator(lines[i + 1]):
+    elif "|" in line and i + 1 < len(lines) and is_separator(lines[i + 1]) and len(cells(line)) == len(cells(lines[i + 1])):
         header = [normalize(c) for c in cells(line)]
         start = i + 1
         i += 2

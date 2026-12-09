@@ -42,9 +42,12 @@ set -eu
 case "$*" in
   'pr view '*headRefOid,reviewDecision*)
     jq -n --arg head "$(cat "$FORGE/head")" \
-          --arg committed "$(cat "$FORGE/committed_at" 2>/dev/null || printf '')" '
+          --arg committed "$(cat "$FORGE/committed_at" 2>/dev/null || printf '')" \
+          --arg by "$(cat "$FORGE/committed_by" 2>/dev/null || printf author)" '
       {headRefOid:$head,reviewDecision:"APPROVED",
-       commits:(if $committed != "" then [{oid:$head,committedDate:$committed}] else [] end)}' ;;
+       commits:(if $committed != "" then [{oid:$head,authoredDate:$committed,committedDate:$committed,
+         messageHeadline:"change",messageBody:"",
+         authors:[{login:$by,name:$by,email:($by + "@example.invalid"),id:("U_" + $by)}]}] else [] end)}' ;;
   'pr view '*headRefOid*) cat "$FORGE/head" ;;
   'pr view '*state*) printf 'OPEN\n' ;;
   'api repos/o/r/pulls/8'|'api repos/o/r/pulls/9'|'api repos/o/r/pulls/10')
@@ -497,6 +500,28 @@ test_push_after_comment_clears_via_forge_commit_time() {
   pass 'push after comment clears reminder via commits committedDate from pr view'
 }
 
+# GitHub's "Update branch" button makes a merge commit on the contributor's
+# branch authored by the maintainer who pressed it: the head moves and its
+# commit time is after the comment, but nobody answered the maintainer.
+test_maintainer_branch_update_does_not_clear_reminder() {
+  local home out
+  home=$(new_home maintainer-update-branch)
+  jq -n '[{id:701,user:{login:"maintainer"},author_association:"OWNER",
+    body:"Please rebase and fix the test",html_url:"https://github.com/o/r/pull/8#issuecomment-701",
+    created_at:"2026-09-16T08:00:00Z",updated_at:"2026-09-16T08:00:00Z"}]' > "$home/forge/comments.json"
+  with_home "$home" env FM_CONTRIBUTIONS_NOW=2026-09-16T08:01:00Z "$ROOT/bin/fm-contributions.sh" poll >/dev/null \
+    || fail 'initial poll failed'
+  ack_pending "$home" 2026-09-16T08:01:00Z
+  printf '%s\n' "$HEAD_B" > "$home/forge/head"
+  printf '2026-09-16T09:00:00Z\n' > "$home/forge/committed_at"
+  printf 'maintainer\n' > "$home/forge/committed_by"
+  out=$(with_home "$home" env FM_CONTRIBUTIONS_NOW=2026-09-16T12:05:00Z "$ROOT/bin/fm-contributions.sh" poll) \
+    || fail 'poll after the branch update failed'
+  printf '%s\n' "$out" | grep -Eq 'unanswered https://github.com/o/r/pull/8 maintainer 4h$' \
+    || fail "a maintainer's branch update cleared the unanswered reminder: $out"
+  pass "a head commit the maintainer made (Update branch) never clears the unanswered reminder"
+}
+
 test_ack_of_source_comment_records_ack() {
   local home token_old token_src
   home=$(new_home ack-source)
@@ -685,7 +710,7 @@ test_malformed_interval_refuses_only_poll_and_arm() {
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   failures=0
-  for test_name in test_malformed_interval_refuses_only_poll_and_arm test_disabling_interval_withdraws_pending_pr_reminder test_reraise_after_ack test_clear_on_our_reply test_clear_on_no_action_verdict test_no_reraise_when_we_spoke_last test_clear_on_our_push test_ack_restarts_snooze test_reraise_is_opt_in test_reraise_interval_configurable test_reminder_waits_full_interval_not_every_poll test_push_does_not_clear_subsequent_comment test_ack_matches_exact_thread_key test_excluded_bot_does_not_cause_unanswered_wake test_push_after_comment_clears_via_forge_commit_time test_ack_of_source_comment_records_ack test_old_pr_reminder_ack_does_not_snooze_newer_comment test_thread_reminders_do_not_delay_pr_reminder test_due_thread_reminder_does_not_suppress_pr_reminder test_tracked_review_pr_reminder_uses_own_interval test_review_bot_pr_reminder_keeps_review_bot_flag; do
+  for test_name in test_malformed_interval_refuses_only_poll_and_arm test_disabling_interval_withdraws_pending_pr_reminder test_reraise_after_ack test_clear_on_our_reply test_clear_on_no_action_verdict test_no_reraise_when_we_spoke_last test_clear_on_our_push test_ack_restarts_snooze test_reraise_is_opt_in test_reraise_interval_configurable test_reminder_waits_full_interval_not_every_poll test_push_does_not_clear_subsequent_comment test_ack_matches_exact_thread_key test_excluded_bot_does_not_cause_unanswered_wake test_push_after_comment_clears_via_forge_commit_time test_maintainer_branch_update_does_not_clear_reminder test_ack_of_source_comment_records_ack test_old_pr_reminder_ack_does_not_snooze_newer_comment test_thread_reminders_do_not_delay_pr_reminder test_due_thread_reminder_does_not_suppress_pr_reminder test_tracked_review_pr_reminder_uses_own_interval test_review_bot_pr_reminder_keeps_review_bot_flag; do
     ( "$test_name" ) || failures=$((failures + 1))
   done
   [ "$failures" -eq 0 ] || exit 1

@@ -168,7 +168,7 @@ A score marked `trust=last-known` comes from figures T3 could not read again ([Q
 A higher known scalar is better: it grows with the allowance left for the time left and with nearness to the reset, and `0` means nothing is left.
 Rank only from comparable known scalars.
 Never treat an absent, `unknown`, or unmeasurable weekly score as zero or as healthy; `0` means nothing is left, a different claim from unknown.
-An untouched week is measured, about 1.
+An untouched week is measured like any other: 100 divided by the share of the week left, times the reset weight, so it scores higher the nearer its reset (about 6.4 with two days to go).
 A week that has not started yet (no reset) is a full allowance and leaves the score to the scope's other weeks.
 An unknown weekly score keeps the candidate eligible with disclosed uncertainty.
 Prefer known viable evidence when otherwise comparable.

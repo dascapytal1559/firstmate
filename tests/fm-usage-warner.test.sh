@@ -115,11 +115,13 @@ test_help_and_usage() {
 }
 
 test_notification_sound_preference() {
-  local home fakebin notify_log out mode
+  local home fakebin notify_log out mode default_out='' default_record='' default_banners=''
   home=$(make_home sound-preference)
   fakebin="$home/fakebin"
   notify_log="$home/notify.log"
-  fake_quota_axi "$fakebin" '{"id":"five_hour","percentUsed":85}'
+  # A window named sound sits at 100%, so a sound:off line read as a threshold
+  # on it would speak and be recorded.
+  fake_quota_axi "$fakebin" '{"id":"five_hour","percentUsed":85}' '{"id":"sound","percentUsed":100}'
   fake_osascript_recorder "$fakebin" "$notify_log"
   for mode in default off; do
     printf 'five_hour:80\n' > "$home/config/usage-warner"
@@ -132,7 +134,16 @@ test_notification_sound_preference() {
     # macOS treats any `sound name` clause, even an empty one, as a sounding
     # banner, so neither silent nor default delivery may carry one.
     grep -q 'sound name' "$notify_log" && fail "$mode delivery passed a sound name clause"
+    if [ "$mode" = default ]; then
+      default_out=$out default_record=$(cat "$home/state/.usage-warner") default_banners=$(cat "$notify_log")
+    else
+      # The documented contract: a sound:off line is accepted and changes nothing.
+      assert_equals "$default_out" "$out" "sound:off arms no threshold and changes no warning"
+      assert_equals "$default_record" "$(cat "$home/state/.usage-warner")" "sound:off records no threshold"
+      assert_equals "$default_banners" "$(cat "$notify_log")" "sound:off delivers the same banner"
+    fi
   done
+  assert_not_contains "$default_out" "sound at" "the sound window has no threshold without a directive"
   pass "usage banners support silent delivery and preserve the default"
 }
 

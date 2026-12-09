@@ -18,7 +18,9 @@
 //                     secondmate (a --secondmate argument), ack (an
 //                     --ack-through or --preview argument) and land (a
 //                     landing: fm-merge-local.sh, or fm-reviewed-line.sh land
-//                     or land-run, without help), or -
+//                     or land-run, without help, that is the whole command:
+//                     no other command, substitution, group or redirection
+//                     beside it), or -
 //   drain-filtered<TAB><filter>   bin/fm-wake-drain.sh piped into a filter
 //                     (grep, egrep, fgrep, rg, head, tail, cut, sed, awk)
 //   guarded-pipe<TAB><script>    a guarded step (fm-merge-local.sh,
@@ -88,10 +90,10 @@ function stripKeywords(tokens) {
   return tokens.slice(index);
 }
 
-function flagsFor(name, args) {
+function flagsFor(name, args, whole = false) {
   const flags = [];
   if (args.some((word) => word === "-h" || word === "--help")) flags.push("help");
-  else if (name === "fm-merge-local.sh" || (name === "fm-reviewed-line.sh" && (args[0] === "land" || args[0] === "land-run"))) flags.push("land");
+  else if (whole && (name === "fm-merge-local.sh" || (name === "fm-reviewed-line.sh" && (args[0] === "land" || args[0] === "land-run")))) flags.push("land");
   if (args.includes("--secondmate")) flags.push("secondmate");
   if (args.some((word) => word === "--ack-through" || word.startsWith("--ack-through=") || word === "--preview" || word.startsWith("--preview="))) flags.push("ack");
   return flags;
@@ -297,7 +299,10 @@ export function analyze(command, facts = [], depth = 0, directory = "") {
     if (CD_BUILTINS.has(run.name)) directory = nextDirectory(run, directory);
     if (setsPipefail(stripKeywords(tokens))) pipefail = true;
     if (SCRIPT_RE.test(run.name)) {
-      const flags = flagsFor(run.name, run.args);
+      const whole = depth === 0 && nodes.length === 1 && run.payloads.length === 0
+        && redirectionTargets(tokens).length === 0
+        && !tokens.some((token) => token.type === "group" || (token.type === "word" && token.subs.length > 0));
+      const flags = flagsFor(run.name, run.args, whole);
       facts.push(["invoked", run.name, flags.length ? flags.join(",") : "-"]);
     }
     // An in-place edit of a SKILL.md is a write, never a load of that skill.

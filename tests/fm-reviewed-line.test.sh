@@ -456,6 +456,26 @@ test_a_run_waiting_only_on_its_pull_request_lands() {
   pass 'a run that waits only on its own open pull request, CI ready and carrying the final commit, lands; any other open step refuses'
 }
 
+# The tool leaves review_approved_head_sha null on a run nobody approved, and a
+# pull-request run carries its pull request's address beside it: an empty
+# column must stay empty, not pass its neighbour's value along.
+test_a_run_with_no_approved_commit_and_a_pull_request_reads_its_own_columns() {
+  local f out
+  make_case pr-no-approval
+  f=$(work a.txt 'reviewed')
+  nm_run completed "$BASE" "$f" - "$f|a.txt"
+  pr_parked "$f"
+  out=$(rl land "$TASK" 2>&1) || fail "a pull-request run with no approved commit, parked at ci, was refused: $out"
+  [ "$(marker)" = "$f" ] || fail 'the reviewed line did not move to the parked run'"'"'s commit'
+  make_case completed-pr-no-approval
+  f=$(work a.txt 'reviewed')
+  nm_run completed "$BASE" "$f" - "$f|a.txt"
+  sqlite3 "$NM/state.sqlite" "update runs set pr_url='https://example.invalid/pull/2', pr_state='merged' where id='$RUN'"
+  out=$(rl land "$TASK" 2>&1) || fail "a completed pull-request run with no approved commit was refused: $out"
+  [ "$(marker)" = "$f" ] || fail 'the reviewed line did not move to the completed run'"'"'s commit'
+  pass 'a run with no approved commit and a pull-request address reads each column as itself and lands'
+}
+
 test_the_guard_is_required_and_runs() {
   local f hooks out
   make_case guard
@@ -692,6 +712,7 @@ fm_test_run test_a_clean_review_lands_and_publishes \
   test_only_a_straight_fast_forward_moves_the_line \
   test_unfinished_or_mismatched_runs_refuse \
   test_a_run_waiting_only_on_its_pull_request_lands \
+  test_a_run_with_no_approved_commit_and_a_pull_request_reads_its_own_columns \
   test_the_guard_is_required_and_runs \
   test_a_failed_push_is_visible_and_retried \
   test_init_and_status_without_a_line \

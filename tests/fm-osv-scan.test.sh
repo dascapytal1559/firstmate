@@ -351,6 +351,33 @@ test_only_the_homes_exceptions_silence_a_finding() {
   pass "fm-osv-scan: only the home's exception list, each entry with his word, can silence a finding"
 }
 
+# osv-scanner's PackageOverrides entry takes its license and vulnerability
+# settings as dotted keys, and TOML lets the same keys be written as a
+# [PackageOverrides.license] sub-table of the entry above it: that sub-table is
+# part of the entry, and a reason inside it is the sub-table's, not the entry's.
+test_a_package_override_sub_table_belongs_to_its_entry() {
+  local out
+  fresh
+  report tools Go golang.org/x/net 0.1.0 GO-2099-1 > "$FAKE_OSV_DIR/tools.json"
+  mkdir -p "$HOME_DIR/config"
+  printf '[[PackageOverrides]]\nname = "golang.org/x/net"\necosystem = "Go"\nreason = "8 Dec: license checked by hand"\n\n[PackageOverrides.license]\noverride = ["MIT"]\n' \
+    > "$HOME_DIR/config/osv-scanner.toml"
+  out=$(scan 2>&1)
+  expect_code 0 "$?" "an entry with its reason and a license sub-table is approved: $out"
+  assert_grep "--config $HOME_DIR/config/osv-scanner.toml" "$FAKE_OSV_LOG" "the approved exception list is the scanner's config"
+
+  fresh
+  report tools Go golang.org/x/net 0.1.0 GO-2099-1 > "$FAKE_OSV_DIR/tools.json"
+  mkdir -p "$HOME_DIR/config"
+  printf '[[PackageOverrides]]\nname = "golang.org/x/net"\necosystem = "Go"\n\n[PackageOverrides.vulnerability]\nignore = true\nreason = "8 Dec: yes"\n' \
+    > "$HOME_DIR/config/osv-scanner.toml"
+  out=$(scan 2>&1)
+  expect_code 1 "$?" "an entry whose only reason sits in its sub-table fails the step"
+  assert_contains "$out" "with no reason recording the captain's word" "the failure says why"
+  assert_absent "$FAKE_OSV_LOG" "no project is scanned under an entry without its own reason"
+  pass "fm-osv-scan: a dotted sub-table belongs to its entry, whose own reason still decides"
+}
+
 fm_test_run \
   test_new_findings_are_logged_and_briefed_once \
   test_only_new_ids_for_a_known_version_are_logged \
@@ -363,4 +390,5 @@ fm_test_run \
   test_a_lockfile_under_a_non_ascii_folder_is_scanned \
   test_no_write_and_missing_scanner \
   test_the_homes_own_repository_is_scanned \
-  test_only_the_homes_exceptions_silence_a_finding
+  test_only_the_homes_exceptions_silence_a_finding \
+  test_a_package_override_sub_table_belongs_to_its_entry

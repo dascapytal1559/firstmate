@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Behavior tests for bin/fm-boards-feed.py, the feed bin/fm-boards-feed.sh
 # serves: the open board list it derives from registered Lavish sources and
-# Lavish's session store (~/.lavish-axi/state.json, here under a test HOME),
+# Lavish's session store (~/.lavish-axi/state.json, here under a test HOME, or
+# state.json in LAVISH_AXI_STATE_DIR when that is set),
 # the WebSocket push on arm and retire, silence when nothing changed, a store
 # it cannot use, a folder it cannot watch, and refusal of a connection that is
 # not from a browser extension. Each run listens on a free port of its own.
@@ -14,6 +15,7 @@ set -u
 FEED="$ROOT/bin/fm-boards-feed.py"
 TMP_ROOT=$(fm_test_tmproot fm-boards-feed)
 FEED_PID=''
+unset LAVISH_AXI_STATE_DIR
 
 command -v python3 >/dev/null 2>&1 || { echo "skip: python3 not found"; exit 0; }
 python3 -c 'import select; select.kqueue' 2>/dev/null || { echo "skip: needs kqueue (macOS or BSD)"; exit 0; }
@@ -58,8 +60,7 @@ free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",
 start_feed() {  # <home> <port>
   HOME="$1" python3 "$FEED" --state "$1/state" --port "$2" 2>"$1/feed.log" &
   FEED_PID=$!
-  local i
-  for i in $(seq 1 50); do
+  for _ in $(seq 1 50); do
     python3 -c 'import socket,sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), 0.2)' "$2" 2>/dev/null && return 0
     sleep 0.1
   done
@@ -163,6 +164,27 @@ log: $(cat "$home/feed.log")"
   pass "a store that is not an object lists no board, and the feed keeps watching until it is usable"
 }
 
+test_reads_and_watches_the_store_in_lavish_axi_state_dir() {
+  local home port out
+  home=$(make_home statedir)
+  mkdir -p "$home/lavish-state"
+  mv "$home/.lavish-axi/state.json" "$home/lavish-state/state.json"
+  printf '{"sessions": {}}\n' > "$home/.lavish-axi/state.json"
+  port=$(free_port)
+  LAVISH_AXI_STATE_DIR="$home/lavish-state" start_feed "$home" "$port"
+  cat > "$home/trigger.sh" <<SH
+sleep 0.5
+python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); d["sessions"][sys.argv[2]]["status"] = "ended"; json.dump(d, open(sys.argv[3], "w"))' "$home/lavish-state/state.json" "$K2" "$home/next.json"
+mv "$home/next.json" "$home/lavish-state/state.json"
+SH
+  out=$(python3 "$TMP_ROOT/client.py" "$port" "chrome-extension://abc" 2.5 "$home/trigger.sh") || fail "client failed"
+  stop_feed
+  [ "$out" = "$(printf 'status 101\nboards %s %s\nboards %s' "$HOST/session/$K1" "$HOST/session/$K2" "$HOST/session/$K1")" ] \
+    || fail "unexpected pushes with LAVISH_AXI_STATE_DIR set: $out
+log: $(cat "$home/feed.log")"
+  pass "with LAVISH_AXI_STATE_DIR set, the feed reads and watches the store there, as lavish-axi does, not ~/.lavish-axi"
+}
+
 test_a_folder_it_cannot_watch_ends_the_feed() {
   local home port rc
   home=$(make_home nofolder)
@@ -170,8 +192,7 @@ test_a_folder_it_cannot_watch_ends_the_feed() {
   port=$(free_port)
   HOME="$home" python3 "$FEED" --state "$home/state" --port "$port" 2>"$home/feed.log" &
   FEED_PID=$!
-  local i
-  for i in $(seq 1 50); do
+  for _ in $(seq 1 50); do
     kill -0 "$FEED_PID" 2>/dev/null || break
     sleep 0.1
   done
@@ -198,5 +219,6 @@ test_refuses_web_page_origin() {
 fm_test_run \
   test_push_on_arm_and_retire_only \
   test_a_store_with_no_sessions_object_lists_nothing_until_fixed \
+  test_reads_and_watches_the_store_in_lavish_axi_state_dir \
   test_a_folder_it_cannot_watch_ends_the_feed \
   test_refuses_web_page_origin

@@ -153,24 +153,16 @@ pinned_ready() {
 }
 
 test_now_ms_accepts_any_decimal_separator() {
-  local helper name lib out
-  for name in fm_lint_now_ms fm_timing_now_ms; do
-    case "$name" in
-      fm_lint_now_ms) lib=$LINT ;;
-      *) lib="$ROOT/bin/fm-timing-lib.sh" ;;
-    esac
-    helper=$(sed -n "/^$name() {\$/,/^}\$/p" "$lib")
-    [ -n "$helper" ] || fail "$name not found in $lib"
-    # Bash ignores assignments to EPOCHREALTIME until it is unset.
-    out=$(bash -c "$helper"'
+  local out
+  # Bash ignores assignments to EPOCHREALTIME until it is unset.
+  out=$(bash -c '. "$1"
 unset EPOCHREALTIME
 for sep in , . "$(printf "\\331\\253")"; do
-  EPOCHREALTIME="1796210564${sep}099754" '"$name"'
-done') || fail "$name failed on a locale-formatted EPOCHREALTIME"
-    [ "$out" = "$(printf '1796210564099\n1796210564099\n1796210564099')" ] \
-      || fail "$name misparsed EPOCHREALTIME: $out"
-  done
-  pass "both millisecond clocks parse dot, comma, and Arabic decimal separators"
+  EPOCHREALTIME="1796210564${sep}099754" fm_timing_now_ms
+done' _ "$ROOT/bin/fm-timing-lib.sh") || fail "fm_timing_now_ms failed on a locale-formatted EPOCHREALTIME"
+  [ "$out" = "$(printf '1796210564099\n1796210564099\n1796210564099')" ] \
+    || fail "fm_timing_now_ms misparsed EPOCHREALTIME: $out"
+  pass "the lint's millisecond clock parses dot, comma, and Arabic decimal separators"
 }
 
 test_help_reports_the_complete_interface() {
@@ -1034,6 +1026,7 @@ test_changed_mode_hides_cross_file_codes_that_ci_still_sees() {
   mkdir -p "$test_root/bin/backends" "$test_root/tests" "$test_root/.github/workflows"
   lint="$test_root/bin/fm-lint.sh"
   cp "$LINT" "$lint"
+  cp "$ROOT/bin/fm-timing-lib.sh" "$test_root/bin/"
   cp "$ROOT/bin/fm-lint-workflows.sh" "$test_root/bin/"
   cp "$ROOT"/.github/workflows/* "$test_root/.github/workflows/"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$test_root/bin/backends/noop.sh"
@@ -1573,6 +1566,7 @@ test_rejects_direct_beads_cli_invocations() {
   mkdir -p "$tmp/repo/bin/backends" "$tmp/repo/tests"
   lint_copy="$tmp/repo/bin/fm-lint.sh"
   cp "$LINT" "$lint_copy"
+  cp "$ROOT/bin/fm-timing-lib.sh" "$tmp/repo/bin/"
   cat > "$tmp/repo/bin/fm-lint-workflows.sh" <<'SH'
 #!/usr/bin/env bash
 exit 0
@@ -1625,6 +1619,7 @@ test_rejects_direct_beads_cli_in_explicit_core_path() {
   lint_copy="$tmp/repo/bin/fm-lint.sh"
   target="$tmp/repo/bin/direct-beads.sh"
   cp "$LINT" "$lint_copy"
+  cp "$ROOT/bin/fm-timing-lib.sh" "$tmp/repo/bin/"
   printf '#!/usr/bin/env bash\nbd close fm-example\n' > "$target"
   chmod +x "$lint_copy"
   fm_lint_stub_shellcheck "$fakebin" "$log"
@@ -2219,6 +2214,7 @@ test_require_bounds_refuses_when_enforcement_is_missing() {
   lone_dir="$tmp/lone"
   mkdir -p "$lone_dir"
   cp "$LINT" "$lone_dir/fm-lint.sh"
+  cp "$ROOT/bin/fm-timing-lib.sh" "$lone_dir/"
   chmod +x "$lone_dir/fm-lint.sh"
   rc=0
   out=$(PATH="$fakebin:$PATH" FM_LINT_REQUIRE_BOUNDS=1 \
@@ -2308,6 +2304,7 @@ test_sidecar_result_exit_reflects_final_status() {
   mkdir -p "$tmp/repo/bin/backends" "$tmp/repo/tests" "$tmp/repo/.github/workflows"
   cp "$LINT" "$tmp/repo/bin/fm-lint.sh"
   cp "$ROOT/bin/fm-timeout-lib.sh" "$tmp/repo/bin/fm-timeout-lib.sh"
+  cp "$ROOT/bin/fm-timing-lib.sh" "$tmp/repo/bin/fm-timing-lib.sh"
   cat > "$tmp/repo/bin/fm-lint-workflows.sh" <<'SH'
 #!/usr/bin/env bash
 exit 0

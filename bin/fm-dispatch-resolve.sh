@@ -105,7 +105,8 @@
 #     preferred_provider: <family and preference or fallback decision, when applied>
 #     candidate: <harness>:<model> provider=.. scope=.. remaining=..% weeklyScore=.. runway=.. [inflated=planned-reset] [trust=last-known age=<n>s] -> eligible | eligible, unranked: <reason> | not eligible: <reason>
 #        (inflated=planned-reset: the score counts an extra week for a standing
-#        planned-reset mark, bin/fm-planned-reset.sh; quota_weekly owns it)
+#        planned-reset mark on the row's t3Instance, the T3 instance whose
+#        reading answered it, bin/fm-planned-reset.sh; quota_weekly owns it)
 #        (with the shared-quota opt-out: <harness>:<model> provider=.. -> eligible (quota ranking off: home declares a single shared quota))
 #     profile: --harness <h> [--model <m>] [--effort <e>]     (status clear only)
 #   Task record: for <data>/<id>/brief.md, where <data> is FM_DATA_OVERRIDE,
@@ -700,7 +701,7 @@ RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg non
                 else "provider \($p) not in the quota snapshot" end)}
     else
       (prov($p; $lane)) as $prow |
-      quota_planned_reset($marks; $prow; [$prow.accountKey // "default"]) as $mark |
+      quota_planned_reset($marks; $prow; [$prow.t3Instance // empty]) as $mark |
       (applicable($p; $lane; ($c.model // ""); ($c.quota_scope // null)) | map(. + {weekly: quota_weekly($prow; .; $mark)})) as $rows |
       (evidence($rows)) as $bounds |
       (floor_state($c.floor; $p; $lane)) as $profile_floor_state |

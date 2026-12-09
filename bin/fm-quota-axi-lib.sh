@@ -127,7 +127,9 @@ fm_quota_max_age() {
 #     piles more work on an account than its last day holds.
 #   - The tightest window, not the average: averaging let a Fable allowance
 #     with an hour to go outscore an all-models week already at 0%.
-# An untouched week (100% left) is measured like any other (about 1 x w).
+# An untouched week (100% left, its reset set) is measured like any other,
+# 100 / timeRemainingPercent x w: the nearer its reset, the higher it scores
+# (about 6.42 with two days to go).
 # A week that has not started (100% left and no pace, as T3 saves a window
 # with no reset yet) is a full allowance for a full week: it bounds the score
 # no lower than the scope's other weeks, and a scope whose every week has not
@@ -144,8 +146,8 @@ fm_quota_max_age() {
 # 100) in the score, and the result says inflated: true. Only the ranking
 # changes: every fit check reads the real percentRemaining, never this score.
 # $marks is bin/fm-planned-reset-lib.sh's fm_planned_resets_json array, and
-# $ids every name the consumer knows the row's account by (a T3 instance id,
-# quota-axi's accountKey, or `root:<login folder>`). A mark stands for a
+# $ids every name the consumer knows the row's account by (the T3 instance
+# whose reading answered the row, or `root:<login folder>`). A mark stands for a
 # claude row when one of its ids is in $ids and the row's seven_day reset is
 # within an hour of the reset the mark was set against; once that reset moves
 # (the reset was applied or the week rolled over) the mark no longer matches,

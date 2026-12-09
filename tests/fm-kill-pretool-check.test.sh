@@ -84,6 +84,12 @@ found	pid=$(pgrep x); kill "$pid"
 found	for p in $(pgrep x); do kill $p; done
 found	pgrep x | while read p; do kill "$p"; done
 found	ps aux | grep server; kill "$pid"
+found	pgrep -f vite > /tmp/v.pid; kill $(cat /tmp/v.pid)
+found	lsof -ti:3000 > p; kill $(cat p)
+found	pgrep -f vite > "$f"; kill "$(cat "$f")"
+found	pid=$(ps -eopid,comm | grep node | awk '{print $1}'); kill "$pid"
+found	ps -eopid,comm | grep node | awk '{print $1}' > p; kill $(cat p)
+found	ps -o pid= -U me; kill "$pid"
 unreadable	kill ${pid:-0}
 unreadable	kill node
 unreadable	bash -c 'kill "$1"' _ 1234
@@ -110,6 +116,10 @@ allow	bash -euo pipefail -c 'kill "$pid"'
 allow	flock /tmp/l kill 1234
 allow	bash <<< 'kill 1234'
 allow	ps -p "$pid" -o command= && kill "$pid"
+allow	ps -o pid=,comm= -p "$pid" && kill "$pid"
+allow	ps -fp "$pid" && kill "$pid"
+allow	lsof -p "$pid"; kill "$(cat /tmp/server.pid)"
+allow	lsof -tp 1234 && kill $(jobs -p)
 allow	kill -0 "$pid"
 allow	pgrep -fl chrome
 allow	pgrep -f x; kill 4567

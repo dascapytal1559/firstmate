@@ -24,8 +24,10 @@
 #   config/t3code-token names an environment id, <t3-home>/userdata/
 #   environment-id must match it, so another T3 install is never read.
 #   Every caches/*.json carrying instanceId is one instance's reading; one
-#   with no usageLimits (T3 sometimes saves an instance without it) is an
-#   instance with no usable reading. Its provider comes from its usageDriver, else its driver:
+#   with no usageLimits (T3 sometimes saves an instance without it), and an
+#   instance <t3-home>/userdata/settings.json lists (providerInstances) with
+#   no saved file at all, is an instance with no usable reading. Its provider
+#   comes from its usageDriver, else its driver:
 #   claudeAgent -> claude, codex -> codex, antigravity -> agy, grok -> grok.
 #   Any other driver, and an instance T3 has disabled, is not read.
 #
@@ -99,6 +101,10 @@
 # fm_claude_login_standing_instance, for another provider its
 # config/t3code-instances line - and every other account as its own lane,
 # accountKey the answering instance id in lowercase.
+# With --json, every provider row of quota-axi's report also carries
+# t3Instance, the T3 instance whose reading answered it (the reading's
+# sourcesTried, which quota-axi does not keep), so a reader knows exactly
+# which account a row is, an unkeyed one included.
 #
 # Selecting one account:
 #   --instance <id>          only that T3 instance's reading, as its
@@ -132,10 +138,10 @@
 # account= is the row's accountKey when the snapshot names one. quota_weekly
 # in bin/fm-quota-axi-lib.sh owns the score; inflated=planned-reset marks a
 # score counting an extra week for a standing planned-reset mark
-# (bin/fm-planned-reset.sh); trust=last-known marks a row answered by a
-# last-known reading, which ranks below every measured one. A provider
-# quota-axi could not answer prints no
-# line, and the exit status is quota-axi's.
+# (bin/fm-planned-reset.sh) on the row's t3Instance; trust=last-known marks a
+# row answered by a last-known reading, which ranks below every measured one.
+# A provider quota-axi could not answer prints no line, and the exit status is
+# quota-axi's.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -166,7 +172,10 @@ REFRESH_SECONDS=3
 NOW=${FM_QUOTA_NOW:-$(date +%s)}
 
 # The snapshot builder. Input: one object per reading, {instanceId, driver,
-# usageDriver, enabled, email, authStatus, usageLimits}. Arguments: $now, $maxAge,
+# usageDriver, enabled, email, authStatus, usageLimits}, then one per
+# instance T3's settings list, {instanceId, driver, usageDriver, enabled,
+# configured: true}, which stands for a reading only when no saved one has
+# its instanceId. Arguments: $now, $maxAge,
 # $standing ({provider: instance}), $select (null, {instance}, or
 # {provider, instances}), $only (null, or the providers asked about). Output:
 # {snapshot, notes, refresh, providers}. Prepend FM_QUOTA_WEEKLY_JQ, whose
@@ -250,7 +259,9 @@ JQ_BUILD='
       else "; T3 could not read it again (\($row.state)\(if $row.retryAt then ", next try after \($row.retryAt)" else "" end)): \($row.error // "no reason given")" end
     end;
 
-  [ .[] | . as $r | ($r | providerOf) as $p | select($p != null and $r.enabled != false)
+  [ (map(select(.configured | not)) as $saved
+     | $saved + [.[] | select(.configured and (.instanceId as $i | all($saved[]; .instanceId != $i))) | del(.configured)])[]
+    | . as $r | ($r | providerOf) as $p | select($p != null and $r.enabled != false)
     | ($r.usageLimits.checkedAt | quota_epoch) as $at
     | ($r.usageLimits.windows // []) as $raw
     | ($r.usageLimits.unavailable // null) as $gone
@@ -366,12 +377,14 @@ login_instances() {  # <t3-home> <provider> <root>
 # JSON; <refresh-json> is refresh_readings' answer, or null before any ask.
 # ONLY is the providers asked about, or null.
 build() {
-  local t3_home=$1 select=$2 refresh=$3 standing p line harness instance files=()
+  local t3_home=$1 select=$2 refresh=$3 standing p line harness instance files=() settings=0
   standing='{}'
   if [ -d "$t3_home/caches" ] && t3_home_checked "$t3_home"; then
-    # Every saved instance file, so an instance T3 saved without a usage
-    # reading is reported unknown rather than silently missing.
+    # Every saved instance file and every instance T3's settings list, so an
+    # instance T3 saved without a usage reading, or never saved, is reported
+    # unknown and asked for rather than silently missing.
     for line in "$t3_home"/caches/*.json; do [ ! -f "$line" ] || files+=("$line"); done
+    settings=1
   elif [ ! -d "$t3_home/caches" ]; then
     printf 'fm-quota: no T3 readings at %s/caches; every provider reported unknown\n' "$t3_home" >&2
   fi
@@ -393,6 +406,9 @@ build() {
   {
     [ "${#files[@]}" -eq 0 ] || jq -c '{instanceId, driver, usageDriver, enabled, email: .auth.email, authStatus: .auth.status, usageLimits}
       | select(.instanceId | type == "string")' "${files[@]}" 2>/dev/null
+    [ "$settings" = 0 ] || jq -c '.providerInstances // {} | to_entries[]
+      | {instanceId: .key, driver: .value.driver, usageDriver: .value.usageDriver, enabled: .value.enabled, configured: true}' \
+      "$t3_home/userdata/settings.json" 2>/dev/null
   } | jq -cs --argjson now "$NOW" --argjson maxAge "$MAX_AGE" --argjson lastKnownMax "$FM_QUOTA_LAST_KNOWN_SECONDS" \
       --argjson standing "$standing" --argjson select "$select" --argjson refresh "$refresh" --argjson only "$ONLY" \
       "$FM_QUOTA_WEEKLY_JQ$JQ_BUILD"
@@ -492,11 +508,12 @@ fi
 command -v quota-axi >/dev/null 2>&1 || { printf 'error: quota-axi is not installed\n' >&2; exit 127; }
 [ "$MODE" = run ] || set -- --full --json
 case "${1-}" in auth) die "auth reads credentials, not limits: run quota-axi auth itself" ;; esac
-has_provider=0
+has_provider=0 json=0
 for arg in "$@"; do
   case "$arg" in
     --profile-only) die "--profile-only reads a vendor directly; fm-quota.sh answers from T3's readings (use --login)" ;;
     --provider|--provider=*) has_provider=1 ;;
+    --json) json=1 ;;
   esac
 done
 if [ "$has_provider" = 0 ]; then
@@ -509,23 +526,33 @@ SNAPSHOT=$(mktemp "${TMPDIR:-/tmp}/fm-quota.XXXXXX") || { printf 'error: cannot 
 trap 'rm -f "$SNAPSHOT"' EXIT
 jq '.snapshot' <<< "$RESULT" > "$SNAPSHOT"
 rc=0
-if [ "$MODE" = run ]; then
+if [ "$MODE" = run ] && [ "$json" = 0 ]; then
   env -u QUOTA_AXI_CLAUDE_PROFILES -u QUOTA_AXI_CODEX_HOMES -u QUOTA_AXI_CLAUDE_SWAP \
     -u CLAUDE_CONFIG_DIR -u CODEX_HOME QUOTA_AXI_SNAPSHOT="$SNAPSHOT" quota-axi "$@" || rc=$?
   exit "$rc"
 fi
 REPORT=$(env -u QUOTA_AXI_CLAUDE_PROFILES -u QUOTA_AXI_CODEX_HOMES -u QUOTA_AXI_CLAUDE_SWAP \
   -u CLAUDE_CONFIG_DIR -u CODEX_HOME QUOTA_AXI_SNAPSHOT="$SNAPSHOT" quota-axi "$@") || rc=$?
+# Each row's t3Instance: the instance whose reading answered the snapshot row
+# of the same provider and account key (quota-axi keys an unkeyed row default).
+# shellcheck disable=SC2016  # jq program text: its $names are jq variables.
+[ -z "$REPORT" ] || REPORT=$(jq --argjson snapshot "$(jq -c '.snapshot' <<< "$RESULT")" '
+  if (.providers | type) != "array" then . else
+    .providers |= map(. as $row |
+      ([$snapshot.providers[] | select(.provider == $row.provider and (.accountKey // "default") == ($row.accountKey // "default"))
+        | .state.sourcesTried[0] | ltrimstr("t3:")] | first) as $instance |
+      if $instance == null then . else . + {t3Instance: $instance} end)
+  end' <<< "$REPORT" 2>/dev/null || printf '%s' "$REPORT")
+if [ "$MODE" = run ]; then
+  [ -z "$REPORT" ] || printf '%s\n' "$REPORT"
+  exit "$rc"
+fi
 MARKS=$(fm_planned_resets_json "$CONFIG" "$T3_HOME_SETTING") || :
-printf '%s\n' "$REPORT" | jq -r --argjson marks "${MARKS:-[]}" --argjson select "$SELECT" \
+printf '%s\n' "$REPORT" | jq -r --argjson marks "${MARKS:-[]}" \
   --argjson now "$NOW" --argjson maxAge "$MAX_AGE" "$FM_QUOTA_WEEKLY_JQ"'
   def flat: tostring | gsub("[\t\r\n ]"; "_");
-  # The names this row'"'"'s account is known by: the instance a selected read
-  # answers, else the lane key of the full snapshot.
-  def ids($row): if $select == null then [$row.accountKey // "default"]
-    else [$select.instance // empty] + ($select.instances // []) end;
   "weekly:",
-  (.providers[]? as $row | quota_planned_reset($marks; $row; ids($row)) as $mark | quota_trust($row; $now; $maxAge) as $t |
+  (.providers[]? as $row | quota_planned_reset($marks; $row; [$row.t3Instance // empty]) as $mark | quota_trust($row; $now; $maxAge) as $t |
     $row.quotaSemantics.effectiveAvailability[]? | quota_weekly($row; .; $mark) as $w |
     "  provider=\($row.provider | flat)\(if $row.accountKey then " account=\($row.accountKey | flat)" else "" end)"
     + " scope=\(.scope | flat) weeklyScore=\($w.value // "unknown")"

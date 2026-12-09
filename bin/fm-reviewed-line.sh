@@ -226,7 +226,7 @@ nm_query() {  # <sql> [<param>...] - single-quoted literals only; params are esc
   local sql=$1 db
   db="$(nm_root)/state.sqlite"
   [ -f "$db" ] || die "the review tool's record $db does not exist"
-  sqlite3 -cmd '.timeout 5000' -separator $'\t' "file:$db?mode=ro" "$sql"
+  sqlite3 -cmd '.timeout 5000' -separator $'\x1f' "file:$db?mode=ro" "$sql"
 }
 
 sql_quote() { printf "'%s'" "${1//\'/\'\'}"; }
@@ -241,7 +241,7 @@ load_run() {  # <run-id>
   row=$(nm_query "select status, repo_id, branch, head_sha, ifnull(review_approved_head_sha,''), ifnull(pr_url,''), ifnull(pr_state,''), ifnull(ci_ready_at,''), ifnull(last_pushed_sha,'') from runs where id=$(sql_quote "$1")") \
     || die "the review tool's record could not be read"
   [ -n "$row" ] || die "no review run $1 in the tool's record"
-  IFS=$'\t' read -r R_STATUS R_REPO R_BRANCH R_HEAD R_APPROVED R_PR_URL R_PR_STATE R_CI_READY R_PUSHED <<<"$row"
+  IFS=$'\x1f' read -r R_STATUS R_REPO R_BRANCH R_HEAD R_APPROVED R_PR_URL R_PR_STATE R_CI_READY R_PUSHED <<<"$row"
   R_OPEN_STEPS=$(nm_query "select step_name || ':' || status from step_results where run_id=$(sql_quote "$1") and status not in ('completed','skipped') order by step_order") \
     || die "the steps of run $1 could not be read"
   R_OPEN_STEPS=$(printf '%s' "$R_OPEN_STEPS" | tr '\n' ' ')
@@ -294,7 +294,7 @@ load_rounds() {
   ROUND_HEADS='' ROUNDS=''
   READ_DIR="$WORK/read"
   mkdir -p "$READ_DIR"
-  while IFS=$'\t' read -r round head; do
+  while IFS=$'\x1f' read -r round head; do
     case "$head" in *[!0-9a-f]*|'') die "run $R_ID round $round names no reviewed head" ;; esac
     { nm_query "select ifnull(json_extract(ro.findings_json,'\$.reviewed_paths'),'[]') from step_rounds ro join step_results sr on sr.id=ro.step_result_id where sr.run_id=$(sql_quote "$R_ID") and sr.step_name='review' and ro.round=$round" > "$WORK/paths.json" \
       && jq -r '.[]' < "$WORK/paths.json" > "$READ_DIR/$round"; } || die "run $R_ID round $round's reviewed files could not be read"

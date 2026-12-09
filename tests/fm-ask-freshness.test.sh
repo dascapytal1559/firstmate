@@ -455,6 +455,86 @@ test_a_closing_html_tag_ends_the_table_body() {
   pass "a closing HTML tag ends the table body"
 }
 
+# GitHub's markdown (the GFM spec's HTML block start conditions 1-6) ends a
+# table body only at a block-level HTML start; an inline tag such as <b> is
+# start condition 7, which cannot interrupt the body, so GitHub renders that
+# line as one more row and the gate must check it.
+test_an_inline_html_tag_is_a_row_while_a_block_tag_ends_the_body() {
+  local report out rc=0
+  report="$TMP_ROOT/inline-html.md"
+  {
+    printf '%s\n' '| item | checked_at |'
+    printf '%s\n' '| --- | --- |'
+    printf '%s\n' '| a | 2026-11-13T11:30Z |'
+    printf '%s\n' '<b>bold note</b>'
+    printf '%s\n' '<span>aside</span>'
+    printf '%s\n' '<a href="https://example.test/">link</a>'
+    printf '%s\n' '<br/>'
+    printf '%s\n' ''
+    printf '%s\n' '| item | checked_at |'
+    printf '%s\n' '| --- | --- |'
+    printf '%s\n' '| b | 2026-11-13T11:40Z |'
+    printf '%s\n' '<div class="note">'
+    printf '%s\n' '</div>'
+    printf '%s\n' ''
+    printf '%s\n' '| item | checked_at |'
+    printf '%s\n' '| --- | --- |'
+    printf '%s\n' '| c | 2026-11-13T11:45Z |'
+    printf '%s\n' '<!-- reviewer note -->'
+    printf '%s\n' ''
+    printf '%s\n' '| item | checked_at |'
+    printf '%s\n' '| --- | --- |'
+    printf '%s\n' '| d | 2026-11-13T11:50Z |'
+    printf '%s\n' '<P>'
+  } > "$report"
+  out=$(run_gate "$report") || rc=$?
+  expect_code 1 "$rc" "inline-tag lines are rows with no readable timestamp"$'\n'"$out"
+  assert_contains "$out" "line 4: UNREADABLE" "a <b> line must be checked as a row"
+  assert_contains "$out" "line 5: UNREADABLE" "a <span> line must be checked as a row"
+  assert_contains "$out" "line 6: UNREADABLE" "an <a href> line must be checked as a row"
+  assert_contains "$out" "line 7: UNREADABLE" "a <br/> line must be checked as a row"
+  assert_contains "$out" "4 of 8 rows" "only the four inline-tag lines join the dated rows"
+  assert_not_contains "$out" "line 12:" "a <div> line ends the body"
+  assert_not_contains "$out" "line 18:" "a comment ends the body"
+  assert_not_contains "$out" "line 23:" "a block tag ends the body whatever its case"
+  pass "an inline HTML tag after a table is checked as a row, while a block-level tag or comment ends the body"
+}
+
+# GFM recognises a table only when the header row and the delimiter row have
+# the same number of cells, so a piped line over a `---` underline is a
+# setext heading, not a table missing the column.
+test_a_separator_with_a_different_cell_count_is_not_a_table() {
+  local report out rc=0
+  report="$TMP_ROOT/setext.md"
+  {
+    printf '%s\n' 'Owner: Ann | Bob'
+    printf '%s\n' '---'
+    printf '%s\n' ''
+    printf '%s\n' '| item | checked_at |'
+    printf '%s\n' '| --- | --- |'
+    printf '%s\n' '| a | 2026-11-13T11:30Z |'
+  } > "$report"
+  out=$(run_gate "$report") || rc=$?
+  expect_code 0 "$rc" "a two-cell line over a one-cell underline is not a table"$'\n'"$out"
+  assert_contains "$out" "all 1 rows are within 2h" "the real table is still checked"
+  pass "a header and separator with different cell counts are not read as a table"
+}
+
+# A report saved with a UTF-8 byte order mark reads as if the mark were absent.
+test_a_byte_order_mark_does_not_hide_the_first_table() {
+  local report out rc=0
+  report="$TMP_ROOT/bom.md"
+  {
+    printf '\357\273\277%s\n' '| checked_at | item |'
+    printf '%s\n' '| --- | --- |'
+    printf '%s\n' '| 2026-11-13T11:30Z | a |'
+  } > "$report"
+  out=$(run_gate "$report") || rc=$?
+  expect_code 0 "$rc" "a byte order mark must not change how the first line reads"$'\n'"$out"
+  assert_contains "$out" "line 3: fresh age 30m" "the row under a marked header is checked"
+  pass "a UTF-8 byte order mark does not hide the first table"
+}
+
 # The gate is opt-in: without a config/fm-ask-freshness file
 # the script reads nothing, prints nothing, and exits 0, so an unconfigured
 # run behaves exactly as main does and a stale row still becomes the ask.
@@ -507,5 +587,8 @@ fm_test_run test_fresh_rows_pass_and_every_row_is_printed_with_its_age \
   test_a_fence_opened_on_a_list_marker_line_fails_closed \
   test_a_list_fence_closed_at_four_spaces_fails_closed \
   test_a_closing_html_tag_ends_the_table_body \
+  test_an_inline_html_tag_is_a_row_while_a_block_tag_ends_the_body \
+  test_a_separator_with_a_different_cell_count_is_not_a_table \
+  test_a_byte_order_mark_does_not_hide_the_first_table \
   test_off_by_default_is_a_silent_pass \
   test_config_file_enables_the_gate

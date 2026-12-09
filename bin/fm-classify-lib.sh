@@ -3246,9 +3246,9 @@ from pathlib import Path
 with closing(sqlite3.connect(Path(sys.argv[1]).as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
     r = db.execute("SELECT status, COALESCE(error, \"\"), updated_at FROM runs WHERE id = ?", (sys.argv[2],)).fetchall()
 if len(r) == 1 and isinstance(r[0][2], int):
-    print("%s\t%s\t%d" % r[0])
+    print("%s\x1f%s\x1f%d" % r[0])
 ' "$db" "$run_id" 2>/dev/null) || return 1
-  IFS=$'\t' read -r run_status run_error run_end <<< "$row"
+  IFS=$'\x1f' read -r run_status run_error run_end <<< "$row"
   case "$run_end" in ''|*[!0-9]*) return 1 ;; esac
   case "$run_status" in
     cancelled) [ "$run_error" = "cancelled: aborted by user" ] || return 1 ;;
