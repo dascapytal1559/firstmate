@@ -81,18 +81,6 @@ not ok - NUL argv identity lost when names/ps args are blind
 
 Confirmed on 2026-12-09 at `4295384a` and on 2026-12-10 at `11af996d`, with `bash bin/fm-test-run.sh tests/fm-hermes-harness.test.sh`, and on upstream's `b9f97fa5` with `bash tests/fm-hermes-harness.test.sh`; the cause is not yet diagnosed.
 
-### `tests/fm-secondmate-safety.test.sh`: the fork's switch-on check refuses its ready report
-
-Its home-isolation case runs `bin/fm-pr-check.sh` with a ready report that carries no `[switch-ons=...]` tag, which the fork's switch-on check requires:
-
-```text
-error: the ready report does not declare its switch-ons; append it again with `[switch-ons=none]` before its colon ...
-not ok - fm-pr-check failed under FM_HOME
-```
-
-Confirmed on 2026-12-09 at `4295384a` and on 2026-12-10 at `11af996d`, with `bash bin/fm-test-run.sh tests/fm-secondmate-safety.test.sh` (the error line is the check's own output with the test's redirection removed).
-It goes away when the test's ready report declares its switch-ons.
-
 ### `tests/fm-afk-launch.test.sh`: no Herdr session
 
 Its Herdr end-to-end case cannot prepare a lab session without a running default Herdr session; its `tmux` and Rex cases skip:
