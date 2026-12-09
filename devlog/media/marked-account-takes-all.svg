@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="300" viewBox="0 0 760 300" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="14">
+  <rect width="760" height="300" fill="#ffffff"/>
+  <text x="20" y="30" font-size="17" font-weight="600" fill="#222">A job sized at 9 December: account two marked for a reset, 6% of its week left</text>
+  <text x="20" y="70" font-weight="600" fill="#a33">Before</text>
+  <rect x="20" y="82" width="340" height="56" rx="8" fill="#f6e9e9" stroke="#c99"/>
+  <text x="34" y="105" fill="#222">Account two ranks first (score inflated)</text>
+  <text x="34" y="126" fill="#222">but the job does not fit in 6% → refused</text>
+  <path d="M360 110 L400 110" stroke="#a33" stroke-width="2" marker-end="url(#a)"/>
+  <rect x="404" y="82" width="336" height="56" rx="8" fill="#f6e9e9" stroke="#c99"/>
+  <text x="418" y="105" fill="#222">Starts on account three instead,</text>
+  <text x="418" y="126" fill="#222">and account two's week goes unused</text>
+  <text x="20" y="180" font-weight="600" fill="#2a6">Now</text>
+  <rect x="20" y="192" width="340" height="76" rx="8" fill="#e8f4ec" stroke="#8c9"/>
+  <text x="34" y="215" fill="#222">Planned reset standing: fit not required</text>
+  <text x="34" y="236" fill="#222">(only a spent 5-hour window passes it over;</text>
+  <text x="34" y="257" fill="#222">an explicit account choice still wins)</text>
+  <path d="M360 230 L400 230" stroke="#2a6" stroke-width="2" marker-end="url(#b)"/>
+  <rect x="404" y="192" width="336" height="76" rx="8" fill="#e8f4ec" stroke="#8c9"/>
+  <text x="418" y="215" fill="#222">Starts on account two; firstmate</text>
+  <text x="418" y="236" fill="#222">applies the banked reset when it</text>
+  <text x="418" y="257" fill="#222">runs out</text>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#a33"/></marker>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#2a6"/></marker>
+  </defs>
+</svg>

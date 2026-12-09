@@ -2293,7 +2293,7 @@ The file is local, gitignored, and not inherited into secondmate homes.
 A malformed file, an undefined plan, a missing weekly rate, or the retired `pipeline_account` key refuses the start and names the problem.
 
 With [`bin/fm-nm-claude.sh`](../bin/fm-nm-claude.sh) as no-mistakes' `agent_path_override.claude` (in `${NM_HOME:-~/.no-mistakes}/config.yaml`), each review run picks its own account.
-The run's first claude start is sized like a worker, as the `pipeline` class, against the accounts that name a `pipeline_launcher`, and runs claude through the launcher of the fitting account with the highest weekly score.
+The run's first claude start is sized like a worker, as the `pipeline` class, against the accounts that name a `pipeline_launcher`, and runs claude through the launcher of the account a worker's pick would take: one with a standing planned reset, else the fitting account with the highest weekly score.
 Every later claude start of that run, found by the run folder the daemon starts it in, gets the same account without a new reading, so a run never moves between accounts mid-way.
 A review cannot wait, so when no account fits it runs on the account with the highest weekly score rather than queueing.
 When no quota can be read it goes to the account with the soonest standing [planned reset](#planned-resets-configclaude-planned-resets), else stays on the most recent run's pick, and the record says which; outside a run folder it uses that pick without recording one.
@@ -2307,15 +2307,14 @@ Without any `pipeline_launcher`, pipeline runs are not counted; a run executing 
 For each account, read once from T3's saved reading of its login ([Quota readings from T3](#quota-readings-from-t3)), the new job is sized at its class's 90th percentile, its 5-hour share scaled by the minutes left to that window's reset over the class's busy minutes.
 Every live Claude worker on the account, every no-mistakes run executing for one of them, and every start picked moments ago is held at its class's 75th percentile less what its transcripts show it has spent.
 It fits when, on every limit the account reports, the percent left less what is held and the reserve is at least its size.
-The start goes to the fitting account with the highest weekly score on its limiting scope, the lowest of the scopes that bound the job (`all_models` or `all_products`, and the job's own model family's scope), so the account whose allowance is most at risk of going unused before its reset gets the work.
+An account with a standing [planned reset](#planned-resets-configclaude-planned-resets) takes the start without the fit check, as that section says; otherwise the start goes to the fitting account with the highest weekly score on its limiting scope, the lowest of the scopes that bound the job (`all_models` or `all_products`, and the job's own model family's scope), so the account whose allowance is most at risk of going unused before its reset gets the work.
 The weekly score is the share of the week's allowance left over the share of the week left, times a weight that grows toward the reset: 1 at a fresh week, 2 with a day to go, and 10 inside the last 24 hours.
 It is taken over the week alone; the 5-hour window only decides whether the job fits now, never which account ranks first.
 A fresh, untouched week is measured (about 1), and an account whose weekly score is unknown (an unmeasurable week) ranks after every measured one; a tie goes to the account whose week resets soonest.
 An account on [last-known](#quota-readings-from-t3) figures is sized and ranked the same way but only after every account with measured figures, and its line, the decision and the record (`last_known`) say so.
-The last day's weight never piles more work on an account than it holds: a job starts only where it fits on the real figures, counting what the account's running workers still need and the reserve.
-A [planned reset](#planned-resets-configclaude-planned-resets) inflates an account's score on purpose.
+The last day's weight never piles more work on an account than it holds: without a planned reset, a job starts only where it fits on the real figures, counting what the account's running workers still need and the reserve.
 `quota_weekly` in [`bin/fm-quota-axi-lib.sh`](../bin/fm-quota-axi-lib.sh) owns the score and why it departs from quota-axi's.
-When none fits, the start goes to an account quota-axi could not measure, with a warning, taking first one a standing planned reset names (the soonest planned reset first), and the decision line says so; otherwise it is queued.
+When none fits, the start goes to an account quota-axi could not measure, with a warning, in the file's order; otherwise it is queued.
 When the sizing itself cannot run, the start still goes to the account with the soonest standing planned reset, with a warning and a record, or with no mark where it would go without the file.
 
 A queued start exits 76 with nothing leased or launched, so its backlog item stays queued, and names the soonest time a 5-hour or weekly reset would let it fit.
@@ -2355,10 +2354,12 @@ A mark ends by itself, with no timer and no one touching it, at the first of:
 - the account's weekly reset moving more than an hour from the recorded one, because a fresh week started early.
 
 `list` reports each mark as standing, ended (with why), or unread (no current reading), and an ended mark can be cleared.
-An unread mark inflates no score, but it still stands by the first three checks, so a pick that cannot measure any account it would fall back to takes the marked account first ([worker sizing](#worker-sizing-configworker-sizingjson)).
+An unread mark inflates no score, but it still stands by the first three checks, so worker sizing still starts jobs on the marked account, matched by name.
 
-Only ranking changes.
-Every fit check, in [worker sizing](#worker-sizing-configworker-sizingjson), the [Fable quota floor](#fable-quota-floor-configfable-quota-floor), and the dispatch gates, still reads the real figures, so a mark never starts a job on an account its figures show out; where no figures can be read, it only orders the accounts a pick falls back to.
+In [worker sizing](#worker-sizing-configworker-sizingjson) a standing mark takes every Claude job and review without the fit check, since firstmate applies the banked reset when the account runs out: the soonest planned reset first, then the weekly ranking, except that an account whose 5-hour window is spent right now is passed over for that start, because a stopped worker helps no one.
+Its fit check still reads the real figures, and the decision line and the record say "planned reset standing; fit not required" and whether the job fits.
+An explicit `--t3-instance` or `--account` still wins, and once the mark ends, fit decides again.
+Elsewhere a mark changes only ranking: the [Fable quota floor](#fable-quota-floor-configfable-quota-floor) and the dispatch gates still read the real figures, so the floor can still refuse a Fable start on a marked account at or below its floor.
 Every inflated figure says so: `bin/fm-quota.sh weekly`, the account quota tools, and typed dispatch resolution print `inflated=planned-reset`, the sizing lines and the spawn's account choice name the planned reset, and the session-start digest prints one `PLANNED RESETS:` line naming the marked accounts, until when each reads inflated, and why.
 T3 Code's own usage page is not changed and keeps showing the real figures.
 

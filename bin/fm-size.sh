@@ -63,24 +63,29 @@
 #      (reserve.weekly, at the plan's fable_weekly rate, else its weekly rate).
 #      A plan without a 5-hour rate leaves that window unsized, and a reading
 #      with no 5-hour window leaves it unchecked; the sizing line says which.
-#   5. The pick is the account that fits, a measured one before any
-#      last-known one, with the highest weekly score on its limiting scope:
-#      the share of the week's allowance left over the share
-#      of the week left, weighted toward the reset (heavily in its last
+#      Every check reads the real figures, a planned-reset mark's included.
+#   5. An account with a standing planned-reset mark (bin/fm-planned-reset.sh;
+#      bin/fm-planned-reset-lib.sh decides when one ends), measured or not
+#      (quota_account_mark, by name, when no reading can confirm it), takes
+#      the job whether or not it fits, as firstmate applies its banked reset
+#      when it runs out: the soonest planned reset first, then the
+#      ranking below. A measured one whose 5-hour window is spent right now
+#      (left at or below 0 before its reset) is passed over for this start,
+#      as a stopped worker helps no one. The decision says "planned reset
+#      standing; fit not required", whether it fits, and any account passed
+#      over. With no such account, the pick is the account that fits, a
+#      measured one before any last-known one, with the highest weekly score
+#      on its limiting scope: the share of the week's allowance left over the
+#      share of the week left, weighted toward the reset (heavily in its last
 #      day), over the scope's weekly windows only, so the 5-hour window is
 #      only step 4's yes/no check (quota_weekly in bin/fm-quota-axi-lib.sh
 #      owns the score and why it departs from upstream's spendPriority),
 #      taking the lowest of the scopes that bound the job (all_models or
-#      all_products, and model: or product:<family>). A standing planned-reset
-#      mark (bin/fm-planned-reset.sh) inflates an account's score, and its
-#      lines say so; step 4 still reads the real figures, so a mark changes
-#      which account ranks first, never whether a job fits. An account with no
+#      all_products, and model: or product:<family>). A standing mark also
+#      inflates its account's score, and its lines say so. An account with no
 #      known weekly score (an unmeasurable week) ranks after every known one,
 #      and a tie goes to the soonest weekly reset. Else an account that could
-#      not be measured (with a warning): first one a standing planned-reset
-#      mark names (quota_account_mark, by name, as no reading can confirm
-#      it; the soonest planned reset first), then the file's order, the
-#      decision line saying when a mark chose it; else the start is
+#      not be measured (with a warning), in the file's order; else the start is
 #      queued: exit 76, naming the soonest time an account's 5-hour (or weekly)
 #      reset would let it fit, a state/worker-sizing/queue/<task> entry, and
 #      state/worker-sizing-retry.check.sh, registered with the watcher while
@@ -431,11 +436,21 @@ JQ_DECIDE="$JQ_DEFS"'
   ($ev | map(select(.measured))
        | sort_by([(if .reading.trust == "last-known" then 1 else 0 end),
                   (if .weekly.value == null then 1 else 0 end), -(.weekly.value // 0), (.reading.week.reset // 9999999999)])) as $measured |
-  # Accounts that could not be measured: a standing planned-reset mark first,
-  # the soonest planned reset first, then the rest in the order of the file.
+  # Accounts that could not be measured: a standing planned-reset mark first
+  # (the soonest planned reset first), then the rest in the order of the file.
   ($ev | map(select(.measured | not))
        | sort_by([(if .planned_reset == null then 1 else 0 end), (.planned_reset.reset | ep // 9999999999)])) as $unmeasured |
   ($measured + $unmeasured) as $ordered |
+  # A standing planned-reset mark takes the job without the fit check: the
+  # soonest planned reset first, then the order above. One whose 5-hour
+  # window is spent right now is passed over, as a stopped worker helps no one.
+  def spent_now($e): $e.measured and $e.reading.five != null and $e.reading.five.left <= 0
+    and ($e.reading.five.reset == null or $e.reading.five.reset > $now);
+  ([$ordered | to_entries[] | select(.value.planned_reset != null)]
+     | sort_by([(.value.planned_reset.reset | ep // 9999999999), .key]) | map(.value)) as $marked |
+  ([$marked[] | select(spent_now(.) | not)]) as $open |
+  ([$marked[] | select(spent_now(.)) | "\(.id), its 5-hour window spent until \(.reading.five.reset | if . == null then "its reset" else iso end)"]
+     | join("; ")) as $passed |
   (if $explicit != "" then
      (([$ordered[] | select(.id == $explicit)] | first) // null) as $e |
      {decision: "explicit", account: $explicit,
@@ -443,6 +458,15 @@ JQ_DECIDE="$JQ_DEFS"'
             elif $e.fits == true then "chosen by firstmate; fits"
             elif $e.fits == false then "chosen by firstmate; does not fit, starting anyway as chosen"
             else "chosen by firstmate; not measured" end)}
+   elif ($open | length) > 0 then
+     $open[0] as $m |
+     {decision: "start", account: $m.id, weekly: ($m.weekly // null), planned_reset: true, warning: ($m.measured | not),
+      why: ("planned reset standing; fit not required (its week resets \($m.planned_reset.reset); bin/fm-planned-reset.sh list)" +
+        (if ($m.measured | not) then "; could not be measured, starting there with a warning"
+         elif $m.fits then "; it fits"
+         else "; it does not fit on its real figures, so its banked reset is due when it runs out" end) +
+        (if $m.reading.trust == "last-known" then "; on last-known figures \((($m.reading.age // 0) / 60) | floor) min old" else "" end) +
+        (if $passed != "" then "; passed over: \($passed)" else "" end))}
    elif ([$measured[] | select(.fits)] | length) > 0 then
      ([$measured[] | select(.fits)]) as $fit |
      {decision: "start", account: $fit[0].id, weekly: $fit[0].weekly,
@@ -457,10 +481,7 @@ JQ_DECIDE="$JQ_DEFS"'
          else "" end))}
    elif ($unmeasured | length) > 0 then
      {decision: "start", account: $unmeasured[0].id, warning: true,
-      why: ("no measured account fits; \($unmeasured[0].id) could not be measured, starting there with a warning" +
-        (if $unmeasured[0].planned_reset then
-           "; a standing planned reset puts it first of the accounts that could not be measured (the soonest: its week resets \($unmeasured[0].planned_reset.reset); bin/fm-planned-reset.sh list)"
-         else "" end))}
+      why: "no measured account fits; \($unmeasured[0].id) could not be measured, starting there with a warning"}
    else
      ([$measured[] | . as $a |
         ([$a.reading.five.reset, $a.reading.week.reset, $a.reading.fable.reset] | map(select(. != null and . > $now)) | unique) as $ts |
@@ -471,7 +492,9 @@ JQ_DECIDE="$JQ_DEFS"'
        (([$measured[] | .reading.five.reset // empty | select(. > $now)] | min) // ($now + 1800)) as $t |
        {decision: "queue", account: null, at: $t, why: "no account fits now or after its next reset; retry then (it may still not fit)"}
      end
-   end) as $d |
+   end
+   | if $passed != "" and (.planned_reset | not) and .decision != "explicit"
+     then .why += "; a standing planned reset passed over for this start: \($passed)" else . end) as $d |
   ($ev | map(select(.id == $d.account)) | first) as $chosen |
   {class: $c, decision: $d,
    estimate: (if $chosen.measured then [$chosen.checks[] | {key: .limit, value: (.need // null)}] | from_entries else null end),

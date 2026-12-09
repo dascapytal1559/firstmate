@@ -268,8 +268,8 @@ mark() {
     >> "$HOME_DIR/config/claude-planned-resets"
 }
 
-test_a_planned_reset_inflates_the_ranking_not_the_fit() {
-  local out rc
+test_a_planned_reset_takes_the_job_without_the_fit() {
+  local out rc reset
   new_case planned
   sizing_config "[{\"id\":\"$CASE/a1\",\"plan\":\"big\"},{\"id\":\"$CASE/a2\",\"plan\":\"big\"}]"
   # Unmarked, a1 (60% left, 3.1 days) outscores a2 (30%, 1.97 days).
@@ -281,34 +281,65 @@ test_a_planned_reset_inflates_the_ranking_not_the_fit() {
   assert_contains "$(cat "$CASE/err")" "| weekly score 1.9734 (all_models)" "a2's real score"
   assert_not_contains "$(cat "$CASE/err")" "planned reset" "no mark, no inflation named"
 
-  # The captain plans to reset a2: its week counts 130%, so it ranks first,
-  # and every line that shows the figure says why it is high.
+  # The captain plans to reset a2: it takes the job, and every line that
+  # shows its figure says why it is high.
   mark a2 47
+  reset=$(jq -nr --argjson t "$((NOW + 47 * 3600))" '$t | todate')
   out=$(run_tool pick --task pr-2 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
-  expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
-  assert_equals "$CASE/a2" "$out" "a standing mark ranks the account first"
+  expect_code 0 "$rc" "a marked start goes ahead: $(cat "$CASE/err")"
+  assert_equals "$CASE/a2" "$out" "a standing mark takes the job"
   assert_contains "$(cat "$CASE/err")" "sizing: $CASE/a2 (big) | 5h not reported, unchecked | week 30-0 held-2 reserve, needs 0.6: ok | 0 running | weekly score 8.5514 (all_models), inflated by a planned reset" "the account line names the inflation, the fit still on the real 30%"
-  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/a2 - fits; highest weekly score of the accounts that fit, 8.5514 on all_models, inflated by a planned reset (bin/fm-planned-reset.sh list)" "the account choice names it"
+  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/a2 - planned reset standing; fit not required (its week resets $reset; bin/fm-planned-reset.sh list); it fits (ship" "the decision says the mark chose it"
   [ "$(last_record | jq -r '.accounts[] | select(.id | endswith("/a2")) | .reading.planned_reset.instance')" = a2 ] ||
     fail "the record keeps the mark: $(last_record | jq -c '.accounts')"
   [ "$(last_record | jq -r '.accounts[] | select(.id | endswith("/a2")) | .reading.week.left')" = 30 ] ||
     fail "the record keeps the real week: $(last_record | jq -c '.accounts')"
 
-  # On its real figures a2 is out: the mark never starts a job there.
+  # On its real figures a2 is out, as on 9 Dec: the marked account still
+  # takes the job, and the line and record say it does not fit.
   account "$CASE/a2" - 0 2 47
   out=$(run_tool pick --task pr-3 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
-  expect_code 0 "$rc" "the job starts elsewhere: $(cat "$CASE/err")"
-  assert_contains "$(cat "$CASE/err")" "week 2-0.4 held-2 reserve, needs 0.6: short | 1 running | weekly score 6.7096 (all_models), inflated by a planned reset" "the fit check reads the real 2%, though the score is inflated"
-  assert_equals "$CASE/a1" "$out" "an inflated account that does not fit on real figures gets no job"
+  expect_code 0 "$rc" "a marked start goes ahead though it does not fit: $(cat "$CASE/err")"
+  assert_equals "$CASE/a2" "$out" "a marked account that does not fit on real figures was passed over"
+  assert_contains "$(cat "$CASE/err")" "week 2-0.4 held-2 reserve, needs 0.6: short | 1 running | weekly score 6.7096 (all_models), inflated by a planned reset" "the fit check still reads the real 2%"
+  [ "$(last_record | jq -r '[.decision, .account, .warning] | join(" ")')" = "start $CASE/a2 false" ] ||
+    fail "the record keeps a plain start on the marked account: $(last_record | jq -c '{decision, account, warning}')"
+  assert_contains "$(last_record | jq -r .why)" "planned reset standing; fit not required" "the record says the fit was not required"
+  assert_contains "$(last_record | jq -r .why)" "it does not fit on its real figures" "the record says it does not fit"
+
+  # An explicit choice still wins over the mark.
+  out=$(run_tool pick --task pr-x --kind ship --model claude-opus-5-5 --effort high --backend tmux --account "$CASE/a1" 2>"$CASE/err")
+  assert_equals "$CASE/a1" "$out" "a mark took a start firstmate chose explicitly"
+
+  # Its 5-hour window spent right now: this start falls through to the
+  # normal pick, which names the account passed over.
+  account "$CASE/a2" 0 120 2 47
+  out=$(run_tool pick --task pr-5 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
+  assert_equals "$CASE/a1" "$out" "a marked account with a spent 5-hour window took the job"
+  assert_contains "$(cat "$CASE/err")" "a standing planned reset passed over for this start: $CASE/a2, its 5-hour window spent until $(jq -nr --argjson t "$((NOW + 120 * 60))" '$t | strftime("%Y-%m-%dT%H:%MZ")')" "the decision names the account passed over"
+  # Some of its 5-hour window left: the mark takes it again.
+  account "$CASE/a2" 3 120 2 47
+  out=$(run_tool pick --task pr-6 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err")
+  assert_equals "$CASE/a2" "$out" "a marked account with 5-hour room left was passed over: $(cat "$CASE/err")"
+
+  # Unmeasured, the mark is matched by name and still takes the job over
+  # a measured account that fits.
+  rm -f "$CASE/a2/quota.json"
+  out=$(run_tool pick --task pr-7 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "a marked start goes ahead: $(cat "$CASE/err")"
+  assert_equals "$CASE/a2" "$out" "an unmeasured marked account lost the job to one that fits"
+  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/a2 - planned reset standing; fit not required (its week resets $reset; bin/fm-planned-reset.sh list); could not be measured, starting there with a warning" "the decision says the mark chose it unmeasured"
+  [ "$(last_record | jq -r .warning)" = true ] || fail "an unmeasured marked start carries the warning: $(last_record | jq -c '{warning, why}')"
 
   # The reset was applied: a2's week now resets a week out, so the mark no
-  # longer matches and ends by itself.
+  # longer matches, ends by itself, and fit decides again.
   account "$CASE/a2" - 0 100 168
   out=$(run_tool pick --task pr-4 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
   expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
-  assert_not_contains "$(cat "$CASE/err")" "planned reset" "an expired mark inflates nothing"
+  assert_not_contains "$(cat "$CASE/err")" "planned reset" "an ended mark inflates nothing"
   assert_equals "$CASE/a1" "$out" "after the reset the real figures rank again"
-  pass "a planned reset changes which account ranks first, never whether a job fits, and ends when the reset moves"
+  pass "a standing planned reset takes the job whether or not it fits, unless its 5-hour window is spent, and ends when the reset moves"
 }
 
 test_a_malformed_planned_reset_file_ranks_on_real_figures() {
@@ -567,8 +598,8 @@ test_no_account_measured_still_honours_planned_resets() {
   expect_code 0 "$rc" "an unmeasured start does not block: $(cat "$CASE/err")"
   assert_equals "$CASE/claudeAgent" "$out" "the start went to an unmarked account while marks stand"
   assert_contains "$(cat "$CASE/err")" "reported unknown | planned reset standing, its week resets" "a marked account's line names its mark"
-  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/claudeAgent - no measured account fits; $CASE/claudeAgent could not be measured, starting there with a warning; a standing planned reset puts it first of the accounts that could not be measured (the soonest: its week resets $(jq -nr --argjson t "$((NOW + 47 * 3600))" '$t | todate'); bin/fm-planned-reset.sh list)" "the decision line says the mark chose it"
-  [ "$(last_record | jq -r '[.decision, .warning, (.why | test("standing planned reset"))] | join(" ")')" = "start true true" ] ||
+  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/claudeAgent - planned reset standing; fit not required (its week resets $(jq -nr --argjson t "$((NOW + 47 * 3600))" '$t | todate'); bin/fm-planned-reset.sh list); could not be measured, starting there with a warning" "the decision line says the mark chose it"
+  [ "$(last_record | jq -r '[.decision, .warning, (.why | test("planned reset standing"))] | join(" ")')" = "start true true" ] ||
     fail "the record keeps the start, the warning and why: $(last_record | jq -c '{decision, warning, why}')"
   [ "$(last_record | jq -c '[.accounts[] | .planned_reset.instance]')" = '[null,"claudeSecond","claudeAgent"]' ] ||
     fail "the record names each account's standing mark: $(last_record | jq -c '[.accounts[] | {id, planned_reset}]')"
@@ -986,13 +1017,13 @@ test_pipeline_fallback_honours_planned_resets() {
   assert_equals "a1 " "$(tail -1 "$CASE/launched")" "the first run picks a1"
 
   # Every reading 11 minutes old, as on 7 Dec, and a2 marked: on those
-  # last-known figures the mark ranks a2 first.
+  # last-known figures the mark takes the review.
   mark a2 24
   stale_readings 660
   launch "$CASE/nm/worktrees/repo/01RUNB"
   assert_equals "a2 " "$(tail -1 "$CASE/launched")" "on last-known readings a review ignored the standing mark"
-  assert_contains "$(pipeline_records | tail -1 | jq -r .why)" "fits; highest weekly score of the accounts that fit" "the record does not say it ranked the accounts"
-  assert_contains "$(pipeline_records | tail -1 | jq -r .why)" "inflated by a planned reset" "the record does not name the mark"
+  assert_contains "$(pipeline_records | tail -1 | jq -r .why)" "planned reset standing; fit not required" "the record does not name the mark"
+  assert_contains "$(pipeline_records | tail -1 | jq -r .why)" "on last-known figures 11 min old" "the record does not say the figures were last known"
 
   # No reading at all: the marked account goes before the most recent pick.
   printf '01RUNA\n' > "$HOME_DIR/state/worker-sizing/pipeline/.last"
@@ -1051,7 +1082,7 @@ test_an_account_near_its_weekly_reset_outranks_the_same_leftover
 test_the_last_day_is_a_cliff
 test_todays_accounts_rank_before_a_fresh_week
 test_the_last_day_never_piles_work_past_what_fits
-test_a_planned_reset_inflates_the_ranking_not_the_fit
+test_a_planned_reset_takes_the_job_without_the_fit
 test_a_malformed_planned_reset_file_ranks_on_real_figures
 test_fit_tie_picks_the_soonest_weekly_reset
 test_no_fit_queues_until_the_soonest_reset

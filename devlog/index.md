@@ -3517,3 +3517,34 @@ The choices made:
 The evidence is the new document suite (18 cases: live saving, waiting changes, keep and undo, refused clashes, outside saves, restarts, line endings, closing, history, two pages typing in one sentence, idle stop, placing a note, and the bundle checksums) and the process-event suite with a new case for a document note's target.
 The page was checked in Lavish in a browser at desktop and phone widths, by day and by night: typing, Keep, Undo, a note reaching the panel, History, Source, and a server restart.
 The first real document with him is the next step.
+
+## 127. An account marked for a reset takes every job (9 December 2026)
+
+![A job sized on 9 December with account two marked for a reset and 6% of its week left: before, account two ranked first but the job did not fit and went to account three; now the planned reset means fit is not required, so it starts on account two and firstmate applies the banked reset when it runs out](media/marked-account-takes-all.svg)
+
+On 7 December he marked Claude account two for a banked weekly reset, so its remaining week would be used rather than thrown away.
+Twice on 9 December the account chooser still started workers on account three, because the mark only raised account two's rank and a job that did not fit in its last 5 to 7 percent was still refused there.
+His words:
+
+> Hey u should have put them on account2 and apply reset when needed
+>
+> What? No. We just agreed everything runs on two, with u resetting when needed
+>
+> (9 December 2026)
+
+What changed:
+
+- While a planned-reset mark stands, its account takes every job, whether or not the job fits, and firstmate applies the banked reset when it runs out.
+- With more than one mark, the soonest planned reset goes first, then the usual weekly ranking.
+- The one exception: if the marked account's 5-hour window is spent right now, that start goes to the normal pick, since a worker that stops at once helps no one; the decision line names the account passed over.
+- The fit check still runs on the real figures, and the decision line and the sizing record say "planned reset standing; fit not required" and whether the job fits.
+- An explicit account choice still wins, and once the mark ends (the reset applied, the week rolled over, or the banked reset expired), fit decides again.
+
+The choices made:
+
+- Review runs follow the same pick, because they share it with workers and he asked for everything to run on the marked account.
+- An account that cannot be measured still takes the job when its mark is found by name, as it did before when sizing could not read anything.
+- The Fable quota floor is unchanged, so it can still refuse a Fable worker on a marked account at or below its floor.
+
+The evidence: the sizing suite now starts a job on a marked account with 2 percent of its week left, where it does not fit, and says so; passes the marked account over while its 5-hour window is spent and takes it again once some is left; starts on a marked account it cannot measure over a measured one that fits; keeps an explicit choice; and lets fit decide again after the reset.
+The review-run test shows a review following the mark on last-known figures.
