@@ -3632,3 +3632,31 @@ A hand-written registry row like the one refused on 7 December is now refused fo
 Carrying four orphaned labels to their rules' current names cut the misses counted against no rule from 20 to 8.
 Replaying the ledger week of 15 November opened five move-up items and left the one marked judgment alone.
 The intake check's suite (28 tests) and the new intake command's suite (21 tests) pass.
+
+## 130. A date that passes wakes Firstmate (10 December 2026)
+
+![Before: the weekly rule review's date passed on 30 November and nothing woke anyone for ten days. After, replaying the 30 November backlog on 1 December: the overdue check wakes Firstmate once naming nine items past their date, starts the review's mechanical half, and its summary says which reviews to start next](media/overdue-check-replay.svg)
+
+The weekly fact check and rule review last ran on 22 November.
+Its backlog item's date passed on 30 November, and nothing brought it up, so the home's own record of how its rules hold up went dark.
+His words, on the plan to turn as many runbooks as possible into scripts:
+
+> This is likely a large sale effort. But we have the tokens, so let's do it.
+>
+> (9 December 2026)
+
+What was built:
+
+- A standing check, `bin/fm-backlog-due-check.sh`, that the watcher runs with its other checks. When a queued item's date has passed and nobody has started it, it wakes Firstmate once for that item and date.
+  It covers every dated item, not only the weekly review, and leaves out the captain's own calls, which his waiting list already shows when their date comes, and his parked pile.
+- A home can name a command to start when a given item falls due. This home starts the weekly review's mechanical half: the registry check, the tool-call counts, his messages since the last reviewed week cut into chunks to read, and the counts that need no reading.
+  Reading those results and proposing changes stays with the reviewing agents.
+
+The choices made:
+
+- A standing check, not a timer: this home once replaced a one-shot timer with a standing check for the same kind of miss.
+- The date is the backlog's own `hold-until` field, never words in a title, and an item still waiting on unfinished work wakes Firstmate only once that work is done.
+- After a lapse, the collection runs from the last reviewed week to today, so one run catches up every missed week.
+
+The evidence: replaying the backlog as it stood on 30 November with 1 December as the day, the check named the lapsed review and eight other items already past their date, started the collection, and stayed silent on the second run.
+The check's suite covers which rows count, waking once per date and again after a new date, the started command, a backlog it cannot read, and arming.
