@@ -34,7 +34,7 @@ A home's own private preferences win where they conflict.
   Launch an app once and reuse it; never open, close, relaunch or re-raise apps in a loop, and stop any launcher you started when you finish.
 - Clean up only what you started.
   Never stop shared things: Docker Desktop stays running, and no host-wide clean-ups of containers, volumes or ports.
-- A background job starts a file named after itself, and your report names every background job and system permission you add.
+- A background job starts a file named after itself; your done line names each one you add, change or remove, and each system permission.
 - Web pages go through browser control; computer use is only for what it cannot do, and each use needs his explicit yes.
 - Signed-in sites run in his own signed-in browser, never a new browser or profile that makes him sign in again.
 

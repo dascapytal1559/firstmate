@@ -16,10 +16,10 @@ How to carry out what `crew.md` asks of a worker; the principles stay in `crew.m
 ## Background jobs
 
 - A launch agent's first program is the file named after its job, never a bare `bash`, `sh`, `node` or `python3`.
-  The report is your done line: name every launch agent you added, changed or removed and every Privacy & Security permission your work needs.
 
 ## Browser control
 
+- Nothing you run sounds on the Mac without his yes: browsers you start get `--mute-audio --disable-speech-api`, and other audio goes to a file.
 - chrome-devtools-axi uploads only accept files inside your working folder or `$TMPDIR`: copy the file there first.
   For a drag to exact coordinates, dispatch pointer events with `chrome-devtools-axi eval` rather than repeating an element drag.
 - Set `CHROME_DEVTOOLS_AXI_SESSION=<your task id>` on every chrome-devtools-axi call and stop that session when you finish; never run Browser Use's CLI without pinning `BU_CDP_URL`.
