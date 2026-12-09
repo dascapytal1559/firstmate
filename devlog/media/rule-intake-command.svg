@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="400" viewBox="0 0 980 400" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="14">
+  <rect width="980" height="400" fill="#ffffff"/>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#8c959f"/></marker></defs>
+  <text x="20" y="30" font-size="17" font-weight="600" fill="#1f2328">A rule change on its way in: who writes the records</text>
+
+  <text x="20" y="70" font-size="15" font-weight="600" fill="#57606a">Before</text>
+  <rect x="20" y="82" width="170" height="56" rx="6" fill="#f6f8fa" stroke="#8c959f"/>
+  <text x="34" y="106" fill="#1f2328">Firstmate edits</text>
+  <text x="34" y="126" fill="#1f2328">the rule</text>
+  <path d="M190 110 H226" stroke="#8c959f" stroke-width="2" marker-end="url(#a)"/>
+  <rect x="230" y="82" width="440" height="56" rx="6" fill="#f6f8fa" stroke="#8c959f"/>
+  <text x="244" y="106" fill="#1f2328">By hand: the registry row, the archived old text,</text>
+  <text x="244" y="126" fill="#1f2328">the history entry with his words and the level</text>
+  <path d="M670 110 H706" stroke="#8c959f" stroke-width="2" marker-end="url(#a)"/>
+  <rect x="710" y="82" width="250" height="56" rx="6" fill="#fff1f0" stroke="#cf222e"/>
+  <text x="724" y="106" fill="#1f2328">A missed record: the turn</text>
+  <text x="724" y="126" fill="#1f2328">end is refused (5 in 15 days)</text>
+
+  <text x="20" y="180" font-size="15" font-weight="600" fill="#57606a">Now</text>
+  <rect x="20" y="192" width="170" height="56" rx="6" fill="#f6f8fa" stroke="#8c959f"/>
+  <text x="34" y="216" fill="#1f2328">Firstmate edits</text>
+  <text x="34" y="236" fill="#1f2328">the rule</text>
+  <path d="M190 220 H226" stroke="#8c959f" stroke-width="2" marker-end="url(#a)"/>
+  <rect x="230" y="192" width="230" height="56" rx="6" fill="#f6f8fa" stroke="#8c959f"/>
+  <text x="244" y="216" fill="#1f2328">A card: his words, each</text>
+  <text x="244" y="236" fill="#1f2328">miss, the level, the rung</text>
+  <path d="M460 220 H496" stroke="#8c959f" stroke-width="2" marker-end="url(#a)"/>
+  <rect x="500" y="192" width="460" height="56" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="514" y="216" fill="#1f2328">One command writes every record, carries a renamed</text>
+  <text x="514" y="236" fill="#1f2328">label through the ledger, then runs the check</text>
+
+  <text x="20" y="290" font-size="15" font-weight="600" fill="#57606a">How each of the 333 instruction lines is held now (the registry's new column)</text>
+  <rect x="20" y="304" width="45" height="40" fill="#1a7f37"/>
+  <rect x="65" y="304" width="9" height="40" fill="#2da44e"/>
+  <rect x="74" y="304" width="23" height="40" fill="#4ac26b"/>
+  <rect x="97" y="304" width="73" height="40" fill="#bf8700"/>
+  <rect x="170" y="304" width="790" height="40" fill="#d0d7de"/>
+  <text x="20" y="370" fill="#1f2328">built in 16 · refused 3 · caught 8 · delivered 26 · remembered 280: 73 judgment, 47 reference, 160 that should move up.</text>
+  <text x="20" y="390" fill="#1f2328">34 guards and checks that live only in code now have rows of their own.</text>
+</svg>

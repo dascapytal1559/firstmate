@@ -3589,3 +3589,46 @@ The choices made:
 The evidence: the sizing suite passes a marked account over when its week is spent and names it; with a mark holding no banked reset, sends a job that does not fit elsewhere and says why, still ranks that account first when the job fits, and takes every job again once T3 shows a banked reset; and checks the spawn line ends with the recorded reason.
 The planned-reset suite checks the line for standing, no-banked, mixed and all-ended marks.
 The quota suite checks the claudesecond name, that a mark on the standing account still matches its row, and that a row no instance answered stays `default`; the startup suite checks the summary prints the line once, inside its first 2,000 characters.
+
+## 129. Each rule says how it is held, and a rule goes in with one command (10 December 2026)
+
+![Before: writing a rule took six hand steps (edit the text, copy the old version aside, add the registry row, write the history entry, give the confidence level, run the check), and a missed step was found only by the turn-end check. Now: firstmate writes a card holding his words, each recorded miss, the level and the rung, and one command writes every record, carries a renamed label through the corrections ledger and runs the check. Below, a bar of how the 333 instruction lines are held: built in 16, refused 3, caught 8, delivered 26, remembered 280, of which 73 are judgment, 47 are reference facts and 160 are planned to move up](media/rule-intake-command.svg)
+
+A plan written on 9 December counted the instruction lines in a firstmate home: 333 of them, and 280 are held only by the reader remembering them.
+It proposed a five-rung ladder, strongest first: built in (a tool does the step), refused (a guard blocks the wrong step), caught (a check flags the miss after), delivered (the text is put in front of the agent when it applies) and remembered (prose only).
+His words, after the idea that account entries should be fields a tool reads:
+
+> Yeah, this is likely a good idea. This reminds me of potatoes treat that we should try to turn as many run books. into scripts as possible. I'm interested in giving back. Which is part of a tweet, giving that a go at identifying the tiers of... quality targets in our rule set. This is likely a large sale effort. But we have the tokens, so let's do it.
+>
+> (9 December 2026, dictated; the tweet is poteto's ladder for removing a correction for good)
+
+Shown the plan's three calls, the answer was "Yep ok go" (10 December 2026): adopt the ladder, move his words into the tool once a tool holds a rule, and start all six first-wave changes at once.
+This is the one the others depend on: the rule registry gains the ladder, and writing a rule becomes one command.
+
+What changed in the rule registry, which lives in each home's private data:
+
+- Every row names its rung and what holds it: the script, guard or check for the four strong rungs, and for a remembered rule either nothing yet, `judgment: ...` for a call only a reader can make, or `reference: ...` for a fact looked up when needed.
+- A path a row names as its holder must exist.
+- The 34 guards and checks that live only in code, with no rule line naming them, now have rows of their own under a `code:` key, so a guard that is deleted shows up as a gone row.
+
+What changed in writing a rule:
+
+- `rule_intake.py status` lists each rule text that changed since the last passing check, with a blank card for it. Firstmate fills in the judgment: his words, each recorded miss with its date, the confidence level and the rung.
+- `rule_intake.py apply` writes every record from the cards: the registry row, the archived before-version, the history entry and the level. It refuses a card that is short of what its level needs, such as a level 3 rule with fewer than two dated misses. Running the same cards twice writes nothing twice.
+- A renamed rule carries its label through the corrections ledger and the files that count by it, so old misses keep counting against the rule.
+- The turn-end check refuses a new or changed rule with no rung.
+- A second recorded miss on a remembered rule that is not marked judgment opens a "move it up" item in the backlog, once per rule, so a rule that keeps being missed is put forward for a stronger rung instead of being reworded again.
+
+The choices made:
+
+- The before-version comes from a copy of every rule file kept at the last passing check, so firstmate edits rule text with its normal tools and the command still knows what the text said before. The old steps asked firstmate to copy the file aside by hand before editing.
+- The move-up item opens only on a miss recorded after the change, so the misses already in the ledger did not open a batch of items on the first day.
+- A guard gets a row of its own only when no rule row already names it as its holder.
+- The rule that only one model may judge rule changes stays remembered: the command starts no agents, so nothing in it can hold that rule.
+
+The evidence: each new check and the command were proved by replaying a recorded miss.
+Replaying a 9 December reword through a card produced the same archive and an equivalent history entry to the ones written by hand.
+A hand-written registry row like the one refused on 7 December is now refused for its missing rung, and the command writes the row instead.
+Carrying four orphaned labels to their rules' current names cut the misses counted against no rule from 20 to 8.
+Replaying the ledger week of 15 November opened five move-up items and left the one marked judgment alone.
+The intake check's suite (28 tests) and the new intake command's suite (21 tests) pass.
