@@ -1,6 +1,6 @@
 # Workers' how-to
 
-Step by step for what `crew.md` asks of a worker: `crew.md` keeps each principle, and this sheet says only how to carry it out.
+How to carry out what `crew.md` asks of a worker; the principles stay in `crew.md`.
 
 ## Your no-mistakes run
 
@@ -11,11 +11,11 @@ Step by step for what `crew.md` asks of a worker: `crew.md` keeps each principle
 
 - Host-wide clean-ups, which `crew.md` rules out, include `docker volume prune -f`, `docker compose down -v` on a shared compose file, an `lsof` port clean-up and BSD `pkill -f x -P <pid>` (BSD reads `-P` as a pattern).
   Use spare ports and a throwaway compose project, and before you report done remove what you created and stop the servers you started, by their pid.
-- Leave Docker Desktop running when you finish, even if you started it; never quit it or kill its processes.
+- Leave Docker Desktop running when you finish, even if you started it.
 
 ## Background jobs
 
-- A launch agent's first program is the file named after its job, never a bare `bash`, `sh`, `node` or `python3` (macOS shows a background item by the first program it starts).
+- A launch agent's first program is the file named after its job, never a bare `bash`, `sh`, `node` or `python3`.
   The report is your done line: name every launch agent you added, changed or removed and every Privacy & Security permission your work needs.
 
 ## Browser control
@@ -43,6 +43,6 @@ Step by step for what `crew.md` asks of a worker: `crew.md` keeps each principle
 
 ## Changes to FirstMate itself
 
-- In the firstmate repository, run the suites for the scripts and files you touch as a detached job, and say which you ran; the whole suite runs on Saturday night.
+- In the firstmate repository, run the suites for the scripts and files you touch as a detached job, and say which you ran.
 - A FirstMate suite that fails: look it up in [docs/verification/known-test-failures.md](../docs/verification/known-test-failures.md) before re-running it on the old code; a listed suite failing with its listed line is known, so say so and move on.
 - Merging upstream: the suites to run are those for the files the merge changes, upstream's changed tests included, not those for the fork's code beside them.
