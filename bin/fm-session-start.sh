@@ -56,7 +56,7 @@
 #                       every state/*.meta, a bounded state/*.status tail,
 #                       the away posture (state/.afk-contract and the legacy
 #                       state/.afk daemon flag), one line naming any
-#                       planned-reset accounts (bin/fm-planned-reset.sh
+#                       reset carve-outs (bin/fm-reset-carve-out.sh
 #                       digest), and a cheap per-task
 #                       endpoint-liveness read, each bounded and crash-
 #                       isolated so one task's read can never abort the
@@ -271,7 +271,7 @@
 # session relies on come first, inside the head a harness shows (Claude: about
 # 2,000 characters): lock, role, RULES, the wake-queue verdict, the SUPERVISION
 # state line (fm-supervision-instructions.sh --state-line), the away posture,
-# the planned-reset line (print_planned_resets) and the network checks. Then
+# the reset carve-out line (print_carve_outs) and the network checks. Then
 # what waits (bootstrap diagnostics, T3 restart recovery, and
 # fm-wake-drain.sh --preview --compact: the waiting list's totals
 # and names, and each open decision the captain has not parked or put off at its newest
@@ -1339,16 +1339,16 @@ print_recent_answers() {
   [ -z "$answers" ] || printf '\n%s\n' "$answers"
 }
 
-# One line naming the standing planned-reset marks (config/claude-planned-resets)
-# and what they do to sizing, so a new session knows which account takes every
-# job and never mistakes its high score for a bug; nothing when no mark is
-# recorded. The digest reads T3's saved readings only and is bounded here, so
-# it never holds up a session's start. Both the full digest and the summary
-# print it.
-print_planned_resets() {
+# One line naming the standing reset carve-outs (config/reset-carve-outs): how
+# each account is treated, when that stops, and the captain's words, so a new
+# session checks them before sizing and never mistakes a carved-out account's
+# high score for a bug; nothing when no entry is recorded. The digest reads
+# T3's saved readings only and is bounded here, so it never holds up a
+# session's start. Both the full digest and the summary print it.
+print_carve_outs() {
   local line
   line=$(fm_run_timed "$ENDPOINT_TIMEOUT" env FM_HOME="$FM_HOME" FM_CONFIG_OVERRIDE="$CONFIG" \
-    "$SCRIPT_DIR/fm-planned-reset.sh" digest 2>&1) || line="PLANNED RESETS: could not read config/claude-planned-resets: ${line:-no reason given}"
+    "$SCRIPT_DIR/fm-reset-carve-out.sh" digest 2>&1) || line="RESET CARVE-OUTS: could not read config/reset-carve-outs: ${line:-no reason given}"
   [ -z "$line" ] || printf '%s\n' "$line"
 }
 
@@ -1361,7 +1361,7 @@ print_summary_tail() {
     || printf 'SUPERVISION: the state could not be read (bin/fm-supervision-instructions.sh --state-line failed); run bin/fm-supervision-instructions.sh for the full protocol before supervising.\n'
   printf 'AWAY: '
   print_away_posture
-  print_planned_resets
+  print_carve_outs
 
   stage network-checks
   printf 'NETWORK CHECKS: '
@@ -1894,8 +1894,8 @@ done
 subsection "AFK"
 print_away_posture
 
-PLANNED_RESETS=$(print_planned_resets)
-[ -z "$PLANNED_RESETS" ] || printf '\n%s\n' "$PLANNED_RESETS"
+CARVE_OUTS=$(print_carve_outs)
+[ -z "$CARVE_OUTS" ] || printf '\n%s\n' "$CARVE_OUTS"
 
 print_public_commitments
 

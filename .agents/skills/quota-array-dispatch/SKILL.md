@@ -150,7 +150,7 @@ Do not invent a generic percentage floor, and honor an explicit captain floor fo
 A candidate's weekly score is the weekly score of its limiting (lowest) applicable scope.
 It is the share of the week's allowance left over the share of the week left, weighted toward the reset (10 inside the last 24 hours), over the scope's weekly windows alone; `quota_weekly` in [`bin/fm-quota-axi-lib.sh`](../../../bin/fm-quota-axi-lib.sh) owns it and why it departs from quota-axi's `spendPriority`.
 The 5-hour window stays out of the ranking: the week is the scarce allowance, and the 5-hour window only caps a short burst, so it stays a yes/no check through the gates above (and through sizing for Claude).
-A score printed with `inflated=planned-reset` counts an extra week on purpose, because the captain plans to apply a banked weekly reset on that account ([Planned resets](../../../docs/configuration.md#planned-resets-configclaude-planned-resets)); rank by it as printed, and judge the gates on the real remaining figures beside it.
+A score printed with `inflated=carve-out` counts an extra week on purpose, because the captain means to use banked resets on that account ([Reset carve-outs](../../../docs/configuration.md#reset-carve-outs-configreset-carve-outs)); rank by it as printed, and judge the gates on the real remaining figures beside it.
 
 Among candidates that pass all three gates, first apply the optional top-level `preferred_provider` from `config/crew-dispatch.json`.
 Its schema is owned by [Crew dispatch profiles](../../../docs/configuration.md#crew-dispatch-profiles-configcrew-dispatchjson).

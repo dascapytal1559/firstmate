@@ -1790,43 +1790,43 @@ assert_contains "$out" 'candidate: claude:opus  provider=claude  scope=all_model
 assert_contains "$out" "  profile: --harness 'claude' --model 'opus'" "and it still wins on its weekly score"
 pass "an untouched 5-hour window does not outrank a candidate whose weekly score is higher, and an unknown one does not unrank it"
 
-# --- a planned reset inflates the ranking and says so -------------------------------
+# --- a reset carve-out inflates the ranking and says so ----------------------------
 reset_log
-PLANNED="$TMP_ROOT/planned.json"
+CARVED="$TMP_ROOT/carved.json"
 # The same week, now with its reset time. T3 reads one Claude account, from
 # claudeY, so its row is the provider's unkeyed one, though the standing
 # instance is claudeX.
 jq '(.providers[] | select(.provider == "claude") | .windows[] | select(.id == "seven_day")) |= (.resetsAt = "2026-12-09T01:59:59.771Z")' \
-  "$FIVE_HOUR" > "$PLANNED"
-PLANNED_T3="$TMP_ROOT/planned-t3"
-mkdir -p "$HOME_DIR/config" "$PLANNED_T3/caches" "$PLANNED_T3/userdata"
-printf '{"providerInstances":{"claudeY":{"driver":"claudeAgent","enabled":true,"config":{"homePath":""}}}}\n' > "$PLANNED_T3/userdata/settings.json"
+  "$FIVE_HOUR" > "$CARVED"
+CARVED_T3="$TMP_ROOT/carved-t3"
+mkdir -p "$HOME_DIR/config" "$CARVED_T3/caches" "$CARVED_T3/userdata"
+printf '{"providerInstances":{"claudeY":{"driver":"claudeAgent","enabled":true,"config":{"homePath":""}}}}\n' > "$CARVED_T3/userdata/settings.json"
 jq -n --arg at "$(jq -nr 'now | floor | todate')" '{instanceId: "claudeY", driver: "claudeAgent", enabled: true, auth: {email: "y@example.test"},
   usageLimits: {checkedAt: $at, windows: [{id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 21, windowDurationMins: 10080}]}}' \
-  > "$PLANNED_T3/caches/claudeY.json"
+  > "$CARVED_T3/caches/claudeY.json"
 printf 'claude=claudeX\n' > "$HOME_DIR/config/t3code-instances"
 write_response "$RESPONSE" default 0.88
-# The marks are read on 8 Dec, inside the week they were set for. A mark on
+# Entries are read on 8 Dec, before their stop time. A carve-out on
 # the standing instance, which answered no row, inflates nothing.
-printf 'claudeX reset=2026-12-09T02:00:00Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-07T04:00:00Z words=use it before the reset\n' > "$HOME_DIR/config/claude-planned-resets"
-FM_PLANNED_RESET_NOW=$(jq -nr '"2026-12-08T00:00:00Z" | fromdateiso8601') T3CODE_HOME="$PLANNED_T3" TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$PLANNED" run code out err "$BRIEF"
-assert_contains "$out" 'candidate: claude:opus  provider=claude  scope=all_models  remaining=79%  weeklyScore=2.5017  runway=projected_exhaustion  -> eligible' "another instance's mark never applies to the row claudeY answered"
-# The mark on the instance that answered the row counts its extra week.
-printf 'claudeY reset=2026-12-09T02:00:00Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-07T04:00:00Z words=use it before the reset\n' > "$HOME_DIR/config/claude-planned-resets"
-FM_PLANNED_RESET_NOW=$(jq -nr '"2026-12-08T00:00:00Z" | fromdateiso8601') T3CODE_HOME="$PLANNED_T3" TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$PLANNED" run code out err "$BRIEF"
-rm -f "$HOME_DIR/config/t3code-instances" "$HOME_DIR/config/claude-planned-resets"
-assert_contains "$out" 'candidate: claude:opus  provider=claude  scope=all_models  remaining=79%  weeklyScore=5.6683  runway=projected_exhaustion  inflated=planned-reset  -> eligible' "the marked account counts an extra week (179 / 50 x 1.58), its remaining figure real"
-assert_contains "$out" 'candidate: cursor:cursor-grok-4.6-high  provider=cursor  scope=all_models  remaining=91%  weeklyScore=1.755  runway=through_reset  -> eligible' "another provider is never inflated"
+printf 'claudeX use=0/0 treat=first-in-line-must-fit stop=at:2099-01-01T00:00:00Z said=2026-12-07T04:00:00Z words=use it before the reset\n' > "$HOME_DIR/config/reset-carve-outs"
+FM_CARVE_OUT_NOW=$(jq -nr '"2026-12-08T00:00:00Z" | fromdateiso8601') T3CODE_HOME="$CARVED_T3" TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$CARVED" run code out err "$BRIEF"
+assert_contains "$out" 'candidate: claude:opus  provider=claude  scope=all_models  remaining=79%  weeklyScore=2.5017  runway=projected_exhaustion  -> eligible' "another instance's carve-out never applies to the row claudeY answered"
+# The carve-out on the instance that answered the row counts its extra week.
+printf 'claudeY use=0/0 treat=first-in-line-must-fit stop=at:2099-01-01T00:00:00Z said=2026-12-07T04:00:00Z words=use it before the reset\n' > "$HOME_DIR/config/reset-carve-outs"
+FM_CARVE_OUT_NOW=$(jq -nr '"2026-12-08T00:00:00Z" | fromdateiso8601') T3CODE_HOME="$CARVED_T3" TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$CARVED" run code out err "$BRIEF"
+rm -f "$HOME_DIR/config/t3code-instances" "$HOME_DIR/config/reset-carve-outs"
+assert_contains "$out" 'candidate: claude:opus  provider=claude  scope=all_models  remaining=79%  weeklyScore=5.6683  runway=projected_exhaustion  inflated=carve-out  -> eligible' "the carved-out account counts an extra week (179 / 50 x 1.58), its remaining figure real"
+assert_contains "$out" 'candidate: cursor:cursor-grok-4.6-high  provider=cursor  scope=all_models  remaining=91%  weeklyScore=1.755  runway=through_reset  -> eligible' "a provider no carve-out names is never inflated"
 # A second instance signed in to the same account, whose older reading did
-# not answer the row: a mark on it still applies to that account.
-printf '{"providerInstances":{"claudeY":{"driver":"claudeAgent","enabled":true,"config":{"homePath":""}},"claudeYOld":{"driver":"claudeAgent","enabled":true,"config":{"homePath":"/old"}}}}\n' > "$PLANNED_T3/userdata/settings.json"
-jq --arg at "$(jq -nr 'now - 300 | floor | todate')" '.instanceId = "claudeYOld" | .usageLimits.checkedAt = $at' "$PLANNED_T3/caches/claudeY.json" > "$PLANNED_T3/caches/claudeYOld.json"
+# not answer the row: a carve-out on it still applies to that account.
+printf '{"providerInstances":{"claudeY":{"driver":"claudeAgent","enabled":true,"config":{"homePath":""}},"claudeYOld":{"driver":"claudeAgent","enabled":true,"config":{"homePath":"/old"}}}}\n' > "$CARVED_T3/userdata/settings.json"
+jq --arg at "$(jq -nr 'now - 300 | floor | todate')" '.instanceId = "claudeYOld" | .usageLimits.checkedAt = $at' "$CARVED_T3/caches/claudeY.json" > "$CARVED_T3/caches/claudeYOld.json"
 printf 'claude=claudeX\n' > "$HOME_DIR/config/t3code-instances"
-printf 'claudeYOld reset=2026-12-09T02:00:00Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-07T04:00:00Z words=use it before the reset\n' > "$HOME_DIR/config/claude-planned-resets"
-FM_PLANNED_RESET_NOW=$(jq -nr '"2026-12-08T00:00:00Z" | fromdateiso8601') T3CODE_HOME="$PLANNED_T3" TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$PLANNED" run code out err "$BRIEF"
-rm -f "$HOME_DIR/config/t3code-instances" "$HOME_DIR/config/claude-planned-resets"
-assert_contains "$out" 'candidate: claude:opus  provider=claude  scope=all_models  remaining=79%  weeklyScore=5.6683  runway=projected_exhaustion  inflated=planned-reset  -> eligible' "a mark on another instance of the same account counts its extra week"
-pass "a planned reset inflates exactly the Claude account one of whose instances it names, and names it"
+printf 'claudeYOld use=0/0 treat=first-in-line-must-fit stop=at:2099-01-01T00:00:00Z said=2026-12-07T04:00:00Z words=use it before the reset\n' > "$HOME_DIR/config/reset-carve-outs"
+FM_CARVE_OUT_NOW=$(jq -nr '"2026-12-08T00:00:00Z" | fromdateiso8601') T3CODE_HOME="$CARVED_T3" TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$CARVED" run code out err "$BRIEF"
+rm -f "$HOME_DIR/config/t3code-instances" "$HOME_DIR/config/reset-carve-outs"
+assert_contains "$out" 'candidate: claude:opus  provider=claude  scope=all_models  remaining=79%  weeklyScore=5.6683  runway=projected_exhaustion  inflated=carve-out  -> eligible' "a carve-out on another instance of the same account counts its extra week"
+pass "a reset carve-out inflates exactly the account one of whose instances it names, and names it"
 
 # --- a last-known reading ranks below measured ones --------------------------------
 reset_log

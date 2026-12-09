@@ -67,7 +67,7 @@ run_tool() {
   local sub=
   case "${1-}" in snapshot|weekly) sub=$1; shift ;; esac
   env -i HOME="$CASE/user-home" PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" FM_QUOTA_NOW="$NOW_EPOCH" \
-    FM_PLANNED_RESET_NOW="$NOW_EPOCH" ${FM_QUOTA_MAX_AGE+FM_QUOTA_MAX_AGE="$FM_QUOTA_MAX_AGE"} \
+    FM_CARVE_OUT_NOW="$NOW_EPOCH" ${FM_QUOTA_MAX_AGE+FM_QUOTA_MAX_AGE="$FM_QUOTA_MAX_AGE"} \
     CLAUDE_CONFIG_DIR="$CASE/ambient-claude" CODEX_HOME="$CASE/ambient-codex" \
     QUOTA_AXI_CLAUDE_PROFILES="$CASE/ambient-profiles" "$TOOL" ${sub:+"$sub"} --t3-home "$T3" "$@"
 }
@@ -443,9 +443,9 @@ SH
   pass "weekly prints each scope's weekly score, leaving out the 5-hour window"
 }
 
-test_weekly_marks_a_planned_reset() {
+test_weekly_marks_a_carve_out() {
   local out
-  new_case weekly-planned
+  new_case weekly-carved
   instance claudeAgent claudeAgent
   instance claudeSecond claudeAgent
   printf 'claude=claudeSecond\n' > "$HOME_DIR/config/t3code-instances"
@@ -471,25 +471,24 @@ JSON
 #!/usr/bin/env bash
 cat '$CASE/report.json'
 SH
-  # claudeSecond's mark is set against a reset an hour and a second from its
-  # row's (06:00:00.080), so it matches nothing; within the hour it does.
+  # claudeAgent is carved out; claudeSecond's entry stopped at a time already past.
   printf '%s\n%s\n' \
-    'claudeAgent reset=2026-12-09T02:00:00Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-07T04:00:00Z words=use account 1 first' \
-    'claudeSecond reset=2026-12-10T07:00:01Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-06T04:00:00Z words=another week' > "$HOME_DIR/config/claude-planned-resets"
+    'claudeAgent use=0/0 treat=first-in-line-must-fit stop=at:2099-01-01T00:00:00Z said=2026-12-07T04:00:00Z words=use account 1 first' \
+    'claudeSecond use=0/0 treat=first-in-line-must-fit stop=at:2026-12-06T00:00:00Z said=2026-12-05T04:00:00Z words=until Sunday' > "$HOME_DIR/config/reset-carve-outs"
   out=$(run_tool weekly 2>/dev/null)
   assert_equals "weekly:
-  provider=claude account=claudeagent scope=all_models weeklyScore=1.5 windows=seven_day inflated=planned-reset
+  provider=claude account=claudeagent scope=all_models weeklyScore=1.5 windows=seven_day inflated=carve-out
   provider=claude account=claudesecond scope=all_models weeklyScore=0.5 windows=seven_day" "$out" \
-    "the marked lane counts an extra week and says so; a mark set against a reset over an hour from the row's counts nothing; the standing row is named by its instance"
-  sed -i.bak 's/reset=2026-12-10T07:00:01Z/reset=2026-12-10T06:59:00Z/' "$HOME_DIR/config/claude-planned-resets"
+    "the carved-out lane counts an extra week and says so; an entry past its stop point counts nothing; the standing row is named by its instance"
+  sed -i.bak 's/stop=at:2026-12-06T00:00:00Z/stop=at:2026-12-12T00:00:00Z/' "$HOME_DIR/config/reset-carve-outs"
   out=$(run_tool weekly 2>/dev/null)
-  assert_contains "$out" "provider=claude account=claudesecond scope=all_models weeklyScore=1.5 windows=seven_day inflated=planned-reset" \
-    "a mark set against a reset within the hour of the row's counts the extra week"
+  assert_contains "$out" "provider=claude account=claudesecond scope=all_models weeklyScore=1.5 windows=seven_day inflated=carve-out" \
+    "an entry before its stop point counts the extra week"
   # No T3 reading answers the standing row: with no instance to name, it stays default.
   rm -f "$T3/caches/claudeSecond.json"
   out=$(run_tool weekly 2>/dev/null)
   assert_contains "$out" "provider=claude account=default scope=all_models" "a standing row no instance answered lost its default name"
-  pass "weekly marks a planned-reset account's inflated score while its reset matches within an hour, and names the standing Claude row by its instance"
+  pass "weekly marks a carved-out account's inflated score until its stop point, and names the standing Claude row by its instance"
 }
 
 test_weekly_marks_the_instance_that_answered_an_unkeyed_row() {
@@ -513,21 +512,21 @@ JSON
 #!/usr/bin/env bash
 cat '$CASE/report.json'
 SH
-  printf '%s\n' 'claudeAgent reset=2026-12-10T06:00:00Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-06T04:00:00Z words=the standing account' \
-    > "$HOME_DIR/config/claude-planned-resets"
+  printf '%s\n' 'claudeAgent use=0/0 treat=first-in-line-must-fit stop=at:2099-01-01T00:00:00Z said=2026-12-07T04:00:00Z words=the standing account' \
+    > "$HOME_DIR/config/reset-carve-outs"
   out=$(run_tool weekly 2>/dev/null)
   assert_equals "weekly:
   provider=claude scope=all_models weeklyScore=0.5 windows=seven_day" "$out" \
-    "the standing instance's mark never applies to a row another instance answered"
-  printf '%s\n' 'claudeSecond reset=2026-12-10T06:00:00Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-06T04:00:00Z words=the answering account' \
-    > "$HOME_DIR/config/claude-planned-resets"
+    "the standing instance's carve-out never applies to a row another instance answered"
+  printf '%s\n' 'claudeSecond use=0/0 treat=first-in-line-must-fit stop=at:2099-01-01T00:00:00Z said=2026-12-07T04:00:00Z words=the answering account' \
+    > "$HOME_DIR/config/reset-carve-outs"
   out=$(run_tool weekly 2>/dev/null)
   assert_equals "weekly:
-  provider=claude scope=all_models weeklyScore=1.5 windows=seven_day inflated=planned-reset" "$out" \
-    "the mark on the instance that answered the unkeyed row counts its extra week"
+  provider=claude scope=all_models weeklyScore=1.5 windows=seven_day inflated=carve-out" "$out" \
+    "the carve-out on the instance that answered the unkeyed row counts its extra week"
   assert_equals '"claudeSecond"' "$(run_tool --json 2>/dev/null | jq -c '.providers[0].t3Instance')" \
     "a --json read names the row's answering instance"
-  pass "a planned-reset mark applies to exactly the instance whose reading answered the row"
+  pass "a carve-out applies to exactly the instance whose reading answered the row"
 }
 
 test_weekly_marks_every_instance_of_the_account() {
@@ -536,8 +535,8 @@ test_weekly_marks_every_instance_of_the_account() {
   instance claudeAgent claudeAgent
   instance claudeAgentOld claudeAgent "$CASE/old"
   # Two instances signed in to one account: claudeAgent's fresher reading
-  # answers it, and the mark is on claudeAgentOld. Half its week left with
-  # the whole week to go scores 0.5, and the mark's extra week 1.5.
+  # answers it, and the carve-out is on claudeAgentOld. Half its week left
+  # with the whole week to go scores 0.5, and the carve-out's extra week 1.5.
   reading claudeAgent claudeAgent a@example.test "$(ago 60)" "$CLAUDE_W"
   reading claudeAgentOld claudeAgent a@example.test "$(ago 300)" "$CLAUDE_W"
   cat > "$CASE/report.json" <<'JSON'
@@ -552,15 +551,15 @@ JSON
 #!/usr/bin/env bash
 cat '$CASE/report.json'
 SH
-  printf '%s\n' 'claudeAgentOld reset=2026-12-10T06:00:00Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-06T04:00:00Z words=the older instance' \
-    > "$HOME_DIR/config/claude-planned-resets"
+  printf '%s\n' 'claudeAgentOld use=0/0 treat=first-in-line-must-fit stop=at:2099-01-01T00:00:00Z said=2026-12-07T04:00:00Z words=the older instance' \
+    > "$HOME_DIR/config/reset-carve-outs"
   out=$(run_tool weekly 2>/dev/null)
   assert_equals "weekly:
-  provider=claude scope=all_models weeklyScore=1.5 windows=seven_day inflated=planned-reset" "$out" \
-    "a mark on an instance whose reading did not answer still applies to its account"
+  provider=claude scope=all_models weeklyScore=1.5 windows=seven_day inflated=carve-out" "$out" \
+    "a carve-out on an instance whose reading did not answer still applies to its account"
   assert_equals '["claudeAgent",["claudeAgent","claudeAgentOld"]]' "$(run_tool --json 2>/dev/null | jq -c '.providers[0] | [.t3Instance, .t3Instances]')" \
     "a --json read names the answering instance and every instance of the account"
-  pass "a planned-reset mark applies to its account whichever of its instances answered"
+  pass "a carve-out applies to its account whichever of its instances answered"
 }
 
 test_another_t3_environment_is_never_read() {
@@ -644,7 +643,7 @@ test_claude_accounts_are_lanes_with_the_standing_one_default
 test_one_account_is_selected_by_instance_or_login
 test_quota_axi_answers_from_the_snapshot_alone
 test_weekly_prints_the_weeks_score_of_every_scope
-test_weekly_marks_a_planned_reset
+test_weekly_marks_a_carve_out
 test_weekly_marks_the_instance_that_answered_an_unkeyed_row
 test_weekly_marks_every_instance_of_the_account
 test_another_t3_environment_is_never_read

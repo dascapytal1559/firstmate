@@ -223,13 +223,12 @@ test_ordinary_is_measured_from_the_default_root() {
   pass "ordinary is measured from the default ~/.claude root"
 }
 
-test_a_planned_reset_reads_inflated() {
+test_a_carve_out_reads_inflated() {
   local out reset
-  new_case planned
+  new_case carved
   account "$CASE/a" 70 0.2
   account "$CASE/b" 60 0.5
-  # Give each account a real weekly window with a reset time, the week a
-  # planned-reset mark is set against.
+  # Give each account a real weekly window with a reset time.
   reset=2026-12-09T02:00:00Z
   for d in "$CASE/a" "$CASE/b"; do
     jq --arg r "$reset" '.providers[0] |= (.windows |= map(if .id == "week:all_models" then .id = "seven_day" | .resetsAt = $r else . end)
@@ -237,21 +236,19 @@ test_a_planned_reset_reads_inflated() {
       "$d/quota.json" > "$d/quota.json.tmp" && mv "$d/quota.json.tmp" "$d/quota.json"
   done
   printf '%s\n%s\n' "$CASE/a" "$CASE/b" > "$HOME_DIR/config/claude-accounts"
-  printf 'a reset=2026-12-09T01:59:59.771Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-07T04:00:00Z words=use a before its reset\n' > "$HOME_DIR/config/claude-planned-resets"
-  # Marks are read on 8 Dec, inside the week they were set for.
-  RUN_ENV="FM_PLANNED_RESET_NOW=$(jq -nr '"2026-12-08T00:00:00Z" | fromdateiso8601')"
+  printf 'a use=0/0 treat=first-in-line-must-fit stop=at:2026-12-09T00:00:00Z said=2026-12-07T04:00:00Z words=use a before its reset\n' > "$HOME_DIR/config/reset-carve-outs"
+  # Read on 8 Dec, before the entry's stop time.
+  RUN_ENV="FM_CARVE_OUT_NOW=$(jq -nr '"2026-12-08T00:00:00Z" | fromdateiso8601')"
   out=$(run_tool)
-  assert_contains "$out" "row: $CASE/a  root=$CASE/a  scope=all_models  status=known  remaining=70%  weeklyScore=1.2  inflated=planned-reset  runway=through_reset" \
-    "the marked account's score counts an extra week and says so, its remaining figure real"
-  assert_contains "$out" "row: $CASE/b  root=$CASE/b  scope=all_models  status=known  remaining=60%  weeklyScore=0.5  runway=through_reset" "an unmarked account is unchanged"
-  # The account's reset is now over an hour from the one the mark was set
-  # against (the banked reset was applied and a fresh week started): the mark
-  # matches nothing.
-  printf 'a reset=2026-12-09T03:00:01Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-07T04:00:00Z words=use a before its reset\n' > "$HOME_DIR/config/claude-planned-resets"
+  assert_contains "$out" "row: $CASE/a  root=$CASE/a  scope=all_models  status=known  remaining=70%  weeklyScore=1.2  inflated=carve-out  runway=through_reset" \
+    "the carved-out account's score counts an extra week and says so, its remaining figure real"
+  assert_contains "$out" "row: $CASE/b  root=$CASE/b  scope=all_models  status=known  remaining=60%  weeklyScore=0.5  runway=through_reset" "an account with no carve-out is unchanged"
+  # Past its stop time the entry has ended by itself.
+  RUN_ENV="FM_CARVE_OUT_NOW=$(jq -nr '"2026-12-09T00:00:00Z" | fromdateiso8601')"
   out=$(run_tool)
   RUN_ENV=
-  assert_contains "$out" "row: $CASE/a  root=$CASE/a  scope=all_models  status=known  remaining=70%  weeklyScore=0.2  runway=through_reset" "a mark whose reset moved over an hour inflates nothing"
-  pass "a planned-reset account reads inflated, named as such, until its weekly reset moves"
+  assert_contains "$out" "row: $CASE/a  root=$CASE/a  scope=all_models  status=known  remaining=70%  weeklyScore=0.2  runway=through_reset" "an entry past its stop point inflates nothing"
+  pass "a carved-out account reads inflated, named as such, until its stop point"
 }
 
 test_another_t3_environment_names_why() {
@@ -292,6 +289,6 @@ test_a_rate_limited_account_names_the_vendor_reason
 test_ordinary_is_measured_from_the_default_root
 test_another_t3_environment_names_why
 test_absent_or_malformed_lists_refuse
-test_a_planned_reset_reads_inflated
+test_a_carve_out_reads_inflated
 
 echo "# all fm-claude-account-quota tests passed"

@@ -12,14 +12,19 @@
 #   last one wins), else the claude row of <helper> (bin/fm-t3-mcp.mjs)'s
 #   HARNESSES table. Prints nothing when neither answers.
 #
+# fm_claude_login_t3_settings <config-dir> <t3-home>
+#   Returns 0 when <t3-home>/userdata/settings.json is readable and is the
+#   signed-in server's: when <config-dir>/t3code-token records an environment
+#   id, <t3-home>/userdata/environment-id must match it, so another T3
+#   install's settings are never read as this server's. Otherwise sets
+#   FM_CLAUDE_LOGIN_WHY to one line and returns 1.
+#
 # fm_claude_login_t3_root <config-dir> <t3-home> <instance>
 #   That instance's login folder from T3's own provider settings
 #   (<t3-home>/userdata/settings.json providerInstances.<id>.config.homePath,
-#   trimmed, a leading ~ expanded). An empty homePath is the ordinary login,
-#   as T3's Claude driver resolves it when its server inherits no
-#   CLAUDE_CONFIG_DIR. When <config-dir>/t3code-token records an environment
-#   id, <t3-home>/userdata/environment-id must match it, so another T3
-#   install's settings are never read as this server's. On success sets
+#   trimmed, a leading ~ expanded), once fm_claude_login_t3_settings holds.
+#   An empty homePath is the ordinary login, as T3's Claude driver resolves
+#   it when its server inherits no CLAUDE_CONFIG_DIR. On success sets
 #   FM_CLAUDE_LOGIN_ROOT (normalized, empty for the ordinary login) and
 #   returns 0; otherwise sets FM_CLAUDE_LOGIN_WHY to one line and returns 1.
 #
@@ -94,12 +99,10 @@ fm_claude_login_standing_instance() {  # <config-dir> <helper>
   printf '%s' "$instance"
 }
 
-# shellcheck disable=SC2034  # FM_CLAUDE_LOGIN_ROOT and _WHY are the caller's outputs.
-fm_claude_login_t3_root() {  # <config-dir> <t3-home> <instance>
-  local config=$1 t3_home=$2 instance=$3 settings token_env settings_env instance_json driver home_path
-  FM_CLAUDE_LOGIN_ROOT=
+# shellcheck disable=SC2034  # FM_CLAUDE_LOGIN_WHY is the caller's output.
+fm_claude_login_t3_settings() {  # <config-dir> <t3-home>
+  local config=$1 t3_home=$2 token_env settings_env
   FM_CLAUDE_LOGIN_WHY=
-  settings="$t3_home/userdata/settings.json"
   token_env=
   [ ! -f "$config/t3code-token" ] || token_env=$(jq -r '.environment_id // empty' "$config/t3code-token" 2>/dev/null) || token_env=
   if [ -n "$token_env" ]; then
@@ -109,7 +112,15 @@ fm_claude_login_t3_root() {  # <config-dir> <t3-home> <instance>
       return 1
     fi
   fi
-  [ -r "$settings" ] || { FM_CLAUDE_LOGIN_WHY="cannot read T3 provider settings at $settings"; return 1; }
+  [ -r "$t3_home/userdata/settings.json" ] || { FM_CLAUDE_LOGIN_WHY="cannot read T3 provider settings at $t3_home/userdata/settings.json"; return 1; }
+}
+
+# shellcheck disable=SC2034  # FM_CLAUDE_LOGIN_ROOT and _WHY are the caller's outputs.
+fm_claude_login_t3_root() {  # <config-dir> <t3-home> <instance>
+  local config=$1 t3_home=$2 instance=$3 settings instance_json driver home_path
+  FM_CLAUDE_LOGIN_ROOT=
+  settings="$t3_home/userdata/settings.json"
+  fm_claude_login_t3_settings "$config" "$t3_home" || return 1
   instance_json=$(jq -c --arg id "$instance" '.providerInstances[$id] // empty' "$settings" 2>/dev/null) ||
     { FM_CLAUDE_LOGIN_WHY="cannot parse T3 provider settings at $settings"; return 1; }
   [ -n "$instance_json" ] || { FM_CLAUDE_LOGIN_WHY="T3 provider settings at $settings have no instance '$instance'"; return 1; }

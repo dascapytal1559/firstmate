@@ -9,7 +9,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | --- | --- |
 | Firstmate's code, private files, or project location | [FM_HOME](#fm_home) and [operational home layout](#operational-home-layout-and-state) |
 | Task windows and worker tools | [Runtime backend](#runtime-backend-configbackend--fm_backend) and [harness support](#harness-support) |
-| Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [several Codex accounts](#several-codex-accounts-configcodex-accounts), [Fable quota floor](#fable-quota-floor-configfable-quota-floor), [worker sizing](#worker-sizing-configworker-sizingjson), [planned resets](#planned-resets-configclaude-planned-resets), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
+| Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [several Codex accounts](#several-codex-accounts-configcodex-accounts), [Fable quota floor](#fable-quota-floor-configfable-quota-floor), [worker sizing](#worker-sizing-configworker-sizingjson), [reset carve-outs](#reset-carve-outs-configreset-carve-outs), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
 | Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), [stow guard](#stow-guard-configstow-guard), [rule files](#rule-files-configrule-files), [turn-end home check](#turn-end-home-check-configturnend-check), and [switch-on check](#switch-on-check-configswitch-on-check) |
 | Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [away worker limit](#away-worker-limit-configaway-worker-limit), [reviewed line](#reviewed-line-configreviewed-line), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), [freshness gate](#freshness-gate-configfm-ask-freshness), and [Calm preference](#calm-preference-configcalm) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
@@ -2079,7 +2079,7 @@ Every FirstMate quota read answers from the usage readings T3 Code already keeps
 T3 Code reads each provider instance's usage limits on its own, about every five minutes while the Mac is in use, and saves the latest reading in its data folder.
 It pauses those reads while the screen is locked, so FirstMate asks for a fresh one when it needs it, as below.
 [`bin/fm-quota.sh`](../bin/fm-quota.sh) turns those saved readings into one quota-axi snapshot and runs quota-axi on it, so quota-axi still computes `spendPriority`, runway, pace, and its compact output without asking a vendor itself.
-`bin/fm-quota.sh weekly` prints the weekly score of every scope from the same readings, the number every spawn-time ranking compares; `quota_weekly` in [`bin/fm-quota-axi-lib.sh`](../bin/fm-quota-axi-lib.sh) owns the score, and a [planned reset](#planned-resets-configclaude-planned-resets) marks an inflated one.
+`bin/fm-quota.sh weekly` prints the weekly score of every scope from the same readings, the number every spawn-time ranking compares; `quota_weekly` in [`bin/fm-quota-axi-lib.sh`](../bin/fm-quota-axi-lib.sh) owns the score, and a [reset carve-out](#reset-carve-outs-configreset-carve-outs) marks an inflated one.
 It names the standing Claude account by its instance id in lower case, such as `account=claudesecond`, where quota-axi's own output calls that row `default`; the two names are the same account.
 Dispatch intake, typed dispatch resolution, [worker sizing](#worker-sizing-configworker-sizingjson), the [Fable quota floor](#fable-quota-floor-configfable-quota-floor), the account quota tools, [lane capacity](#lane-capacity-configlane-capacity), the quota process-event source, and the [usage warner](#local-claude-usage-warner-configusage-warner) all read through it.
 
@@ -2093,7 +2093,7 @@ Which readings count:
 - When a provider has several accounts, the standing one is the provider's ordinary row: for Claude the instance `config/t3code-instances` names, else T3's default instance, and for another provider its `config/t3code-instances` line.
 - Every other account of that provider is its own quota lane, keyed by its instance id in lower case.
 - With `--json`, every row of quota-axi's report also names `t3Instance`, the T3 instance whose reading answered it, and `t3Instances`, every T3 instance signed in to that account.
-- A [planned reset](#planned-resets-configclaude-planned-resets) marked on any of a row's `t3Instances` applies to that row, an unkeyed row included, and to no other account's row.
+- A [reset carve-out](#reset-carve-outs-configreset-carve-outs) naming any of a row's `t3Instances` applies to that row, an unkeyed row included, of any provider, and to no other account's row.
 - An instance T3's settings list with no saved reading at all is an account with no reading, like one T3 saved without its usage limits.
 - `bin/fm-quota.sh --instance <id>` or `--login claude:<dir>` reads one account, and `--cached` answers from the saved readings alone without asking T3 to read again; its header owns every option.
 
@@ -2304,10 +2304,10 @@ The file is local, gitignored, and not inherited into secondmate homes.
 A malformed file, an undefined plan, a missing weekly rate, or the retired `pipeline_account` key refuses the start and names the problem.
 
 With [`bin/fm-nm-claude.sh`](../bin/fm-nm-claude.sh) as no-mistakes' `agent_path_override.claude` (in `${NM_HOME:-~/.no-mistakes}/config.yaml`), each review run picks its own account.
-The run's first claude start is sized like a worker, as the `pipeline` class, against the accounts that name a `pipeline_launcher`, and runs claude through the launcher of the account a worker's pick would take: one with a standing planned reset, else the fitting account with the highest weekly score.
+The run's first claude start is sized like a worker, as the `pipeline` class, against the accounts that name a `pipeline_launcher`, and runs claude through the launcher of the account a worker's pick would take, which a standing [reset carve-out](#reset-carve-outs-configreset-carve-outs) decides first.
 Every later claude start of that run, found by the run folder the daemon starts it in, gets the same account without a new reading, so a run never moves between accounts mid-way.
 A review cannot wait, so when no account fits it runs on the account with the highest weekly score rather than queueing.
-When no quota can be read it goes to the account with the soonest standing [planned reset](#planned-resets-configclaude-planned-resets), else stays on the most recent run's pick, and the record says which; outside a run folder it uses that pick without recording one.
+When no quota can be read it goes to the first account with a standing reset carve-out, else stays on the most recent run's pick, and the record says which; outside a run folder it uses that pick without recording one.
 Nothing about this ever stops a review: with no account to name, claude runs as an ordinary launcher would run it.
 Each run's pick is kept in `state/worker-sizing/pipeline/<run>` for a week and recorded as a `pipeline` record in `data/worker-sizing/records.jsonl`.
 
@@ -2318,16 +2318,16 @@ Without any `pipeline_launcher`, pipeline runs are not counted; a run executing 
 For each account, read once from T3's saved reading of its login ([Quota readings from T3](#quota-readings-from-t3)), the new job is sized at its class's 90th percentile, its 5-hour share scaled by the minutes left to that window's reset over the class's busy minutes.
 Every live Claude worker on the account, every no-mistakes run executing for one of them, and every start picked moments ago is held at its class's 75th percentile less what its transcripts show it has spent.
 It fits when, on every limit the account reports, the percent left less what is held and the reserve is at least its size.
-An account with a standing [planned reset](#planned-resets-configclaude-planned-resets) that still holds a banked reset takes the start without the fit check, as that section says; otherwise the start goes to the fitting account with the highest weekly score on its limiting scope, the lowest of the scopes that bound the job (`all_models` or `all_products`, and the job's own model family's scope), so the account whose allowance is most at risk of going unused before its reset gets the work.
+A standing [reset carve-out](#reset-carve-outs-configreset-carve-outs) decides first, as that section says; otherwise the start goes to the fitting account with the highest weekly score on its limiting scope, the lowest of the scopes that bound the job (`all_models` or `all_products`, and the job's own model family's scope), so the account whose allowance is most at risk of going unused before its reset gets the work.
 The weekly score is the share of the week's allowance left over the share of the week left, times a weight that grows toward the reset: 1 at a fresh week, 2 with a day to go, and 10 inside the last 24 hours.
 It is taken over the week alone; the 5-hour window only decides whether the job fits now, never which account ranks first.
 A fresh, untouched week is measured (about 1), and an account whose weekly score is unknown (an unmeasurable week) ranks after every measured one; a tie goes to the account whose week resets soonest.
 A week that has not started (no reset yet, such as a Fable week before any Fable use) is a full allowance and leaves the score to the account's other weeks.
 An account on [last-known](#quota-readings-from-t3) figures is sized and ranked the same way but only after every account with measured figures, and its line, the decision and the record (`last_known`) say so.
-The last day's weight never piles more work on an account than it holds: without a planned reset holding a banked reset, a job starts only where it fits on the real figures, counting what the account's running workers still need and the reserve.
+The last day's weight never piles more work on an account than it holds: unless a carve-out takes every job, a job starts only where it fits on the real figures, counting what the account's running workers still need and the reserve.
 `quota_weekly` in [`bin/fm-quota-axi-lib.sh`](../bin/fm-quota-axi-lib.sh) owns the score and why it departs from quota-axi's.
-When none fits, the start goes to an account quota-axi could not measure, with a warning, in the file's order; otherwise it is queued.
-When the sizing itself cannot run, the start still goes to the account with the soonest standing planned reset, with a warning and a record, or with no mark where it would go without the file.
+When none fits, the start goes to an account quota-axi could not measure, with a warning, a carved-out one first, then in the file's order; otherwise it is queued.
+When the sizing itself cannot run, the start still goes to the first account in the file with a standing carve-out, with a warning and a record, or with none where it would go without the file.
 
 A queued start exits 76 with nothing leased or launched, so its backlog item stays queued, and names the soonest time a 5-hour or weekly reset would let it fit.
 `state/worker-sizing-retry.check.sh`, registered as a watcher check while any start is queued and retired once none is, then wakes firstmate at that time to dispatch it again, and a wait over `queue_notice_minutes` says to tell the captain.
@@ -2342,41 +2342,47 @@ Every start or queue decision appends a record to `data/worker-sizing/records.js
 `bin/fm-size.sh refit [--min <n>] [--write]` recomputes each class's percentiles from finished records, and the `pipeline` class's from the transcripts of every review run picked over a day earlier, keeping classes with fewer than `--min` (default 5), and with `--write` saves them beside a backup.
 The [Fable quota floor](#fable-quota-floor-configfable-quota-floor) stays a backstop on the account sizing picked.
 
-### Planned resets (config/claude-planned-resets)
+### Reset carve-outs (config/reset-carve-outs)
 
-When the captain plans to apply a banked weekly reset on a Claude account, whatever that account has left this week will be thrown away, so it should take work before any other account.
-A planned-reset mark says so: while it stands, the account's weekly score counts a full extra week as remaining (percent left + 100), so every ranking that compares the weekly score puts it first.
-Set, list and clear marks with [`bin/fm-planned-reset.sh`](../bin/fm-planned-reset.sh); its header owns the commands and output:
+When the captain means to use banked resets on an account, he says how that account is treated until a stop point, and firstmate records his words as that account's carve-out.
+Worker sizing checks the carve-outs first; an account with no carve-out is sized normally, as [worker sizing](#worker-sizing-configworker-sizingjson) says.
+Each account, Claude or Codex, has at most one entry, made from his words as the case comes up, with these fields:
+
+- **resets to use**, such as 1 of 2: how many of the banked resets the account holds he said to use;
+- **treatment**, how the account is used meanwhile: `takes-every-job` (every job starts there, fit or not, while it can still apply a reset) or `first-in-line-must-fit` (it ranks ahead of every other account, but a job starts there only when it fits);
+- **stop point**: the entry ends once T3 shows the account holding a given number of banked resets or fewer (by default the count left once the resets to use are spent), or at a given time;
+- **his words**, quoted, with when he said them.
+
+Add, change, end and list entries with [`bin/fm-reset-carve-out.sh`](../bin/fm-reset-carve-out.sh); its header owns the commands and output:
 
 ```text
-bin/fm-planned-reset.sh set claudeAgent --words "use account 1 before I apply its reset"
-bin/fm-planned-reset.sh list
-bin/fm-planned-reset.sh clear claudeAgent
+bin/fm-reset-carve-out.sh add claudeSecond --treat takes-every-job --said 2026-12-09T08:07:00Z --words "put them on account2 and apply reset when needed"
+bin/fm-reset-carve-out.sh change claudeSecond --use 2 --words "use both"
+bin/fm-reset-carve-out.sh list
+bin/fm-reset-carve-out.sh end claudeSecond
 ```
 
-The account is a T3 Claude provider instance id, in any letter case, or `default` for the standing Claude instance.
-`set` takes the account's current weekly reset, and when its banked weekly reset expires and how many it holds, from the reading T3 already saves (the same banked resets T3's usage card shows); `--expires <time>` is accepted only when that reading names no banked weekly reset, and `set` then says the expiry was given by hand.
-`config/claude-planned-resets` is local and gitignored; it opens with a note saying why the listed accounts read inflated and until when each one does, then holds one mark per line: the instance, the weekly reset it was set against, the banked reset's expiry, the banked count, when it was set, and the captain's words.
-[`bin/fm-planned-reset-lib.sh`](../bin/fm-planned-reset-lib.sh) owns the format; a malformed file is ignored with a warning, so ranking falls back to the real figures.
+The account is a T3 Claude or Codex provider instance id, in any letter case, or `default` for the standing Claude instance.
+The banked resets are the ones that refill the week, read from the reading T3 already saves (the same ones T3's usage card shows): for Claude its weekly and full resets, never a Fable reset, which refills only the Fable allowance; for Codex its reset count.
+`add` counts the resets to use against what T3 shows the account holding then, so it refuses an account whose reading says nothing about banked resets.
+`config/reset-carve-outs` is local and gitignored; it opens with a note saying why the listed accounts read inflated, then holds one entry per line.
+[`bin/fm-reset-carve-out-lib.sh`](../bin/fm-reset-carve-out-lib.sh) owns the format; a malformed file is ignored with a warning, so ranking falls back to the real figures.
 
-A mark ends by itself, with no timer and no one touching it, at the first of:
+An entry ends by itself at its stop point, read from T3's live banked count or the clock, with no one touching the file; nothing else ends it.
+`list` reports each entry as standing, ended (with why), or unread (T3 does not say what the account holds, so a banked stop point cannot be checked and the entry stands), and an ended entry can be ended with `end`.
+`allows <account>` answers whether a banked reset may be applied on that account now: only while its entry stands, T3 shows a banked reset, and fewer of the resets it may use are spent than it allows.
+Whatever applies a reset, by hand or by a watch, asks it first.
 
-- the banked reset's expiry, after which the allowance is no longer going to be thrown away;
-- T3's reading showing fewer banked weekly resets than when the mark was set, because one was applied;
-- the recorded weekly reset passing, because the week rolled over;
-- the account's weekly reset moving more than an hour from the recorded one, because a fresh week started early.
-
-`list` reports each mark as standing, ended (with why), or unread (no current reading), and an ended mark can be cleared.
-An unread mark inflates no score, but it still stands by the first three checks, so worker sizing still starts jobs on the marked account, matched by name.
-
-In [worker sizing](#worker-sizing-configworker-sizingjson) a standing mark whose account still holds a banked weekly reset, as T3's saved reading shows, takes every Claude job and review without the fit check, since the banked reset is due when the account runs out: the soonest planned reset first, then the weekly ranking.
+While an entry stands, the account's weekly score counts a full extra week as remaining (percent left + 100), so every ranking that compares the weekly score puts it first.
+In [worker sizing](#worker-sizing-configworker-sizingjson) a `takes-every-job` account that can still apply a reset takes every Claude job and review without the fit check, since a reset is due when it runs out.
 An account whose 5-hour window or week is spent right now is passed over for that start, because a stopped worker helps no one, and a reset that failed to apply must not send every new start to an empty account.
-Its fit check still reads the real figures, and the decision line and the record say "planned reset standing; fit not required", how many banked resets it holds, and whether the job fits.
-A mark with no banked reset left, such as one given by hand with `--expires`, only ranks its account first through the inflated score: the job must fit there as anywhere else, and the decision names the marked account it passed over.
-An explicit `--t3-instance` or `--account` still wins, and once the mark ends, fit decides again.
-Elsewhere a mark changes only ranking: the [Fable quota floor](#fable-quota-floor-configfable-quota-floor) and the dispatch gates still read the real figures, so the floor can still refuse a Fable start on a marked account at or below its floor.
-Every inflated figure says so: `bin/fm-quota.sh weekly`, the account quota tools, and typed dispatch resolution print `inflated=planned-reset`, the sizing lines and the spawn's account choice name the planned reset, and both the session-start digest and the Claude startup summary print one `PLANNED RESETS:` line.
-That line names each standing mark, until when it stands and whether it holds a banked reset, what a mark does to sizing, and any ended marks to clear; when every mark has ended it says none stands.
+Every other carved-out account, a `first-in-line-must-fit` one or a `takes-every-job` one with no reset it can apply now, ranks ahead of every account without a carve-out, but its fit decides as for any account, and the decision names it when it is passed over.
+The decision line, the record and the spawn's `sizing="<why>"` name the carve-out that decided the pick first, with its treatment and his words, so the reason survives a read of the last line alone.
+An explicit `--t3-instance` or `--account` still wins.
+Codex has no sizing step, so a Codex entry changes its ranking alone.
+Elsewhere an entry changes only ranking: the [Fable quota floor](#fable-quota-floor-configfable-quota-floor) and the dispatch gates still read the real figures, so the floor can still refuse a Fable start on a carved-out account at or below its floor.
+Every inflated figure says so: `bin/fm-quota.sh weekly`, the account quota tools, and typed dispatch resolution print `inflated=carve-out`.
+Both the session-start digest and the Claude startup summary print one `RESET CARVE-OUTS` line naming each standing entry, how its account is treated, when it stops and his words with their time, and any ended entries to remove.
 It reads T3's saved readings only, so it never holds up a session's start.
 T3 Code's own usage page is not changed and keeps showing the real figures.
 

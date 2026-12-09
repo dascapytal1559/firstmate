@@ -799,15 +799,14 @@ write_omp_loaded_markers() {
 
 # --- context digest: absent vs empty vs present -----------------------------
 
-# What the planned-reset line says a standing mark does (bin/fm-planned-reset.sh digest).
-PLANNED_RESET_MEANING="the captain plans to apply each one's banked weekly reset, so its allowance left this week is to be used up: while a mark holds a banked reset, every job starts there whether or not it fits, and the reset is due when it runs out. Their weekly scores read inflated on purpose; not a bug. bin/fm-planned-reset.sh list"
-# A planned-reset mark on an instance no T3 reads, and the line it gives.
-PLANNED_RESET_MARK='fmTestNoSuchInstance reset=2099-01-01T00:00:00Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-07T04:00:00Z words=use it before the reset'
-PLANNED_RESET_LINE="PLANNED RESETS: fmTestNoSuchInstance (no current reading; marked until 2099-01-01T00:00:00Z, no banked reset: ranks first only) - $PLANNED_RESET_MEANING"
+# A reset carve-out on an instance no T3 reads, and the line it gives
+# (bin/fm-reset-carve-out.sh digest).
+CARVE_OUT_ENTRY='fmTestNoSuchInstance use=1/1 treat=first-in-line-must-fit stop=at:2099-01-01T00:00:00Z said=2026-12-07T04:00:00Z words=use it before the reset'
+CARVE_OUT_LINE='RESET CARVE-OUTS (checked before sizing; an account with none is sized normally): fmTestNoSuchInstance first in line, must fit, use 1 of 1 resets (? used, ? banked now) until 2099-01-01T00:00:00Z; his words 2026-12-07T04:00:00Z: "use it before the reset". Their weekly scores read inflated on purpose. bin/fm-reset-carve-out.sh list'
 
-test_planned_resets_add_one_digest_line() {
+test_carve_outs_add_one_digest_line() {
   local rec root home fakebin holder_pid without with line
-  rec=$(new_world planned-resets)
+  rec=$(new_world carve-outs)
   IFS='|' read -r root home fakebin <<EOF
 $rec
 EOF
@@ -818,16 +817,16 @@ EOF
   printf '%s\n' "$holder_pid" > "$home/state/.lock"
 
   without=$(run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
-  printf '# note\n%s\n' "$PLANNED_RESET_MARK" > "$home/config/claude-planned-resets"
+  printf '# note\n%s\n' "$CARVE_OUT_ENTRY" > "$home/config/reset-carve-outs"
   with=$(run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
   kill "$holder_pid" 2>/dev/null || true
   wait "$holder_pid" 2>/dev/null || true
 
-  assert_not_contains "$without" "PLANNED RESETS" "a home with no marks gained a planned-reset line"
-  line=$PLANNED_RESET_LINE
-  assert_contains "$with" "$line" "a marked account is not named in the digest"
-  [ "$(printf '%s\n' "$with" | grep -Fxc "$line")" = 1 ] || fail 'the planned-reset line was repeated'
-  pass 'planned resets add one digest line naming the marked accounts and why they read high'
+  assert_not_contains "$without" "RESET CARVE-OUTS" "a home with no carve-outs gained a carve-out line"
+  line=$CARVE_OUT_LINE
+  assert_contains "$with" "$line" "a carved-out account is not named in the digest"
+  [ "$(printf '%s\n' "$with" | grep -Fxc "$line")" = 1 ] || fail 'the carve-out line was repeated'
+  pass 'reset carve-outs add one digest line naming each account, its treatment, its stop point and his words'
 }
 
 test_pr_follow_guidance_is_opt_in() {
@@ -2921,13 +2920,13 @@ test_summary_fits_its_budget_at_a_realistic_fleet() {
 $rec
 EOF
   make_summary_fleet "$root" "$home" "$fakebin"
-  # A standing planned-reset mark: the summary names it with the state lines.
-  printf '# note\n%s\n' "$PLANNED_RESET_MARK" > "$home/config/claude-planned-resets"
+  # A standing reset carve-out: the summary names it with the state lines.
+  printf '# note\n%s\n' "$CARVE_OUT_ENTRY" > "$home/config/reset-carve-outs"
 
   out=$(FM_FAKE_HARNESS_PID=$$ run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
   assert_summary_shape "$out" "a session start"
-  [ "$(printf '%s\n' "$out" | grep -Fxc "$PLANNED_RESET_LINE")" = 1 ] || fail "the summary did not print the planned-reset line once: $out"
-  [ "$(line_end_offset "$out" 'PLANNED RESETS: ')" -le 2000 ] || fail "the planned-reset line ends past the first 2000 characters: $out"
+  [ "$(printf '%s\n' "$out" | grep -Fxc "$CARVE_OUT_LINE")" = 1 ] || fail "the summary did not print the carve-out line once: $out"
+  [ "$(line_end_offset "$out" 'RESET CARVE-OUTS ')" -le 2000 ] || fail "the carve-out line ends past the first 2000 characters: $out"
   assert_contains "$out" "RULES: loaded with every request from CLAUDE.local.md: $home/data/captain.md, preferences/firstmate.md, preferences/crew.md, $home/data/learnings.md, supervision core (claude, supervision-host). All 6 files found." \
     "the rules line did not confirm every import"
   assert_contains "$out" "SUPERVISION: this session holds the lock and owns supervision" "the state line is missing"
@@ -4369,7 +4368,7 @@ EOF
   pass "session start settles nothing while away, under the daemon flag, after an unfinished preview, or read-only, and settles under a quiet record"
 }
 
-test_planned_resets_add_one_digest_line
+test_carve_outs_add_one_digest_line
 test_pr_follow_guidance_is_opt_in
 test_context_digest_absent_empty_present
 test_context_digest_prints_shared_preferences

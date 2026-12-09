@@ -146,14 +146,14 @@
 # the quota-array-dispatch skill ranks candidates by, from one
 # `quota-axi --full --json` run on the same snapshot:
 #   weekly:
-#     provider=<p> [account=<key>] scope=<scope> weeklyScore=<n|unknown> windows=<ids> [inflated=planned-reset] [trust=last-known age=<n>s] [why=<reason>]
+#     provider=<p> [account=<key>] scope=<scope> weeklyScore=<n|unknown> windows=<ids> [inflated=carve-out] [trust=last-known age=<n>s] [why=<reason>]
 # account= is the row's accountKey when the snapshot names one; the standing
 # Claude account's row, which quota-axi keys `default`, is printed by the T3
 # instance that answered it (t3Instance) in lowercase, as the other lanes
 # are (claudesecond), else `default` when no instance is known. quota_weekly
-# in bin/fm-quota-axi-lib.sh owns the score; inflated=planned-reset marks a
-# score counting an extra week for a standing planned-reset mark
-# (bin/fm-planned-reset.sh) on any of the row's t3Instances; trust=last-known marks a
+# in bin/fm-quota-axi-lib.sh owns the score; inflated=carve-out marks a
+# score counting an extra week for a standing reset carve-out
+# (bin/fm-reset-carve-out.sh) naming any of the row's t3Instances; trust=last-known marks a
 # row answered by a last-known reading, which ranks below every measured one.
 # A provider quota-axi could not answer prints no line, and the exit status is
 # quota-axi's.
@@ -170,8 +170,8 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
 # shellcheck source=bin/fm-quota-axi-lib.sh
 . "$SCRIPT_DIR/fm-quota-axi-lib.sh"
-# shellcheck source=bin/fm-planned-reset-lib.sh
-. "$SCRIPT_DIR/fm-planned-reset-lib.sh"
+# shellcheck source=bin/fm-reset-carve-out-lib.sh
+. "$SCRIPT_DIR/fm-reset-carve-out-lib.sh"
 
 die() { printf 'error: %s\n' "$1" >&2; exit 2; }
 usage() {
@@ -571,20 +571,20 @@ if [ "$MODE" = run ]; then
   [ -z "$REPORT" ] || printf '%s\n' "$REPORT"
   exit "$rc"
 fi
-MARKS=$(fm_planned_resets_json "$CONFIG" "$T3_HOME_SETTING") || :
-printf '%s\n' "$REPORT" | jq -r --argjson marks "${MARKS:-[]}" \
+CARVES=$(fm_carve_outs_json "$CONFIG" "$T3_HOME_SETTING") || :
+printf '%s\n' "$REPORT" | jq -r --argjson carves "${CARVES:-[]}" \
   --argjson now "$NOW" --argjson maxAge "$MAX_AGE" "$FM_QUOTA_WEEKLY_JQ"'
   def flat: tostring | gsub("[\t\r\n ]"; "_");
   # The name printed for the row: the standing Claude account by its instance.
   def shown($row): if $row.provider == "claude" and $row.accountKey == "default" and ($row.t3Instance | type) == "string"
     then $row.t3Instance | ascii_downcase | gsub("[^a-z0-9:_-]"; "-") | .[0:96] else $row.accountKey end;
   "weekly:",
-  (.providers[]? as $row | quota_planned_reset($marks; $row; $row.t3Instances // []) as $mark | quota_trust($row; $now; $maxAge) as $t |
-    $row.quotaSemantics.effectiveAvailability[]? | quota_weekly($row; .; $mark) as $w |
+  (.providers[]? as $row | quota_carve_out($carves; $row; $row.t3Instances // []) as $carve | quota_trust($row; $now; $maxAge) as $t |
+    $row.quotaSemantics.effectiveAvailability[]? | quota_weekly($row; .; $carve) as $w |
     "  provider=\($row.provider | flat)\(if $row.accountKey then " account=\(shown($row) | flat)" else "" end)"
     + " scope=\(.scope | flat) weeklyScore=\($w.value // "unknown")"
     + " windows=\(if ($w.windows | length) > 0 then ($w.windows | map(flat) | join(",")) else "-" end)"
-    + (if $w.inflated then " inflated=planned-reset" else "" end)
+    + (if $w.inflated then " inflated=carve-out" else "" end)
     + (if $t.trust == "last-known" then " trust=last-known age=\($t.age)s" else "" end)
     + (if $w.why then " why=\($w.why | flat)" else "" end))' ||
   { printf 'error: cannot read quota-axi'"'"'s report\n' >&2; exit 2; }

@@ -79,14 +79,14 @@ fm_quota_max_age() {
 #   quota_weekly($row; $entry)  {value, windows, why, inflated} for one
 #                               quotaSemantics.effectiveAvailability entry of
 #                               provider row $row; value is a number or null.
-#   quota_weekly($row; $entry; $mark)
-#                               the same with a planned-reset mark (below), or
-#                               null for none.
-#   quota_planned_reset($marks; $row; $ids)
-#                               the standing mark for row $row, or null.
-#   quota_account_mark($marks; $ids)
-#                               the mark naming an account that has no row to
-#                               check it against (no current reading), or null.
+#   quota_weekly($row; $entry; $carve)
+#                               the same with a standing reset carve-out
+#                               (below), or null for none.
+#   quota_carve_out($carves; $row; $ids)
+#                               the standing carve-out for row $row, or null.
+#   quota_account_carve_out($carves; $ids)
+#                               the carve-out naming an account that has no
+#                               row (no current reading), or null.
 #   quota_trust($row; $now; $maxAge)
 #                               {trust, age}: trust "measured" or "last-known"
 #                               (Freshness above) from the row's
@@ -134,29 +134,26 @@ fm_quota_max_age() {
 # A week that has not started (100% left and no pace, as T3 saves a window
 # with no reset yet) is a full allowance for a full week: it bounds the score
 # no lower than the scope's other weeks, and a scope whose every week has not
-# started scores 1 (with a planned reset's extra week, 2). Any other window
+# started scores 1 (with a carve-out's extra week, 2). Any other window
 # with under 0.01% of its cycle left (quota-axi's
 # SELECTION_MIN_TIME_REMAINING_PERCENT, below which the score runs away), no
 # cycle length or no remaining figure, and a disclosed boundConflict, make the
 # scope unknown.
 #
-# Planned resets (docs/configuration.md "Planned resets"): when the captain
-# plans to apply a banked weekly reset on an account, everything it has left
-# this week would be thrown away, so while its mark stands every weekly window
-# of that account counts a full extra week as remaining (percentRemaining +
-# 100) in the score, and the result says inflated: true. Only the ranking
-# changes: every fit check reads the real percentRemaining, never this score.
-# $marks is bin/fm-planned-reset-lib.sh's fm_planned_resets_json array, and
-# $ids every name the consumer knows the row's account by (the T3 instance
-# whose reading answered the row, or `root:<login folder>`). A mark stands for a
-# claude row when one of its ids is in $ids and the row's seven_day reset is
-# within an hour of the reset the mark was set against; once that reset moves
-# (the reset was applied or the week rolled over) the mark no longer matches,
-# so it ends by itself with no timer. fm_planned_resets_json leaves out a
-# mark past its banked reset's expiry, whose banked reset was applied, or
-# whose week has rolled over, so quota_account_mark (the same match by name
-# alone) still holds for an account no reading can be had for: a picker that
-# falls back to unmeasured accounts takes a marked one first.
+# Reset carve-outs (docs/configuration.md "Reset carve-outs"): when the
+# captain means to use banked resets on an account, what it has left before
+# the reset would be thrown away, so while its carve-out stands every weekly
+# window of that account counts a full extra week as remaining
+# (percentRemaining + 100) in the score, and the result says inflated: true.
+# Only the ranking changes: every fit check reads the real percentRemaining,
+# never this score. $carves is bin/fm-reset-carve-out-lib.sh's
+# fm_carve_outs_json array, which holds only the entries that have not reached
+# their stop point, and $ids every name the consumer knows the row's account
+# by (the T3 instances whose reading answered the row, or `root:<login
+# folder>`). A carve-out stands for a row of any provider when one of its ids
+# is in $ids; quota_account_carve_out is the same match for an account no
+# reading can be had for, so a picker that falls back to unmeasured accounts
+# takes a carved-out one first.
 # shellcheck disable=SC2016,SC2034  # jq program text, not shell expansion; read by the sourcing consumers
 FM_QUOTA_WEEKLY_JQ='
   def quota_epoch:
@@ -171,19 +168,11 @@ FM_QUOTA_WEEKLY_JQ='
         end
       end
     end;
-  def quota_marks_naming($marks; $ids):
-    [($marks // [])[] | select(any(.ids[]?; . as $id | ($ids | index($id)) != null))];
-  def quota_account_mark($marks; $ids): quota_marks_naming($marks; $ids) | first // null;
-  def quota_planned_reset($marks; $row; $ids):
-    if ($row.provider // "") != "claude" then null else
-      (([$row.windows[]? | select(type == "object" and .id == "seven_day")] | first // {}) | .resetsAt | quota_epoch) as $reset |
-      if $reset == null then null else
-        ([quota_marks_naming($marks; $ids)[]
-          | select((.reset | quota_epoch) as $at | $at != null and ($at - $reset | fabs) <= 3600)] | first) // null
-      end
-    end;
-  def quota_weekly($row; $entry; $mark):
-    (if $mark != null then 100 else 0 end) as $extra |
+  def quota_account_carve_out($carves; $ids):
+    [($carves // [])[] | select(any(.ids[]?; . as $id | ($ids | index($id)) != null))] | first // null;
+  def quota_carve_out($carves; $row; $ids): if $row == null then null else quota_account_carve_out($carves; $ids) end;
+  def quota_weekly($row; $entry; $carve):
+    (if $carve != null then 100 else 0 end) as $extra |
     def left:
       if (.percentRemaining | type) == "number" then .percentRemaining
       elif (.percentUsed | type) == "number" then 100 - .percentUsed
@@ -205,7 +194,7 @@ FM_QUOTA_WEEKLY_JQ='
     else
       (if ($started | length) == 0 then (100 + $extra) / 100
        else [$started[] | ((left + $extra) / .pace.timeRemainingPercent) * weight] | min end) as $v |
-      {value: ($v * 10000 | round / 10000), windows: [$weekly[].id], why: null, inflated: ($mark != null)}
+      {value: ($v * 10000 | round / 10000), windows: [$weekly[].id], why: null, inflated: ($carve != null)}
     end;
   def quota_weekly($row; $entry): quota_weekly($row; $entry; null);
   def quota_trust($row; $now; $maxAge):

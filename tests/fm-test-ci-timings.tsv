@@ -214,7 +214,6 @@ tests/fm-pi-watch-extension.test.sh	81953
 tests/fm-pi-windows-shell-invocation.test.sh	171
 tests/fm-pi-worker-stream-live-e2e.test.sh	4483
 tests/fm-pipeline-spend.test.sh	2372
-tests/fm-planned-reset.test.sh	70000
 tests/fm-polytoken-harness.test.sh	24324
 tests/fm-polytoken-signals-live-e2e.test.sh	156
 tests/fm-pr-check-security.test.sh	596061
@@ -262,6 +261,7 @@ tests/fm-remote-secondmate-parent-binding.test.sh	83674
 tests/fm-remote-secondmate-relaunch.test.sh	783
 tests/fm-remote-secondmate-trace-context.test.sh	141287
 tests/fm-remote-transport-lanes.test.sh	72632
+tests/fm-reset-carve-out.test.sh	10000
 tests/fm-review-check.test.sh	1569
 tests/fm-review-diff.test.sh	28704
 tests/fm-rovo-harness.test.sh	16355

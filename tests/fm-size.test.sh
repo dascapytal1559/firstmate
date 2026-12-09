@@ -119,7 +119,7 @@ bank() {
 # leaves the sizing pass no scratch folder, so it cannot run.
 run_tool() {
   env -i HOME="$USER_HOME" PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" FM_SIZE_NOW="${SIZE_NOW:-$NOW}" \
-    FM_PLANNED_RESET_NOW="${SIZE_NOW:-$NOW}" ${RUN_TMPDIR:+TMPDIR="$RUN_TMPDIR"} "$TOOL" "$@"
+    FM_CARVE_OUT_NOW="${SIZE_NOW:-$NOW}" ${RUN_TMPDIR:+TMPDIR="$RUN_TMPDIR"} "$TOOL" "$@"
 }
 pick() {  # <task> [args...]: stdout and stderr together
   local task=$1
@@ -232,7 +232,7 @@ test_todays_accounts_rank_before_a_fresh_week() {
   sizing_config "[{\"id\":\"$CASE/a1\",\"plan\":\"big\"},{\"id\":\"$CASE/a2\",\"plan\":\"big\"},{\"id\":\"$CASE/a3\",\"plan\":\"big\"}]"
   # The captain's three accounts on 7 Dec: account 1 with 38% left and 1.97
   # days to go, account 2 with 60% and 3.1 days, and account 3 a fresh week.
-  # The burn-based score ranked the fresh week first; with no planned resets
+  # The burn-based score ranked the fresh week first; with no carve-outs
   # set, the two older weeks must now rank first.
   account "$CASE/a1" - 0 38 47
   account "$CASE/a2" - 0 60 74
@@ -245,7 +245,7 @@ test_todays_accounts_rank_before_a_fresh_week() {
   assert_contains "$(cat "$CASE/err")" "sizing: $CASE/a3 (big) | 5h not reported, unchecked | week 100-0 held-2 reserve, needs 0.6: ok | 0 running | weekly score 1 (all_models)" "a fresh week is measured at about 1, not unknown"
   [ "$(last_record | jq -c '[.accounts[] | .weekly.value] | . == (sort | reverse) and .[2] < .[1]')" = true ] ||
     fail "accounts 1 and 2 score above the fresh week: $(last_record | jq -c '[.accounts[] | .weekly.value]')"
-  pass "today's figures rank accounts 1 and 2 above the fresh account 3 with no planned reset set"
+  pass "today's figures rank accounts 1 and 2 above the fresh account 3 with no carve-out set"
 }
 
 test_the_last_day_never_piles_work_past_what_fits() {
@@ -273,136 +273,164 @@ test_the_last_day_never_piles_work_past_what_fits() {
   pass "the last day's weight changes which account ranks first, never whether a job fits on real figures and running work"
 }
 
-# mark <instance> <week-reset-hours> [banked]: a planned-reset mark for that
-# T3 instance, set against a weekly reset that many hours after NOW, with
-# <banked> (default 1) banked weekly resets in T3's reading of it; 0 is a mark
-# given by hand with none.
-mark() {
-  local banked=${3:-1}
-  printf '# Planned resets - test marks.\n%s reset=%s expires=2099-01-01T00:00:00Z credits=%s set=%s words=use it before the reset\n' \
-    "$1" "$(jq -nr --argjson t "$((NOW + $2 * 3600))" '$t | todate')" "$banked" "$(jq -nr --argjson t "$NOW" '$t | todate')" \
-    >> "$HOME_DIR/config/claude-planned-resets"
-  bank "$1" "$banked"
+# carve <instance> <treat> [banked] [stop]: a reset carve-out for that T3
+# instance, told to use one reset of one held, with <banked> (default 1)
+# banked weekly resets in T3's reading of it, ending at <stop> (default a
+# time far off, so only the banked count decides whether it can apply one).
+carve() {
+  [ -f "$HOME_DIR/config/reset-carve-outs" ] || printf '# Reset carve-outs - test entries.\n' > "$HOME_DIR/config/reset-carve-outs"
+  printf '%s use=1/1 treat=%s stop=%s said=2026-12-06T23:33:20Z words=use it before the reset\n' \
+    "$1" "$2" "${4:-at:2099-01-01T00:00:00Z}" >> "$HOME_DIR/config/reset-carve-outs"
+  bank "$1" "${3:-1}"
 }
+# What a decision says of a carve-out that can still apply its one reset.
+CARVED='(use 1 of 1 resets, 0 used, 1 banked; his words 2026-12-06T23:33:20Z: "use it before the reset")'
 
-test_a_planned_reset_takes_the_job_without_the_fit() {
-  local out rc reset
-  new_case planned
+test_a_carve_out_that_takes_every_job_skips_the_fit() {
+  local out rc
+  new_case carve-all
   sizing_config "[{\"id\":\"$CASE/a1\",\"plan\":\"big\"},{\"id\":\"$CASE/a2\",\"plan\":\"big\"}]"
-  # Unmarked, a1 (60% left, 3.1 days) outscores a2 (30%, 1.97 days).
+  # With no carve-out, a1 (60% left, 3.1 days) outscores a2 (30%, 1.97 days).
   account "$CASE/a1" - 0 60 74
   account "$CASE/a2" - 0 30 47
   out=$(run_tool pick --task pr-1 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
   expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
-  assert_equals "$CASE/a1" "$out" "without a mark the real figures rank a1 first"
+  assert_equals "$CASE/a1" "$out" "with no carve-out the real figures rank a1 first"
   assert_contains "$(cat "$CASE/err")" "| weekly score 1.9734 (all_models)" "a2's real score"
-  assert_not_contains "$(cat "$CASE/err")" "planned reset" "no mark, no inflation named"
+  assert_not_contains "$(cat "$CASE/err")" "carve-out" "no carve-out, none named"
 
-  # The captain plans to reset a2: it takes the job, and every line that
-  # shows its figure says why it is high.
-  mark a2 47
-  reset=$(jq -nr --argjson t "$((NOW + 47 * 3600))" '$t | todate')
+  # The captain carves a2 out to take every job: it takes the job, and every
+  # line that shows its figure says why it is high.
+  carve a2 takes-every-job
   out=$(run_tool pick --task pr-2 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
-  expect_code 0 "$rc" "a marked start goes ahead: $(cat "$CASE/err")"
-  assert_equals "$CASE/a2" "$out" "a standing mark takes the job"
-  assert_contains "$(cat "$CASE/err")" "sizing: $CASE/a2 (big) | 5h not reported, unchecked | week 30-0 held-2 reserve, needs 0.6: ok | 0 running | weekly score 8.5514 (all_models), inflated by a planned reset" "the account line names the inflation, the fit still on the real 30%"
-  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/a2 - planned reset standing; fit not required (its week resets $reset, 1 banked reset held; bin/fm-planned-reset.sh list); it fits (ship" "the decision says the mark chose it"
-  [ "$(last_record | jq -r '.accounts[] | select(.id | endswith("/a2")) | .reading.planned_reset.instance')" = a2 ] ||
-    fail "the record keeps the mark: $(last_record | jq -c '.accounts')"
+  expect_code 0 "$rc" "a carved-out start goes ahead: $(cat "$CASE/err")"
+  assert_equals "$CASE/a2" "$out" "a carve-out that takes every job takes the job"
+  assert_contains "$(cat "$CASE/err")" "sizing: $CASE/a2 (big) | 5h not reported, unchecked | week 30-0 held-2 reserve, needs 0.6: ok | 0 running | weekly score 8.5514 (all_models), inflated by its carve-out | carve-out: takes every job, fit or not" \
+    "the account line names the inflation and the treatment, the fit still on the real 30%"
+  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/a2 - carve-out $CASE/a2: takes every job, fit or not $CARVED; it fits (ship" \
+    "the decision names the carve-out that decided it first, with his words"
+  [ "$(last_record | jq -r '.accounts[] | select(.id | endswith("/a2")) | .reading.carve_out.instance')" = a2 ] ||
+    fail "the record keeps the carve-out: $(last_record | jq -c '.accounts')"
   [ "$(last_record | jq -r '.accounts[] | select(.id | endswith("/a2")) | .reading.week.left')" = 30 ] ||
     fail "the record keeps the real week: $(last_record | jq -c '.accounts')"
 
-  # On its real figures a2 is out, as on 9 Dec: the marked account still
-  # takes the job, and the line and record say it does not fit.
+  # On its real figures a2 is out, as on 9 Dec: it still takes the job, and
+  # the line and record say it does not fit.
   account "$CASE/a2" - 0 2 47
   out=$(run_tool pick --task pr-3 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
-  expect_code 0 "$rc" "a marked start goes ahead though it does not fit: $(cat "$CASE/err")"
-  assert_equals "$CASE/a2" "$out" "a marked account that does not fit on real figures was passed over"
-  assert_contains "$(cat "$CASE/err")" "week 2-0.4 held-2 reserve, needs 0.6: short | 1 running | weekly score 6.7096 (all_models), inflated by a planned reset" "the fit check still reads the real 2%"
+  expect_code 0 "$rc" "a carved-out start goes ahead though it does not fit: $(cat "$CASE/err")"
+  assert_equals "$CASE/a2" "$out" "a carved-out account that does not fit on real figures was passed over"
+  assert_contains "$(cat "$CASE/err")" "week 2-0.4 held-2 reserve, needs 0.6: short | 1 running | weekly score 6.7096 (all_models), inflated by its carve-out" "the fit check still reads the real 2%"
   [ "$(last_record | jq -r '[.decision, .account, .warning] | join(" ")')" = "start $CASE/a2 false" ] ||
-    fail "the record keeps a plain start on the marked account: $(last_record | jq -c '{decision, account, warning}')"
-  assert_contains "$(last_record | jq -r .why)" "planned reset standing; fit not required" "the record says the fit was not required"
-  assert_contains "$(last_record | jq -r .why)" "it does not fit on its real figures" "the record says it does not fit"
+    fail "the record keeps a plain start on the carved-out account: $(last_record | jq -c '{decision, account, warning}')"
+  assert_contains "$(last_record | jq -r .why)" "carve-out $CASE/a2: takes every job, fit or not" "the record names the carve-out"
+  assert_contains "$(last_record | jq -r .why)" "it does not fit on its real figures, so a reset is due when it runs out" "the record says it does not fit"
 
-  # An explicit choice still wins over the mark.
+  # An explicit choice still wins over the carve-out.
   out=$(run_tool pick --task pr-x --kind ship --model claude-opus-5-5 --effort high --backend tmux --account "$CASE/a1" 2>"$CASE/err")
-  assert_equals "$CASE/a1" "$out" "a mark took a start firstmate chose explicitly"
+  assert_equals "$CASE/a1" "$out" "a carve-out took a start firstmate chose explicitly"
 
   # Its 5-hour window spent right now: this start falls through to the
   # normal pick, which names the account passed over.
   account "$CASE/a2" 0 120 2 47
   out=$(run_tool pick --task pr-5 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
   expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
-  assert_equals "$CASE/a1" "$out" "a marked account with a spent 5-hour window took the job"
-  assert_contains "$(cat "$CASE/err")" "a standing planned reset passed over for this start: $CASE/a2, its 5-hour window spent until $(jq -nr --argjson t "$((NOW + 120 * 60))" '$t | strftime("%Y-%m-%dT%H:%MZ")')" "the decision names the account passed over"
-  # Some of its 5-hour window left: the mark takes it again.
+  assert_equals "$CASE/a1" "$out" "a carved-out account with a spent 5-hour window took the job"
+  assert_contains "$(cat "$CASE/err")" "carve-out passed over for this start: $CASE/a2, its 5-hour window spent until $(jq -nr --argjson t "$((NOW + 120 * 60))" '$t | strftime("%Y-%m-%dT%H:%MZ")')" "the decision names the account passed over"
+  # Some of its 5-hour window left: it takes the job again.
   account "$CASE/a2" 3 120 2 47
   out=$(run_tool pick --task pr-6 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err")
-  assert_equals "$CASE/a2" "$out" "a marked account with 5-hour room left was passed over: $(cat "$CASE/err")"
+  assert_equals "$CASE/a2" "$out" "a carved-out account with 5-hour room left was passed over: $(cat "$CASE/err")"
 
   # Its week spent right now (a reset that failed to apply): passed over too,
   # so no start dies on an empty account.
   account "$CASE/a2" - 0 0 47
   out=$(run_tool pick --task pr-8 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
   expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
-  assert_equals "$CASE/a1" "$out" "a marked account with a spent week took the job"
-  assert_contains "$(cat "$CASE/err")" "a standing planned reset passed over for this start: $CASE/a2, its week spent until $(jq -nr --argjson t "$((NOW + 47 * 3600))" '$t | strftime("%Y-%m-%dT%H:%MZ")')" "the decision names the spent week"
+  assert_equals "$CASE/a1" "$out" "a carved-out account with a spent week took the job"
+  assert_contains "$(cat "$CASE/err")" "carve-out passed over for this start: $CASE/a2, its week spent until $(jq -nr --argjson t "$((NOW + 47 * 3600))" '$t | strftime("%Y-%m-%dT%H:%MZ")')" "the decision names the spent week"
 
-  # A mark with no banked reset left (given by hand, credits=0) only ranks
-  # its account first: on its real 2% the job does not fit, so a1 gets it.
-  rm -f "$HOME_DIR/config/claude-planned-resets"
-  mark a2 47 0
+  # T3 shows no banked reset left, though the entry stands until its stop
+  # time: with no reset to apply it is only first in line, so on its real 2%
+  # the job does not fit and a1 gets it.
+  bank a2 0
   account "$CASE/a2" - 0 2 47
   out=$(run_tool pick --task pr-9 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
   expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
-  assert_equals "$CASE/a1" "$out" "a mark with no banked reset took a job that does not fit"
-  assert_contains "$(cat "$CASE/err")" "weekly score 6.7096 (all_models), inflated by a planned reset with no banked reset: ranks first only" "the line says the mark only ranks"
-  assert_contains "$(cat "$CASE/err")" "a standing planned reset passed over for this start: $CASE/a2, its mark holds no banked reset and the job does not fit" "the decision says why the marked account was passed over"
-  # Where the job fits, that mark's inflated score still ranks it first.
+  assert_equals "$CASE/a1" "$out" "a carve-out with no reset to apply took a job that does not fit"
+  assert_contains "$(cat "$CASE/err")" "weekly score 6.7096 (all_models), inflated by its carve-out | carve-out: takes every job, but no reset it can apply now, so first in line, must fit" "the line says it is only first in line"
+  assert_contains "$(cat "$CASE/err")" "carve-out passed over for this start: $CASE/a2, first in line but the job does not fit" "the decision says why it was passed over"
+  # Where the job fits, it is first in line.
   account "$CASE/a2" - 0 30 47
   out=$(run_tool pick --task pr-10 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err")
-  assert_equals "$CASE/a2" "$out" "a mark with no banked reset no longer ranked its account first: $(cat "$CASE/err")"
-  assert_contains "$(last_record | jq -r .why)" "fits; highest weekly score of the accounts that fit, 8.5514 on all_models, inflated by a planned reset" "a fitting mark-ranked start is a plain fit"
-  # T3 later shows a banked reset again: the mark takes every job once more.
+  assert_equals "$CASE/a2" "$out" "a carved-out account that fits was not first in line: $(cat "$CASE/err")"
+  assert_contains "$(last_record | jq -r .why)" "carve-out $CASE/a2: takes every job, but no reset it can apply now, so first in line, must fit (use 1 of 1 resets, 1 used, 0 banked;" "the record names the carve-out and why it had to fit"
+  assert_contains "$(last_record | jq -r .why)" "; it fits, weekly score 8.5514" "and that it fits"
+  # T3 later shows a banked reset again: it takes every job once more.
   bank a2 1
   account "$CASE/a2" - 0 2 47
   out=$(run_tool pick --task pr-11 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err")
-  assert_equals "$CASE/a2" "$out" "a mark whose account shows a banked reset was fit-checked: $(cat "$CASE/err")"
-  rm -f "$HOME_DIR/config/claude-planned-resets"
-  mark a2 47
+  assert_equals "$CASE/a2" "$out" "a carve-out whose account shows a banked reset was fit-checked: $(cat "$CASE/err")"
 
-  # Unmeasured, the mark is matched by name and still takes the job over
+  # Unmeasured, the carve-out is matched by name and still takes the job over
   # a measured account that fits.
   rm -f "$CASE/a2/quota.json"
   out=$(run_tool pick --task pr-7 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
-  expect_code 0 "$rc" "a marked start goes ahead: $(cat "$CASE/err")"
-  assert_equals "$CASE/a2" "$out" "an unmeasured marked account lost the job to one that fits"
-  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/a2 - planned reset standing; fit not required (its week resets $reset, 1 banked reset held; bin/fm-planned-reset.sh list); could not be measured, starting there with a warning" "the decision says the mark chose it unmeasured"
-  [ "$(last_record | jq -r .warning)" = true ] || fail "an unmeasured marked start carries the warning: $(last_record | jq -c '{warning, why}')"
+  expect_code 0 "$rc" "a carved-out start goes ahead: $(cat "$CASE/err")"
+  assert_equals "$CASE/a2" "$out" "an unmeasured carved-out account lost the job to one that fits"
+  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/a2 - carve-out $CASE/a2: takes every job, fit or not $CARVED; could not be measured, starting there with a warning" "the decision names the carve-out, unmeasured"
+  [ "$(last_record | jq -r .warning)" = true ] || fail "an unmeasured carved-out start carries the warning: $(last_record | jq -c '{warning, why}')"
 
-  # The reset was applied: a2's week now resets a week out, so the mark no
-  # longer matches, ends by itself, and fit decides again.
+  # The reset was applied and the entry stopped at that count: it ends by
+  # itself, and fit and score decide again.
+  rm -f "$HOME_DIR/config/reset-carve-outs"
+  carve a2 takes-every-job 0 banked:0
   account "$CASE/a2" - 0 100 168
   out=$(run_tool pick --task pr-4 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
   expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
-  assert_not_contains "$(cat "$CASE/err")" "planned reset" "an ended mark inflates nothing"
-  assert_equals "$CASE/a1" "$out" "after the reset the real figures rank again"
-  pass "a standing planned reset holding a banked reset takes the job whether or not it fits, unless its 5-hour window or week is spent; one with none only ranks first; it ends when the reset moves"
+  assert_not_contains "$(cat "$CASE/err")" "carve-out" "an ended carve-out decides nothing"
+  assert_equals "$CASE/a1" "$out" "after its stop point the real figures rank again"
+  pass "a carve-out that takes every job and can apply a reset takes the job fit or not, unless its 5-hour window or week is spent; with no reset to apply it is first in line and must fit; it ends at its stop point"
 }
 
-test_a_malformed_planned_reset_file_ranks_on_real_figures() {
+test_a_first_in_line_carve_out_must_fit() {
   local out rc
-  new_case planned-bad
+  new_case carve-line
+  sizing_config "[{\"id\":\"$CASE/a1\",\"plan\":\"big\"},{\"id\":\"$CASE/a2\",\"plan\":\"big\"}]"
+  # a1 is in its last day (weight 10), so its score far outranks a2's even
+  # with a2's extra week: first in line is a place, not a score.
+  account "$CASE/a1" - 0 60 20
+  account "$CASE/a2" - 0 30 47
+  carve a2 first-in-line-must-fit
+  out=$(run_tool pick --task line-1 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
+  assert_equals "$CASE/a2" "$out" "the account first in line lost the job to a higher score"
+  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/a2 - carve-out $CASE/a2: first in line, must fit $CARVED; it fits, weekly score 8.5514 (ship" \
+    "the decision names the carve-out first"
+  account "$CASE/a2" - 0 2 47
+  out=$(run_tool pick --task line-2 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
+  assert_equals "$CASE/a1" "$out" "a first-in-line account took a job that does not fit"
+  assert_contains "$(last_record | jq -r .why)" "fits; highest weekly score of the accounts that fit" "the start that fits is a plain fit"
+  assert_contains "$(last_record | jq -r .why)" "carve-out passed over for this start: $CASE/a2, first in line but the job does not fit" "and names the carve-out passed over"
+  pass "a first-in-line carve-out ranks its account ahead of every other, but a job starts there only when it fits"
+}
+
+test_a_malformed_carve_out_file_ranks_on_real_figures() {
+  local out rc
+  new_case carve-bad
   sizing_config "[{\"id\":\"$CASE/a1\",\"plan\":\"big\"},{\"id\":\"$CASE/a2\",\"plan\":\"big\"}]"
   account "$CASE/a1" - 0 60 74
   account "$CASE/a2" - 0 30 47
-  printf 'a2 not a mark\n' > "$HOME_DIR/config/claude-planned-resets"
+  printf 'a2 not an entry\n' > "$HOME_DIR/config/reset-carve-outs"
   out=$(run_tool pick --task bad-1 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
   expect_code 0 "$rc" "a malformed file never stops a start: $(cat "$CASE/err")"
   assert_equals "$CASE/a1" "$out" "the real figures rank"
-  assert_contains "$(cat "$CASE/err")" "warning: planned resets ignored, ranking on real figures:" "the problem is named"
-  pass "a malformed planned-reset file is ignored with a warning"
+  assert_contains "$(cat "$CASE/err")" "warning: reset carve-outs ignored, ranking on real figures:" "the problem is named"
+  pass "a malformed carve-out file is ignored with a warning"
 }
+
+
 
 test_fit_tie_picks_the_soonest_weekly_reset() {
   local out rc
@@ -629,56 +657,58 @@ test_eleven_minute_old_figures_rank_as_last_known() {
   pass "figures T3 could not read again rank as last known, below measured ones, flagged in the lines and the record"
 }
 
-test_no_account_measured_still_honours_planned_resets() {
+test_no_account_measured_still_honours_carve_outs() {
   local out rc
-  all_stale_case unmeasured-marked
-  # With no mark the file's order decides, as it did on 7 Dec.
+  all_stale_case unmeasured-carved
+  # With no carve-out the file's order decides, as it did on 7 Dec.
   out=$(run_tool pick --task stale-0 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
   expect_code 0 "$rc" "an unmeasured start does not block: $(cat "$CASE/err")"
   assert_contains "$(cat "$CASE/err")" "sizing: $CASE/claudeThird (big) | not measured: claude on T3 instance claudeThird: T3 reading is 8d old, over the 7d last-known limit;" "each account names the stale reading"
-  assert_equals "$CASE/claudeThird" "$out" "with no mark, the first account in the file"
+  assert_equals "$CASE/claudeThird" "$out" "with no carve-out, the first account in the file"
 
-  # The captain's marks on accounts one and two: the soonest planned reset
-  # (claudeAgent's week resets first) gets the start, never claudeThird.
-  mark claudeSecond 71
-  mark claudeAgent 47
+  # The captain carves out accounts two and one: the first of them in the
+  # file gets the start, never claudeThird.
+  carve claudeSecond takes-every-job 1 banked:0
+  carve claudeAgent takes-every-job
   out=$(run_tool pick --task stale-1 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
   expect_code 0 "$rc" "an unmeasured start does not block: $(cat "$CASE/err")"
-  assert_equals "$CASE/claudeAgent" "$out" "the start went to an unmarked account while marks stand"
-  assert_contains "$(cat "$CASE/err")" "reported unknown | planned reset standing, its week resets" "a marked account's line names its mark"
-  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/claudeAgent - planned reset standing; fit not required (its week resets $(jq -nr --argjson t "$((NOW + 47 * 3600))" '$t | todate'), 1 banked reset held; bin/fm-planned-reset.sh list); could not be measured, starting there with a warning" "the decision line says the mark chose it"
-  [ "$(last_record | jq -r '[.decision, .warning, (.why | test("planned reset standing"))] | join(" ")')" = "start true true" ] ||
+  assert_equals "$CASE/claudeSecond" "$out" "the start went to an account with no carve-out while carve-outs stand"
+  assert_contains "$(cat "$CASE/err")" "reported unknown | carve-out: takes every job, fit or not" "a carved-out account's line names its carve-out"
+  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/claudeSecond - carve-out $CASE/claudeSecond: takes every job, fit or not $CARVED; could not be measured, starting there with a warning" "the decision line names the carve-out"
+  [ "$(last_record | jq -r '[.decision, .warning, (.why | test("^carve-out "))] | join(" ")')" = "start true true" ] ||
     fail "the record keeps the start, the warning and why: $(last_record | jq -c '{decision, warning, why}')"
-  [ "$(last_record | jq -c '[.accounts[] | .planned_reset.instance]')" = '[null,"claudeSecond","claudeAgent"]' ] ||
-    fail "the record names each account's standing mark: $(last_record | jq -c '[.accounts[] | {id, planned_reset}]')"
+  [ "$(last_record | jq -c '[.accounts[] | .carve_out.instance]')" = '[null,"claudeSecond","claudeAgent"]' ] ||
+    fail "the record names each account's carve-out: $(last_record | jq -c '[.accounts[] | {id, carve_out}]')"
 
-  # claudeAgent's week has rolled over, so its mark has ended; claudeSecond's stands.
-  out=$(SIZE_NOW=$((NOW + 48 * 3600)) run_tool pick --task stale-2 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err")
-  assert_equals "$CASE/claudeSecond" "$out" "an ended mark still ranked first, or a standing one was ignored: $(cat "$CASE/err")"
-  pass "when no account can be measured, the start goes to the account with the soonest standing planned reset, and the line and record say so"
+  # claudeSecond's reset was applied, so its entry has reached its stop
+  # point; claudeAgent's stands.
+  bank claudeSecond 0
+  out=$(run_tool pick --task stale-2 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err")
+  assert_equals "$CASE/claudeAgent" "$out" "an ended carve-out still ranked first, or a standing one was ignored: $(cat "$CASE/err")"
+  pass "when no account can be measured, the start goes to the first account with a standing carve-out, and the line and record say so"
 }
 
-test_a_start_sizing_cannot_run_for_still_honours_planned_resets() {
+test_a_start_sizing_cannot_run_for_still_honours_carve_outs() {
   local out rc
-  all_stale_case unsized-marked
+  all_stale_case unsized-carved
   out=$(RUN_TMPDIR="$CASE/no-such-folder" run_tool pick --task unsized-0 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
   expect_code 0 "$rc" "a skipped sizing never blocks: $(cat "$CASE/err")"
-  assert_equals "" "$out" "with no mark, a skipped sizing picks nothing"
+  assert_equals "" "$out" "with no carve-out, a skipped sizing picks nothing"
   assert_contains "$(cat "$CASE/err")" "warning: worker sizing skipped: no scratch directory" "the warning names why"
 
-  mark claudeSecond 71
-  mark claudeAgent 47
+  carve claudeAgent takes-every-job
+  carve claudeSecond first-in-line-must-fit
   out=$(RUN_TMPDIR="$CASE/no-such-folder" run_tool pick --task unsized-1 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err"); rc=$?
   expect_code 0 "$rc" "a skipped sizing never blocks: $(cat "$CASE/err")"
-  assert_equals "$CASE/claudeAgent" "$out" "a skipped sizing left the start to the standing account, not the soonest marked one"
-  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/claudeAgent - sizing skipped (no scratch directory); a standing planned reset puts $CASE/claudeAgent first (the soonest; bin/fm-planned-reset.sh list), starting there with a warning" "the line says why"
-  [ "$(last_record | jq -r '[.task, .account, .warning, .skipped] | join(" ")')" = "unsized-1 $CASE/claudeAgent true true" ] ||
+  assert_equals "$CASE/claudeSecond" "$out" "a skipped sizing passed over the first carved-out account in the file"
+  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/claudeSecond - carve-out $CASE/claudeSecond puts it first (bin/fm-reset-carve-out.sh list); sizing skipped (no scratch directory), so starting there with a warning" "the line names the carve-out first"
+  [ "$(last_record | jq -r '[.task, .account, .warning, .skipped] | join(" ")')" = "unsized-1 $CASE/claudeSecond true true" ] ||
     fail "the skipped start is recorded, so the next pick counts it: $(last_record)"
 
   # An explicit choice still wins, and nothing is picked for it.
   out=$(RUN_TMPDIR="$CASE/no-such-folder" run_tool pick --task unsized-2 --kind ship --model claude-opus-5-5 --effort high --backend tmux --account "$CASE/claudeThird" 2>"$CASE/err")
   assert_equals "" "$out" "an explicit start had an account picked over it"
-  pass "a start sizing cannot run for still goes to the account with the soonest standing planned reset"
+  pass "a start sizing cannot run for still goes to the first account with a standing carve-out"
 }
 
 test_explicit_account_wins_and_is_recorded() {
@@ -867,6 +897,15 @@ test_spawn_starts_on_the_pick_or_defers() {
   expect_code 0 "$rc" "an explicit account starts anyway: $out"
   assert_grep "account=$CASE/a1" "$HOME_DIR/state/sz-explicit.meta" "the explicit account is used"
   assert_contains "$(printf '%s\n' "$out" | grep '^spawned sz-explicit ')" ' sizing="chosen by firstmate; does not fit, starting anyway as chosen"' "the spawned line names an explicit choice"
+  # A carve-out that decides the pick leads the spawned line's reason, so a
+  # read of that line alone names it.
+  carve a1 takes-every-job
+  out=$(spawn_ship sz-carved --model claude-opus-5-5 --effort high); rc=$?
+  expect_code 0 "$rc" "a carved-out start launches: $out"
+  # The spawn makes the reason's double quotes single and keeps 240 characters.
+  assert_contains "$(printf '%s\n' "$out" | grep '^spawned sz-carved ')" " sizing=\"carve-out $CASE/a1: takes every job, fit or not $(printf '%s' "$CARVED" | tr '"' "'")" \
+    "the spawned line's reason names the carve-out that decided the pick first"
+  rm -f "$HOME_DIR/config/reset-carve-outs"
   out=$(spawn_ship sz-t3flag --model claude-opus-5-5 --t3-instance claudeThird); rc=$?
   expect_code 1 "$rc" "--t3-instance refuses on a pane backend"
   assert_contains "$out" "--t3-instance applies only to backend=t3code" "the refusal names the backend"
@@ -918,7 +957,7 @@ launch() {
   shift
   ( cd "$dir" && env -i HOME="$USER_HOME" PATH="$LAUNCH_PATH" NM_HOME="$CASE/nm" FM_HOME=/nonexistent \
       FM_STATE_OVERRIDE="$HOME_DIR/state" FM_DATA_OVERRIDE="$HOME_DIR/data" FM_CONFIG_OVERRIDE="$HOME_DIR/config" \
-      FM_SIZE_NOW="${SIZE_NOW:-$NOW}" FM_PLANNED_RESET_NOW="${SIZE_NOW:-$NOW}" ${RUN_TMPDIR:+TMPDIR="$RUN_TMPDIR"} \
+      FM_SIZE_NOW="${SIZE_NOW:-$NOW}" FM_CARVE_OUT_NOW="${SIZE_NOW:-$NOW}" ${RUN_TMPDIR:+TMPDIR="$RUN_TMPDIR"} \
       "$ROOT/bin/fm-nm-claude.sh" "$@" )
 }
 pipeline_records() { jq -c 'select(.event == "pipeline")' "$HOME_DIR/data/worker-sizing/records.jsonl" 2>/dev/null; }
@@ -1061,40 +1100,40 @@ test_pipeline_sizes_on_last_known_figures_and_never_lands_on_an_account_known_ou
   pass "a review sizes on last-known figures when T3 cannot read again, and never lands on an account they show out while another is not"
 }
 
-test_pipeline_fallback_honours_planned_resets() {
+test_pipeline_fallback_honours_carve_outs() {
   local rec
-  pipeline_case pipeline-marked
-  # Unmarked, a1 (90% left, 2 days) outscores a2 (30%, 1 day).
+  pipeline_case pipeline-carved
+  # With no carve-out, a1 (90% left, 2 days) outscores a2 (30%, 1 day).
   account "$CASE/a1" 90 300 90 48
   account "$CASE/a2" - 0 30 24
   launch "$CASE/nm/worktrees/repo/01RUNA"
   assert_equals "a1 " "$(tail -1 "$CASE/launched")" "the first run picks a1"
 
-  # Every reading 11 minutes old, as on 7 Dec, and a2 marked: on those
-  # last-known figures the mark takes the review.
-  mark a2 24
+  # Every reading 11 minutes old, as on 7 Dec, and a2 carved out: on those
+  # last-known figures the carve-out takes the review.
+  carve a2 takes-every-job
   stale_readings 660
   launch "$CASE/nm/worktrees/repo/01RUNB"
-  assert_equals "a2 " "$(tail -1 "$CASE/launched")" "on last-known readings a review ignored the standing mark"
-  assert_contains "$(pipeline_records | tail -1 | jq -r .why)" "planned reset standing; fit not required" "the record does not name the mark"
+  assert_equals "a2 " "$(tail -1 "$CASE/launched")" "on last-known readings a review ignored the standing carve-out"
+  assert_contains "$(pipeline_records | tail -1 | jq -r .why)" "carve-out $CASE/a2: takes every job, fit or not" "the record does not name the carve-out"
   assert_contains "$(pipeline_records | tail -1 | jq -r .why)" "on last-known figures 11 min old" "the record does not say the figures were last known"
 
-  # No reading at all: the marked account goes before the most recent pick.
+  # No reading at all: the carved-out account goes before the most recent pick.
   printf '01RUNA\n' > "$HOME_DIR/state/worker-sizing/pipeline/.last"
   rm -f "$CASE/a1/quota.json" "$CASE/a2/quota.json"
   launch "$CASE/nm/worktrees/repo/01RUNC"
-  assert_equals "a2 " "$(tail -1 "$CASE/launched")" "with no reading a review stayed on the most recent pick over a standing mark"
+  assert_equals "a2 " "$(tail -1 "$CASE/launched")" "with no reading a review stayed on the most recent pick over a standing carve-out"
   rec=$(pipeline_records | tail -1)
   assert_contains "$(printf '%s' "$rec" | jq -r .why)" "quota could not be read" "the record does not say quota could not be read"
-  assert_contains "$(printf '%s' "$rec" | jq -r .why)" "a standing planned reset puts $CASE/a2 first (the soonest; bin/fm-planned-reset.sh list)" "the record does not say the mark chose it"
+  assert_contains "$(printf '%s' "$rec" | jq -r .why)" "carve-out $CASE/a2 puts it first (bin/fm-reset-carve-out.sh list)" "the record does not say the carve-out chose it"
   [ "$(printf '%s' "$rec" | jq -r .fallback)" = true ] || fail "the record does not mark the fallback: $rec"
 
-  # No sizing pass at all: the mark is still found by name.
+  # No sizing pass at all: the carve-out is still found by name.
   mkdir -p "$CASE/nm/worktrees/repo/01RUND"
   RUN_TMPDIR="$CASE/no-such-folder" launch "$CASE/nm/worktrees/repo/01RUND"
-  assert_equals "a2 " "$(tail -1 "$CASE/launched")" "with no sizing pass a review ignored the standing mark"
+  assert_equals "a2 " "$(tail -1 "$CASE/launched")" "with no sizing pass a review ignored the standing carve-out"
   assert_contains "$(pipeline_records | tail -1 | jq -r .why)" "no scratch directory" "the record does not say sizing could not run"
-  pass "a review's fallbacks put an account with a standing planned reset first, with last-known readings, no readings, or no sizing pass"
+  pass "a review's fallbacks put an account with a standing carve-out first, with last-known readings, no readings, or no sizing pass"
 }
 
 test_pipeline_runs_count_on_their_own_pick() {
@@ -1136,8 +1175,9 @@ test_an_account_near_its_weekly_reset_outranks_the_same_leftover
 test_the_last_day_is_a_cliff
 test_todays_accounts_rank_before_a_fresh_week
 test_the_last_day_never_piles_work_past_what_fits
-test_a_planned_reset_takes_the_job_without_the_fit
-test_a_malformed_planned_reset_file_ranks_on_real_figures
+test_a_carve_out_that_takes_every_job_skips_the_fit
+test_a_first_in_line_carve_out_must_fit
+test_a_malformed_carve_out_file_ranks_on_real_figures
 test_fit_tie_picks_the_soonest_weekly_reset
 test_no_fit_queues_until_the_soonest_reset
 test_running_work_is_counted
@@ -1145,13 +1185,13 @@ test_pipeline_runs_count_on_the_launchers_account
 test_pipeline_run_picks_once_and_keeps_its_account
 test_pipeline_falls_back_and_never_stops_a_review
 test_pipeline_sizes_on_last_known_figures_and_never_lands_on_an_account_known_out
-test_pipeline_fallback_honours_planned_resets
+test_pipeline_fallback_honours_carve_outs
 test_pipeline_runs_count_on_their_own_pick
 test_fable_allowance_is_checked
 test_unmeasured_account_proceeds_with_a_warning
 test_eleven_minute_old_figures_rank_as_last_known
-test_no_account_measured_still_honours_planned_resets
-test_a_start_sizing_cannot_run_for_still_honours_planned_resets
+test_no_account_measured_still_honours_carve_outs
+test_a_start_sizing_cannot_run_for_still_honours_carve_outs
 test_explicit_account_wins_and_is_recorded
 test_a_malformed_config_is_an_error
 test_t3_accounts_are_instances_with_their_own_login_folders

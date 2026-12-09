@@ -29,10 +29,10 @@
 # Output (stdout, TOON-style block), one or more lines per declared entry in
 # file order:
 #   <harness>-account-quota:
-#     row: <entry>  root=<dir>  scope=<scope>  status=..  remaining=..%  weeklyScore=..  [inflated=planned-reset]  [trust=last-known age=<n>s]  runway=..  usableRunwaySeconds=..  confidence=..
+#     row: <entry>  root=<dir>  scope=<scope>  status=..  remaining=..%  weeklyScore=..  [inflated=carve-out]  [trust=last-known age=<n>s]  runway=..  usableRunwaySeconds=..  confidence=..
 #     row: <entry>  root=<dir>  uncertainty: <why this account is not fully measured>
-#   inflated=planned-reset: the weekly score counts an extra week for a
-#   standing planned-reset mark on that Claude account (bin/fm-planned-reset.sh);
+#   inflated=carve-out: the weekly score counts an extra week for a standing
+#   reset carve-out naming that account (bin/fm-reset-carve-out.sh);
 #   remaining= stays the real figure.
 #   trust=last-known: T3 could not read the account again, so the figures are
 #   that old (bin/fm-quota-axi-lib.sh "Freshness"); rank it below every
@@ -58,12 +58,12 @@
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-worker-account-lib.sh"
 # shellcheck source=bin/fm-quota-axi-lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-quota-axi-lib.sh"
-# shellcheck source=bin/fm-planned-reset-lib.sh
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-planned-reset-lib.sh"
+# shellcheck source=bin/fm-reset-carve-out-lib.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-reset-carve-out-lib.sh"
 
 fm_account_quota_report() {
   local harness=$1 config=$2 model=$3 file listed work entry root error rc=0 read_at
-  local quota note seconds=${FM_ACCOUNT_QUOTA_SECONDS:-60} marks='[]'
+  local quota note seconds=${FM_ACCOUNT_QUOTA_SECONDS:-60} carves
   quota="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-quota.sh"
   file=$(fm_worker_account_list_file "$harness") || {
     printf 'error: %s has no declared account list\n' "$harness" >&2
@@ -86,8 +86,8 @@ fm_account_quota_report() {
     return 2
   }
 
-  # Claude accounts the captain plans to reset read inflated (quota_weekly).
-  [ "$harness" != claude ] || marks=$(fm_planned_resets_json "$config") || :
+  # Accounts with a standing reset carve-out read inflated (quota_weekly).
+  carves=$(fm_carve_outs_json "$config") || :
   # Every entry becomes {account, root, now, snapshot} or {account, root,
   # error}; now is when its read began, the clock bin/fm-quota.sh aged it by.
   : > "$work/accounts.jsonl"
@@ -120,7 +120,7 @@ fm_account_quota_report() {
     }
   done <<< "$listed"
 
-  jq -rs --arg model "$model" --arg provider "$harness" --argjson marks "${marks:-[]}" --arg home "${HOME:-}" \
+  jq -rs --arg model "$model" --arg provider "$harness" --argjson carves "${carves:-[]}" --arg home "${HOME:-}" \
     --argjson maxAge "$(fm_quota_max_age || printf 600)" "$FM_QUOTA_WEEKLY_JQ"'
     def flat: tostring | gsub("[\t\r\n]"; " ");
     def show($value): ($value // "-") | flat;
@@ -140,14 +140,14 @@ fm_account_quota_report() {
         else
           applicable($row) as $rows |
           (.root | rtrimstr("/") | if . == "\($home)/.\($provider)" then "" else . end) as $root |
-          quota_planned_reset($marks; $row; [.account, "root:" + $root]) as $mark |
+          quota_carve_out($carves; $row; [.account, "root:" + $root]) as $carve |
           quota_trust($row; .now; $maxAge) as $t |
           (if (["known", "partial"] | index($row.quotaSemantics.status)) == null then
             "\($head)  uncertainty: quota \(show($row.quotaSemantics.status))\(if $row.state.status then " (\($row.state.status | flat): \(show($row.state.error)))" else "" end)"
            else empty end),
           (if ($rows | length) == 0 then "\($head)  uncertainty: no applicable quota scope" else empty end),
-          ($rows[] | "\($head)  scope=\(.scope | flat)  status=\(show(.status))  remaining=\(show(.effectivePercentRemaining))%  weeklyScore=\(show(quota_weekly($row; .; $mark).value))"
-            + (if quota_weekly($row; .; $mark).inflated then "  inflated=planned-reset" else "" end)
+          ($rows[] | "\($head)  scope=\(.scope | flat)  status=\(show(.status))  remaining=\(show(.effectivePercentRemaining))%  weeklyScore=\(show(quota_weekly($row; .; $carve).value))"
+            + (if quota_weekly($row; .; $carve).inflated then "  inflated=carve-out" else "" end)
             + (if $t.trust == "last-known" then "  trust=last-known age=\($t.age)s" else "" end)
             + "  runway=\(show(.runway.status))"
             + (if .runway.usableRunwaySeconds != null or .runway.status == "projected_exhaustion"

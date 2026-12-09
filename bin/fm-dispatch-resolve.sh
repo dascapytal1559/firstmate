@@ -103,10 +103,10 @@
 #     fallback: <runner-up rule taken when the picked rule missed its own floor>
 #     reason: <why the status is not clear>
 #     preferred_provider: <family and preference or fallback decision, when applied>
-#     candidate: <harness>:<model> provider=.. scope=.. remaining=..% weeklyScore=.. runway=.. [inflated=planned-reset] [trust=last-known age=<n>s] -> eligible | eligible, unranked: <reason> | not eligible: <reason>
-#        (inflated=planned-reset: the score counts an extra week for a standing
-#        planned-reset mark on any of the row's t3Instances, the T3 instances
-#        signed in to its account, bin/fm-planned-reset.sh; quota_weekly owns it)
+#     candidate: <harness>:<model> provider=.. scope=.. remaining=..% weeklyScore=.. runway=.. [inflated=carve-out] [trust=last-known age=<n>s] -> eligible | eligible, unranked: <reason> | not eligible: <reason>
+#        (inflated=carve-out: the score counts an extra week for a standing
+#        reset carve-out naming any of the row's t3Instances, the T3 instances
+#        signed in to its account, bin/fm-reset-carve-out.sh; quota_weekly owns it)
 #        (a scope quota-axi calls unknown only through a non-weekly window, such
 #        as a 5-hour window T3 last read before its reset, still ranks by its
 #        weekly score)
@@ -160,8 +160,8 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 
 # shellcheck source=bin/fm-quota-axi-lib.sh
 . "$SCRIPT_DIR/fm-quota-axi-lib.sh"
-# shellcheck source=bin/fm-planned-reset-lib.sh
-. "$SCRIPT_DIR/fm-planned-reset-lib.sh"
+# shellcheck source=bin/fm-reset-carve-out-lib.sh
+. "$SCRIPT_DIR/fm-reset-carve-out-lib.sh"
 # shellcheck source=bin/fm-control-lib.sh
 . "$SCRIPT_DIR/fm-control-lib.sh"
 # shellcheck source=bin/fm-env-lib.sh
@@ -658,12 +658,12 @@ else
 fi
 
 # ---- resolution: declared gates + quota evidence + argmax, all in jq ------------
-MARKS='[]'
-[ "$SQ" = true ] || MARKS=$(fm_planned_resets_json "$CONFIG") || :
+CARVES='[]'
+[ "$SQ" = true ] || CARVES=$(fm_carve_outs_json "$CONFIG") || :
 QUOTA_MAX_AGE=$(fm_quota_max_age) || QUOTA_MAX_AGE=600
 RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg none_criterion "$DEFAULT_WHEN" --argjson pmap "$PMAP" --argjson sq "$SQ" \
   --argjson now "$QUOTA_NOW" --argjson maxAge "$QUOTA_MAX_AGE" \
-  --argjson marks "${MARKS:-[]}" --slurpfile resp "$RESP_FILE" --slurpfile rules "$RULES" --slurpfile quota "$QUOTA" "$FM_QUOTA_ROW_JQ$FM_QUOTA_WEEKLY_JQ"'
+  --argjson carves "${CARVES:-[]}" --slurpfile resp "$RESP_FILE" --slurpfile rules "$RULES" --slurpfile quota "$QUOTA" "$FM_QUOTA_ROW_JQ$FM_QUOTA_WEEKLY_JQ"'
   ($resp[0]) as $r | ($rules[0]) as $cfg | ($quota[0]) as $q | ($r.answers.rule) as $a |
   def profiles($v): if ($v | type) == "array" then $v elif ($v | type) == "object" then [$v] else [] end;
   def prov($p; $lane): quota_row($q; $p; $lane);
@@ -691,7 +691,7 @@ RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg non
     end;
   def evidence($rows):
     $rows | map({scope, status, pct: (.effectivePercentRemaining // null), runway: (.runway.status // null), weeklyScore: .weekly.value}
-      + (if .weekly.inflated then {inflated: "planned-reset"} else {} end));
+      + (if .weekly.inflated then {inflated: "carve-out"} else {} end));
   def evaluate($c):
     (provider_of($c)) as $p | (lane_of($c)) as $lane |
     if $sq then
@@ -704,8 +704,8 @@ RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg non
                 else "provider \($p) not in the quota snapshot" end)}
     else
       (prov($p; $lane)) as $prow |
-      quota_planned_reset($marks; $prow; $prow.t3Instances // []) as $mark |
-      (applicable($p; $lane; ($c.model // ""); ($c.quota_scope // null)) | map(. + {weekly: quota_weekly($prow; .; $mark)})) as $rows |
+      quota_carve_out($carves; $prow; $prow.t3Instances // []) as $carve |
+      (applicable($p; $lane; ($c.model // ""); ($c.quota_scope // null)) | map(. + {weekly: quota_weekly($prow; .; $carve)})) as $rows |
       (evidence($rows)) as $bounds |
       (floor_state($c.floor; $p; $lane)) as $profile_floor_state |
       if any($rows[]; (.runway.status // "") == "exhausted_now") then
@@ -741,7 +741,7 @@ RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg non
         quota_trust($prow; $now; $maxAge) as $t |
         {profile: $c, provider: $p, bounds: $bounds, scope: $limiting.scope, pct: $limiting.effectivePercentRemaining,
          weeklyScore: $limiting.weekly.value, runway: $limiting.runway.status, eligible: true, reason: "ok"}
-        + (if $limiting.weekly.inflated then {inflated: "planned-reset"} else {} end)
+        + (if $limiting.weekly.inflated then {inflated: "carve-out"} else {} end)
         + (if $t.trust == "last-known" then {lastKnown: $t.age} else {} end)
       end
     end;
