@@ -3696,3 +3696,36 @@ The choices made:
 
 The evidence: the reviewed-line suite stops a push with a stand-in guard and finds the reason in the record, in `status` and once in the morning report; stops a push on upstream authors until the upstream branch is fetched; and raises a line moved by hand.
 A replay of the 4 December state of the T3 Code line, in a throwaway copy, names the line as moved and never pushed, puts it in the morning report, and publishes it with `push`.
+
+## 132. Every account order is a field the picker reads (10 December 2026)
+
+![Who picks the account, before and after: a worker's start was already the picker's; a headless trial, a worker stopped by a limit, and a shareable page were each the reader's own pick from the Accounts text, and now each asks the picker](media/account-orders-as-fields.svg)
+
+His words, answering the idea that account entries should be fields a tool reads rather than free text to remember:
+
+> Yeah, this is likely a good idea. This reminds me of potatoes treat [poteto's tweet] that we should try to turn as many run books. into scripts as possible.
+>
+> (9 December 2026)
+
+And to the plan that followed, with its five-rung ladder from "built in" down to "remembered": "Yep ok go" (10 December 2026).
+
+Entries 127 and 128 put the reset carve-outs into the account picker.
+Three account orders were still applied by whoever read the Accounts text: where a headless trial runs, where a worker stopped by a usage limit moves, and which account publishes a shareable page.
+On 9 December a new session put two headless trials on account three, against his words of 08:07 that the session before had obeyed.
+
+What was built:
+
+- `bin/fm-size.sh headless` prints the launcher of the account a worker would start on now, reset carve-outs first, so a headless trial or evaluator goes where the account order says. It is starting now, so where a worker would wait it takes the highest-ranked account whose week is not out.
+- `bin/fm-usage-limit.sh move <task>` with no account named takes it from the same order, never moving back onto the account that stopped. When that account's reset carve-out allows a reset, nothing moves and it says to apply the reset instead; when no other account has room, it names the soonest reset for firstmate to escalate.
+- A kind of job only one account can do is a named purpose in the sizing settings, with his words beside it. `bin/fm-spawn.sh --for shareable-page` starts the page publisher there, fit or not, and the spawn's reason quotes him.
+
+The choices made:
+
+- A purpose's start ignores both the fit check and the carve-outs: the order is about which login can share the page, which no amount of room elsewhere changes.
+- A stopped worker's move is sized like a new start of its kind, model and effort, so it lands where a fresh start would. It is never queued, because a stopped worker is not a start to retry later.
+- The existing `pipeline_launcher` key names each account's launcher for headless runs too, rather than a second key for the same path.
+- Recognising that a job is a shareable page stays the reader's judgment: the account is held by the tool, but the tool cannot tell a page from any other job.
+
+The evidence: a replay of the 9 December morning, his 08:07 words written as a field and every later step asked from a fresh process, puts both scouts and their headless trials on account two, where the old tool had no answer for the trials at all.
+The sizing suite covers a purpose's start (fit or not, a carve-out elsewhere, sizing unable to run), a move that never returns to the stopped account and is never queued, and headless picks with a carve-out, with nothing fitting, and for a purpose.
+The T3 backend suite covers the move with no account named: no settings file, a carve-out reset to apply instead, and a picked move that rebinds and records.

@@ -3,8 +3,9 @@
 # it starts, pick the account it fits on, and record how the estimate held up.
 #
 # Usage:
-#   fm-size.sh pick --task <id> --kind <ship|scout> --model <model> --effort <effort> --backend <backend> [--account <id>]
+#   fm-size.sh pick --task <id> --kind <ship|scout> --model <model> --effort <effort> --backend <backend> [--account <id> | --for <purpose> | --moving-from <id>]
 #   fm-size.sh pipeline [--run <no-mistakes run id>]
+#   fm-size.sh headless [--model <model>] [--effort <effort>] [--for <purpose>]
 #   fm-size.sh finish --task <id>
 #   fm-size.sh due
 #   fm-size.sh report [--since <YYYY-MM-DD[THH:MMZ]>]
@@ -101,8 +102,19 @@
 #      A wait over queue_notice_minutes says to tell the captain.
 #   --account <id> is firstmate's explicit choice: that account is sized and
 #   started on whether or not it fits, and the record says so.
+#   --for <purpose> names a job the file's `purposes` give a fixed account
+#   (docs/configuration.md "Worker sizing"), such as a shareable page only one
+#   login can share: that account is sized and started on whether or not it
+#   fits, and the decision, the record and the spawn's reason name the
+#   purpose and the captain's words for it. A purpose the file does not name
+#   is an error.
+#   --moving-from <id> sizes a stopped worker's move off account <id>
+#   (bin/fm-usage-limit.sh move): <id> is not a candidate, the record's event
+#   is move, and where a start would queue nothing is queued: it exits 76
+#   naming the soonest reset that would let it fit, so firstmate escalates.
 #   When sizing cannot run (the lock is held 120 s, or the sizing step
-#   fails) the start goes, with no explicit choice, to the first account in
+#   fails) a purpose's start still goes to its account, and a start with no
+#   explicit choice goes to the first candidate in
 #   the file that a standing carve-out names, with a warning
 #   line and a start record marked skipped; with none it prints a warning and
 #   no account.
@@ -142,16 +154,36 @@
 #   quota_axi_path in the file puts that quota-axi first on PATH for every
 #   read, for a caller such as the no-mistakes daemon whose PATH lacks it.
 #
+# headless (firstmate runs it before any claude run outside a worker or a
+# review, such as a headless trial or evaluator): prints the pipeline_launcher
+# to run that claude through, so the run goes where a worker would start now.
+#   The run is sized as a scout of --model and --effort (default the file's
+#   default_model and default_effort) against the accounts that name a
+#   pipeline_launcher, and picks as pick's step 5 does, reset carve-outs
+#   first. It is starting now, so where a worker would be queued it takes the
+#   highest-ranked account whose week is not out (no more left than the
+#   weekly reserve); when sizing cannot run, the first such account a
+#   standing carve-out names, else the first account naming a launcher.
+#   --for <purpose> takes that purpose's account with no reading, and is an
+#   error when that account names no launcher.
+#   stderr: the sizing lines and one `sizing: headless <account> - <why>`
+#   line; stdout: the launcher, ~ expanded. Each pick appends one headless
+#   record (below). Exit 0 with a launcher, 1 with none to name (no file, no
+#   jq, no account naming a launcher), 2 a usage error or malformed file.
+#
 # Records: every pick appends one JSON line to data/worker-sizing/records.jsonl
 # (event start or queue: task, kind, model, effort, the class used, account,
 # why, the weekly score and scope the pick used, the estimate, every account's
 # reading, weekly score, standing reset carve-out (carve_out, with its banked
-# count and whether it can apply a reset) and held amount, skipped true for a start sizing could not run for, last_known true
+# count and whether it can apply a reset) and held amount, the purpose a
+# --for start named, skipped true for a start sizing could not run for, last_known true
 # when the account picked was sized on last-known figures, the running work
 # counted, and the sizing step's own time and printed lines; event pipeline:
 # the run, account, launcher, why, fallback true when quota could not be
 # read, last_known as for a start, and the same sizing fields when a pass
-# ran). finish, which
+# ran; event move: as start, with moving_from, for a stopped worker's move;
+# event headless: account, launcher, why, purpose, and the same sizing fields
+# when a pass ran). finish, which
 # bin/fm-teardown.sh runs at cleanup for a task this script sized, appends the
 # actual: duration, the transcripts' tokens, weight and busy minutes, the
 # account's reading then, and whether a usage limit cut the task off
@@ -285,6 +317,11 @@ JQ_CONFIG="$JQ_DEFS"'
   elif ($c.accounts | any(has("pipeline_launcher") and ((.pipeline_launcher | type) != "string" or .pipeline_launcher == ""))) then "error: a pipeline_launcher must be a non-empty path"
   elif ([$c.accounts[] | .pipeline_launcher // empty] | (unique | length) != length) then "error: two accounts name the same pipeline_launcher"
   elif $c.quota_axi_path != null and (($c.quota_axi_path | type) != "string" or $c.quota_axi_path == "") then "error: quota_axi_path must be a non-empty path"
+  elif $c.purposes != null and ($c.purposes | type) != "object" then "error: purposes must be an object"
+  elif ($c.purposes // {} | to_entries | any((.key | test("^[a-z0-9][a-z0-9-]*$") | not) or (.value | type) != "object"
+        or (.value.account | type) != "string" or (.value.said | type) != "string" or (.value.said | ep) == null
+        or (.value.words | type) != "string" or .value.words == "")) then "error: each purpose needs a lowercase name, an account, said (an ISO time) and words (his words)"
+  elif ($c.purposes // {} | to_entries | any(.value.account as $a | [$c.accounts[].id] | index($a) == null)) then "error: purpose \([$c.purposes | to_entries[] | select(.value.account as $a | [$c.accounts[].id] | index($a) == null) | .key] | first) names an account the file does not list"
   else
     ($c.fallback // {kind: "ship", model: "opus", effort: "high"}) as $fb |
     if ([$c.classes[] | select(.kind == $fb.kind and .model == $fb.model and .effort == $fb.effort)] | length) == 0
@@ -294,7 +331,7 @@ JQ_CONFIG="$JQ_DEFS"'
       reserve: {five_hour: ($c.reserve.five_hour // 10), weekly: ($c.reserve.weekly // 2)},
       read_seconds: ($c.read_seconds // 20),
       queue_notice_minutes: ($c.queue_notice_minutes // 60), pending_minutes: ($c.pending_minutes // 15),
-      t3_home: ($c.t3_home // ""), quota_axi_path: ($c.quota_axi_path // ""),
+      t3_home: ($c.t3_home // ""), quota_axi_path: ($c.quota_axi_path // ""), purposes: ($c.purposes // {}),
       default_model: ($c.default_model // "opus"), default_effort: ($c.default_effort // "high"),
       prices: ({fable: [8, 40], opus: [4, 20], sonnet: [2, 10]} + ($c.prices // {}))
     } end
@@ -475,7 +512,15 @@ JQ_DECIDE="$JQ_DEFS"'
     ($ordered[] | select(.carve_out != null and (takes_all(.) | not) and .fits == false)
       | "\(.id), first in line but the job does not fit")]
      | join("; ")) as $passed |
-  (if $explicit != "" then
+  (if $purpose != null then
+     (([$ordered[] | select(.id == $purpose.account)] | first) // null) as $e |
+     {decision: "purpose", account: $purpose.account, purpose: $purpose.name, weekly: ($e.weekly // null),
+      why: ("for \($purpose.name): \($purpose.account) (his words \($purpose.said): \"\(words($purpose))\"); " +
+        (if $e == null then "not one of the sized accounts"
+         elif $e.fits == true then "it fits"
+         elif $e.fits == false then "it does not fit, starting there anyway"
+         else "not measured" end))}
+   elif $explicit != "" then
      (([$ordered[] | select(.id == $explicit)] | first) // null) as $e |
      {decision: "explicit", account: $explicit,
       why: (if $e == null then "chosen by firstmate; not one of the sized accounts"
@@ -518,16 +563,18 @@ JQ_DECIDE="$JQ_DEFS"'
        {decision: "queue", account: null, at: $t, why: "no account fits now or after its next reset; retry then (it may still not fit)"}
      end
    end
-   | if $passed != "" and .decision != "explicit"
+   | if $passed != "" and .decision != "explicit" and .decision != "purpose"
      then .why += "; carve-out passed over for this start: \($passed)" else . end) as $d |
   ($ev | map(select(.id == $d.account)) | first) as $chosen |
   {class: $c, decision: $d,
    estimate: (if $chosen.measured then [$chosen.checks[] | {key: .limit, value: (.need // null)}] | from_entries else null end),
    lines: ([$ordered[] | line(.)] +
-     [if $d.decision == "queue" then
+     [if $d.decision == "queue" and $moving != "" then
+        "sizing: not moved off \($moving) - \($d.why); \(if $d.account then "\($d.account) " else "" end)at \($d.at | iso) (in \((($d.at - $now) / 60) | ceil) min) at the soonest"
+      elif $d.decision == "queue" then
         "sizing: queued - \($d.why); \(if $d.account then "\($d.account) " else "" end)at \($d.at | iso) (in \((($d.at - $now) / 60) | ceil) min); the start is retried then"
-      else "sizing: \(if $d.decision == "explicit" then "explicit" else "start" end) \($d.account) - \($d.why) (\($req.kind) \($req.family) \($req.effort) sized as \($c.kind) \($c.model) \($c.effort), \($c.match))" end] +
-     [if $d.decision == "queue" and (($d.at - $now) / 60) > $cfg.queue_notice_minutes then
+      else "sizing: \(if $d.decision == "explicit" then "explicit" elif $moving != "" then "move" else "start" end) \($d.account) - \($d.why) (\($req.kind) \($req.family) \($req.effort) sized as \($c.kind) \($c.model) \($c.effort), \($c.match))" end] +
+     [if $d.decision == "queue" and $moving == "" and (($d.at - $now) / 60) > $cfg.queue_notice_minutes then
         "sizing: the wait passes \($cfg.queue_notice_minutes) minutes - tell the captain" else empty end]),
    accounts: [$ev[] | {id, plan, measured, fits, running, weekly: (.weekly // null), reading, checks: (.checks // null), carve_out}],
    ranked: [$ordered[].id],
@@ -646,6 +693,16 @@ carved_accounts() {
 $(cfg ".accounts[] | select($2) | .id")
 EOF
   printf '%s' "$rows" | sed '/^$/d'
+}
+
+# purpose_of <name>: the file's purpose <name> as {name, account, said, words};
+# an error naming the purposes the file has when it has no such purpose.
+purpose_of() {
+  local p
+  p=$(printf '%s' "$CFG_JSON" | jq -c --arg n "$1" '.purposes[$n] // null | if . == null then null else {name: $n, account, said, words} end')
+  [ "$p" != null ] ||
+    die "no purpose '$1' in $CONFIG_FILE (it names: $(printf '%s' "$CFG_JSON" | jq -r '.purposes | keys | if length == 0 then "none" else join(", ") end'))"
+  printf '%s' "$p"
 }
 
 append_record() {  # <json>
@@ -851,13 +908,14 @@ ensure_check_script() {
   FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-check-register.sh" "$CHECK_ID" >/dev/null
 }
 
-# size_job <backend> <task> <kind> <model> <family> <effort> <explicit> <accounts-filter>
+# size_job <backend> <task> <kind> <model> <family> <effort> <explicit> <accounts-filter> [purpose-json] [moving-from]
 # One sizing pass under the sizing lock the caller holds: every account the
 # jq filter keeps (`true` for all) is read at once, the running work is
-# gathered, and the decision made. On success SIZE_OUT is the decision's JSON
+# gathered, and the decision made: for <purpose-json> (purpose_of) its
+# account, and for a move off <moving-from> the move's lines. On success SIZE_OUT is the decision's JSON
 # and SIZE_MS its time; else SIZE_WHY is one line and it returns 1.
 size_job() {
-  local backend=$1 task=$2 kind=$3 model=$4 family=$5 eff=$6 explicit=$7 filter=$8
+  local backend=$1 task=$2 kind=$3 model=$4 family=$5 eff=$6 explicit=$7 filter=$8 purpose=${9:-null} moving=${10:-}
   local t0 started read_at work sel n i id plan root reading accounts out rc carves ids
   SIZE_OUT=
   SIZE_WHY=
@@ -914,7 +972,7 @@ size_job() {
   gather_running "$backend" "$task" "$accounts" > "$work/running.json"
 
   out=$(jq -c -n --argjson cfg "$CFG_JSON" --argjson acc "$accounts" --argjson run "$(cat "$work/running.json")" \
-    --argjson now "$started" --arg explicit "$explicit" \
+    --argjson now "$started" --arg explicit "$explicit" --argjson purpose "$purpose" --arg moving "$moving" \
     --argjson req "$(jq -c -n --arg k "$kind" --arg f "$family" --arg e "$eff" --arg m "$model" '{kind: $k, family: $f, effort: $e, model: $m}')" \
     "$JQ_DECIDE" 2>&1)
   rc=$?
@@ -936,36 +994,48 @@ JQ_SIZED='
   running: [.running[] | {task, run, account, kind, family, effort, spent, source, assumed} | with_entries(select(.value != null))],
   sizing_ms: $ms'
 
-# A start sizing could not run for: with no ranking to go by, the first
-# account a standing carve-out names still gets it, with a warning and a
-# record; else nothing is printed and the start goes where it would without
-# the file.
-pick_unsized() {  # <why> <task> <kind> <model> <family> <effort> <backend> <explicit>
-  local account='' why
-  [ -n "$8" ] || account=$(carved_accounts "$7" true | head -1)
+# A start sizing could not run for: with no ranking to go by, a purpose's
+# start still goes to its account, and otherwise the first candidate
+# (<accounts-filter>) a standing carve-out names still gets it, with a
+# warning and a record; else nothing is printed and the start goes where it
+# would without the file.
+pick_unsized() {  # <why> <task> <kind> <model> <family> <effort> <backend> <explicit> <accounts-filter> <purpose-json> <moving-from>
+  local account='' why decision=start purpose=''
+  if [ "${10}" != null ]; then
+    account=$(printf '%s' "${10}" | jq -r '.account')
+    purpose=$(printf '%s' "${10}" | jq -r '.name')
+    decision=purpose
+    why="$(printf '%s' "${10}" | jq -r '"for \(.name): \(.account) (his words \(.said): \"\(.words)\")"'); sizing skipped ($1), so starting there with a warning"
+  elif [ -z "$8" ]; then
+    account=$(carved_accounts "$7" "$9" | head -1)
+    why="carve-out $account puts it first (bin/fm-reset-carve-out.sh list); sizing skipped ($1), so starting there with a warning"
+  fi
   if [ -z "$account" ]; then
     printf 'warning: worker sizing skipped: %s\n' "$1" >&2
     return 0
   fi
-  why="carve-out $account puts it first (bin/fm-reset-carve-out.sh list); sizing skipped ($1), so starting there with a warning"
-  printf 'sizing: start %s - %s\n' "$account" "$why" >&2
+  printf 'sizing: %s %s - %s\n' "$([ -n "${11}" ] && echo move || echo start)" "$account" "$why" >&2
   append_record "$(jq -cn --argjson ts "$(now)" --arg task "$2" --arg kind "$3" --arg model "$4" --arg family "$5" \
-    --arg effort "$6" --arg backend "$7" --arg account "$account" --arg why "$why" '
-    {event: "start", ts: $ts, task: $task, kind: $kind, model: $model, family: $family, effort: $effort, backend: $backend,
-     decision: "start", account: $account, why: $why, weekly: null, warning: true, skipped: true, at: null, estimate: null, lines: 1}')" ||
+    --arg effort "$6" --arg backend "$7" --arg account "$account" --arg why "$why" --arg moving "${11}" \
+    --arg decision "$decision" --arg purpose "$purpose" '
+    {event: (if $moving == "" then "start" else "move" end), ts: $ts, task: $task, kind: $kind, model: $model, family: $family,
+     effort: $effort, backend: $backend, decision: $decision, account: $account, why: $why,
+     purpose: (if $purpose == "" then null else $purpose end), moving_from: (if $moving == "" then null else $moving end),
+     weekly: null, warning: true, skipped: true, at: null, estimate: null, lines: 1}')" ||
     echo "warning: could not append the worker sizing record to $RECORDS" >&2
   printf '%s\n' "$account"
 }
 
 cmd_pick() {
-  local task='' kind='' model='' effort='' backend='' explicit=''
+  local task='' kind='' model='' effort='' backend='' explicit='' purpose_name='' moving=''
   while [ "$#" -gt 0 ]; do
     case "$1" in
-      --task|--kind|--model|--effort|--backend|--account)
+      --task|--kind|--model|--effort|--backend|--account|--for|--moving-from)
         [ "$#" -ge 2 ] || die "$1 needs a value"
         case "$1" in
           --task) task=$2 ;; --kind) kind=$2 ;; --model) model=$2 ;;
           --effort) effort=$2 ;; --backend) backend=$2 ;; --account) explicit=$2 ;;
+          --for) purpose_name=$2 ;; --moving-from) moving=$2 ;;
         esac
         shift 2 ;;
       *) die "unexpected argument: $1" ;;
@@ -973,10 +1043,18 @@ cmd_pick() {
   done
   [ -n "$task" ] && [ -n "$backend" ] || die "pick needs --task and --backend"
   case "$kind" in ship|scout) ;; *) die "--kind must be ship or scout" ;; esac
-  [ -f "$CONFIG_FILE" ] || return 0
+  [ "$(printf '%s' "${explicit:+a}${purpose_name:+f}${moving:+m}" | wc -c | tr -d ' ')" -le 1 ] ||
+    die "--account, --for and --moving-from are separate choices; give at most one"
+  if [ ! -f "$CONFIG_FILE" ]; then
+    [ -z "$purpose_name" ] || die "--for needs $CONFIG_FILE, whose purposes name each one's account"
+    [ -z "$moving" ] || die "--moving-from needs $CONFIG_FILE to pick the account to move to"
+    return 0
+  fi
   command -v jq >/dev/null 2>&1 || { echo "warning: worker sizing skipped: jq is not installed" >&2; return 0; }
-  local family eff ts decision account lines rc=0
+  local family eff ts decision account lines rc=0 purpose=null filter=true
   load_config
+  [ -z "$purpose_name" ] || purpose=$(purpose_of "$purpose_name") || exit 2
+  [ -z "$moving" ] || filter=".id != $(jq -cn --arg m "$moving" '$m')"
   family=$(family_of "$model")
   eff=$(effort_of "$effort")
   mkdir -p "$(dirname "$LOCK")"
@@ -985,12 +1063,12 @@ cmd_pick() {
   local skipped=''
   if ! fm_lock_acquire_wait_max "$LOCK" 120; then
     skipped="another start held the sizing lock for 120 s"
-  elif ! size_job "$backend" "$task" "$kind" "$model" "$family" "$eff" "$explicit" true; then
+  elif ! size_job "$backend" "$task" "$kind" "$model" "$family" "$eff" "$explicit" "$filter" "$purpose" "$moving"; then
     fm_lock_release "$LOCK"
     skipped=$SIZE_WHY
   fi
   if [ -n "$skipped" ]; then
-    pick_unsized "$skipped" "$task" "$kind" "$model" "$family" "$eff" "$backend" "$explicit"
+    pick_unsized "$skipped" "$task" "$kind" "$model" "$family" "$eff" "$backend" "$explicit" "$filter" "$purpose" "$moving"
     return 0
   fi
   lines=$(printf '%s' "$SIZE_OUT" | jq -r '.lines[]')
@@ -999,25 +1077,32 @@ cmd_pick() {
   account=$(printf '%s' "$SIZE_OUT" | jq -r '.decision.account // empty')
   ts=$(now)
   local event=start at=''
+  [ -z "$moving" ] || event=move
   if [ "$decision" = queue ]; then
-    event=queue
+    [ -n "$moving" ] || event=queue
     at=$(printf '%s' "$SIZE_OUT" | jq -r '.decision.at')
   fi
   append_record "$(printf '%s' "$SIZE_OUT" | jq -c --arg event "$event" --argjson ts "$ts" --arg task "$task" --arg kind "$kind" \
-    --arg model "$model" --arg family "$family" --arg effort "$eff" --arg backend "$backend" \
+    --arg model "$model" --arg family "$family" --arg effort "$eff" --arg backend "$backend" --arg moving "$moving" \
     --argjson ms "$SIZE_MS" --argjson nlines "$(printf '%s\n' "$lines" | wc -l | tr -d ' ')" '
     {event: $event, ts: $ts, task: $task, kind: $kind, model: $model, family: $family, effort: $effort, backend: $backend,
      decision: .decision.decision, account: .decision.account, why: .decision.why, weekly: (.decision.weekly // null),
+     purpose: (.decision.purpose // null), moving_from: (if $moving == "" then null else $moving end),
      warning: (.decision.warning // false),
      last_known: (.decision.account as $a | any(.accounts[]; .id == $a and .reading.trust == "last-known")),
      at: (.decision.at // null), estimate: .estimate,
      '"$JQ_SIZED"', lines: $nlines}')" ||
     echo "warning: could not append the worker sizing record to $RECORDS" >&2
-  if [ "$decision" = queue ]; then
+  if [ "$decision" = queue ] && [ -n "$moving" ]; then
+    # A move is not a start to retry: nothing is queued, and the caller escalates.
+    rc=$QUEUED_EXIT
+  elif [ "$decision" = queue ]; then
     mkdir -p "$QUEUE_DIR"
     printf 'at=%s\naccount=%s\nqueued=%s\nkind=%s\nmodel=%s\neffort=%s\n' "$at" "$account" "$ts" "$kind" "$model" "$eff" > "$QUEUE_DIR/$task"
     ensure_check_script || echo "warning: could not write or register $CHECK_SCRIPT; retry the start by hand" >&2
     rc=$QUEUED_EXIT
+  elif [ -n "$moving" ]; then
+    printf '%s\n' "$account"
   else
     rm -f -- "${QUEUE_DIR:?}/${task:?}"
     printf '%s\n' "$account"
@@ -1239,6 +1324,88 @@ cmd_pipeline() {
   return 0
 }
 
+# --- headless -----------------------------------------------------------------------
+
+cmd_headless() {
+  local model='' effort='' purpose_name=''
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --model|--effort|--for)
+        [ "$#" -ge 2 ] || die "$1 needs a value"
+        case "$1" in --model) model=$2 ;; --effort) effort=$2 ;; --for) purpose_name=$2 ;; esac
+        shift 2 ;;
+      *) die "unexpected argument: $1" ;;
+    esac
+  done
+  [ -f "$CONFIG_FILE" ] || { echo "error: no $CONFIG_FILE, so no account names a launcher" >&2; return 1; }
+  command -v jq >/dev/null 2>&1 || { echo "error: jq is not installed, so no launcher can be picked" >&2; return 1; }
+  load_config
+  [ "$(cfg '[.accounts[] | select(.pipeline_launcher)] | length')" -gt 0 ] ||
+    { echo "error: no account in $CONFIG_FILE names a pipeline_launcher" >&2; return 1; }
+  local family eff account='' why='' launcher sized=0 locked=0 purpose=null decision
+  family=$(family_of "$model")
+  eff=$(effort_of "$effort")
+  if [ -n "$purpose_name" ]; then
+    purpose=$(purpose_of "$purpose_name") || exit 2
+    account=$(printf '%s' "$purpose" | jq -r '.account')
+    why=$(printf '%s' "$purpose" | jq -r '"for \(.name): \(.account) (his words \(.said): \"\(.words)\")"')
+    [ -n "$(launcher_of "$account")" ] ||
+      { echo "error: purpose $purpose_name's account $account names no pipeline_launcher in $CONFIG_FILE" >&2; return 1; }
+  else
+    mkdir -p "$(dirname "$LOCK")"
+    # shellcheck source=bin/fm-wake-lib.sh
+    . "$SCRIPT_DIR/fm-wake-lib.sh"
+    if fm_lock_acquire_wait_max "$LOCK" "$PIPELINE_LOCK_SECONDS"; then
+      locked=1
+      if size_job "$(pipeline_backend)" headless scout "${model:-default}" "$family" "$eff" '' '.pipeline_launcher != null'; then
+        sized=1
+      else
+        why=$SIZE_WHY
+      fi
+    else
+      why="another start held the sizing lock for $PIPELINE_LOCK_SECONDS s"
+    fi
+    if [ "$sized" = 1 ]; then
+      # One line per account; the headless decision line below replaces pick's.
+      printf '%s' "$SIZE_OUT" | jq -r '.lines[0:(.ranked | length)][]' >&2
+      decision=$(printf '%s' "$SIZE_OUT" | jq -r '.decision.decision')
+      if [ "$decision" = queue ]; then
+        # A headless run is starting now: the highest-ranked account not out.
+        account=$(first_not_out)
+        why="no account fits now and the run is starting now, so the highest-ranked account whose week is not out"
+      else
+        account=$(printf '%s' "$SIZE_OUT" | jq -r '.decision.account')
+        why=$(printf '%s' "$SIZE_OUT" | jq -r '.decision.why')
+      fi
+    fi
+    if [ -z "$account" ]; then
+      if account=$(first_carved "$sized") && [ -n "$account" ]; then
+        why="carve-out $account puts it first (bin/fm-reset-carve-out.sh list); $why"
+      else
+        account=$(cfg '[.accounts[] | select(.pipeline_launcher) | .id] | first')
+        why="$why; so the first account naming a launcher, $account"
+      fi
+    fi
+  fi
+  launcher=$(launcher_of "$account")
+  printf 'sizing: headless %s - %s\n' "$account" "$why" >&2
+  mkdir -p "$STATE/worker-sizing"
+  { if [ "$sized" = 1 ]; then printf '%s' "$SIZE_OUT"; else printf '{}'; fi; } |
+    jq -c --argjson ts "$(now)" --arg account "$account" --arg launcher "$launcher" --arg why "$why" \
+      --arg model "${model:-default}" --arg family "$family" --arg effort "$eff" --argjson purpose "$purpose" --argjson ms "$SIZE_MS" '
+      {event: "headless", ts: $ts, kind: "scout", model: $model, family: $family, effort: $effort,
+       decision: (.decision.decision // (if $purpose != null then "purpose" else null end)), account: $account,
+       launcher: $launcher, why: $why, purpose: ($purpose.name // null), weekly: (.decision.weekly // null),
+       warning: (.decision.warning // false), estimate: (.estimate // null),
+       last_known: any(.accounts[]?; .id == $account and .reading.trust == "last-known")}
+      + (if .class then {'"$JQ_SIZED"'} else {} end)' > "$STATE/worker-sizing/.headless.$$" 2>/dev/null &&
+    append_record "$(cat "$STATE/worker-sizing/.headless.$$")" ||
+    echo "warning: could not append the worker sizing record to $RECORDS" >&2
+  rm -f -- "${STATE:?}/worker-sizing/.headless.$$"
+  [ "$locked" = 0 ] || fm_lock_release "$LOCK"
+  printf '%s\n' "$launcher"
+}
+
 # --- finish -----------------------------------------------------------------------
 
 cmd_finish() {
@@ -1354,7 +1521,9 @@ cmd_report() {
       {cls: "\($s.kind) \($s.family) \($s.effort)", est: $s.class.p90, p75: $s.class.p75, act: ($f.usage.weight // 0),
        found: ($f.usage.found // false), cut: $f.cut_off, minutes: $f.duration_minutes})) as $pairs |
     "worker sizing since \(if $since == 0 then "the first record" else ($since | iso) end):",
-    "  starts \($starts | length) (\($starts | map(select(.decision == "explicit")) | length) explicit, \($starts | map(select(.warning)) | length) on an unmeasured account), queued \($queues | length), finished \($fin | length)",
+    "  starts \($starts | length) (\($starts | map(select(.decision == "explicit")) | length) explicit, \($starts | map(select(.decision == "purpose")) | length) for a purpose, \($starts | map(select(.warning)) | length) on an unmeasured account), queued \($queues | length), finished \($fin | length)",
+    ($r | map(select(.event == "move"))) as $moves |
+    "  moves of a stopped worker \($moves | length) (\($moves | map(select(.decision == "queue")) | length) found no account with room); headless runs \($r | map(select(.event == "headless")) | length)",
     ($r | map(select(.event == "pipeline"))) as $runs |
     "  review runs \($runs | length) picked (\($runs | map(select(.fallback)) | length) fell back, quota unread now)\(if ($runs | length) > 0 then ": " + ($runs | group_by(.account) | map("\(.[0].account) \(length)") | join(", ")) else "" end)",
     ($r | map(select(.sizing_ms != null))) as $sized |
@@ -1443,10 +1612,11 @@ cmd_refit() {
 case "${1-}" in
   pick) shift; cmd_pick "$@" ;;
   pipeline) shift; cmd_pipeline "$@" ;;
+  headless) shift; cmd_headless "$@" ;;
   finish) shift; cmd_finish "$@" ;;
   due) shift; cmd_due "$@" ;;
   report) shift; cmd_report "$@" ;;
   refit) shift; cmd_refit "$@" ;;
   -h|--help|help) usage ;;
-  *) die "usage: fm-size.sh pick|pipeline|finish|due|report|refit (see --help)" ;;
+  *) die "usage: fm-size.sh pick|pipeline|headless|finish|due|report|refit (see --help)" ;;
 esac

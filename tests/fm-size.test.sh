@@ -725,6 +725,153 @@ test_explicit_account_wins_and_is_recorded() {
   pass "firstmate's explicit account wins, and the record keeps whether it fit"
 }
 
+# purpose <name> <account>: the file's purposes give jobs of kind <name> a
+# fixed account, with his words.
+purpose() {
+  jq --arg n "$1" --arg a "$2" '.purposes[$n] = {account: $a, said: "2026-12-05T09:00:00Z", words: "carve outs are artifacts on account1"}' \
+    "$HOME_DIR/config/worker-sizing.json" > "$CASE/c" && mv "$CASE/c" "$HOME_DIR/config/worker-sizing.json"
+}
+PURPOSE_WORDS='(his words 2026-12-05T09:00:00Z: "carve outs are artifacts on account1")'
+
+test_a_purpose_starts_on_its_account() {
+  local out rc
+  new_case purpose
+  sizing_config
+  account "$CASE/a1" 50 300 50 48
+  account "$CASE/a2" - 0 80 24
+  out=$(run_tool pick --task pu-0 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>/dev/null)
+  assert_equals "$CASE/a2" "$out" "with no purpose the higher weekly score wins"
+  purpose shareable-page "$CASE/a1"
+  out=$(run_tool pick --task pu-1 --kind ship --model claude-opus-5-5 --effort high --backend tmux --for shareable-page 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "a purpose's start goes ahead: $(cat "$CASE/err")"
+  assert_equals "$CASE/a1" "$out" "a purpose's start went to the ranking's pick, not its fixed account"
+  assert_contains "$(cat "$CASE/err")" "sizing: start $CASE/a1 - for shareable-page: $CASE/a1 $PURPOSE_WORDS; it fits" "the decision names the purpose and his words"
+  [ "$(last_record | jq -r '[.event, .decision, .purpose, .account] | join(" ")')" = "start purpose shareable-page $CASE/a1" ] ||
+    fail "the record keeps the purpose: $(last_record | jq -c '{event, decision, purpose, account}')"
+  # It still starts there when it does not fit, and a carve-out elsewhere does not take it.
+  account "$CASE/a1" 12 90 50 48
+  carve a2 takes-every-job
+  out=$(run_tool pick --task pu-2 --kind ship --model claude-opus-5-5 --effort high --backend tmux --for shareable-page 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "a purpose's start goes ahead though it does not fit: $(cat "$CASE/err")"
+  assert_equals "$CASE/a1" "$out" "a carve-out or the fit check moved a purpose's start"
+  assert_contains "$(cat "$CASE/err")" "$PURPOSE_WORDS; it does not fit, starting there anyway" "the decision says it does not fit"
+  rm -f "$HOME_DIR/config/reset-carve-outs"
+  # Sizing that cannot run still starts it on its account.
+  out=$(RUN_TMPDIR="$CASE/no-such-folder" run_tool pick --task pu-3 --kind ship --model claude-opus-5-5 --effort high --backend tmux --for shareable-page 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "an unsized purpose start goes ahead"
+  assert_equals "$CASE/a1" "$out" "with sizing skipped a purpose's start lost its account"
+  [ "$(last_record | jq -r '[.decision, .purpose, .skipped] | join(" ")')" = "purpose shareable-page true" ] || fail "the skipped record keeps the purpose: $(last_record)"
+  out=$(pick pu-4 --for nope); rc=$?
+  expect_code 2 "$rc" "an unknown purpose is an error"
+  assert_contains "$out" "no purpose 'nope' in $HOME_DIR/config/worker-sizing.json (it names: shareable-page)" "the error names the purposes the file has"
+  out=$(pick pu-5 --for shareable-page --account "$CASE/a2"); rc=$?
+  expect_code 2 "$rc" "--for beside --account is an error"
+  purpose other "$CASE/a9"
+  out=$(pick pu-6); rc=$?
+  expect_code 2 "$rc" "a purpose naming an account the file lacks is an error"
+  assert_contains "$out" "purpose other names an account the file does not list" "the error names the purpose"
+  pass "a purpose's start goes to its fixed account, fit or not, carve-outs or not, and the decision and record carry his words"
+}
+
+test_a_move_never_returns_to_the_stopped_account_or_queues() {
+  local out rc
+  new_case move
+  sizing_config
+  account "$CASE/a1" 50 300 50 48
+  account "$CASE/a2" - 0 80 24
+  out=$(run_tool pick --task mv-1 --kind ship --model claude-opus-5-5 --effort high --backend tmux --moving-from "$CASE/a2" 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "a move is sized: $(cat "$CASE/err")"
+  assert_equals "$CASE/a1" "$out" "a move went back to the account it stopped on"
+  assert_contains "$(cat "$CASE/err")" "sizing: move $CASE/a1 - fits; highest weekly score" "the line says it is a move"
+  assert_not_contains "$(cat "$CASE/err")" "sizing: $CASE/a2" "the stopped account was a candidate"
+  [ "$(last_record | jq -r '[.event, .decision, .account, .moving_from] | join(" ")')" = "move start $CASE/a1 $CASE/a2" ] ||
+    fail "the move is recorded as a move: $(last_record | jq -c '{event, decision, account, moving_from}')"
+  account "$CASE/a1" 5 300 50 48
+  out=$(run_tool pick --task mv-2 --kind ship --model claude-opus-5-5 --effort high --backend tmux --moving-from "$CASE/a2" 2>"$CASE/err"); rc=$?
+  expect_code 76 "$rc" "a move with no room names no account"
+  assert_equals "" "$out" "a move with no room printed an account"
+  assert_contains "$(cat "$CASE/err")" "sizing: not moved off $CASE/a2 - no account fits now; soonest fit after a reset; $CASE/a1 at " "the line names the soonest reset"
+  assert_absent "$HOME_DIR/state/worker-sizing/queue/mv-2" "a move was queued as a start"
+  assert_absent "$HOME_DIR/state/worker-sizing-retry.check.sh" "a move registered the start retry"
+  [ "$(last_record | jq -r '[.event, .decision] | join(" ")')" = "move queue" ] || fail "the failed move is recorded: $(last_record | jq -c '{event, decision}')"
+  out=$(pick mv-3 --moving-from "$CASE/a2" --account "$CASE/a1"); rc=$?
+  expect_code 2 "$rc" "--moving-from beside --account is an error"
+  pass "a move is sized on every account but the one it stopped on, and one with no room is reported, never queued"
+}
+
+test_a_headless_run_goes_where_a_worker_would_start() {
+  local out rc
+  pipeline_case headless
+  account "$CASE/a1" 90 300 90 48
+  account "$CASE/a2" - 0 30 24
+  out=$(run_tool headless 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "a headless run gets a launcher: $(cat "$CASE/err")"
+  assert_equals "$CASE/launch-a1" "$out" "the launcher is the highest-scoring fitting account's"
+  assert_contains "$(cat "$CASE/err")" "sizing: headless $CASE/a1 - fits; highest weekly score of the accounts that fit" "the line says why"
+  [ "$(last_record | jq -r '[.event, .account, .launcher, .class.kind] | join(" ")')" = "headless $CASE/a1 $CASE/launch-a1 ship" ] ||
+    fail "the headless pick is recorded: $(last_record | jq -c '{event, account, launcher, class}')"
+  # A carve-out that takes every job takes a headless run that does not fit.
+  account "$CASE/a2" - 0 2 24
+  carve a2 takes-every-job
+  out=$(run_tool headless --model claude-opus-5-5 --effort high 2>"$CASE/err")
+  assert_equals "$CASE/launch-a2" "$out" "a headless run ignored the standing carve-out: $(cat "$CASE/err")"
+  assert_contains "$(cat "$CASE/err")" "sizing: headless $CASE/a2 - carve-out $CASE/a2: takes every job, fit or not" "the line names the carve-out"
+  rm -f "$HOME_DIR/config/reset-carve-outs"
+  # Nothing fits and the run cannot wait: the highest-ranked account whose week is not out.
+  account "$CASE/a1" 5 300 90 48
+  out=$(run_tool headless 2>"$CASE/err")
+  assert_equals "$CASE/launch-a1" "$out" "with no fit a headless run landed on an account out of its week: $(cat "$CASE/err")"
+  assert_contains "$(cat "$CASE/err")" "the run is starting now, so the highest-ranked account whose week is not out" "the line says why"
+  purpose shareable-page "$CASE/a2"
+  out=$(run_tool headless --for shareable-page 2>"$CASE/err")
+  assert_equals "$CASE/launch-a2" "$out" "a purpose's headless run went elsewhere"
+  assert_contains "$(cat "$CASE/err")" "sizing: headless $CASE/a2 - for shareable-page: $CASE/a2 $PURPOSE_WORDS" "the line names the purpose and his words"
+  jq '.accounts |= map(del(.pipeline_launcher))' "$HOME_DIR/config/worker-sizing.json" > "$CASE/c" && mv "$CASE/c" "$HOME_DIR/config/worker-sizing.json"
+  out=$(run_tool headless 2>&1); rc=$?
+  expect_code 1 "$rc" "with no launcher named there is nothing to run"
+  assert_contains "$out" "no account in $HOME_DIR/config/worker-sizing.json names a pipeline_launcher" "the error says why"
+  pass "a headless run gets the launcher of the account a worker would start on, carve-outs and purposes first, and never waits"
+}
+
+# The account-two morning of 9 Dec (data/rm-account-two-miss): at 08:07 he
+# said "Hey u should have put them on account2 and apply reset when needed";
+# at 08:21 a new session started and at 08:51 it put two rule manager scouts
+# and their headless trials on account three. Replayed with his words written
+# as a reset carve-out at 08:07, the scouts' starts and the trials' launcher,
+# asked from separate processes with nothing carried between them, both land
+# on account two.
+test_the_account_two_morning_follows_the_field() {
+  local out rc NOW=1796806260 said=1796803620 a
+  new_case account-two
+  T3_FIX="$CASE/t3"
+  sizing_config "[{\"id\":\"claudeThird\",\"plan\":\"big\",\"pipeline_launcher\":\"$CASE/launch-3\"},{\"id\":\"claudeSecond\",\"plan\":\"big\",\"pipeline_launcher\":\"$CASE/launch-2\"},{\"id\":\"claudeAgent\",\"plan\":\"big\",\"pipeline_launcher\":\"$CASE/launch-1\"}]"
+  jq --arg t3 "$T3_FIX" '. + {t3_home: $t3}' "$HOME_DIR/config/worker-sizing.json" > "$CASE/c" && mv "$CASE/c" "$HOME_DIR/config/worker-sizing.json"
+  printf 't3code\n' > "$HOME_DIR/config/backend"
+  # Account two 2% of its week left with one banked reset; account three 93%.
+  account "$CASE/claudeThird" - 0 93 100
+  account "$CASE/claudeSecond" - 0 2 40
+  account "$CASE/claudeAgent" - 0 40 60
+  bank claudeSecond 1
+  # 08:07, the first session: his words become the entry.
+  out=$(env -i HOME="$USER_HOME" PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" FM_CARVE_OUT_NOW="$said" \
+    "$ROOT/bin/fm-reset-carve-out.sh" add claudeSecond --treat takes-every-job \
+    --words "Hey u should have put them on account2 and apply reset when needed" --t3-home "$T3_FIX" 2>&1); rc=$?
+  expect_code 0 "$rc" "the 08:07 entry is written: $out"
+  # 08:51, a later session: each start and the trials' launcher, each its own process.
+  for a in rm-settings-scripting rm-model-release-rules; do
+    out=$(SIZE_NOW=$NOW run_tool pick --task "$a" --kind scout --model claude-opus-5-5 --effort high --backend t3code 2>"$CASE/err"); rc=$?
+    expect_code 0 "$rc" "the 08:51 scout starts: $(cat "$CASE/err")"
+    assert_equals claudeSecond "$out" "scout $a left account two"
+    assert_contains "$(cat "$CASE/err")" "carve-out claudeSecond: takes every job, fit or not (use 1 of 1 resets, 0 used, 1 banked; his words 2026-12-09T08:07:00Z: \"Hey u should have put them on account2 and apply reset when needed\"); it does not fit on its real figures, so a reset is due when it runs out" "the decision carries his 08:07 words"
+  done
+  for a in 1 2; do
+    out=$(SIZE_NOW=$NOW run_tool headless --model claude-opus-5-5 --effort high 2>"$CASE/err"); rc=$?
+    expect_code 0 "$rc" "the trials get a launcher: $(cat "$CASE/err")"
+    assert_equals "$CASE/launch-2" "$out" "headless trial $a left account two"
+  done
+  pass "the account-two morning: his 08:07 words, written as a field, put the 08:51 scouts and their headless trials on account two from a fresh process"
+}
+
 test_a_malformed_config_is_an_error() {
   local out rc
   new_case malformed
@@ -809,7 +956,7 @@ test_finish_report_and_refit() {
   run_tool finish --task never-sized || fail "finish of a task never sized is a quiet no-op"
   [ "$(records | jq -r 'select(.task == "never-sized")' | wc -l | tr -d ' ')" = 0 ] || fail "a task never sized gets no record"
   out=$(run_tool report)
-  assert_contains "$out" "starts 1 (0 explicit, 0 on an unmeasured account), queued 0, finished 1" "the report counts starts and finishes"
+  assert_contains "$out" "starts 1 (0 explicit, 0 for a purpose, 0 on an unmeasured account), queued 0, finished 1" "the report counts starts and finishes"
   assert_contains "$out" "cut off by a usage limit: 1 of 1 finished (ship opus high)" "the report counts cut-offs"
   assert_contains "$out" "ship opus high: 1, 8 / 5, 11 / 11, 1 above" "the report sets the estimate against the actual"
   assert_contains "$out" "sizing step: median" "the report shows the sizing step's own cost"
@@ -906,6 +1053,16 @@ test_spawn_starts_on_the_pick_or_defers() {
   assert_contains "$(printf '%s\n' "$out" | grep '^spawned sz-carved ')" " sizing=\"carve-out $CASE/a1: takes every job, fit or not $(printf '%s' "$CARVED" | tr '"' "'")" \
     "the spawned line's reason names the carve-out that decided the pick first"
   rm -f "$HOME_DIR/config/reset-carve-outs"
+  # A purpose's start goes to its fixed account, and the spawned line says why.
+  purpose shareable-page "$CASE/a2"
+  out=$(spawn_ship sz-page --model claude-opus-5-5 --effort high --for shareable-page); rc=$?
+  expect_code 0 "$rc" "a purpose's start launches: $out"
+  assert_grep "account=$CASE/a2" "$HOME_DIR/state/sz-page.meta" "the worker starts on the purpose's account"
+  assert_contains "$(printf '%s\n' "$out" | grep '^spawned sz-page ')" " sizing=\"for shareable-page: $CASE/a2 $(printf '%s' "$PURPOSE_WORDS" | tr '"' "'")" \
+    "the spawned line's reason names the purpose and his words"
+  out=$(spawn_ship sz-page2 --model claude-opus-5-5 --for shareable-page --account "$CASE/a1"); rc=$?
+  expect_code 1 "$rc" "--for beside --account refuses"
+  assert_contains "$out" "--for picks the account itself" "the refusal says why"
   out=$(spawn_ship sz-t3flag --model claude-opus-5-5 --t3-instance claudeThird); rc=$?
   expect_code 1 "$rc" "--t3-instance refuses on a pane backend"
   assert_contains "$out" "--t3-instance applies only to backend=t3code" "the refusal names the backend"
@@ -914,7 +1071,10 @@ test_spawn_starts_on_the_pick_or_defers() {
   expect_code 0 "$rc" "without the file the spawn is unchanged: $out"
   assert_not_contains "$out" "sizing:" "without the file nothing is sized"
   assert_not_contains "$out" "sizing=" "without the file the spawned line names no sizing reason"
-  pass "fm-spawn starts on the picked account and names why on its spawned line, defers a start with no room, and keeps an explicit choice"
+  out=$(spawn_ship sz-off-page --model claude-opus-5-5 --for shareable-page); rc=$?
+  expect_code 1 "$rc" "--for without the file refuses"
+  assert_contains "$out" "--for needs $HOME_DIR/config/worker-sizing.json" "the refusal names the file"
+  pass "fm-spawn starts on the picked account and names why on its spawned line, defers a start with no room, keeps an explicit choice, and starts a purpose on its account"
 }
 
 test_t3_spawn_instance_rides_the_backend_lookup() {
@@ -1193,6 +1353,10 @@ test_eleven_minute_old_figures_rank_as_last_known
 test_no_account_measured_still_honours_carve_outs
 test_a_start_sizing_cannot_run_for_still_honours_carve_outs
 test_explicit_account_wins_and_is_recorded
+test_a_purpose_starts_on_its_account
+test_a_move_never_returns_to_the_stopped_account_or_queues
+test_a_headless_run_goes_where_a_worker_would_start
+test_the_account_two_morning_follows_the_field
 test_a_malformed_config_is_an_error
 test_t3_accounts_are_instances_with_their_own_login_folders
 test_t3_data_folder_is_the_signed_in_servers

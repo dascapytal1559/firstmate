@@ -2122,6 +2122,48 @@ test_usage_limit_move() {
   pass "fm-usage-limit.sh move: catalog-checked, configured before the message, read back, recorded, then steered; refusals move and send nothing"
 }
 
+# With no --instance the account comes from the captain's account order: a
+# stopped account whose reset carve-out allows a reset is reset instead of
+# left, and otherwise worker sizing picks among the other accounts; nothing
+# moves when no account can be picked.
+test_usage_limit_move_picks_by_the_account_order() {
+  local id out rc thread=mcp:5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b t3h
+  id=$(t3_uid t3limit-pick)
+  make_t3_control_task limit-pick "$id" "$thread" failed
+  t3_world "$(t3_limited_thread_json "$thread")"
+  t3_two_accounts
+  printf 'thread=%s\nrun=run-1\ninstance=claudeAgent\nmodel=claude-sonnet-5\n' "$thread" > "$CTRL_STATE/$id.usage-limit"
+  : > "$LOG"
+  out=$(run_usage_limit move "$id"); rc=$?
+  expect_code 1 "$rc" "with no sizing file there is no account order to pick by"$'\n'"$out"
+  assert_contains "$out" "pass --instance" "the refusal says how to choose by hand"
+  # The stopped account's carve-out allows a reset: that reset is applied instead.
+  t3h="$CASE_DIR/t3h"
+  mkdir -p "$t3h/userdata" "$t3h/caches"
+  printf 'env-fake-1\n' > "$t3h/userdata/environment-id"
+  printf '{"providerInstances":{"claudeAgent":{"driver":"claudeAgent","enabled":true,"config":{"homePath":""}}}}\n' > "$t3h/userdata/settings.json"
+  printf '{"usageLimits":{"resetCredits":{"availableCount":1,"options":[{"kind":"weekly","availableCount":1,"expiresAt":"2099-01-01T00:00:00Z"}]}}}\n' > "$t3h/caches/claudeAgent.json"
+  printf 'claudeAgent use=1/1 treat=takes-every-job stop=banked:0 said=2026-12-09T08:07:00Z words=apply reset when needed\n' > "$CONFIG/reset-carve-outs"
+  out=$(T3CODE_HOME="$t3h" run_usage_limit move "$id"); rc=$?
+  expect_code 5 "$rc" "a stopped account that can apply its reset is not left"$'\n'"$out"
+  assert_contains "$out" "not moved: claudeAgent can apply a banked reset now (yes: claudeAgent takes-every-job" "the refusal names the carve-out"
+  assert_contains "$out" "bin/fm-usage-limit.sh resume claudeAgent" "the refusal names the resume"
+  rm -f "$CONFIG/reset-carve-outs"
+  [ -z "$(t3_fake_calls t3_thread_send)" ] || fail "a refused move must send nothing"
+  assert_not_contains "$(t3_fake_calls t3_thread_configure)" modelSelection "a refused move must not change the binding"
+  # Worker sizing picks among the other accounts (here neither can be
+  # measured, so the first other one, with a warning).
+  printf '{"accounts":[{"id":"claudeAgent","plan":"p"},{"id":"claudeAgent_2","plan":"p"}],"plans":{"p":{"weekly":{"other":0.1}}},"classes":[{"kind":"ship","model":"opus","effort":"high","p75":1,"p90":2,"busy_p90":10}],"t3_home":"%s"}\n' \
+    "$CASE_DIR/no-t3" > "$CONFIG/worker-sizing.json"
+  out=$(run_usage_limit move "$id"); rc=$?
+  expect_code 0 "$rc" "a picked move should succeed"$'\n'"$out"
+  assert_contains "$out" "sizing: move claudeAgent_2" "the sizing line names the move"
+  assert_contains "$(cat "$CTRL_STATE/$id.usage-limit")" "moved_to=claudeAgent_2" "the move is recorded"
+  [ "$(tail -1 "$CTRL_DATA/worker-sizing/records.jsonl" | jq -r '[.event, .account, .moving_from] | join(" ")')" = "move claudeAgent_2 claudeAgent" ] ||
+    fail "the sizing record names the move: $(tail -1 "$CTRL_DATA/worker-sizing/records.jsonl")"
+  pass "fm-usage-limit.sh move with no --instance: a carve-out reset is applied instead, else the account order picks the account"
+}
+
 # A reset account rings every worker still stopped on it, and no other.
 test_usage_limit_resume() {
   local a b c d rc out t1=mcp:1a2b3c4d-5e6f-4a7b-8c8d-9e0f1a2b3c4d t2=mcp:2b3c4d5e-6f7a-4b8c-9d9e-0f1a2b3c4d5e
@@ -4130,4 +4172,5 @@ test_watcher_rings_a_failed_thread
 test_usage_limit_classified
 test_watcher_raises_usage_limit_once
 test_usage_limit_move
+test_usage_limit_move_picks_by_the_account_order
 test_usage_limit_resume

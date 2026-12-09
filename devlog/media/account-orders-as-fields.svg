@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="330" viewBox="0 0 820 330" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="13">
+  <rect width="820" height="330" fill="#ffffff"/>
+  <text x="20" y="30" font-size="17" font-weight="600" fill="#222">Who picks the account, before and after</text>
+  <text x="20" y="62" font-weight="600" fill="#555">Kind of run</text>
+  <text x="300" y="62" font-weight="600" fill="#555">Before: read from the Accounts text</text>
+  <text x="560" y="62" font-weight="600" fill="#555">After: asked of the picker</text>
+  <g>
+    <rect x="20" y="74" width="780" height="46" rx="8" fill="#f4f4f4"/>
+    <text x="34" y="102" fill="#222">A worker starts</text>
+    <text x="300" y="102" fill="#555">picker (already)</text>
+    <text x="560" y="102" font-family="Menlo, monospace" font-size="12" fill="#222">fm-size.sh pick</text>
+  </g>
+  <g>
+    <rect x="20" y="128" width="780" height="46" rx="8" fill="#f6efe2" stroke="#cb9"/>
+    <text x="34" y="156" fill="#222">A headless trial or evaluator</text>
+    <text x="300" y="156" fill="#555">the reader's own pick</text>
+    <rect x="550" y="136" width="240" height="30" rx="6" fill="#e8f4ec" stroke="#8c9"/>
+    <text x="560" y="156" font-family="Menlo, monospace" font-size="12" fill="#222">fm-size.sh headless</text>
+  </g>
+  <g>
+    <rect x="20" y="182" width="780" height="46" rx="8" fill="#f6efe2" stroke="#cb9"/>
+    <text x="34" y="210" fill="#222">A worker stopped by a limit</text>
+    <text x="300" y="210" fill="#555">the reader's own pick</text>
+    <rect x="550" y="190" width="240" height="30" rx="6" fill="#e8f4ec" stroke="#8c9"/>
+    <text x="560" y="210" font-family="Menlo, monospace" font-size="12" fill="#222">fm-usage-limit.sh move</text>
+  </g>
+  <g>
+    <rect x="20" y="236" width="780" height="46" rx="8" fill="#f6efe2" stroke="#cb9"/>
+    <text x="34" y="264" fill="#222">A shareable page</text>
+    <text x="300" y="264" fill="#555">an account named in prose</text>
+    <rect x="550" y="244" width="240" height="30" rx="6" fill="#e8f4ec" stroke="#8c9"/>
+    <text x="560" y="264" font-family="Menlo, monospace" font-size="12" fill="#222">fm-spawn.sh --for</text>
+  </g>
+  <text x="20" y="312" fill="#555">His words for each order now sit in the entry the picker reads: a reset carve-out, or a purpose in the sizing settings.</text>
+</svg>

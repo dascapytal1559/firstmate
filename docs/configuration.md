@@ -2321,8 +2321,20 @@ The file is local, gitignored, and not inherited into secondmate homes.
 | `queue_notice_minutes`, `pending_minutes` | the wait after which the captain hears of a queued start (default 60), and how long a just-picked start is counted before its task record exists (default 15) |
 | `default_model`, `default_effort`, `prices`, `t3_home` | the family and effort a `default` model or effort is sized as (opus, high), per-family list prices per million input and output tokens, and T3's data folder as for the [Fable quota floor](#fable-quota-floor-configfable-quota-floor) |
 | `quota_axi_path` | the quota-axi that computes from T3's readings, when the caller's PATH may lack it, as the no-mistakes daemon's can; default quota-axi on PATH |
+| `purposes` | kinds of job that must run on one fixed account, by name: each `{"account": <one of accounts>, "said": <ISO time>, "words": <the captain's words>}` |
 
-A malformed file, an undefined plan, a missing weekly rate, or the retired `pipeline_account` key refuses the start and names the problem.
+A malformed file, an undefined plan, a missing weekly rate, a purpose with no words or naming an unlisted account, or the retired `pipeline_account` key refuses the start and names the problem.
+
+A purpose holds a standing order about one kind of job in the tool that obeys it, with the captain's words beside it.
+For example, a shareable page can only be shared by the login that published it:
+
+```json
+"purposes": {"shareable-page": {"account": "claudeAgent", "said": "2026-12-05T09:00:00Z", "words": "carve outs are artifacts on account1"}}
+```
+
+`bin/fm-spawn.sh --for <purpose>` starts that job on the purpose's account whether or not it fits and whatever a reset carve-out says; the sizing lines are still printed and the start recorded, and the decision, the record and the spawned line's reason begin `for <purpose>: <account> (his words <said>: "...")`.
+A purpose the file does not name is an error, and `--for` refuses beside `--t3-instance` or `--account`, on a relaunch, and without the file.
+Changing his mind is one edit to the entry.
 
 With [`bin/fm-nm-claude.sh`](../bin/fm-nm-claude.sh) as no-mistakes' `agent_path_override.claude` (in `${NM_HOME:-~/.no-mistakes}/config.yaml`), each review run picks its own account.
 The run's first claude start is sized like a worker, as the `pipeline` class, against the accounts that name a `pipeline_launcher`, and runs claude through the launcher of the account a worker's pick would take, which a standing [reset carve-out](#reset-carve-outs-configreset-carve-outs) decides first.
@@ -2331,6 +2343,10 @@ A review cannot wait, so when no account fits it runs on the account with the hi
 When no quota can be read it goes to the first account with a standing reset carve-out, else stays on the most recent run's pick, and the record says which; outside a run folder it uses that pick without recording one.
 Nothing about this ever stops a review: with no account to name, claude runs as an ordinary launcher would run it.
 Each run's pick is kept in `state/worker-sizing/pipeline/<run>` for a week and recorded as a `pipeline` record in `data/worker-sizing/records.jsonl`.
+
+Any other claude run outside a worker or a review, such as a headless trial or an evaluator firstmate starts itself, takes its launcher from `bin/fm-size.sh headless [--model <model>] [--effort <effort>] [--for <purpose>]`, which prints the `pipeline_launcher` of the account a worker would start on now, so the run goes where the account order says rather than where the reader guesses.
+It is sized as a scout of that model and effort against the accounts that name a launcher, reset carve-outs first; it is starting now, so where a worker would wait it takes the highest-ranked account whose week is not out.
+`--for` takes the purpose's account; each pick is recorded as a `headless` record.
 
 A running review is held on the account its run picked.
 A run with no pick is held on the account whose `pipeline_launcher` is the launcher the no-mistakes config names, which is how a pipeline pinned to one account's launcher is counted.
@@ -2354,6 +2370,7 @@ A queued start exits 76 with nothing leased or launched, so its backlog item sta
 `state/worker-sizing-retry.check.sh`, registered as a watcher check while any start is queued and retired once none is, then wakes firstmate at that time to dispatch it again, and a wait over `queue_notice_minutes` says to tell the captain.
 
 The pick becomes that one start's `--t3-instance` on T3 Code or its `--account` elsewhere; `config/t3code-instances` is never rewritten.
+A worker stopped by a usage limit is moved by the same pick: `bin/fm-usage-limit.sh move <task>` runs `bin/fm-size.sh pick --moving-from <account>`, which sizes the move on every other account, records it as a `move` record, and never queues it ([usage-limit stops](t3code-backend.md#usage-limit-stops)).
 An explicit `--t3-instance <id>` or `--account <entry>` from firstmate is still sized and recorded, and starts there even when it does not fit.
 The spawn's last line ends with the pick's reason, `sizing="<why>"`, taken from that start's record, so a reader that keeps only that line still sees why the account was chosen.
 `--t3-instance` also works without the file, for one start on another T3 instance, and is recorded as `t3_instance=` in the task record.

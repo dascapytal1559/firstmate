@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Spawn a direct report: a crewmate in a treehouse or Orca worktree, or a
 # secondmate in its isolated firstmate home.
-# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--branch-prefix <prefix>] [--base-branch <branch>] [--closes <issue>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--fable-floor-override <reason>] [--hermes-profile <name>] [--account <entry>] [--t3-instance <id>] [--backend <name>] [--herdr-resume-lock-wait] [--upkeep|--journal|--incident] [--start-by <HH:MM|UTC ISO>] [--upstream-sync] [--nightly-review]
-#        fm-spawn.sh <task-id> <project-dir> --scout [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--fable-floor-override <reason>] [--hermes-profile <name>] [--account <entry>] [--t3-instance <id>] [--backend <name>] [--herdr-resume-lock-wait] [--upkeep|--journal|--incident] [--start-by <HH:MM|UTC ISO>]
+# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--branch-prefix <prefix>] [--base-branch <branch>] [--closes <issue>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--fable-floor-override <reason>] [--hermes-profile <name>] [--account <entry>] [--t3-instance <id>] [--for <purpose>] [--backend <name>] [--herdr-resume-lock-wait] [--upkeep|--journal|--incident] [--start-by <HH:MM|UTC ISO>] [--upstream-sync] [--nightly-review]
+#        fm-spawn.sh <task-id> <project-dir> --scout [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--fable-floor-override <reason>] [--hermes-profile <name>] [--account <entry>] [--t3-instance <id>] [--for <purpose>] [--backend <name>] [--herdr-resume-lock-wait] [--upkeep|--journal|--incident] [--start-by <HH:MM|UTC ISO>]
 #        fm-spawn.sh <task-id> [<firstmate-home>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] --secondmate
 #   --mode and --yolo are this task's delivery contract, REQUIRED for every ship
 #   spawn and refused on --scout and --secondmate spawns. Firstmate resolves both
@@ -570,7 +570,11 @@
 #   bin/fm-size.sh has arranged the wake that retries it. --t3-instance alone
 #   (sizing off) starts on that T3 provider instance for this one start; it is
 #   recorded as t3_instance= and refused on another backend, a relaunch, or a
-#   secondmate. docs/configuration.md "Worker sizing" owns the contract.
+#   secondmate. --for <purpose> (sizing on, a Claude ship or scout) starts it
+#   on the account the file's purposes name for that kind of job, with the
+#   captain's words in the reason; it refuses beside --t3-instance or
+#   --account, on a relaunch or a secondmate, and without the file.
+#   docs/configuration.md "Worker sizing" owns the contract.
 # Per-secondmate omp profile (config/secondmate-accounts/<id>/omp-profile):
 #   Opt-in, and read only for a local secondmate's own omp agent;
 #   bin/fm-omp-profile-lib.sh owns the file and its refusals. A pinned launch
@@ -1150,6 +1154,8 @@ ACCOUNT_ARG=
 ACCOUNT_SET=0
 T3_INSTANCE_ARG=
 T3_INSTANCE_SET=0
+FOR_ARG=
+FOR_SET=0
 # The usage label this start was given (--upkeep, --journal, --incident) and
 # every label flag seen, for the exclusivity check.
 SPAWN_LABEL=
@@ -1239,6 +1245,10 @@ for a in "$@"; do
     t3-instance)
       T3_INSTANCE_ARG=$a
       T3_INSTANCE_SET=1
+      ;;
+    for)
+      FOR_ARG=$a
+      FOR_SET=1
       ;;
     start-by)
       START_BY_ARG=$a
@@ -1338,6 +1348,11 @@ for a in "$@"; do
     T3_INSTANCE_ARG=${a#--t3-instance=}
     T3_INSTANCE_SET=1
     ;;
+  --for) want_value=for ;;
+  --for=*)
+    FOR_ARG=${a#--for=}
+    FOR_SET=1
+    ;;
   --start-by) want_value="start-by" ;;
   --start-by=*)
     START_BY_ARG=${a#--start-by=}
@@ -1427,6 +1442,16 @@ if [ "$T3_INSTANCE_SET" -eq 1 ]; then
     echo 'error: --t3-instance applies to ship and scout starts; a secondmate runs on its home'"'"'s own mapping' >&2
     exit 1
   }
+fi
+# --for names the kind of job whose account the worker sizing file fixes; the
+# rest is checked once the harness and backend are resolved.
+if [ "$FOR_SET" -eq 1 ]; then
+  case "$FOR_ARG" in
+    ''|*[!a-z0-9-]*) echo 'error: --for requires a purpose name from config/worker-sizing.json (lowercase letters, digits or -)' >&2; exit 1 ;;
+  esac
+  [ "$KIND" != secondmate ] || { echo 'error: --for applies to ship and scout starts, not a secondmate' >&2; exit 1; }
+  [ "$T3_INSTANCE_SET" -eq 0 ] && [ "$ACCOUNT_SET" -eq 0 ] ||
+    { echo 'error: --for picks the account itself; give it without --t3-instance or --account' >&2; exit 1; }
 fi
 # A usage label is the birth of a fresh ship or scout thread, and one thread
 # is born as only one of them (header).
@@ -2489,6 +2514,7 @@ if [ "${#POS[@]}" -gt 0 ] && [ "${POS[0]}" != "$idpart" ] && case "$idpart" in *
   [ -z "$SPAWN_LABEL" ] || shared_args+=("--$SPAWN_LABEL")
   [ "$ACCOUNT_SET" -eq 0 ] || shared_args+=(--account "$ACCOUNT_ARG")
   [ "$T3_INSTANCE_SET" -eq 0 ] || shared_args+=(--t3-instance "$T3_INSTANCE_ARG")
+  [ "$FOR_SET" -eq 0 ] || shared_args+=(--for "$FOR_ARG")
   [ "$START_BY_SET" -eq 0 ] || shared_args+=(--start-by "$START_BY_ARG")
   [ "$UPSTREAM_SYNC" -eq 0 ] || shared_args+=(--upstream-sync)
   [ "$NIGHTLY_REVIEW" -eq 0 ] || shared_args+=(--nightly-review)
@@ -3921,6 +3947,12 @@ if [ "$T3_INSTANCE_SET" -eq 1 ]; then
   [ "$BACKEND" = t3code ] || { echo "error: --t3-instance applies only to backend=t3code, not $BACKEND; on a pane backend name the account with --account" >&2; exit 1; }
   [ "$RELAUNCH" -eq 0 ] || { echo "error: --t3-instance applies to a fresh start; a relaunch keeps its thread's instance" >&2; exit 1; }
 fi
+if [ "$FOR_SET" -eq 1 ]; then
+  [ "$RELAUNCH" -eq 0 ] || { echo "error: --for applies to a fresh start; a relaunch keeps its account" >&2; exit 1; }
+  [ "$HARNESS" = claude ] || { echo "error: --for picks a Claude account; this start runs harness $HARNESS" >&2; exit 1; }
+  [ -f "$CONFIG/worker-sizing.json" ] ||
+    { echo "error: --for needs $CONFIG/worker-sizing.json, whose purposes name each one's account (docs/configuration.md \"Worker sizing\")" >&2; exit 1; }
+fi
 # Worker sizing (header above): before the account is resolved, so the pick
 # becomes this start's --t3-instance on T3 Code or its --account elsewhere.
 SIZING_WHY=
@@ -3934,7 +3966,7 @@ if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ "$HARNESS" = claude ]
   sizing_rc=0
   sizing_pick=$(FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_DATA_OVERRIDE=$DATA FM_CONFIG_OVERRIDE=$CONFIG \
     "$SCRIPT_DIR/fm-size.sh" pick --task "$ID" --kind "$KIND" --model "${MODEL:-default}" --effort "${EFFORT:-default}" \
-    --backend "$BACKEND" ${sizing_explicit:+--account "$sizing_explicit"} </dev/null) || sizing_rc=$?
+    --backend "$BACKEND" ${sizing_explicit:+--account "$sizing_explicit"} ${FOR_ARG:+--for "$FOR_ARG"} </dev/null) || sizing_rc=$?
   case "$sizing_rc" in
     0) ;;
     "$SPAWN_SIZING_QUEUED_EXIT")

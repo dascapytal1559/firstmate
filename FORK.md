@@ -188,8 +188,9 @@ Now a stopped thread takes a steer like any other, since T3 Code continues the s
 The watcher reads why the run failed, using T3's typed failure fields when it has them and otherwise the run's "Usage limit reached" error and Claude's limit notice, and raises one notification per stopped run naming the account, the limit, and its reset time.
 That notification goes to FirstMate itself, never only to the supervision session, and the stuck-worker playbook and the supervision session's instructions both say a usage-limit stop is acted on or escalated, never filed as routine.
 FirstMate moves the worker at once with `bin/fm-usage-limit.sh move`, which checks the other account offers the same model and effort, rebinds the thread there, reads the binding back, records the move, and sends the continuation through the ordinary steer.
-Which account to move to stays FirstMate's choice under the captain's account rules, and a moved worker finishes where it is; only new work goes back.
-When the captain says an account was reset early, `bin/fm-usage-limit.sh resume <account>` rings every worker still stopped on it; nothing detects such a reset on its own.
+The account comes from the captain's account order, not from FirstMate's memory of it: worker sizing picks among the other accounts as for a new start, and an account whose [reset carve-out](docs/configuration.md#reset-carve-outs-configreset-carve-outs) allows a reset is reset instead of left; FirstMate names another account, such as Codex, only as its own explicit choice.
+A moved worker finishes where it is; only new work goes back.
+When an account was reset early, by the captain or by FirstMate under a carve-out, `bin/fm-usage-limit.sh resume <account>` rings every worker still stopped on it; nothing detects such a reset on its own.
 T3 Code's own "Resume after usage limits" setting stays the backstop for the natural reset, when no account has room or FirstMate itself was down.
 Moving across accounts hands the conversation over trimmed, so a worker deep in an investigation can lose some of its thread; its brief, status, and files are untouched.
 Outside contributors' open upstream PRs head the same way by relaunching a fresh worker on another profile; moving the same T3 Code thread without losing its conversation is this fork's.
@@ -642,6 +643,7 @@ Among the accounts where it fits, the pick is the highest weekly score ([ranking
 When no account has room, the start waits for the soonest reset where it fits and FirstMate is woken then; a wait over about an hour is reported to the captain.
 The sizing is a script inside the start, printing one short line per account, so it costs FirstMate almost nothing however many workers start in a day.
 Review runs follow the same rule: the review pipeline starts claude through a launcher that sizes each run at its first start and keeps that account for the whole run, so reviews follow the pace through the week instead of sitting on one configured account.
+FirstMate's own one-off claude runs outside a worker, such as headless trials, ask the same sizing for their launcher (`bin/fm-size.sh headless`), and a kind of job that only one account can do, such as a shareable page only the publishing login can share, is a named purpose in the file with the captain's words, started with `--for`.
 Upstream no-mistakes routes a run between agents by quota (claude or codex), not between several accounts of one agent, so the per-run account pick is this fork's.
 Every start and every cleanup is recorded, and `bin/fm-size.sh report` and `refit` show how estimates compared with what workers actually spent and update the cost table from that data.
 The multi-account list and measuring each account are upstream's, with an optional mid-task quota watch, but upstream leaves account eligibility to FirstMate's judgement, with quota-axi as data only; deterministic sizing, and ranking inside it on T3 Code too, are this fork's.
