@@ -81,12 +81,14 @@
 #     its wake lines keep the arm's eight-line cap. A "supervision-host stood
 #     down:" close exits 0 silently, and a host that died without a close is
 #     retried instead of being judged by the healthy-watcher predicate
-#     (docs/supervision-host.md). A "supervision-host: branch-outcome:"
-#     hand-back still needs main after the supervision need vanished, because
-#     the handled turn that recorded its captain outcomes is often the one
+#     (docs/supervision-host.md). A hand-back that carries outcomes - a
+#     "supervision-host: branch-outcome:" line, or the "supervision-host:
+#     outcome ..." lines (including the outcome lookup failure) of a captain
+#     return during an away turn - still needs main after the supervision need
+#     vanished, because the turn that recorded those outcomes is often the one
 #     that cleaned up the last task. On a home that opted out nothing below
 #     changes.
-#   - Translation: while supervision is still needed (or a branch-outcome
+#   - Translation: while supervision is still needed (or an outcome
 #     hand-back needs main, above) and AFK remains inactive,
 #     an actionable arm close (signal:/stale:/check:/heartbeat) prints one
 #     rewake banner to stderr and exits 2, which wakes Claude even while idle
@@ -277,11 +279,11 @@ need_supervision() {
 need_supervision || exit 0
 
 # After the arm: main is needed while supervision is, or when the host handed
-# back captain outcomes (header "Supervision host").
+# back outcomes for main to act on or relay (header "Supervision host").
 need_main() {
   need_supervision && return 0
   [ "${HOST_MODE:-0}" -eq 1 ] && [ -n "${OUT:-}" ] \
-    && grep -q '^supervision-host: branch-outcome:' "$OUT" 2>/dev/null
+    && grep -Eq '^supervision-host: (branch-outcome:|outcome )' "$OUT" 2>/dev/null
 }
 
 # --- stale session-lock recovery ---------------------------------------------

@@ -37,7 +37,10 @@
 # word in each entry's reason: his words and the date he gave them, for
 # example reason = "8 Dec 2026, captain: 'ignore it until the fix ships'". An
 # entry with no reason, or an empty one, is not his word: the whole scan stops
-# and is reported as failed rather than run with an unapproved exception.
+# and is reported as failed rather than run with an unapproved exception. So
+# does the inline form (IgnoredVulns = [...] or PackageOverrides = [...]),
+# which osv-scanner reads the same way but which carries no entry of its own
+# to hold the reason: every exception is its own [[...]] entry.
 #
 # What it writes, for each package version with findings not logged before:
 #   - one security-log row (bin/fm-security-log-lib.sh), kind "malware" when
@@ -134,10 +137,15 @@ EXCEPTIONS="$CONFIG/osv-scanner.toml"
 if [ -f "$EXCEPTIONS" ]; then
   unapproved=$(awk '
     function close_entry() { if (open && !reason) print header; open = 0 }
-    /^[ \t]*\[/ { close_entry(); header = $0; sub(/^[ \t]+/, "", header); open = 1; reason = 0; next }
-    /^[ \t]*reason[ \t]*=[ \t]*"[^"]*[^" \t][^"]*"/ || /^[ \t]*reason[ \t]*=[ \t]*\047[^\047]*[^\047 \t][^\047]*\047/ { reason = 1 }
+    tolower($0) ~ /^[ \t]*["\047]?(ignoredvulns|packageoverrides)["\047]?[ \t]*=/ { line = $0; sub(/^[ \t]+/, "", line); print line; exit }
+    /^[ \t]*\[/ {
+      name = tolower($0); gsub(/[][ \t"\047]/, "", name); sub(/#.*/, "", name)
+      if (open && $0 ~ /^[ \t]*\[[^[]/ && index(name, kind ".") == 1) { nested = 1; next }
+      close_entry(); header = $0; sub(/^[ \t]+/, "", header); kind = name; open = 1; reason = 0; nested = 0; next
+    }
+    !nested && (/^[ \t]*reason[ \t]*=[ \t]*"[^"]*[^" \t][^"]*"/ || /^[ \t]*reason[ \t]*=[ \t]*\047[^\047]*[^\047 \t][^\047]*\047/) { reason = 1 }
     END { close_entry() }' "$EXCEPTIONS" | head -n 1)
-  [ -z "$unapproved" ] || fail all "$EXCEPTIONS has an exception ($unapproved) with no reason recording the captain's word"
+  [ -z "$unapproved" ] || fail all "$EXCEPTIONS has an exception ($unapproved) with no reason recording the captain's word in its own [[IgnoredVulns]] or [[PackageOverrides]] entry"
 else
   EXCEPTIONS="$WORK/no-exceptions.toml"
   : > "$EXCEPTIONS"

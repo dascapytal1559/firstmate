@@ -32,7 +32,8 @@ cat > "$FAKEBIN/osv-scanner" <<'SH'
 # Fixture osv-scanner: records its arguments, then answers for the project the
 # first lockfile belongs to from $FAKE_OSV_DIR/<project>.json (exit 1) or with
 # no findings (exit 0); <project>.exit overrides the exit status. Like the real
-# scanner, it drops a finding whose id the config lists under IgnoredVulns: the
+# scanner, it drops a finding whose id the config lists under IgnoredVulns, as
+# [[IgnoredVulns]] entries or the inline IgnoredVulns = [...] form: the
 # --config file when one is given, else an osv-scanner.toml beside the lockfile.
 printf '%s\n' "$*" >> "$FAKE_OSV_LOG"
 first= config=
@@ -50,7 +51,15 @@ if [ -f "$FAKE_OSV_DIR/$project.exit" ]; then
   exit "$(cat "$FAKE_OSV_DIR/$project.exit")"
 fi
 if [ -f "$FAKE_OSV_DIR/$project.json" ]; then
-  ignored=$(sed -n 's/^id *= *"\(.*\)"$/\1/p' "$config" 2>/dev/null | jq -Rsc 'split("\n") | map(select(. != ""))')
+  ignored=$(awk '
+    /^[ \t]*\[/ { section = $0; next }
+    { line = $0 }
+    (section ~ /^[ \t]*\[\[IgnoredVulns\]\]/ && line ~ /^[ \t]*id[ \t]*=/) || line ~ /^[ \t]*IgnoredVulns[ \t]*=/ {
+      while (match(line, /id[ \t]*=[ \t]*"[^"]*"/)) {
+        id = substr(line, RSTART, RLENGTH); sub(/^id[ \t]*=[ \t]*"/, "", id); sub(/"$/, "", id); print id
+        line = substr(line, RSTART + RLENGTH)
+      }
+    }' "$config" 2>/dev/null | jq -Rsc 'split("\n") | map(select(. != ""))')
   jq -c --argjson ig "${ignored:-[]}" '.results[].packages |= map(.groups |= map(select(any(.ids[]; . as $i | $ig | index($i)) | not)) | select(.groups | length > 0))' \
     "$FAKE_OSV_DIR/$project.json"
   exit 1
@@ -323,7 +332,50 @@ test_only_the_homes_exceptions_silence_a_finding() {
   assert_contains "$out" "with no reason recording the captain's word" "the failure says why"
   assert_absent "$FAKE_OSV_LOG" "no project is scanned under an unapproved exception"
   assert_grep "- **Dependency scan failed for all:**" "$BRIEFING" "the stopped scan reaches the briefing"
+
+  # The inline form silences a finding in the real scanner just the same, but
+  # has no entry of its own to hold his word, so it stops the scan too.
+  local inline
+  for inline in 'IgnoredVulns = [{ id = "GO-2099-1" }]' \
+    'ignoredvulns = [{ id = "GO-2099-1", reason = "8 Dec: yes" }]' \
+    'PackageOverrides = [{ name = "golang.org/x/net", ignore = true }]'; do
+    fresh
+    report tools Go golang.org/x/net 0.1.0 GO-2099-1 > "$FAKE_OSV_DIR/tools.json"
+    mkdir -p "$HOME_DIR/config"
+    printf '%s\n\n[[IgnoredVulns]]\nid = "GO-2099-9"\nreason = "8 Dec: yes"\n' "$inline" > "$HOME_DIR/config/osv-scanner.toml"
+    out=$(scan 2>&1)
+    expect_code 1 "$?" "an inline exception fails the step: $inline"
+    assert_contains "$out" "with no reason recording the captain's word" "the inline failure says why: $inline"
+    assert_absent "$FAKE_OSV_LOG" "no project is scanned under an inline exception: $inline"
+  done
   pass "fm-osv-scan: only the home's exception list, each entry with his word, can silence a finding"
+}
+
+# osv-scanner's PackageOverrides entry takes its license and vulnerability
+# settings as dotted keys, and TOML lets the same keys be written as a
+# [PackageOverrides.license] sub-table of the entry above it: that sub-table is
+# part of the entry, and a reason inside it is the sub-table's, not the entry's.
+test_a_package_override_sub_table_belongs_to_its_entry() {
+  local out
+  fresh
+  report tools Go golang.org/x/net 0.1.0 GO-2099-1 > "$FAKE_OSV_DIR/tools.json"
+  mkdir -p "$HOME_DIR/config"
+  printf '[[PackageOverrides]]\nname = "golang.org/x/net"\necosystem = "Go"\nreason = "8 Dec: license checked by hand"\n\n[PackageOverrides.license]\noverride = ["MIT"]\n' \
+    > "$HOME_DIR/config/osv-scanner.toml"
+  out=$(scan 2>&1)
+  expect_code 0 "$?" "an entry with its reason and a license sub-table is approved: $out"
+  assert_grep "--config $HOME_DIR/config/osv-scanner.toml" "$FAKE_OSV_LOG" "the approved exception list is the scanner's config"
+
+  fresh
+  report tools Go golang.org/x/net 0.1.0 GO-2099-1 > "$FAKE_OSV_DIR/tools.json"
+  mkdir -p "$HOME_DIR/config"
+  printf '[[PackageOverrides]]\nname = "golang.org/x/net"\necosystem = "Go"\n\n[PackageOverrides.vulnerability]\nignore = true\nreason = "8 Dec: yes"\n' \
+    > "$HOME_DIR/config/osv-scanner.toml"
+  out=$(scan 2>&1)
+  expect_code 1 "$?" "an entry whose only reason sits in its sub-table fails the step"
+  assert_contains "$out" "with no reason recording the captain's word" "the failure says why"
+  assert_absent "$FAKE_OSV_LOG" "no project is scanned under an entry without its own reason"
+  pass "fm-osv-scan: a dotted sub-table belongs to its entry, whose own reason still decides"
 }
 
 fm_test_run \
@@ -338,4 +390,5 @@ fm_test_run \
   test_a_lockfile_under_a_non_ascii_folder_is_scanned \
   test_no_write_and_missing_scanner \
   test_the_homes_own_repository_is_scanned \
-  test_only_the_homes_exceptions_silence_a_finding
+  test_only_the_homes_exceptions_silence_a_finding \
+  test_a_package_override_sub_table_belongs_to_its_entry

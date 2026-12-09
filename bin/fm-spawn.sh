@@ -453,8 +453,9 @@
 #   REX_BLOCK REX_SERVER REX_BIN_DIR TERN_IDENTITY TERN_PANE
 #   TERN_PANE_SOCKET TERN_WINDOW_KEY TERN_WINDOW_SOCKET HC_SESSION
 #   HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SCOPE, plus the task
-#   marker FM_TASK_ID that ship and scout panes receive above, plus ZDOTDIR,
-#   the worker kill guard's zsh startup folder (docs/kill-guard.md), plus the
+#   marker FM_TASK_ID that ship and scout panes receive above, plus, for a ship
+#   or scout only, ZDOTDIR, the worker kill guard's zsh startup folder
+#   (docs/kill-guard.md), plus the
 #   compact-adviser kill switch COMPACT_ADVISER_DISABLE, which the floor also
 #   pins to 1 with a literal assignment so it survives the cleared environment
 #   even on a host that never had it set.
@@ -6849,7 +6850,8 @@ mkdir -p "$TASK_TMP/gotmp"
 # The worker kill guard's PATH layer (docs/kill-guard.md): every ship and scout
 # gets the pkill and killall stand-ins first on its PATH and a zsh startup
 # folder that keeps them first in login shells, both on the launch's own
-# environment channel below (the T3 thread environment or the pane exports).
+# environment channel below (the T3 thread environment, or the pane exports
+# and the launch command).
 # A secondmate is a supervisor in its own home, not a worker, and gets neither.
 KILL_GUARD_BIN=
 KILL_GUARD_ZDOTDIR=
@@ -8454,6 +8456,12 @@ fi
 # launch and the launch-env-allowlist `env -i` wrapper.
 LAUNCH="export FM_TASK_INBOX=$(shell_quote "$STATE_REAL/$ID.inbox"); $LAUNCH"
 LAUNCH="export COMPACT_ADVISER_DISABLE=1; $LAUNCH"
+# The kill guard's PATH layer rides the launch command too, so a ship or scout
+# starts with the stand-ins first and the guard's ZDOTDIR whatever the pane
+# exports, the allowlist floor, or a configured Orca source supplied before it.
+if [ -n "$KILL_GUARD_ZDOTDIR" ]; then
+  LAUNCH="export PATH=$(shell_quote "$KILL_GUARD_BIN"):\"\$PATH\" ZDOTDIR=$(shell_quote "$KILL_GUARD_ZDOTDIR"); $LAUNCH"
+fi
 # When the live-harness gate has exported DISABLE_AUTOUPDATER into this spawn's
 # own environment, carry it into the launch command text so Claude Code's
 # auto-updater cannot rewrite the shared binary during a live run. Embedding the
@@ -8568,7 +8576,7 @@ if [ "$LAUNCH_ENV_ENABLED" = 1 ]; then
     TERM_PROGRAM REX_BLOCK REX_SERVER REX_BIN_DIR \
     TERN_IDENTITY TERN_PANE TERN_PANE_SOCKET TERN_WINDOW_KEY TERN_WINDOW_SOCKET \
     HC_SESSION HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SCOPE \
-    FM_TASK_ID ZDOTDIR COMPACT_ADVISER_DISABLE LAVISH_AXI_HOST \
+    FM_TASK_ID COMPACT_ADVISER_DISABLE LAVISH_AXI_HOST \
     $LAUNCH_ENV_FORWARD_NAMES; do
     if [ "$ORCA_LAUNCH_ENV_ENABLED" = 1 ]; then
       case $'\n'"$LAUNCH_ENV_NAMES"$'\n' in

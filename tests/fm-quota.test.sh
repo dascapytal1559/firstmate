@@ -67,7 +67,7 @@ run_tool() {
   local sub=
   case "${1-}" in snapshot|weekly) sub=$1; shift ;; esac
   env -i HOME="$CASE/user-home" PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" FM_QUOTA_NOW="$NOW_EPOCH" \
-    ${FM_QUOTA_MAX_AGE+FM_QUOTA_MAX_AGE="$FM_QUOTA_MAX_AGE"} \
+    FM_PLANNED_RESET_NOW="$NOW_EPOCH" ${FM_QUOTA_MAX_AGE+FM_QUOTA_MAX_AGE="$FM_QUOTA_MAX_AGE"} \
     CLAUDE_CONFIG_DIR="$CASE/ambient-claude" CODEX_HOME="$CASE/ambient-codex" \
     QUOTA_AXI_CLAUDE_PROFILES="$CASE/ambient-profiles" "$TOOL" ${sub:+"$sub"} --t3-home "$T3" "$@"
 }
@@ -159,19 +159,52 @@ test_a_reading_past_its_reset_is_rolled_forward() {
   reading claudeSecond claudeAgent b@example.test "$(ago 7200)" "$(jq -c --arg r "$(ago 120)" '.[0].resetsAt = $r' <<< "$CLAUDE_W")"
   reading claudeThird claudeAgent c@example.test "$(ago 60)" "$(jq -c '.[0].resetsAt = "soon"' <<< "$CLAUDE_W")"
   reading claudeFourth claudeAgent d@example.test "$(ago 60)" "$(jq -c --arg r "$(ago 120)" '.[3].resetsAt = $r' <<< "$CLAUDE_W")"
+  reading claudeFifth claudeAgent e@example.test "$(ago 7200)" "$(jq -c --arg r "$(ago 3600)" '.[0].resetsAt = $r' <<< "$CLAUDE_W")"
+  reading claudeSixth claudeAgent f@example.test "$(ago 7200)" "$(jq -c --arg r "$(ago 3600)" '[.[0] | .resetsAt = $r]' <<< "$CLAUDE_W")"
   out=$(run_tool snapshot 2>"$CASE/err"); err=$(cat "$CASE/err")
-  assert_equals '["t3:claudeAgent","t3:claudeSecond"]' "$(jq -c '[.providers[].state.sourcesTried[0]] | sort' <<< "$out")" \
-    "a reading past a window's reset reaches the snapshot"
+  assert_equals '["t3:claudeAgent","t3:claudeFifth","t3:claudeFourth","t3:claudeSecond","t3:claudeThird"]' "$(jq -c '[.providers[].state.sourcesTried[0]] | sort' <<< "$out")" \
+    "a reading past a window's reset reaches the snapshot, and so does one with any window still known"
   assert_equals "[0,100,\"$(ago $((120 - 18000)))\"]" \
     "$(jq -c '.providers[] | select(.state.sourcesTried[0] == "t3:claudeSecond") | .windows[] | select(.id == "five_hour") | [.percentUsed, .percentRemaining, .resetsAt]' <<< "$out")" \
     "its window that reset counts as fresh, its reset one window length on"
   assert_contains "$err" "fm-quota: claude on T3 instance claudeSecond: five_hour reset since T3 read it; counted as a fresh window" \
     "the roll is named"
-  assert_contains "$err" "fm-quota: claude on T3 instance claudeThird: T3 reading has an unreadable five_hour reset time (soon); reported unknown" \
-    "a reading whose reset time cannot be read is named"
-  assert_contains "$err" "fm-quota: claude on T3 instance claudeFourth: T3 reading predates its extra_usage reset at $(ago 120), and that window has no length to count a fresh one by; reported unknown" \
-    "a window past its reset with no length is left out alone"
-  pass "a reading past its window's reset is rolled forward, and one that cannot be is left out on its own"
+  assert_contains "$err" "fm-quota: claude on T3 instance claudeThird: T3 reading has an unreadable five_hour reset time (soon); that window counted as unknown" \
+    "a window whose reset time cannot be read is named"
+  assert_contains "$err" "fm-quota: claude on T3 instance claudeFourth: T3 reading predates its extra_usage reset at $(ago 120), and that window has no length to count a fresh one by; that window counted as unknown" \
+    "a window past its reset with no length is named"
+  assert_contains "$err" "fm-quota: claude on T3 instance claudeFifth: T3 reading predates its five_hour reset at $(ago 3600), 60m ago, over the 10m limit, so what was used since is unknown; that window counted as unknown" \
+    "a window that reset longer ago than the age limit is not counted as fresh, as what was used since is unknown"
+  assert_equals '[["claudeThird","five_hour"],["claudeFourth","extra_usage"],["claudeFifth","five_hour"]]' \
+    "$(jq -c '[.providers[] | .state.sourcesTried[0] as $s | .windows[] | select(has("percentUsed") | not) | [($s | ltrimstr("t3:")), .id]]
+      | sort_by(.[0] | {claudeThird: 0, claudeFourth: 1, claudeFifth: 2}[.])' <<< "$out")" \
+    "only the window that cannot be counted keeps no figures, so quota-axi reports it unknown"
+  assert_equals '[["five_hour",null,null,18000],["seven_day",54,46,604800]]' \
+    "$(jq -c '.providers[] | select(.state.sourcesTried[0] == "t3:claudeFifth") | [.windows[] | select(.id == "five_hour" or .id == "seven_day") | [.id, .percentUsed, .percentRemaining, .windowSeconds]]' <<< "$out")" \
+    "the reading's other windows keep their figures"
+  assert_contains "$err" "fm-quota: claude on T3 instance claudeSixth: T3 reading predates its five_hour reset at $(ago 3600), 60m ago, over the 10m limit, so what was used since is unknown; T3 was not asked to read it again: FirstMate is not signed in to T3 (no config/t3code-token); reported unknown" \
+    "a reading whose every window is unknown is left out on its own"
+  pass "a reading whose window reset within the age limit is rolled forward, one that cannot be is unknown on its own, and a reading with no known window is left out"
+}
+
+test_a_passed_5_hour_reset_keeps_the_weekly_figures() {
+  local out err week
+  new_case passed-5-hour
+  # Read at 02:00, the 5-hour window reset at 04:00, the week resets three
+  # days on, and T3 cannot read it again by 10:00.
+  week=$(jq -rn --argjson s "$((NOW_EPOCH + 3 * 86400))" '$s | todate')
+  reading claudeAgent claudeAgent a@example.test "$(ago 28800)" "$(jq -c --arg r5 "$(ago 21600)" --arg r7 "$week" '
+    .[0].resetsAt = $r5 | .[1].resetsAt = $r7 | .[0:2]' <<< "$CLAUDE_W")"
+  out=$(run_tool snapshot 2>"$CASE/err"); err=$(cat "$CASE/err")
+  assert_equals "[[\"five_hour\",null,null],[\"seven_day\",54,\"$week\"]]" \
+    "$(jq -c '[.providers[] | select(.provider == "claude") | .windows[] | [.id, .percentUsed, .resetsAt]]' <<< "$out")" \
+    "the weekly figures stay, and only the 5-hour window, whose reset passed 6 hours ago, is unknown"
+  assert_contains "$err" "fm-quota: claude on T3 instance claudeAgent: T3 reading is 8h old, over the 10m limit; T3 was not asked to read it again: FirstMate is not signed in to T3 (no config/t3code-token); used as last known" \
+    "the reading is last known"
+  assert_contains "$err" "fm-quota: claude on T3 instance claudeAgent: T3 reading predates its five_hour reset at $(ago 21600), 6h ago, over the 10m limit, so what was used since is unknown; that window counted as unknown" \
+    "the unknown window is named"
+  assert_not_contains "$err" "reported unknown" "the account is not reported unknown"
+  pass "a last-known reading keeps its weekly figures after its 5-hour reset passes"
 }
 
 # t3_case_signed_in: this case's home signed in to the fake T3, whose
@@ -188,18 +221,22 @@ test_an_old_reading_asks_t3_to_read_again() {
   command -v node >/dev/null 2>&1 || { pass "skip: node absent"; return 0; }
   new_case refresh
   instance claudeAgent claudeAgent ""
-  instance claudeSecond claudeAgent "$CASE/second"
-  instance claudeThird claudeAgent "$CASE/third"
   reading claudeAgent claudeAgent a@example.test "$(ago 60)" "$CLAUDE_W"
   t3_case_signed_in '{"usageRefresh":{}}'
   out=$(run_tool snapshot 2>"$CASE/err")
   assert_equals '' "$(t3_fake_calls t3_usage_limits_refresh)" "a fresh reading asks T3 for nothing"
+  instance claudeSecond claudeAgent "$CASE/second"
+  instance claudeThird claudeAgent "$CASE/third"
   reading claudeSecond claudeAgent b@example.test "$(ago 1380)" "$CLAUDE_W"
   reading claudeThird claudeAgent c@example.test "$(ago 1380)" "$CLAUDE_W"
   fresh=$(jq -c --arg at "$(ago 1)" '{checkedAt: $at, windows: [{id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 10, windowDurationMins: 10080}]}' <<< null)
   t3_fake_set "w.usageRefresh = {instances: {
     claudeSecond: {state: 'read', checkedAt: '$(ago 1)', attemptedAt: '$(ago 1)', cacheFile: '$T3/caches/claudeSecond.json', usageLimits: $fresh},
     claudeThird: {state: 'failed', checkedAt: '$(ago 1380)', attemptedAt: '$(ago 1)', error: 'sign in again'}}}"
+  out=$(run_tool snapshot --cached 2>"$CASE/err"); err=$(cat "$CASE/err")
+  assert_equals '' "$(t3_fake_calls t3_usage_limits_refresh)" "--cached asks T3 for nothing"
+  assert_contains "$err" "fm-quota: claude on T3 instance claudeSecond: T3 reading is 23m old, over the 10m limit; used as last known" \
+    "--cached uses an old reading as last known"
   out=$(run_tool snapshot 2>"$CASE/err"); err=$(cat "$CASE/err")
   assert_equals "{\"maxAgeSeconds\":600,\"instanceIds\":[\"claudeSecond\",\"claudeThird\"]}" "$(t3_fake_calls t3_usage_limits_refresh)" \
     "one call asks T3 to read every old reading again"
@@ -218,12 +255,46 @@ test_an_old_reading_asks_t3_to_read_again() {
   assert_equals '{"maxAgeSeconds":600,"instanceIds":["claudeThird"]}' "$(t3_fake_calls t3_usage_limits_refresh)" \
     "an old reading of an account another reading answers fresh is not asked for, nor one T3 already read again"
   rm -f "$T3/caches/claudeAgentOld.json"
+  jq 'del(.providerInstances.claudeAgentOld)' "$T3/userdata/settings.json" > "$T3/userdata/settings.json.tmp" &&
+    mv "$T3/userdata/settings.json.tmp" "$T3/userdata/settings.json"
   : > "$T3_FAKE_LOG"
   out=$(run_tool snapshot --login claude:ordinary 2>/dev/null)
   assert_equals '' "$(t3_fake_calls t3_usage_limits_refresh)" "one account's fresh reading asks nothing for the others"
   out=$(run_tool snapshot --login "claude:$CASE/third" 2>/dev/null)
   assert_equals '{"maxAgeSeconds":600,"instanceIds":["claudeThird"]}' "$(t3_fake_calls t3_usage_limits_refresh)" "one account's old reading asks for that account alone"
-  pass "an old reading asks T3 once to read it again, and a fresh one asks nothing"
+  # A read limited to one provider asks about that provider's accounts alone.
+  reading codexWork codex w@example.test "$(ago 1380)" '[{"id":"secondary","label":"Weekly","usedPercent":6,"windowDurationMins":10080}]'
+  : > "$T3_FAKE_LOG"
+  run_tool --json --provider codex >/dev/null 2>"$CASE/err"; err=$(cat "$CASE/err")
+  assert_equals '{"maxAgeSeconds":600,"instanceIds":["codexWork"]}' "$(t3_fake_calls t3_usage_limits_refresh)" "--provider codex asks about Codex readings alone"
+  assert_not_contains "$err" "claudeThird" "and notes nothing about another provider"
+  : > "$T3_FAKE_LOG"
+  run_tool --json --provider=claude >/dev/null 2>&1
+  assert_equals '{"maxAgeSeconds":600,"instanceIds":["claudeThird"]}' "$(t3_fake_calls t3_usage_limits_refresh)" "--provider=claude asks about Claude readings alone"
+  pass "an old reading asks T3 once to read it again, only for the providers asked about, and a fresh one asks nothing"
+}
+
+test_an_instance_t3_never_saved_is_asked_for() {
+  local err
+  command -v node >/dev/null 2>&1 || { pass "skip: node absent"; return 0; }
+  new_case never-saved
+  instance claudeAgent claudeAgent ""
+  instance claudeSecond claudeAgent "$CASE/second"
+  instance claudeOff claudeAgent "$CASE/off" '{"enabled":false}'
+  instance codexWork codex "$CASE/codex-work"
+  reading claudeAgent claudeAgent a@example.test "$(ago 60)" "$CLAUDE_W"
+  t3_case_signed_in '{"usageRefresh":{"instances":{"claudeSecond":{"state":"failed","error":"sign in again"}}}}'
+  run_tool --json --provider claude >/dev/null 2>"$CASE/err"; err=$(cat "$CASE/err")
+  assert_equals '{"maxAgeSeconds":600,"instanceIds":["claudeSecond"]}' "$(t3_fake_calls t3_usage_limits_refresh)" \
+    "an enabled instance of the provider asked about that T3 never saved a reading for is asked for; a disabled one and another provider's are not"
+  assert_contains "$err" "fm-quota: claude on T3 instance claudeSecond: T3 has no usage reading; T3 could not read it again (failed): sign in again; reported unknown" \
+    "it is reported unknown with T3's answer"
+  rm -rf "$T3/caches"
+  : > "$T3_FAKE_LOG"
+  run_tool --json --provider claude >/dev/null 2>&1
+  assert_equals '{"maxAgeSeconds":600,"instanceIds":["claudeAgent","claudeSecond"]}' "$(t3_fake_calls t3_usage_limits_refresh)" \
+    "with no saved reading at all, every enabled instance of the provider is asked for"
+  pass "an instance T3 lists but never saved a reading for is asked for and reported unknown"
 }
 
 test_t3_unreachable_leaves_last_known() {
@@ -332,9 +403,15 @@ test_weekly_prints_the_weeks_score_of_every_scope() {
      {"id": "five_hour", "kind": "session", "percentRemaining": 10,
       "pace": {"status": "ahead", "burnMultiple": 3, "timeRemainingPercent": 80, "cycleSeconds": 18000}},
      {"id": "seven_day", "kind": "weekly", "percentRemaining": 50,
-      "pace": {"status": "behind", "burnMultiple": 1, "timeRemainingPercent": 40, "cycleSeconds": 604800}}],
+      "pace": {"status": "behind", "burnMultiple": 1, "timeRemainingPercent": 40, "cycleSeconds": 604800}},
+     {"id": "model:fable", "kind": "model", "percentRemaining": 100}],
    "quotaSemantics": {"status": "known", "effectiveAvailability": [
-     {"scope": "all_models", "status": "known", "boundedBy": ["five_hour", "seven_day"], "selection": {"status": "known", "spendPriority": -0.5}}]}},
+     {"scope": "all_models", "status": "known", "boundedBy": ["five_hour", "seven_day"], "selection": {"status": "known", "spendPriority": -0.5}},
+     {"scope": "model:fable", "status": "known", "boundedBy": ["five_hour", "seven_day", "model:fable"], "selection": {"status": "known", "spendPriority": -0.5}}]}},
+  {"provider": "grok", "windows": [
+     {"id": "credits", "kind": "weekly", "percentRemaining": 100}],
+   "quotaSemantics": {"status": "known", "effectiveAvailability": [
+     {"scope": "all_products", "status": "known", "boundedBy": ["credits"], "selection": {"status": "unknown"}}]}},
   {"provider": "agy", "accountKey": "default", "windows": [
      {"id": "gemini_5h", "kind": "session", "percentRemaining": 100},
      {"id": "gemini_weekly", "kind": "weekly", "percentRemaining": 100,
@@ -357,9 +434,11 @@ SH
   assert_grep 'args=--full --json --provider claude' "$CASE/calls" "weekly reads quota-axi's full report once, for the providers T3 reads"
   assert_equals "weekly:
   provider=claude scope=all_models weeklyScore=2.125 windows=seven_day
+  provider=claude scope=model:fable weeklyScore=2.125 windows=seven_day,model:fable
+  provider=grok scope=all_products weeklyScore=1 windows=credits
   provider=agy account=default scope=gemini weeklyScore=1 windows=gemini_weekly
   provider=codex scope=all_models weeklyScore=unknown windows=weekly trust=last-known age=1380s why=weekly_unmeasurable" "$out" \
-    "each scope's score is its week's alone (50 / 40 x a weight of 1.7 at 2.8 days), an untouched week is measured, a week under quota-axi's 0.01% time floor is unknown, and a last-known row says so with its age"
+    "each scope's score is its week's alone (50 / 40 x a weight of 1.7 at 2.8 days), a week not yet started (no pace) is a full allowance that leaves the score to the other weeks or scores a full week's 1 alone, an untouched week is measured, a week under quota-axi's 0.01% time floor is unknown, and a last-known row says so with its age"
   out=$(run_tool weekly --provider claude 2>&1); expect_code 2 "$?" "weekly takes no quota-axi arguments"
   pass "weekly prints each scope's weekly score, leaving out the 5-hour window"
 }
@@ -371,8 +450,10 @@ test_weekly_marks_a_planned_reset() {
   instance claudeSecond claudeAgent
   printf 'claude=claudeSecond\n' > "$HOME_DIR/config/t3code-instances"
   reading claudeAgent claudeAgent a@example.test "$(ago 60)" "$CLAUDE_W"
+  reading claudeSecond claudeAgent b@example.test "$(ago 60)" "$CLAUDE_W"
   # Two Claude lanes, each with half its week left and the whole week to go
-  # (score 0.5): claudeagent and the standing account (default).
+  # (score 0.5): claudeagent and the standing account (default), answered by
+  # claudeAgent and claudeSecond.
   cat > "$CASE/report.json" <<'JSON'
 {"schemaVersion": 6, "providers": [
   {"provider": "claude", "accountKey": "claudeagent", "windows": [
@@ -390,15 +471,92 @@ JSON
 #!/usr/bin/env bash
 cat '$CASE/report.json'
 SH
+  # claudeSecond's mark is set against a reset an hour and a second from its
+  # row's (06:00:00.080), so it matches nothing; within the hour it does.
   printf '%s\n%s\n' \
     'claudeAgent reset=2026-12-09T02:00:00Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-07T04:00:00Z words=use account 1 first' \
-    'claudeSecond reset=2026-12-03T06:00:00Z expires=2099-01-01T00:00:00Z credits=- set=2026-11-28T04:00:00Z words=an old week' > "$HOME_DIR/config/claude-planned-resets"
+    'claudeSecond reset=2026-12-10T07:00:01Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-06T04:00:00Z words=another week' > "$HOME_DIR/config/claude-planned-resets"
   out=$(run_tool weekly 2>/dev/null)
   assert_equals "weekly:
   provider=claude account=claudeagent scope=all_models weeklyScore=1.5 windows=seven_day inflated=planned-reset
   provider=claude account=default scope=all_models weeklyScore=0.5 windows=seven_day" "$out" \
-    "the marked lane counts an extra week and says so; a mark set against an older reset counts nothing"
-  pass "weekly marks a planned-reset account's inflated score"
+    "the marked lane counts an extra week and says so; a mark set against a reset over an hour from the row's counts nothing"
+  sed -i.bak 's/reset=2026-12-10T07:00:01Z/reset=2026-12-10T06:59:00Z/' "$HOME_DIR/config/claude-planned-resets"
+  out=$(run_tool weekly 2>/dev/null)
+  assert_contains "$out" "provider=claude account=default scope=all_models weeklyScore=1.5 windows=seven_day inflated=planned-reset" \
+    "a mark set against a reset within the hour of the row's counts the extra week"
+  pass "weekly marks a planned-reset account's inflated score while its reset matches within an hour"
+}
+
+test_weekly_marks_the_instance_that_answered_an_unkeyed_row() {
+  local out
+  new_case weekly-unkeyed
+  instance claudeSecond claudeAgent "$CASE/second"
+  printf 'claude=claudeAgent\n' > "$HOME_DIR/config/t3code-instances"
+  reading claudeSecond claudeAgent b@example.test "$(ago 60)" "$CLAUDE_W"
+  # T3 reads one Claude account, from claudeSecond, though the standing
+  # instance is claudeAgent: the provider's one row is unkeyed. Half its week
+  # left with the whole week to go scores 0.5.
+  cat > "$CASE/report.json" <<'JSON'
+{"schemaVersion": 5, "providers": [
+  {"provider": "claude", "windows": [
+     {"id": "seven_day", "kind": "weekly", "percentRemaining": 50, "resetsAt": "2026-12-10T06:00:00Z",
+      "pace": {"status": "behind", "timeRemainingPercent": 100, "cycleSeconds": 604800}}],
+   "quotaSemantics": {"status": "known", "effectiveAvailability": [
+     {"scope": "all_models", "status": "known", "boundedBy": ["seven_day"], "selection": {"status": "known", "spendPriority": 0}}]}}]}
+JSON
+  cat > "$FAKEBIN/quota-axi" <<SH
+#!/usr/bin/env bash
+cat '$CASE/report.json'
+SH
+  printf '%s\n' 'claudeAgent reset=2026-12-10T06:00:00Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-06T04:00:00Z words=the standing account' \
+    > "$HOME_DIR/config/claude-planned-resets"
+  out=$(run_tool weekly 2>/dev/null)
+  assert_equals "weekly:
+  provider=claude scope=all_models weeklyScore=0.5 windows=seven_day" "$out" \
+    "the standing instance's mark never applies to a row another instance answered"
+  printf '%s\n' 'claudeSecond reset=2026-12-10T06:00:00Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-06T04:00:00Z words=the answering account' \
+    > "$HOME_DIR/config/claude-planned-resets"
+  out=$(run_tool weekly 2>/dev/null)
+  assert_equals "weekly:
+  provider=claude scope=all_models weeklyScore=1.5 windows=seven_day inflated=planned-reset" "$out" \
+    "the mark on the instance that answered the unkeyed row counts its extra week"
+  assert_equals '"claudeSecond"' "$(run_tool --json 2>/dev/null | jq -c '.providers[0].t3Instance')" \
+    "a --json read names the row's answering instance"
+  pass "a planned-reset mark applies to exactly the instance whose reading answered the row"
+}
+
+test_weekly_marks_every_instance_of_the_account() {
+  local out
+  new_case weekly-shared
+  instance claudeAgent claudeAgent
+  instance claudeAgentOld claudeAgent "$CASE/old"
+  # Two instances signed in to one account: claudeAgent's fresher reading
+  # answers it, and the mark is on claudeAgentOld. Half its week left with
+  # the whole week to go scores 0.5, and the mark's extra week 1.5.
+  reading claudeAgent claudeAgent a@example.test "$(ago 60)" "$CLAUDE_W"
+  reading claudeAgentOld claudeAgent a@example.test "$(ago 300)" "$CLAUDE_W"
+  cat > "$CASE/report.json" <<'JSON'
+{"schemaVersion": 5, "providers": [
+  {"provider": "claude", "windows": [
+     {"id": "seven_day", "kind": "weekly", "percentRemaining": 50, "resetsAt": "2026-12-10T06:00:00Z",
+      "pace": {"status": "behind", "timeRemainingPercent": 100, "cycleSeconds": 604800}}],
+   "quotaSemantics": {"status": "known", "effectiveAvailability": [
+     {"scope": "all_models", "status": "known", "boundedBy": ["seven_day"], "selection": {"status": "known", "spendPriority": 0}}]}}]}
+JSON
+  cat > "$FAKEBIN/quota-axi" <<SH
+#!/usr/bin/env bash
+cat '$CASE/report.json'
+SH
+  printf '%s\n' 'claudeAgentOld reset=2026-12-10T06:00:00Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-06T04:00:00Z words=the older instance' \
+    > "$HOME_DIR/config/claude-planned-resets"
+  out=$(run_tool weekly 2>/dev/null)
+  assert_equals "weekly:
+  provider=claude scope=all_models weeklyScore=1.5 windows=seven_day inflated=planned-reset" "$out" \
+    "a mark on an instance whose reading did not answer still applies to its account"
+  assert_equals '["claudeAgent",["claudeAgent","claudeAgentOld"]]' "$(run_tool --json 2>/dev/null | jq -c '.providers[0] | [.t3Instance, .t3Instances]')" \
+    "a --json read names the answering instance and every instance of the account"
+  pass "a planned-reset mark applies to its account whichever of its instances answered"
 }
 
 test_another_t3_environment_is_never_read() {
@@ -436,12 +594,22 @@ test_real_quota_axi_reads_the_snapshot() {
   printf 'claude=claudeAgent\n' > "$HOME_DIR/config/t3code-instances"
   reading claudeSecond claudeAgent b@example.test "$at" \
     "$(jq -c --argjson now "$now" "$resets"' | .[0].resetsAt = ($now - 30 | todate)' <<< "$CLAUDE_W")"
+  # A third read 8 hours ago, its 5-hour window reset 6 hours ago: its week
+  # still ranks, as last known, and its 5-hour window is unknown.
+  reading claudeLate claudeAgent c@example.test "$(jq -rn --argjson s "$((now - 28800))" '$s | todate')" \
+    "$(jq -c --argjson now "$now" "$resets"' | .[0].resetsAt = ($now - 21600 | todate)' <<< "$CLAUDE_W")"
   out=$(env -i HOME="$CASE/user-home" PATH="$(dirname "$real"):$PATH" FM_HOME="$HOME_DIR" \
     "$TOOL" --t3-home "$T3" --json 2>/dev/null)
-  assert_equals 'fresh fresh' "$(jq -r '[.providers[] | select(.provider == "claude") | .state.status] | join(" ")' <<< "$out")" \
-    "every Claude account answers, one of them rolled past its reset"
+  assert_equals 'fresh fresh fresh' "$(jq -r '[.providers[] | select(.provider == "claude") | .state.status] | join(" ")' <<< "$out")" \
+    "every Claude account answers, one of them rolled past its reset and one with its 5-hour window unknown"
+  assert_equals 'five_hour' "$(jq -r '.providers[] | select(.accountKey == "claudelate") | .quotaSemantics.effectiveAvailability[]
+    | select(.scope == "all_models") | .runway.unmeasurableWindowIds | join(",")' <<< "$out")" \
+    "quota-axi reports the window whose reset passed long ago unmeasurable"
   assert_equals '100' "$(jq -r '.providers[] | select(.provider == "claude" and .accountKey == "claudesecond") | .windows[] | select(.id == "five_hour") | .percentRemaining' <<< "$out")" \
     "quota-axi takes the rolled window as a fresh one"
+  assert_equals '[["claudelate","claudeLate"],["claudesecond","claudeSecond"],["default","claudeAgent"]]' \
+    "$(jq -c '[.providers[] | select(.provider == "claude") | [.accountKey, .t3Instance]] | sort' <<< "$out")" \
+    "each Claude row of the real report names the instance whose reading answered it"
   assert_equals 'known' "$(jq -r '.providers[] | select(.provider == "agy") | .quotaSemantics.effectiveAvailability[]
     | select(.scope | test("gemini")) | .status' <<< "$out" | sort -u)" "the agy Gemini scope is known"
   assert_contains "$(jq -c '[.providers[] | select(.provider == "agy") | .quotaSemantics.effectiveAvailability[].scope]' <<< "$out")" \
@@ -455,6 +623,8 @@ test_real_quota_axi_reads_the_snapshot() {
     "$TOOL" weekly --t3-home "$T3" 2>/dev/null)
   printf '%s\n' "$out" | grep -Eq '^  provider=claude account=default scope=all_models weeklyScore=-?[0-9.]+ windows=seven_day$' ||
     fail "the weekly score is computed from the real full report's week alone: $out"
+  printf '%s\n' "$out" | grep -Eq '^  provider=claude account=claudelate scope=all_models weeklyScore=[0-9.]+ windows=seven_day trust=last-known age=2[89][0-9]{3}s$' ||
+    fail "a last-known reading whose 5-hour reset passed still has a weekly score: $out"
   pass "the installed quota-axi ($("$real" --version 2>/dev/null | head -1)) reads the snapshot offline"
 }
 
@@ -462,13 +632,17 @@ test_each_provider_maps_to_quota_axi_windows
 test_old_unavailable_and_unmappable_readings_are_unknown
 test_an_old_reading_is_used_as_last_known
 test_a_reading_past_its_reset_is_rolled_forward
+test_a_passed_5_hour_reset_keeps_the_weekly_figures
 test_an_old_reading_asks_t3_to_read_again
+test_an_instance_t3_never_saved_is_asked_for
 test_t3_unreachable_leaves_last_known
 test_claude_accounts_are_lanes_with_the_standing_one_default
 test_one_account_is_selected_by_instance_or_login
 test_quota_axi_answers_from_the_snapshot_alone
 test_weekly_prints_the_weeks_score_of_every_scope
 test_weekly_marks_a_planned_reset
+test_weekly_marks_the_instance_that_answered_an_unkeyed_row
+test_weekly_marks_every_instance_of_the_account
 test_another_t3_environment_is_never_read
 test_real_quota_axi_reads_the_snapshot
 

@@ -320,6 +320,25 @@ test_github_gate_refuses_until_every_required_check_reports() {
   pass "github gate refuses while a required check of the base branch has not reported on the head, or the requirement cannot be read"
 }
 
+# A head with hundreds of long-named check runs makes the rollup larger than the
+# 128 KB Linux allows one command-line argument, so the required-check reading
+# must reach jq without passing it through argv.
+test_github_gate_reads_required_checks_of_a_large_check_set() {
+  local w contexts
+  w=$(make_world gh-required-large "$GH_URL")
+  contexts=$(jq -nc --arg pad "$(printf '%0500d' 0)" '
+    [range(300) | {__typename:"CheckRun", name:"job-\(.)-\($pad)", status:"COMPLETED", conclusion:"SUCCESS"}]
+    + [{__typename:"CheckRun", name:"ci", status:"COMPLETED", conclusion:"SUCCESS"}]') || fail "required-large: fixture"
+  [ "$(printf '%s' "$contexts" | wc -c)" -gt 131072 ] \
+    || fail "required-large: the rollup must exceed one argument's 128 KB limit"
+  gh_fixture "$w/gh.1.json" "contexts=$contexts"
+  printf '%s\n' '{"protected":true,"protection":{"required_status_checks":{"contexts":["ci","validate"]}}}' > "$w/gh.branch.json"
+  expect_unclean "$w" required-large-missing "required check(s) validate have not reported on head"
+  printf '%s\n' '{"protected":true,"protection":{"required_status_checks":{"contexts":["ci"]}}}' > "$w/gh.branch.json"
+  expect_clean "$w" required-large-reported
+  pass "github gate reads the required checks of a check set larger than one command-line argument"
+}
+
 test_github_gate_waits_for_review_bots_or_quiet_window() {
   local w
   w=$(make_world gh-bots "$GH_URL")
@@ -1596,6 +1615,7 @@ fm_test_run \
   test_github_gate_clean_and_each_unclean_condition \
   test_github_gate_uses_merge_guard_check_supersession \
   test_github_gate_refuses_until_every_required_check_reports \
+  test_github_gate_reads_required_checks_of_a_large_check_set \
   test_github_gate_waits_for_review_bots_or_quiet_window \
   test_gitlab_gate_clean_and_unclean_conditions \
   test_park_stops_agent_records_lane_and_leases_slot \

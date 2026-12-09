@@ -4,7 +4,7 @@
 // and a weekly series kept for the trend. bin/fm-contract-gauges.sh runs it;
 // one step of bin/fm-nightly-checks.sh.
 //
-// Usage: fm-contract-gauges.mjs [--now <epoch>] [--no-write]
+// Usage: fm-contract-gauges.mjs [--no-write]
 //
 // What it reads: the life archive's clone at <projects>/life-archive
 // (<projects> is FM_PROJECTS_OVERRIDE, else <FM_HOME>/projects), read-only
@@ -17,16 +17,19 @@
 // commit that adds modules/<id>/module.ts; a later return of the same id is
 // not a new arrival. A step is an entry of the contract's record
 // (sdk/api.json's history, as the branch read has it now); it lands with the
-// earliest commit, by commit time, whose src/sdkVersion.ts holds that version
-// or a later one, so a merge that renumbers a branch's steps lands them, and
-// two entries in one commit are two steps. A step is breaking when its major
+// earliest commit, by commit time, among every commit that changed
+// sdk/api.json on any line of the branch's history, whose record holds an
+// entry with the same version and the same shapes.sha256. So a step a branch
+// numbered and its merge renumbered or reshaped lands with the merge, and two
+// entries in one commit are two steps. A step is breaking when its major
 // number rises. A service is a class declared with serviceKey in a module's
 // services.ts, known by its key; it is shared when two or more modules
 // declare it, as its offerer does and each module that asks for it keeps its
 // own copy. Times are commit times in the local time zone. Weeks start on the
 // weekday of the first step, counted from it; the series starts with the
 // first full week after the repository's first commit and runs to the week
-// holding --now (default: now). Merges count only where a gauge says so.
+// holding now. A week is full once its seventh day has ended. Merges count
+// only where a gauge says so.
 //
 // The four gauges, each week:
 //   1. New modules in their first week: each module that arrived after the
@@ -34,8 +37,9 @@
 //      counts for a module when it is not breaking, lands from an hour before
 //      the module arrives to 7 days after, and adds a name or a member (its
 //      record entry's added values and types, and shapes' grewBy members)
-//      that the module's files use, outside comments, as of its last commit
-//      in those 7 days. The bar: three arrivals in a row whose first week
+//      that the module's code files use, outside comments, as of its last
+//      commit in those 7 days, and that at most one other module's code uses
+//      then, so a name every module takes up was not made for it. The bar: three arrivals in a row whose first week
 //      needed none. The run counts back from the newest arrival, passing over
 //      one still in its first week with none so far, and stops at the first
 //      that needed any.
@@ -61,8 +65,10 @@
 //     they count, plus every arrival and the commits gauges 2 and 4 count;
 //   - <data>/morning/<local date>.md, the morning briefing, under a
 //     "## Module contract" heading: one line with the last full week's
-//     gauges and this week's so far, written once per date. When the history
-//     cannot be read the line says so, and the exit status is 1.
+//     gauges and this week's so far, written once per date. Before the
+//     contract has a full week the line says no full week is measured yet.
+//     When the history cannot be read the line says so, and the exit status
+//     is 1.
 // --no-write prints the line and the series instead of writing them.
 //
 // Requires node and git. No model is called.
@@ -84,15 +90,10 @@ const usage = (msg) => {
 };
 const args = process.argv.slice(2);
 let write = true;
-let now = Date.now();
-for (let i = 0; i < args.length; i++) {
-  const a = args[i];
+const now = Date.now();
+for (const a of args) {
   if (a === "--no-write") write = false;
-  else if (a === "--now") {
-    const v = args[++i];
-    if (!/^\d+$/.test(v ?? "")) usage("--now takes an epoch in seconds");
-    now = Number(v) * 1000;
-  } else if (a === "-h" || a === "--help") {
+  else if (a === "-h" || a === "--help") {
     const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n");
     const out = [];
     for (const l of lines.slice(1)) {
@@ -421,7 +422,7 @@ function measure() {
       start: isoDay(start),
       end: isoDay(end),
       days,
-      complete: days === 7,
+      complete: now >= localMidnight(end + 1),
       newModules: contract ? arrived : null,
       noneNeededRun: contract ? runAt(endAt) : null,
       forcedEdits: contract ? forcedHere.reduce((n, f) => n + f.modules.length, 0) : null,
@@ -452,15 +453,11 @@ const firstWeekList = (w) => {
 };
 function lineFor(series) {
   const weeks = series.weeks;
-  const cur = weeks[weeks.length - 1];
-  const last = [...weeks].reverse().find((w) => w.complete && w !== cur) ?? null;
-  const main = cur.complete ? cur : last;
-  const side = cur.complete ? null : cur;
-  if (!main) return `- ${LABEL} no full week measured yet.`;
-  const b = (f) => (side ? ` (${f(side)})` : "");
-  const lead = side
-    ? `${span(dayOf(main.start), dayOf(main.end))}, with this week so far (from ${shortDay(dayOf(side.start))}, ${side.days} of 7 days) in brackets.`
-    : `${span(dayOf(main.start), dayOf(main.end))}.`;
+  const main = weeks.length > 1 ? weeks[weeks.length - 2] : null;
+  const side = weeks[weeks.length - 1];
+  if (!main || main.newModules === null) return `- ${LABEL} no full week of the contract measured yet.`;
+  const b = (f) => ` (${f(side)})`;
+  const lead = `${span(dayOf(main.start), dayOf(main.end))}, with this week so far (from ${shortDay(dayOf(side.start))}, ${side.days} of 7 days) in brackets.`;
   return [
     `- ${LABEL} ${lead}`,
     `New modules, and the contract steps made for each in its first week: ${firstWeekList(main)}${b(firstWeekList)};`,

@@ -175,7 +175,7 @@ trap 'rm -rf "$WORK"' EXIT
 READ_OK=1
 fm_claude_login_read "$T3_HOME_SETTING" "$ROOT" "$FM_FABLE_FLOOR_SECONDS" "$WORK/snapshot.json" || READ_OK=0
 # bin/fm-quota.sh's own reason when T3 has no usable reading of this login.
-NOTE=$(sed -n 's/^fm-quota: //p' "$WORK/snapshot.json.note" 2>/dev/null | head -1)
+NOTE=$(sed -n 's/^fm-quota: \(.*reported unknown\)$/\1/p' "$WORK/snapshot.json.note" 2>/dev/null | head -1)
 [ "$READ_OK" = 1 ] || { [ -z "$NOTE" ] || uncertain "$LABEL: $NOTE"; uncertain "quota-axi could not measure $LABEL"; }
 
 verdict=$(jq -r \

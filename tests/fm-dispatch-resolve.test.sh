@@ -4,8 +4,11 @@
 # Drives the public argv and environment interface with a fake curl on PATH
 # that records argv, the request body it read from stdin, and the header it
 # read from file descriptor 3, and answers with a canned provider response.
-# A fake quota-axi serves the selected schema-5 fixture, publishing each
-# fixture scope's stated weekly score as a weekly window. A fake security and a
+# A fake quota-axi serves the selected fixture as written: every scope names
+# the weekly windows bounding it, and each expected weekly score is worked out
+# by hand from those windows (docs/configuration.md "Quota readings from T3"
+# and quota_weekly's rule: percent left / percent of the week to go x the
+# reset weight). A fake security and a
 # fake uname stand in for the macOS Keychain, so no case reads the real one.
 # No case touches the network, and the absent-key case proves the tool makes
 # no call at all.
@@ -90,30 +93,58 @@ cat > "$BASE_RULES" <<'JSON'
 JSON
 cp "$BASE_RULES" "$RULES"
 
-write_quota() {  # <path> <cursor weekly score> [<claude all_models weekly score>]
-  local path=$1 cursor=$2 claude=${3:--0.4627}
-  cat > "$path" <<JSON
+# week($left; $time): a provider's one weekly window, week:all_models, with
+# $left percent of its allowance and $time percent of the week remaining.
+# shellcheck disable=SC2016  # jq program text: its $names are jq variables.
+WEEK_JQ='def week($left; $time): [{id: "week:all_models", kind: "weekly", percentRemaining: $left,
+  pace: {status: "behind", timeRemainingPercent: $time, cycleSeconds: 604800}}];'
+
+# The base snapshot. Each weekly score, worked by hand (d = days to the
+# reset, weight w(d) = 1 + (7 - d) / 6 for 1 <= d <= 7):
+#   claude all_models  79% left, the whole week to go (w 1): 79 / 100 x 1 = 0.79
+#   claude model:fable its own week 15% left, the whole week to go, under
+#                      the all-models week: min(0.79, 0.15) = 0.15
+#   codex              31% left, a fifth of the week to go (d 1.4, w 1.9333):
+#                      31 / 20 x 1.9333 = 2.9967
+#   cursor             91% left, 70% to go (d 4.9, w 1.35): 91 / 70 x 1.35 = 1.755
+#   agy                64% left, half to go (d 3.5, w 1.5833): 64 / 50 x 1.5833 = 2.0267
+#   google             72% left, the whole week to go: 0.72
+#   kimi               unknown
+write_quota() {  # <path>
+  cat > "$1" <<'JSON'
 {
   "generatedAt": "2030-01-01T00:00:00Z",
   "schemaVersion": 5,
   "providers": [
-    { "provider": "claude", "state": { "status": "fresh" }, "quotaSemantics": { "status": "known", "effectiveAvailability": [
-      { "scope": "all_models", "status": "known", "effectivePercentRemaining": 79, "runway": { "status": "projected_exhaustion" }, "selection": { "spendPriority": $claude } },
-      { "scope": "model:fable", "status": "known", "effectivePercentRemaining": 15, "runway": { "status": "projected_exhaustion" }, "selection": { "spendPriority": -0.79 } } ] } },
-    { "provider": "codex", "state": { "status": "fresh" }, "quotaSemantics": { "status": "known", "effectiveAvailability": [
-      { "scope": "all_models", "status": "known", "effectivePercentRemaining": 31, "runway": { "status": "projected_exhaustion" }, "selection": { "spendPriority": -0.1649 } } ] } },
-    { "provider": "cursor", "state": { "status": "fresh" }, "quotaSemantics": { "status": "known", "effectiveAvailability": [
-      { "scope": "all_models", "status": "known", "effectivePercentRemaining": 91, "runway": { "status": "through_reset" }, "selection": { "spendPriority": $cursor } } ] } },
-    { "provider": "agy", "state": { "status": "fresh" }, "quotaSemantics": { "status": "known", "effectiveAvailability": [
-      { "scope": "all_models", "status": "known", "effectivePercentRemaining": 64, "runway": { "status": "through_reset" }, "selection": { "spendPriority": 0.4 } } ] } },
-    { "provider": "google", "state": { "status": "fresh" }, "quotaSemantics": { "status": "known", "effectiveAvailability": [
-      { "scope": "all_models", "status": "known", "effectivePercentRemaining": 72, "runway": { "status": "through_reset" }, "selection": { "spendPriority": 0.3 } } ] } },
+    { "provider": "claude", "state": { "status": "fresh" },
+      "windows": [
+        { "id": "week:all_models", "kind": "weekly", "percentRemaining": 79, "pace": { "status": "behind", "timeRemainingPercent": 100, "cycleSeconds": 604800 } },
+        { "id": "week:model:fable", "kind": "model", "percentRemaining": 15, "pace": { "status": "ahead", "timeRemainingPercent": 100, "cycleSeconds": 604800 } } ],
+      "quotaSemantics": { "status": "known", "effectiveAvailability": [
+      { "scope": "all_models", "status": "known", "effectivePercentRemaining": 79, "runway": { "status": "projected_exhaustion" }, "boundedBy": ["week:all_models"] },
+      { "scope": "model:fable", "status": "known", "effectivePercentRemaining": 15, "runway": { "status": "projected_exhaustion" }, "boundedBy": ["week:all_models", "week:model:fable"] } ] } },
+    { "provider": "codex", "state": { "status": "fresh" },
+      "windows": [ { "id": "week:all_models", "kind": "weekly", "percentRemaining": 31, "pace": { "status": "ahead", "timeRemainingPercent": 20, "cycleSeconds": 604800 } } ],
+      "quotaSemantics": { "status": "known", "effectiveAvailability": [
+      { "scope": "all_models", "status": "known", "effectivePercentRemaining": 31, "runway": { "status": "projected_exhaustion" }, "boundedBy": ["week:all_models"] } ] } },
+    { "provider": "cursor", "state": { "status": "fresh" },
+      "windows": [ { "id": "week:all_models", "kind": "weekly", "percentRemaining": 91, "pace": { "status": "behind", "timeRemainingPercent": 70, "cycleSeconds": 604800 } } ],
+      "quotaSemantics": { "status": "known", "effectiveAvailability": [
+      { "scope": "all_models", "status": "known", "effectivePercentRemaining": 91, "runway": { "status": "through_reset" }, "boundedBy": ["week:all_models"] } ] } },
+    { "provider": "agy", "state": { "status": "fresh" },
+      "windows": [ { "id": "week:all_models", "kind": "weekly", "percentRemaining": 64, "pace": { "status": "behind", "timeRemainingPercent": 50, "cycleSeconds": 604800 } } ],
+      "quotaSemantics": { "status": "known", "effectiveAvailability": [
+      { "scope": "all_models", "status": "known", "effectivePercentRemaining": 64, "runway": { "status": "through_reset" }, "boundedBy": ["week:all_models"] } ] } },
+    { "provider": "google", "state": { "status": "fresh" },
+      "windows": [ { "id": "week:all_models", "kind": "weekly", "percentRemaining": 72, "pace": { "status": "behind", "timeRemainingPercent": 100, "cycleSeconds": 604800 } } ],
+      "quotaSemantics": { "status": "known", "effectiveAvailability": [
+      { "scope": "all_models", "status": "known", "effectivePercentRemaining": 72, "runway": { "status": "through_reset" }, "boundedBy": ["week:all_models"] } ] } },
     { "provider": "kimi", "state": { "status": "unknown" }, "quotaSemantics": { "status": "unknown", "effectiveAvailability": [] } }
   ]
 }
 JSON
 }
-write_quota "$QUOTA" 0.7597
+write_quota "$QUOTA"
 
 write_response() {  # <path> <choice> <confidence>
   cat > "$1" <<JSON
@@ -186,20 +217,7 @@ fi
 printf '%s\n' "$*" >> "${QUOTA_AXI_CALLS:?}"
 [ "${FAKE_QUOTA_FAIL:-0}" = 1 ] && exit 1
 [ "${1:-} ${2:-}" = '--full --json' ] || exit 2
-# A fixture scope with no boundedBy states its weekly score as its selection's
-# spendPriority; publish it as one weekly window that gives that score under
-# quota_weekly: a whole week left (weight 1) and the score's share of it
-# remaining (a non-numeric one gets no pace, so it is unknown). A scope with
-# boundedBy keeps its fixture windows as written.
-jq '.providers[] |= (
-  .windows = ((.windows // []) + [.quotaSemantics.effectiveAvailability[]? | select(has("boundedBy") | not) |
-    (.selection.spendPriority | type) as $t |
-    {id: "week:\(.scope)", kind: "weekly",
-     percentRemaining: (if $t == "number" then .selection.spendPriority * 100 else 50 end),
-     pace: (if $t == "number"
-            then {status: "behind", timeRemainingPercent: 100, cycleSeconds: 604800}
-            else {status: "unknown"} end)}])
-  | .quotaSemantics.effectiveAvailability |= map(if has("boundedBy") then . else . + {boundedBy: ["week:\(.scope)"]} end))' "${QUOTA_AXI_FIXTURE:?}"
+cat "${QUOTA_AXI_FIXTURE:?}"
 SH
 chmod +x "$FAKEBIN/quota-axi"
 
@@ -310,18 +328,22 @@ test_preferred_provider() (
     {harness:"claude",model:"opus"},
     {harness:"pi",model:"openai-codex/gpt-6-astra",provider:"codex"},
     {harness:"pi",model:"openai-codex-work/gpt-6-astra",provider:"codex"}]' "$BASE_RULES" > "$TMP_ROOT/preferred-rules.json"
-  jq '.schemaVersion = 6 | .providers |= map(.accountKey = "default") |
-    (.providers[] | select(.provider == "claude").quotaSemantics.effectiveAvailability[0]) |=
-      (.effectivePercentRemaining = 26 | .selection.spendPriority = 0.8) |
+  # Weekly scores: claude 26% left on its last day (d 0.7, weight 10):
+  # 26 / 10 x 10 = 26; openai-codex 82% with the whole week to go: 0.82;
+  # openai-codex-work 30% with the whole week to go: 0.3.
+  jq "$WEEK_JQ"'.schemaVersion = 6 | .providers |= map(.accountKey = "default") |
+    (.providers[] | select(.provider == "claude")) |=
+      (.windows = week(26; 10) | .quotaSemantics.effectiveAvailability[0].effectivePercentRemaining = 26) |
     (.providers[] | select(.provider == "codex")) |=
-      (.accountKey = "openai-codex" | .quotaSemantics.effectiveAvailability[0] |=
-        (.effectivePercentRemaining = 82 | .runway.status = "through_reset" | .selection.spendPriority = 0.2)) |
+      (.accountKey = "openai-codex" | .windows = week(82; 100) | .quotaSemantics.effectiveAvailability[0] |=
+        (.effectivePercentRemaining = 82 | .runway.status = "through_reset")) |
     .providers += [(.providers[] | select(.provider == "codex") | .accountKey = "openai-codex-work" |
-      .quotaSemantics.effectiveAvailability[0].selection.spendPriority = 0.1)]' "$QUOTA" > "$TMP_ROOT/preferred-quota.json"
+      .windows = week(30; 100))]' "$QUOTA" > "$TMP_ROOT/preferred-quota.json"
   case "$scenario" in
     astra-82-claude-26) ;;
     work-account)
-      quota_filter='(.providers[] | select(.accountKey == "openai-codex-work").quotaSemantics.effectiveAvailability[0].selection.spendPriority) = 0.3'
+      # The work account's week: 90% left, the whole week to go: 0.9, above 0.82.
+      quota_filter="$WEEK_JQ"'(.providers[] | select(.accountKey == "openai-codex-work").windows) = week(90; 100)'
       expected="--harness 'pi' --model 'openai-codex-work/gpt-6-astra'" ;;
     exhausted)
       quota_filter='(.providers[] | select(.provider == "codex").quotaSemantics.effectiveAvailability[0].runway.status) = "exhausted_now"'
@@ -351,7 +373,7 @@ test_preferred_provider() (
       rules_filter='.rules[3].approval = "captain"'
       status=escalate; expected=''; decision='' ;;
     tie)
-      quota_filter='(.providers[] | select(.provider == "codex").quotaSemantics.effectiveAvailability[0].selection.spendPriority) = 0.2'
+      quota_filter="$WEEK_JQ"'(.providers[] | select(.provider == "codex").windows) = week(82; 100)'
       status=escalate; expected='' ;;
     floor)
       rules_filter='(.rules[3].use[] | select(.provider == "codex").floor) = {scope:"all_models",min_percent:90}'
@@ -443,7 +465,7 @@ assert_contains "$out" '  status: clear' "clear status"
 assert_contains "$out" '  rule: rule_4 (A simple bug fix with a stated root cause.)   confidence: 0.9' "rule and confidence line"
 assert_contains "$out" "  profile: --harness 'cursor' --model 'cursor-grok-4.6-medium'" "argmax picks the highest weekly score"
 assert_absent "$TMP_ROOT/dispatch-resolution.json" "a brief outside data/<id>/ writes no task record"
-assert_contains "$out" 'candidate: claude:sonnet  provider=claude  scope=all_models  remaining=79%  weeklyScore=-0.4627  runway=projected_exhaustion  -> eligible' "every candidate is accounted for"
+assert_contains "$out" 'candidate: claude:sonnet  provider=claude  scope=all_models  remaining=79%  weeklyScore=0.79  runway=projected_exhaustion  -> eligible' "every candidate is accounted for"
 assert_contains "$out" 'candidate: kimi:kimi-code/k3  provider=kimi  -> eligible, unranked: provider kimi unmeasured (unknown): disclosed uncertainty' "unmeasured provider stays listed as eligible and unranked"
 assert_contains "$out" '  note: 1 eligible candidate(s) unranked (kimi)' "clear results flag eligible unranked candidates once"
 assert_not_contains "$out" '--effort' "cursor profile without effort emits no --effort"
@@ -1303,20 +1325,27 @@ cat > "$RESPONSE" <<'JSON'
 JSON
 reset_log
 TYPESAFE_API_KEY=$KEY run code out err "$BRIEF"
-assert_contains "$out" 'candidate: agy:-  provider=agy  scope=all_models  remaining=64%  weeklyScore=0.4  runway=through_reset  -> eligible' "agy uses its resolver-only authoritative quota provider"
+assert_contains "$out" 'candidate: agy:-  provider=agy  scope=all_models  remaining=64%  weeklyScore=2.0267  runway=through_reset  -> eligible' "agy uses its resolver-only authoritative quota provider"
 assert_contains "$out" "  profile: --harness 'agy'" "provider-less agy rule resolves"
 
+# The agy tiers' weeks: Gemini 80% left with the whole week to go (0.8), and
+# Claude/GPT 55% left with half the week to go (d 3.5, weight 1.5833):
+# 55 / 50 x 1.5833 = 1.7417.
 write_agy_tiers() {  # <path> <gemini row JSON or ""> <claude_gpt row JSON or "">
   jq -n --argjson g "${2:-null}" --argjson c "${3:-null}" '{
     generatedAt: "2030-01-01T00:00:00Z",
     schemaVersion: 5,
-    providers: [{ provider: "agy", state: { status: "fresh" }, quotaSemantics: { status: "known", effectiveAvailability: ([$g, $c] | map(select(. != null))) } }]
+    providers: [{ provider: "agy", state: { status: "fresh" },
+      windows: [
+        { id: "week:gemini", kind: "weekly", percentRemaining: 80, pace: { status: "behind", timeRemainingPercent: 100, cycleSeconds: 604800 } },
+        { id: "week:claude_gpt", kind: "weekly", percentRemaining: 55, pace: { status: "behind", timeRemainingPercent: 50, cycleSeconds: 604800 } } ],
+      quotaSemantics: { status: "known", effectiveAvailability: ([$g, $c] | map(select(. != null))) } }]
   }' > "$1"
 }
-AGY_GEMINI='{"scope":"gemini","status":"known","effectivePercentRemaining":80,"runway":{"status":"through_reset"},"selection":{"spendPriority":0.5}}'
-AGY_CLAUDE_GPT_OK='{"scope":"claude_gpt","status":"known","effectivePercentRemaining":55,"runway":{"status":"through_reset"},"selection":{"spendPriority":0.2}}'
-AGY_CLAUDE_GPT_ZERO_PCT='{"scope":"claude_gpt","status":"known","effectivePercentRemaining":0,"runway":{"status":"through_reset"},"selection":{"spendPriority":0.2}}'
-AGY_CLAUDE_GPT_ZERO='{"scope":"claude_gpt","status":"known","effectivePercentRemaining":0,"runway":{"status":"exhausted_now"},"selection":{"spendPriority":-1}}'
+AGY_GEMINI='{"scope":"gemini","status":"known","effectivePercentRemaining":80,"runway":{"status":"through_reset"},"boundedBy":["week:gemini"]}'
+AGY_CLAUDE_GPT_OK='{"scope":"claude_gpt","status":"known","effectivePercentRemaining":55,"runway":{"status":"through_reset"},"boundedBy":["week:claude_gpt"]}'
+AGY_CLAUDE_GPT_ZERO_PCT='{"scope":"claude_gpt","status":"known","effectivePercentRemaining":0,"runway":{"status":"through_reset"},"boundedBy":["week:claude_gpt"]}'
+AGY_CLAUDE_GPT_ZERO='{"scope":"claude_gpt","status":"known","effectivePercentRemaining":0,"runway":{"status":"exhausted_now"},"boundedBy":["week:claude_gpt"]}'
 QUOTA_SCOPE_RULE='{"rules":[{"when":"Agy work.","use":{"harness":"agy","quota_scope":"claude_gpt"}}]}'
 cp "$QUOTA" "$QUOTA.base"
 
@@ -1341,7 +1370,7 @@ assert_not_contains "$out" '  profile:' "a declared 0% tier row emits no profile
 write_agy_tiers "$QUOTA" "$AGY_GEMINI" "$AGY_CLAUDE_GPT_OK"
 reset_log
 TYPESAFE_API_KEY=$KEY run code out err "$BRIEF"
-assert_contains "$out" 'candidate: agy:-  provider=agy  scope=claude_gpt  remaining=55%  weeklyScore=0.2  runway=through_reset  -> eligible' "a declared healthy tier row ranks the candidate on that row alone"
+assert_contains "$out" 'candidate: agy:-  provider=agy  scope=claude_gpt  remaining=55%  weeklyScore=1.7417  runway=through_reset  -> eligible' "a declared healthy tier row ranks the candidate on that row alone"
 assert_contains "$out" "  profile: --harness 'agy'" "the healthy declared tier resolves"
 
 write_agy_tiers "$QUOTA" "$AGY_GEMINI" ""
@@ -1359,7 +1388,7 @@ printf '%s\n' '{"rules":[{"when":"Gemini work.","use":{"harness":"gemini","model
 cp "$GEMINI_RULE" "$RULES"
 reset_log
 TYPESAFE_API_KEY=$KEY run code out err "$BRIEF"
-assert_contains "$out" 'candidate: gemini:gemini-3.8-flash-high  provider=google  scope=all_models  remaining=72%  weeklyScore=0.3  runway=through_reset  -> eligible' "Gemini resolves through its explicit provider"
+assert_contains "$out" 'candidate: gemini:gemini-3.8-flash-high  provider=google  scope=all_models  remaining=72%  weeklyScore=0.72  runway=through_reset  -> eligible' "Gemini resolves through its explicit provider"
 assert_contains "$out" "  profile: --harness 'gemini' --model 'gemini-3.8-flash-high'" "Gemini is a typed verified dispatch harness"
 
 cp "$ROOT/docs/examples/crew-dispatch.json" "$RULES"
@@ -1381,7 +1410,7 @@ TYPESAFE_API_KEY=$KEY run code out err "$BRIEF"
 expect_code 0 "$code" "ambiguous exits 0"
 assert_contains "$out" '  status: ambiguous' "below the floor is ambiguous"
 assert_contains "$out" '  reason: confidence 0.41 below floor 0.6' "ambiguous names the floor"
-assert_contains "$out" 'candidate: claude:sonnet  provider=claude  scope=all_models  remaining=79%  weeklyScore=-0.4627  runway=projected_exhaustion  -> eligible' "ambiguous preserves matched candidate evidence"
+assert_contains "$out" 'candidate: claude:sonnet  provider=claude  scope=all_models  remaining=79%  weeklyScore=0.79  runway=projected_exhaustion  -> eligible' "ambiguous preserves matched candidate evidence"
 assert_contains "$out" 'candidate: kimi:kimi-code/k3  provider=kimi  -> eligible, unranked: provider kimi unmeasured (unknown): disclosed uncertainty' "ambiguous preserves eligible unranked candidate evidence"
 assert_not_contains "$out" '  profile:' "ambiguous emits no profile line"
 pass "ambiguous: confidence below the fixed floor hands the decision back"
@@ -1583,7 +1612,7 @@ TYPESAFE_API_KEY=$KEY run code out err "$BRIEF"
 expect_code 0 "$code" "escalate exits 0"
 assert_contains "$out" '  status: escalate' "approval-gated rule escalates"
 assert_contains "$out" "  reason: rule requires the captain's explicit approval before dispatch" "escalate names the approval gate"
-assert_contains "$out" 'candidate: claude:fable  provider=claude  scope=model:fable  remaining=15%  weeklyScore=-0.79  runway=projected_exhaustion  bounds=all_models:79%/projected_exhaustion,model:fable:15%/projected_exhaustion  -> eligible' "approval escalation preserves matched candidate evidence"
+assert_contains "$out" 'candidate: claude:fable  provider=claude  scope=model:fable  remaining=15%  weeklyScore=0.15  runway=projected_exhaustion  bounds=all_models:79%/projected_exhaustion,model:fable:15%/projected_exhaustion  -> eligible' "approval escalation preserves matched candidate evidence"
 assert_not_contains "$out" '  profile:' "escalate emits no profile line"
 pass "escalate: a rule declared approval: captain never yields a profile"
 
@@ -1614,7 +1643,7 @@ assert_contains "$out" "  profile: --harness 'pi' --model 'openai-codex/gpt-5.6-
 
 FLOOR_BOUNDS="$TMP_ROOT/floor-bounds.json"
 jq '(.providers[] | select(.provider == "codex") | .quotaSemantics.effectiveAvailability) += [
-  {"scope":"model:gpt-5.6-sol","status":"known","effectivePercentRemaining":10,"runway":{"status":"projected_exhaustion"},"selection":{"spendPriority":-0.9}}
+  {"scope":"model:gpt-5.6-sol","status":"known","effectivePercentRemaining":10,"runway":{"status":"projected_exhaustion"},"boundedBy":["week:all_models"]}
 ]' "$QUOTA" > "$FLOOR_BOUNDS"
 TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$FLOOR_BOUNDS" run code out err "$BRIEF"
 assert_contains "$out" 'candidate: codex:gpt-5.6-sol  provider=codex  scope=all_models  remaining=31%  weeklyScore=-  runway=projected_exhaustion  bounds=all_models:31%/projected_exhaustion,model:gpt-5.6-sol:10%/projected_exhaustion  -> not eligible: profile floor all_models below 50%' "a failed profile floor reports its named row while retaining all bounds"
@@ -1638,8 +1667,8 @@ pass "declared provider and profile floor evidence are applied in code"
 
 # --- unmeasurable ranking evidence is never ordered -------------------------------
 reset_log
-NONNUMERIC="$TMP_ROOT/nonnumeric-spend-priority.json"
-jq '(.providers[] | select(.provider == "cursor") | .quotaSemantics.effectiveAvailability[] | select(.scope == "all_models") | .selection.spendPriority) = "high"' "$QUOTA" > "$NONNUMERIC"
+NONNUMERIC="$TMP_ROOT/unpaced-week.json"
+jq '(.providers[] | select(.provider == "cursor") | .windows[] | select(.id == "week:all_models") | .pace) = {status: "unknown"}' "$QUOTA" > "$NONNUMERIC"
 write_response "$RESPONSE" rule_4 0.9
 TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$NONNUMERIC" run code out err "$BRIEF"
 assert_contains "$out" 'candidate: cursor:cursor-grok-4.6-medium  provider=cursor  scope=all_models  remaining=91%  weeklyScore=-  runway=through_reset  -> eligible, unranked: weekly score unknown at all_models (week:all_models unmeasurable): not rankable: disclosed uncertainty' "an unmeasurable week remains eligible but unranked"
@@ -1652,7 +1681,7 @@ PARTIAL="$TMP_ROOT/partial.json"
 jq '(.providers[] | select(.provider == "cursor") | .quotaSemantics.status) = "partial"' "$QUOTA" > "$PARTIAL"
 write_response "$RESPONSE" rule_4 0.9
 TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$PARTIAL" run code out err "$BRIEF"
-assert_contains "$out" 'candidate: cursor:cursor-grok-4.6-medium  provider=cursor  scope=all_models  remaining=91%  weeklyScore=0.7597  runway=through_reset  -> eligible' "a known row from a partial provider remains rankable"
+assert_contains "$out" 'candidate: cursor:cursor-grok-4.6-medium  provider=cursor  scope=all_models  remaining=91%  weeklyScore=1.755  runway=through_reset  -> eligible' "a known row from a partial provider remains rankable"
 assert_contains "$out" "  profile: --harness 'cursor' --model 'cursor-grok-4.6-medium'" "partial provider evidence can win the argmax"
 
 PARTIAL_UNKNOWN="$TMP_ROOT/partial-unknown.json"
@@ -1683,7 +1712,7 @@ assert_contains "$out" 'candidate: cursor:cursor-grok-4.6-medium  provider=curso
 
 NO_APPLICABLE="$TMP_ROOT/no-applicable.json"
 jq '(.providers[] | select(.provider == "cursor") | .quotaSemantics.effectiveAvailability) = [
-  {"scope":"model:other","status":"known","effectivePercentRemaining":91,"runway":{"status":"through_reset"},"selection":{"spendPriority":0.8}}
+  {"scope":"model:other","status":"known","effectivePercentRemaining":91,"runway":{"status":"through_reset"},"boundedBy":["week:all_models"]}
 ]' "$QUOTA" > "$NO_APPLICABLE"
 TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$NO_APPLICABLE" run code out err "$BRIEF"
 assert_contains "$out" 'candidate: cursor:cursor-grok-4.6-medium  provider=cursor  -> eligible, unranked: no applicable quota row for provider cursor: disclosed uncertainty' "a candidate without an applicable row remains eligible but unranked"
@@ -1693,12 +1722,16 @@ pass "partial and missing quota evidence remain eligible but unranked"
 # --- provider-wide rows remain bounds beside exact model rows ------------------
 reset_log
 BOUNDED="$TMP_ROOT/bounded.json"
-jq '(.providers[] | select(.provider == "claude") | .quotaSemantics.effectiveAvailability) += [
-  {"scope":"model:sonnet","status":"known","effectivePercentRemaining":99,"runway":{"status":"through_reset"},"selection":{"spendPriority":0.9}}
-]' "$QUOTA" > "$BOUNDED"
+# The Sonnet week: 99% left with the whole week to go, 0.99, above the
+# all-models week's 0.79.
+jq '(.providers[] | select(.provider == "claude")) |= (
+  .windows += [{"id":"week:model:sonnet","kind":"model","percentRemaining":99,"pace":{"status":"behind","timeRemainingPercent":100,"cycleSeconds":604800}}]
+  | .quotaSemantics.effectiveAvailability += [
+  {"scope":"model:sonnet","status":"known","effectivePercentRemaining":99,"runway":{"status":"through_reset"},"boundedBy":["week:model:sonnet"]}
+])' "$QUOTA" > "$BOUNDED"
 write_response "$RESPONSE" rule_4 0.9
 TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$BOUNDED" run code out err "$BRIEF"
-assert_contains "$out" 'candidate: claude:sonnet  provider=claude  scope=all_models  remaining=79%  weeklyScore=-0.4627' "the limiting provider-wide row drives ranking"
+assert_contains "$out" 'candidate: claude:sonnet  provider=claude  scope=all_models  remaining=79%  weeklyScore=0.79' "the limiting provider-wide row drives ranking"
 assert_contains "$out" 'bounds=all_models:79%/projected_exhaustion,model:sonnet:99%/through_reset' "all applicable quota bounds are disclosed"
 
 EXHAUSTED_WIDE="$TMP_ROOT/exhausted-wide.json"
@@ -1742,24 +1775,58 @@ TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$FIVE_HOUR" run code out err "$BRIEF"
 assert_contains "$out" 'candidate: claude:opus  provider=claude  scope=all_models  remaining=79%  weeklyScore=2.5017  runway=projected_exhaustion  -> eligible' "claude ranks by its week"
 assert_contains "$out" 'candidate: cursor:cursor-grok-4.6-high  provider=cursor  scope=all_models  remaining=91%  weeklyScore=1.755  runway=through_reset  -> eligible' "cursor ranks by its week, not its untouched 5-hour window"
 assert_contains "$out" "  profile: --harness 'claude' --model 'opus'" "the higher weekly score wins"
-pass "an untouched 5-hour window does not outrank a candidate whose weekly score is higher"
+# A last-known reading whose 5-hour reset passed long ago: bin/fm-quota.sh
+# keeps that window with no figures, so quota-axi calls the scope unknown,
+# yet the week still holds its figures and still ranks.
+SESSION_UNKNOWN="$TMP_ROOT/session-unknown.json"
+jq '(.providers[] | select(.provider == "claude")) |= (
+      .windows[0] = {id: "five_hour", kind: "session"}
+      | (.quotaSemantics.effectiveAvailability[] | select(.scope == "all_models")) |= (
+          .status = "unknown" | del(.effectivePercentRemaining)
+          | .runway = {status: "unknown", unmeasurableWindowIds: ["five_hour"]}))' "$FIVE_HOUR" > "$SESSION_UNKNOWN"
+TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$SESSION_UNKNOWN" run code out err "$BRIEF"
+assert_contains "$out" 'candidate: claude:opus  provider=claude  scope=all_models  remaining=-%  weeklyScore=2.5017  runway=unknown  -> eligible' \
+  "an unknown 5-hour window leaves the scope ranked by its week"
+assert_contains "$out" "  profile: --harness 'claude' --model 'opus'" "and it still wins on its weekly score"
+pass "an untouched 5-hour window does not outrank a candidate whose weekly score is higher, and an unknown one does not unrank it"
 
 # --- a planned reset inflates the ranking and says so -------------------------------
 reset_log
 PLANNED="$TMP_ROOT/planned.json"
-# The same week, now with its reset time: the standing Claude account (the
-# default lane) carries a planned-reset mark set against that reset.
+# The same week, now with its reset time. T3 reads one Claude account, from
+# claudeY, so its row is the provider's unkeyed one, though the standing
+# instance is claudeX.
 jq '(.providers[] | select(.provider == "claude") | .windows[] | select(.id == "seven_day")) |= (.resetsAt = "2026-12-09T01:59:59.771Z")' \
   "$FIVE_HOUR" > "$PLANNED"
-mkdir -p "$HOME_DIR/config"
+PLANNED_T3="$TMP_ROOT/planned-t3"
+mkdir -p "$HOME_DIR/config" "$PLANNED_T3/caches" "$PLANNED_T3/userdata"
+printf '{"providerInstances":{"claudeY":{"driver":"claudeAgent","enabled":true,"config":{"homePath":""}}}}\n' > "$PLANNED_T3/userdata/settings.json"
+jq -n --arg at "$(jq -nr 'now | floor | todate')" '{instanceId: "claudeY", driver: "claudeAgent", enabled: true, auth: {email: "y@example.test"},
+  usageLimits: {checkedAt: $at, windows: [{id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 21, windowDurationMins: 10080}]}}' \
+  > "$PLANNED_T3/caches/claudeY.json"
 printf 'claude=claudeX\n' > "$HOME_DIR/config/t3code-instances"
-printf 'claudeX reset=2026-12-09T02:00:00Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-07T04:00:00Z words=use it before the reset\n' > "$HOME_DIR/config/claude-planned-resets"
 write_response "$RESPONSE" default 0.88
-TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$PLANNED" run code out err "$BRIEF"
+# The marks are read on 8 Dec, inside the week they were set for. A mark on
+# the standing instance, which answered no row, inflates nothing.
+printf 'claudeX reset=2026-12-09T02:00:00Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-07T04:00:00Z words=use it before the reset\n' > "$HOME_DIR/config/claude-planned-resets"
+FM_PLANNED_RESET_NOW=$(jq -nr '"2026-12-08T00:00:00Z" | fromdateiso8601') T3CODE_HOME="$PLANNED_T3" TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$PLANNED" run code out err "$BRIEF"
+assert_contains "$out" 'candidate: claude:opus  provider=claude  scope=all_models  remaining=79%  weeklyScore=2.5017  runway=projected_exhaustion  -> eligible' "another instance's mark never applies to the row claudeY answered"
+# The mark on the instance that answered the row counts its extra week.
+printf 'claudeY reset=2026-12-09T02:00:00Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-07T04:00:00Z words=use it before the reset\n' > "$HOME_DIR/config/claude-planned-resets"
+FM_PLANNED_RESET_NOW=$(jq -nr '"2026-12-08T00:00:00Z" | fromdateiso8601') T3CODE_HOME="$PLANNED_T3" TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$PLANNED" run code out err "$BRIEF"
 rm -f "$HOME_DIR/config/t3code-instances" "$HOME_DIR/config/claude-planned-resets"
 assert_contains "$out" 'candidate: claude:opus  provider=claude  scope=all_models  remaining=79%  weeklyScore=5.6683  runway=projected_exhaustion  inflated=planned-reset  -> eligible' "the marked account counts an extra week (179 / 50 x 1.58), its remaining figure real"
 assert_contains "$out" 'candidate: cursor:cursor-grok-4.6-high  provider=cursor  scope=all_models  remaining=91%  weeklyScore=1.755  runway=through_reset  -> eligible' "another provider is never inflated"
-pass "a planned reset inflates the marked Claude account's weekly score and names it"
+# A second instance signed in to the same account, whose older reading did
+# not answer the row: a mark on it still applies to that account.
+printf '{"providerInstances":{"claudeY":{"driver":"claudeAgent","enabled":true,"config":{"homePath":""}},"claudeYOld":{"driver":"claudeAgent","enabled":true,"config":{"homePath":"/old"}}}}\n' > "$PLANNED_T3/userdata/settings.json"
+jq --arg at "$(jq -nr 'now - 300 | floor | todate')" '.instanceId = "claudeYOld" | .usageLimits.checkedAt = $at' "$PLANNED_T3/caches/claudeY.json" > "$PLANNED_T3/caches/claudeYOld.json"
+printf 'claude=claudeX\n' > "$HOME_DIR/config/t3code-instances"
+printf 'claudeYOld reset=2026-12-09T02:00:00Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-07T04:00:00Z words=use it before the reset\n' > "$HOME_DIR/config/claude-planned-resets"
+FM_PLANNED_RESET_NOW=$(jq -nr '"2026-12-08T00:00:00Z" | fromdateiso8601') T3CODE_HOME="$PLANNED_T3" TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$PLANNED" run code out err "$BRIEF"
+rm -f "$HOME_DIR/config/t3code-instances" "$HOME_DIR/config/claude-planned-resets"
+assert_contains "$out" 'candidate: claude:opus  provider=claude  scope=all_models  remaining=79%  weeklyScore=5.6683  runway=projected_exhaustion  inflated=planned-reset  -> eligible' "a mark on another instance of the same account counts its extra week"
+pass "a planned reset inflates exactly the Claude account one of whose instances it names, and names it"
 
 # --- a last-known reading ranks below measured ones --------------------------------
 reset_log
@@ -1777,7 +1844,8 @@ pass "a candidate on last-known figures ranks below every measured one, and says
 # --- genuine tie escalates ---------------------------------------------------------
 reset_log
 TIE="$TMP_ROOT/tie.json"
-write_quota "$TIE" 0.5 0.5
+# cursor's week made the same as claude's: 79% left, the whole week to go, 0.79 each.
+jq "$WEEK_JQ"'(.providers[] | select(.provider == "cursor").windows) = week(79; 100)' "$QUOTA" > "$TIE"
 write_response "$RESPONSE" default 0.88
 TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$TIE" run code out err "$BRIEF"
 assert_contains "$out" '  status: escalate' "tie escalates"
@@ -1816,18 +1884,26 @@ cat > "$LANE_RULES" <<'JSON'
   ]
 }
 JSON
+# openai-codex-work's week: 11% left with a quarter of the week to go
+# (d 1.75, weight 1.875): 11 / 25 x 1.875 = 0.825.
 cat > "$SCHEMA6" <<'JSON'
 {
   "generatedAt": "2030-01-01T00:00:00Z",
   "schemaVersion": 6,
   "providers": [
     { "provider": "claude", "accountKey": "default", "quotaSemantics": { "status": "unknown", "effectiveAvailability": [] } },
-    { "provider": "codex", "accountKey": "openai-codex", "quotaSemantics": { "status": "known", "effectiveAvailability": [
-      { "scope": "all_models", "status": "known", "effectivePercentRemaining": 0, "runway": { "status": "exhausted_now" }, "selection": { "spendPriority": -1.4788 } } ] } },
-    { "provider": "codex", "accountKey": "openai-codex-work", "quotaSemantics": { "status": "known", "effectiveAvailability": [
-      { "scope": "all_models", "status": "known", "effectivePercentRemaining": 11, "runway": { "status": "projected_exhaustion" }, "selection": { "spendPriority": -5.6819 } } ] } },
-    { "provider": "cursor", "accountKey": "default", "quotaSemantics": { "status": "known", "effectiveAvailability": [
-      { "scope": "all_models", "status": "known", "effectivePercentRemaining": 24, "runway": { "status": "projected_exhaustion" }, "selection": { "spendPriority": 0.3917 } } ] } }
+    { "provider": "codex", "accountKey": "openai-codex",
+      "windows": [ { "id": "week:all_models", "kind": "weekly", "percentRemaining": 0, "pace": { "status": "ahead", "timeRemainingPercent": 60, "cycleSeconds": 604800 } } ],
+      "quotaSemantics": { "status": "known", "effectiveAvailability": [
+      { "scope": "all_models", "status": "known", "effectivePercentRemaining": 0, "runway": { "status": "exhausted_now" }, "boundedBy": ["week:all_models"] } ] } },
+    { "provider": "codex", "accountKey": "openai-codex-work",
+      "windows": [ { "id": "week:all_models", "kind": "weekly", "percentRemaining": 11, "pace": { "status": "ahead", "timeRemainingPercent": 25, "cycleSeconds": 604800 } } ],
+      "quotaSemantics": { "status": "known", "effectiveAvailability": [
+      { "scope": "all_models", "status": "known", "effectivePercentRemaining": 11, "runway": { "status": "projected_exhaustion" }, "boundedBy": ["week:all_models"] } ] } },
+    { "provider": "cursor", "accountKey": "default",
+      "windows": [ { "id": "week:all_models", "kind": "weekly", "percentRemaining": 24, "pace": { "status": "ahead", "timeRemainingPercent": 40, "cycleSeconds": 604800 } } ],
+      "quotaSemantics": { "status": "known", "effectiveAvailability": [
+      { "scope": "all_models", "status": "known", "effectivePercentRemaining": 24, "runway": { "status": "projected_exhaustion" }, "boundedBy": ["week:all_models"] } ] } }
   ]
 }
 JSON
@@ -1842,22 +1918,23 @@ reset_log
 TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$SCHEMA6" run code out err "$BRIEF"
 expect_code 0 "$code" "schema 6 snapshot exits 0"
 assert_contains "$out" '  status: clear' "schema 6 snapshot resolves"
-assert_contains "$out" 'candidate: pi:openai-codex-work/gpt-5.6-terra  provider=codex  scope=all_models  remaining=11%  weeklyScore=-5.6819  runway=projected_exhaustion  -> eligible' "a Pi lane binds to its own account row"
+assert_contains "$out" 'candidate: pi:openai-codex-work/gpt-5.6-terra  provider=codex  scope=all_models  remaining=11%  weeklyScore=0.825  runway=projected_exhaustion  -> eligible' "a Pi lane binds to its own account row"
 assert_contains "$out" 'candidate: pi:openai-codex/gpt-5.6-sol  provider=codex  scope=all_models  remaining=0%  weeklyScore=-  runway=exhausted_now  -> not eligible: runway exhausted_now at all_models' "the sibling lane reads its own exhausted row"
 assert_contains "$out" 'candidate: codex:gpt-5.6-sol  provider=codex  -> eligible, unranked: provider codex has no quota row for account codex-home: disclosed uncertainty' "native Codex never infers an account from a Pi lane"
 assert_contains "$out" "  profile: --harness 'pi' --model 'openai-codex-work/gpt-5.6-terra'" "the lane with headroom is chosen"
 assert_equals '--full --json' "$(cat "$LOG/quota-axi.calls")" "schema 6 needs one quota-axi --full --json read"
 
 SCHEMA6_NATIVE="$TMP_ROOT/schema6-native.json"
-jq '
+# codex-home's week: 80% left with the whole week to go: 0.8.
+jq "$WEEK_JQ"'
   .providers |= map(if .provider == "codex" then
     .quotaSemantics.effectiveAvailability |= map(.effectivePercentRemaining = 0 | .runway.status = "exhausted_now")
     else . end) |
   (.providers[] | select(.accountKey == "openai-codex-work")) as $account |
   .providers += [($account | .accountKey = "default"),
-    ($account | .accountKey = "codex-home" |
+    ($account | .accountKey = "codex-home" | .windows = week(80; 100) |
       .quotaSemantics.effectiveAvailability |= map(
-        .effectivePercentRemaining = 80 | .runway.status = "through_reset" | .selection.spendPriority = 0.8))]
+        .effectivePercentRemaining = 80 | .runway.status = "through_reset"))]
 ' "$SCHEMA6" > "$SCHEMA6_NATIVE"
 reset_log
 TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$SCHEMA6_NATIVE" run code out err "$BRIEF"
@@ -1883,7 +1960,7 @@ reset_log
 TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$SCHEMA5_PAIR" run code out err "$BRIEF"
 assert_contains "$out" '  status: escalate' "schema 5 keeps joining by provider alone"
 assert_contains "$out" '  reason: genuine weekly score tie' "every codex profile reads the one schema 5 codex row"
-assert_contains "$out" 'candidate: codex:gpt-5.6-sol  provider=codex  scope=all_models  remaining=11%  weeklyScore=-5.6819  runway=projected_exhaustion  -> eligible' "a schema 5 row never needs accountKey"
+assert_contains "$out" 'candidate: codex:gpt-5.6-sol  provider=codex  scope=all_models  remaining=11%  weeklyScore=0.825  runway=projected_exhaustion  -> eligible' "a schema 5 row never needs accountKey"
 
 SCHEMA6_PI_NATIVE="$TMP_ROOT/schema6-pi-native.json"
 jq '.providers |= map(select(.provider != "codex" or .accountKey != "default"))' "$SCHEMA6_NATIVE" > "$SCHEMA6_PI_NATIVE"
@@ -1908,7 +1985,7 @@ for harness in pi pi-signed; do
 
   reset_log
   TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$SCHEMA5_PAIR" run code out err "$BRIEF"
-  assert_contains "$out" "candidate: $harness:codex-native/gpt-6-astra  provider=codex  scope=all_models  remaining=11%  weeklyScore=-5.6819  runway=projected_exhaustion  -> eligible" "$harness native adapter still joins schema 5 by provider alone"
+  assert_contains "$out" "candidate: $harness:codex-native/gpt-6-astra  provider=codex  scope=all_models  remaining=11%  weeklyScore=0.825  runway=projected_exhaustion  -> eligible" "$harness native adapter still joins schema 5 by provider alone"
 done
 cp "$LANE_RULES" "$RULES"
 pass "Pi native adapters bind to codex-home with existing fallbacks and schema 5 compatibility"

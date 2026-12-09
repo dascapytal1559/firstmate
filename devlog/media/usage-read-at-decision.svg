@@ -30,7 +30,7 @@
   <text x="502" y="236" fill="#1f2328">last known (up to a week old), flagged in the record</text>
 
   <text x="20" y="300" fill="#57606a">T3 pauses its regular reads while the screen is locked; its new on-demand read does not.</text>
-  <text x="20" y="320" fill="#57606a">A window whose reset has passed since the last reading counts as a fresh window.</text>
+  <text x="20" y="320" fill="#57606a">A window reset within 10 min counts as fresh; one reset longer ago is unknown, and the rest of its reading is kept.</text>
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#8c959f"/></marker>
   </defs>

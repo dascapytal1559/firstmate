@@ -2,7 +2,7 @@
 // feed socket, then print the resulting window as JSON lines, one per step.
 // Usage: node harness.mjs <background.js> <scenario.json>
 // A scenario is {"tabs": [...], "steps": [...]}: each tab is
-// {"url", "group"?, "active"?}; each step is {"boards": [keys], "origins": [...]}
+// {"url", "group"?, "active"?}; each step is {"boards": [keys], "origin": "..."}
 // pushed as one feed message, or {"userGroup": "<title>", "url": "..."}.
 import fs from "node:fs";
 import vm from "node:vm";
@@ -36,6 +36,14 @@ const chrome = {
       if (!g) { g = { id: nextGroup++, title: "", windowId: createProperties?.windowId ?? win.id }; groups.push(g); }
       for (const id of [].concat(tabIds)) tabs.find((t) => t.id === id).groupId = g.id;
       return g.id;
+    },
+    update: async (id, props) => {
+      log.push(`update active=${props.active}`);
+      if (props.active) win.focused = true;
+      const t = tabs.find((x) => x.id === id);
+      if (props.url) t.url = props.url;
+      if (props.active) { tabs.forEach((x) => { x.active = false; }); t.active = true; }
+      return { ...t };
     },
     query: async ({ groupId }) => tabs.filter((t) => t.groupId === groupId).map((t) => ({ ...t })),
     remove: async (ids) => {
@@ -80,9 +88,9 @@ for (const step of scenario.steps) {
     const g = { id: nextGroup++, title: "", windowId: win.id }; groups.push(g); t.groupId = g.id;
     await chrome.tabGroups.update(g.id, { title: step.userGroup });
   } else {
-    const boards = step.boards.map((k) => ({ key: k, url: `${step.origins[0]}/session/${k}` }));
-    socket.onmessage({ data: JSON.stringify({ type: "boards", boards, origins: step.origins }) });
+    const boards = step.boards.map((k) => ({ key: k, url: `${step.origin}/session/${k}` }));
+    socket.onmessage({ data: JSON.stringify({ type: "boards", boards }) });
   }
   await settle();
-  console.log(JSON.stringify({ tabs: snapshot(), focused: win.focused, creates: log.splice(0) }));
+  console.log(JSON.stringify({ tabs: snapshot(), focused: win.focused, calls: log.splice(0) }));
 }

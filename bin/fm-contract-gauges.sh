@@ -2,7 +2,7 @@
 # fm-contract-gauges.sh - nightly gauges of the life archive's module
 # contract, read from its git history.
 #
-# Usage: fm-contract-gauges.sh [--now <epoch>] [--no-write]
+# Usage: fm-contract-gauges.sh [--no-write]
 #
 # Resolves this home (FM_HOME, else the code root) and runs
 # bin/fm-contract-gauges.mjs, whose header owns the whole contract: what it

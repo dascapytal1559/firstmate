@@ -365,12 +365,17 @@ fi
 # A local-only ready report already landed (fm_dod_local_ready_landed) reads
 # done with that said, since the task then waits only for cleanup; a worker
 # still busy after it read working at step 4, before this fallback.
+emit_accepted_ship_done() {  # [extra-detail]
+  local extra=${1:-}
+  ! fm_dod_local_ready_landed "$STATE" "$ID" "$LOG_LINE" \
+    || extra="${extra:+$extra${SEP}}landed: waiting for cleanup"
+  emit "done" status-log "$(status_line_note "$LOG_LINE")${extra:+${SEP}$extra}"
+}
+
 emit_ship_status_done() {  # [extra-detail]
-  local extra=${1:-} reason
+  local reason
   if reason=$(fm_dod_accept_ship_done "$KIND" "$(meta_value mode)" "$WT" "$(meta_value project)" "$LOG_LINE" "$STATE" "$ID" "$META"); then
-    ! fm_dod_local_ready_landed "$STATE" "$ID" "$LOG_LINE" \
-      || extra="${extra:+$extra${SEP}}landed: waiting for cleanup"
-    emit "done" status-log "$(status_line_note "$LOG_LINE")${extra:+${SEP}$extra}"
+    emit_accepted_ship_done "${1:-}"
   fi
   emit blocked status-log "$reason"
 }
@@ -1652,7 +1657,7 @@ if [ "$KIND" != secondmate ] && [ "${FM_CREW_STATE_NO_BUSY:-0}" != 1 ]; then
             emit unknown pane "harness state unavailable ($BUSY_VERDICT)${SEP}work resumed after done"
           fi
           if DONE_REFUSAL=$(fm_dod_accept_ship_done "$KIND" "$(meta_value mode)" "$WT" "$(meta_value project)" "$LOG_LINE" "$STATE" "$ID" "$META"); then
-            emit "done" status-log "$(status_line_note "$LOG_LINE")${SEP}harness state unavailable ($BUSY_VERDICT)"
+            emit_accepted_ship_done "harness state unavailable ($BUSY_VERDICT)"
           fi
           emit unknown pane "harness state unavailable ($BUSY_VERDICT)${SEP}done claim refused: $DONE_REFUSAL"
         fi

@@ -8,10 +8,14 @@
 //   window (never a new window).
 // - Inside that group it opens each open board as a background tab
 //   (active: false) and closes a tab only when it is a board page - a
-//   /session/<16 hex> page on a board server origin the feed names - whose
-//   board is no longer open. Other tabs in the group, and every tab and group
-//   outside it, are left alone.
-// - It never focuses or raises a window and never changes the active tab.
+//   /session/<16 hex> page with no query or fragment - whose board is no
+//   longer open. A board page is matched to its board by key, so each board
+//   keeps one tab; when the board's address changes, that tab is pointed at
+//   the new address in the background. Other tabs in the group, and every tab
+//   and group outside it, are left alone.
+// - It never focuses or raises a window and never makes a tab active itself;
+//   closing a retired board page that is the window's active tab lets Chrome
+//   show the tab beside it, as closing any active tab does.
 //
 // docs/configuration.md "Review boards in a Chrome tab group" owns the
 // operator contract.
@@ -21,7 +25,7 @@ const GROUP_TITLE = "Boards";
 const BOARD_PATH = /^\/session\/([0-9a-f]{16})$/;
 
 let socket = null;
-let latest = null; // { boards: [{key, url}], origins: [string] }
+let latest = null; // [{key, url}]
 let retryMs = 1000;
 let syncing = Promise.resolve();
 
@@ -38,8 +42,8 @@ function connect() {
   socket.onmessage = (event) => {
     let msg;
     try { msg = JSON.parse(event.data); } catch { return; }
-    if (msg.type !== "boards" || !Array.isArray(msg.boards) || !Array.isArray(msg.origins)) return;
-    latest = { boards: msg.boards, origins: msg.origins };
+    if (msg.type !== "boards" || !Array.isArray(msg.boards)) return;
+    latest = msg.boards;
     requestSync();
   };
   socket.onclose = () => { socket = null; scheduleRetry(); };
@@ -57,10 +61,10 @@ function requestSync() {
   syncing = syncing.then(sync).catch((err) => console.warn("Boards sync failed:", err));
 }
 
-function boardKey(url, origins) {
+function boardKey(url) {
   try {
     const u = new URL(url);
-    if (!origins.includes(u.origin) || u.search || u.hash) return null;
+    if (u.search || u.hash) return null;
     const m = BOARD_PATH.exec(u.pathname);
     return m ? m[1] : null;
   } catch {
@@ -86,7 +90,7 @@ async function findOrMakeGroup(firstUrl) {
 
 async function sync() {
   if (!latest) return;
-  const { boards, origins } = latest;
+  const boards = latest;
   const { group, created } = await findOrMakeGroup(boards[0] && boards[0].url);
   if (!group) return;
   const open = new Map(boards.map((b) => [b.key, b.url]));
@@ -94,10 +98,15 @@ async function sync() {
   const shown = new Set();
   const retired = [];
   for (const tab of tabs) {
-    const key = boardKey(tab.pendingUrl || tab.url || "", origins);
+    const current = tab.pendingUrl || tab.url || "";
+    const key = boardKey(current);
     if (key === null) continue;
-    if (open.has(key)) shown.add(key);
-    else retired.push(tab.id);
+    if (!open.has(key)) {
+      retired.push(tab.id);
+      continue;
+    }
+    shown.add(key);
+    if (new URL(current).href !== new URL(open.get(key)).href) await chrome.tabs.update(tab.id, { url: open.get(key) });
   }
   // Open before closing, so the group never empties (Chrome deletes an empty group).
   let index = Math.max(...tabs.map((t) => t.index));

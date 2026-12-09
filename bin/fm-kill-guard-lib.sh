@@ -13,7 +13,9 @@
 # `zsh -l` - the shell Codex runs each command in. Each file it holds reads the
 # user's own file of the same name, from the user's own ZDOTDIR (their home
 # folder unless they set one), with ZDOTDIR set back to that folder while it
-# runs, and then puts the stand-ins first on PATH again.
+# runs, and then puts the stand-ins first on PATH again. A ZDOTDIR the user's
+# own file sets (as a ~/.zshenv that moves the rest to ~/.config/zsh does) is
+# where the shell's later startup files are read from, as in a plain zsh.
 #
 # Functions:
 #   fm_kill_guard_bin <fm-root>
@@ -71,8 +73,9 @@ fm_kill_guard_write_zdotdir() {  # <folder> <stand-in-folder> <user-zdotdir>
       printf '%s\n' "# Reads the user's own $name, then puts the pkill and killall stand-ins"
       printf '%s\n' "# first on PATH again, ahead of the folders a login shell's path_helper moved."
       printf '%s\n' '_fm_kill_guard_zdotdir=$ZDOTDIR'
-      printf 'ZDOTDIR=%s\n' "$q_user"
+      printf 'ZDOTDIR=${_fm_kill_guard_user_zdotdir:-%s}\n' "$q_user"
       printf '[[ -r $ZDOTDIR/%s ]] && source $ZDOTDIR/%s\n' "$name" "$name"
+      printf '%s\n' '_fm_kill_guard_user_zdotdir=$ZDOTDIR'
       printf '%s\n' 'ZDOTDIR=$_fm_kill_guard_zdotdir'
       printf '%s\n' 'unset _fm_kill_guard_zdotdir'
       [ "$name" = .zlogout ] || printf 'path=(%s ${path:#%s})\n' "$q_bin" "$q_bin"

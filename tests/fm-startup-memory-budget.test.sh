@@ -451,8 +451,35 @@ test_the_contract_stays_under_its_ceiling() {
   esac
 }
 
+# In a secondmate home data/captain-shared.md and the shared preference files
+# are primary-owned and read-only, so the report marks an overrun they cause
+# together as theirs; ceil(bytes / 3) per file gives 3 + 4 = 7 tokens over a
+# budget of 5, though neither file alone exceeds it.
+test_secondmate_exception_counts_every_primary_owned_file() {
+  local home out
+  home="$TMP_ROOT/secondmate-exception"
+  mkdir -p "$home/config" "$home/data" "$home/preferences"
+  printf 'sm\n' > "$home/.fm-secondmate-home"
+  printf '5\n' > "$home/config/startup-memory-budget"
+  printf 'abcdef\n' > "$home/data/captain-shared.md"
+  printf 'abcdefghijk\n' > "$home/preferences/crew.md"
+  out=$(FM_ROOT_OVERRIDE="$home" FM_HOME="$home" "$BUDGET" report)
+  assert_contains "$out" 'role=secondmate' "the secondmate home was not recognised"
+  assert_contains "$out" 'budget_status=over-budget' "the shared files did not put the secondmate over budget"
+  assert_contains "$out" 'exception=primary-owned-shared-files-alone-exceed-budget' \
+    "an overrun caused by the primary-owned files together was not marked as theirs"
+
+  rm -f "$home/preferences/crew.md"
+  printf 'abcdefghijk\n' > "$home/data/captain.md"
+  out=$(FM_ROOT_OVERRIDE="$home" FM_HOME="$home" "$BUDGET" report)
+  assert_contains "$out" 'budget_status=over-budget' "the secondmate's own file did not put it over budget"
+  assert_not_contains "$out" 'exception=' "an overrun the secondmate's own file causes was marked as primary-owned"
+  pass "a secondmate's overrun is marked primary-owned only when the shared files alone exceed the budget"
+}
+
 test_primary_bootstrap_materializes_visible_default
 test_safe_parser_rejects_ambiguous_and_unsafe_values
+test_secondmate_exception_counts_every_primary_owned_file
 test_budget_accounting_reports_every_printed_file_and_safe_failure
 test_primary_budget_converges_with_exact_reread_and_safe_failures
 test_channels_measure_each_startup_channel_against_its_ceiling

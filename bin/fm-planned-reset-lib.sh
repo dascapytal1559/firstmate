@@ -5,7 +5,8 @@
 # "Planned resets"), and of when such a mark has ended. bin/fm-planned-reset.sh
 # owns writing the file; quota_weekly and quota_planned_reset in
 # bin/fm-quota-axi-lib.sh own what a standing mark does to the score.
-# Usage: . bin/fm-planned-reset-lib.sh (sources bin/fm-claude-login-lib.sh)
+# Usage: . bin/fm-planned-reset-lib.sh (sources bin/fm-claude-login-lib.sh and
+# bin/fm-quota-axi-lib.sh, whose quota_epoch reads every time)
 #
 # File format: `#` lines are the file's note and are ignored; every other line
 # is one mark,
@@ -49,11 +50,9 @@
 #   The marks that have not ended as the JSON array quota_planned_reset reads:
 #     [{instance, reset, expires, set, words, ids: [...]}]
 #   ids are every name a quota reader may know that account by: the instance
-#   id; quota-axi's account key for it (the id in lower case, as
-#   bin/fm-quota.sh keys a lane); `default` when it is the standing Claude
-#   instance (fm_claude_login_standing_instance), whose row is the ordinary
-#   one; and `root:<login folder>` (fm_claude_login_t3_root, normalized, so
-#   the ordinary login is `root:`) when T3's settings name it. Prints `[]`
+#   id (a full read's row names it as t3Instance, bin/fm-quota.sh), and
+#   `root:<login folder>` (fm_claude_login_t3_root, normalized, so the
+#   ordinary login is `root:`) when T3's settings name it. Prints `[]`
 #   with no file. A malformed file prints `[]`, warns once on stderr, and
 #   returns 1, so a ranking that ignores the return still ranks on real
 #   figures. FM_PLANNED_RESET_NOW pins the clock (epoch seconds).
@@ -62,13 +61,14 @@ FM_PLANNED_RESET_FILE=claude-planned-resets
 
 # shellcheck source=bin/fm-claude-login-lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-claude-login-lib.sh"
+# shellcheck source=bin/fm-quota-axi-lib.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-quota-axi-lib.sh"
 
 fm_planned_reset_now() { printf '%s' "${FM_PLANNED_RESET_NOW:-$(date +%s)}"; }
 
 # fm_planned_reset_epoch <iso>: epoch seconds, or nothing.
 fm_planned_reset_epoch() {
-  jq -rn --arg t "$1" '$t | sub("\\.[0-9]+"; "") | sub("(?<h>[+-][0-9]{2}):?(?<m>[0-9]{2})$"; "\(.h)\(.m)")
-    | if test("Z$") then fromdateiso8601 else strptime("%Y-%m-%dT%H:%M:%S%z") | mktime end' 2>/dev/null
+  jq -rn --arg t "$1" "$FM_QUOTA_WEEKLY_JQ"'$t | quota_epoch // empty' 2>/dev/null
 }
 
 fm_planned_reset_lines() {  # <config-dir>
@@ -142,7 +142,7 @@ fm_planned_reset_ended() {  # <reset> <expires> <credits> <banked-count|''> <now
 }
 
 fm_planned_resets_json() {  # <config-dir> [t3-home-setting]
-  local config=$1 lines standing t3_home instance reset expires credits set words root json='[]' why
+  local config=$1 lines t3_home instance reset expires credits set words root json='[]' why
   local now banked count trusted
   if ! lines=$(fm_planned_reset_lines "$config" 2>/dev/null); then
     why=$(fm_planned_reset_lines "$config" 2>&1 >/dev/null | head -1)
@@ -152,14 +152,13 @@ fm_planned_resets_json() {  # <config-dir> [t3-home-setting]
   fi
   [ -n "$lines" ] || { printf '[]\n'; return 0; }
   now=$(fm_planned_reset_now)
-  standing=$(fm_claude_login_standing_instance "$config" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-t3-mcp.mjs")
   t3_home=$(fm_claude_login_default_t3_home "${2:-}" "$config")
   while IFS='	' read -r instance reset expires credits set words; do
-    root=null
+    root=''
     count=''
     trusted=0
     if fm_claude_login_t3_root "$config" "$t3_home" "$instance"; then
-      root="\"root:$FM_CLAUDE_LOGIN_ROOT\""
+      root="root:$FM_CLAUDE_LOGIN_ROOT"
       trusted=1
     fi
     if [ "$trusted" = 1 ]; then
@@ -172,11 +171,9 @@ fm_planned_resets_json() {  # <config-dir> [t3-home-setting]
     fi
     ! fm_planned_reset_ended "$reset" "$expires" "$credits" "$count" "$now" >/dev/null || continue
     json=$(jq -c --arg i "$instance" --arg r "$reset" --arg e "$expires" --arg s "$set" --arg w "$words" \
-      --arg standing "$standing" --argjson root "$root" '
+      --arg root "$root" '
       . + [{instance: $i, reset: $r, expires: $e, set: $s, words: $w,
-            ids: ([$i, ($i | ascii_downcase | gsub("[^a-z0-9:_-]"; "-") | .[0:96])]
-                  + (if $i == $standing then ["default"] else [] end)
-                  + (if $root != null then [$root] else [] end) | unique)}]' <<< "$json") || {
+            ids: ([$i] + (if $root != "" then [$root] else [] end))}]' <<< "$json") || {
       printf '[]\n'
       return 1
     }

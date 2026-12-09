@@ -1028,7 +1028,7 @@ escalate_flush() {  # <state>
 # surfaces until the next fleet action (that night, 20 escalations sat buffered
 # for 8.5h). These helpers add a configurable active alert that does not depend
 # on any pane or its backend status-line: an OS-level macOS notification, a
-# herdr notification, or a captain-supplied command (push to a phone, etc.).
+# herdr or Rex notification, or a captain-supplied command (push to a phone, etc.).
 # Every channel is best-effort - a missing or failing channel logs and is
 # skipped, never crashing the daemon loop - and the durable marker plus the tmux
 # flash stay exactly as before.
@@ -1042,6 +1042,8 @@ escalate_flush() {  # <state>
 #   osascript        macOS Notification Center banner (backend-independent)
 #   sound:off        silence macOS banners (default sound otherwise)
 #   herdr            herdr UI notification (herdr notification show)
+#   rex              blocked program-status record plus a desktop notification
+#                    on Firstmate's own Rex pane; auto never selects it
 #   command:<cmd>    run <cmd> via `sh -c`, summary on $1 and on stdin
 # An absent config means auto, i.e. default-ON on macOS: the alarm's whole
 # purpose is to remain visible, so the reachable OS channel fires unless

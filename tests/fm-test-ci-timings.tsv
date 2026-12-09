@@ -5,8 +5,9 @@
 # bin/fm-test-run.sh reads this file to pack portable parallel and serial shards.
 # source_runs: 47097184207 47088910373 47083511760 46952505319 46917905059 46836205214 46804713521
 # refreshed: 2026-12-03
-# Fork-only suites upstream CI never runs carry provisional local hints;
-# docs/fm-test-portable-shards.md lists them.
+# Fork-only suites upstream CI never runs, and upstream suites with no CI
+# sample yet, carry provisional local hints; docs/fm-test-portable-shards.md
+# lists them.
 # fm-mail-check carries its measured sample plus the budget timeouts its
 # new .env budget cases wait out, pending a refresh from green CI.
 path	duration_ms
@@ -66,6 +67,8 @@ tests/fm-bearings-board-lavish-live-e2e.test.sh	142
 tests/fm-bearings-board-render.test.sh	32009
 tests/fm-bearings-board.test.sh	35539
 tests/fm-bearings-snapshot.test.sh	152241
+tests/fm-boards-extension.test.sh	10000
+tests/fm-boards-feed.test.sh	25000
 tests/fm-bootstrap-network-parallel.test.sh	72864
 tests/fm-bootstrap.test.sh	128406
 tests/fm-branch-supervision.test.sh	23137
@@ -102,6 +105,8 @@ tests/fm-composer-codex-idle-live-e2e.test.sh	157
 tests/fm-composer-ghost.test.sh	2848
 tests/fm-composer-lib.test.sh	26738
 tests/fm-composer-matrix-live-e2e.test.sh	115
+tests/fm-contract-gauges.test.sh	50000
+tests/fm-contributions-reraise.test.sh	105000
 tests/fm-contributions.test.sh	235089
 tests/fm-control-herdr-smoke.test.sh	14268
 tests/fm-control-relaunch.test.sh	226252
@@ -163,6 +168,7 @@ tests/fm-inbox.test.sh	6059
 tests/fm-install-herdr.test.sh	205
 tests/fm-jev-mem-guard.test.sh	238
 tests/fm-job.test.sh	20000
+tests/fm-kill-pretool-check.test.sh	190000
 tests/fm-kimi-harness.test.sh	78016
 tests/fm-kimi-trust-prompt-live-e2e.test.sh	100
 tests/fm-kiro-harness.test.sh	31301
@@ -208,6 +214,7 @@ tests/fm-pi-watch-extension.test.sh	81953
 tests/fm-pi-windows-shell-invocation.test.sh	171
 tests/fm-pi-worker-stream-live-e2e.test.sh	4483
 tests/fm-pipeline-spend.test.sh	2372
+tests/fm-planned-reset.test.sh	70000
 tests/fm-polytoken-harness.test.sh	24324
 tests/fm-polytoken-signals-live-e2e.test.sh	156
 tests/fm-pr-check-security.test.sh	596061
@@ -224,6 +231,7 @@ tests/fm-procevent-extension-errors.test.sh	89703
 tests/fm-procevent-quota.test.sh	18402
 tests/fm-procevent-when.test.sh	25483
 tests/fm-procevent.test.sh	333874
+tests/fm-progress-sweep.test.sh	420000
 tests/fm-project-capacity.test.sh	66026
 tests/fm-project-mode.test.sh	479
 tests/fm-project-origin.test.sh	203
@@ -296,6 +304,7 @@ tests/fm-spawn-manual-pr-text.test.sh	6857
 tests/fm-spawn-orca-worktree.test.sh	51085
 tests/fm-spawn-pool-base-freshen.test.sh	149178
 tests/fm-spawn-secondmate-pool.test.sh	3560
+tests/fm-spawn-shell-history-ignorespace.test.sh	25000
 tests/fm-spawn-worktree-settle.test.sh	9871
 tests/fm-startup-growth-check.test.sh	5106
 tests/fm-startup-memory-budget.test.sh	11451

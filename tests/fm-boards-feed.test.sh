@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
-# Behavior tests for bin/fm-boards-feed.sh and bin/fm-boards-feed.py: the open
-# board list it derives from registered Lavish sources and Lavish's session
-# store, the WebSocket push on arm and retire, silence when nothing changed,
-# and refusal of a connection that is not from a browser extension.
+# Behavior tests for bin/fm-boards-feed.py, the feed bin/fm-boards-feed.sh
+# serves: the open board list it derives from registered Lavish sources and
+# Lavish's session store (~/.lavish-axi/state.json, here under a test HOME, or
+# state.json in LAVISH_AXI_STATE_DIR when that is set),
+# the WebSocket push on arm and retire, silence when nothing changed, a store
+# it cannot use, a folder it cannot watch, and refusal of a connection that is
+# not from a browser extension. Each run listens on a free port of its own.
 set -u
 
 # shellcheck source=tests/lib.sh
 # shellcheck disable=SC1091
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-FEED="$ROOT/bin/fm-boards-feed.sh"
+FEED="$ROOT/bin/fm-boards-feed.py"
 TMP_ROOT=$(fm_test_tmproot fm-boards-feed)
 FEED_PID=''
+unset LAVISH_AXI_STATE_DIR
 
 command -v python3 >/dev/null 2>&1 || { echo "skip: python3 not found"; exit 0; }
 python3 -c 'import select; select.kqueue' 2>/dev/null || { echo "skip: needs kqueue (macOS or BSD)"; exit 0; }
@@ -35,12 +39,12 @@ KE=eeeeeeeeeeeeeeee
 # Lavish store that also holds an unregistered session.
 make_home() {  # <name>
   local home="$TMP_ROOT/$1"
-  mkdir -p "$home/state/procevent" "$home/lavish"
+  mkdir -p "$home/state/procevent" "$home/.lavish-axi"
   for k in "$K1" "$K2" "$KE"; do
     printf 'adapter=lavish\n' > "$home/state/procevent/lavish-$k.source"
   done
   printf 'x\n' > "$home/state/procevent/lavish-$K1.16777229-1.last-launch"
-  cat > "$home/lavish/state.json" <<JSON
+  cat > "$home/.lavish-axi/state.json" <<JSON
 {"sessions": {
   "$K1": {"key": "$K1", "file": "/b/one/board.html", "url": "$HOST/session/$K1", "status": "open"},
   "$K2": {"key": "$K2", "file": "/b/two/board.html", "url": "$HOST/session/$K2", "status": "open"},
@@ -54,18 +58,16 @@ JSON
 free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
 
 start_feed() {  # <home> <port>
-  FM_STATE_OVERRIDE="$1/state" LAVISH_AXI_STATE_DIR="$1/lavish" FM_BOARDS_FEED_PORT="$2" \
-    FM_BOARDS_FEED_PYTHON=python3 "$FEED" serve 2>"$1/feed.log" &
+  HOME="$1" python3 "$FEED" --state "$1/state" --port "$2" 2>"$1/feed.log" &
   FEED_PID=$!
-  local i
-  for i in $(seq 1 50); do
+  for _ in $(seq 1 50); do
     python3 -c 'import socket,sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), 0.2)' "$2" 2>/dev/null && return 0
     sleep 0.1
   done
   fail "feed did not start listening: $(cat "$1/feed.log")"
 }
 
-# A minimal WebSocket client: print the board keys of each boards message, one
+# A minimal WebSocket client: print the board addresses of each boards message, one
 # line per message, for <seconds>; `ping` lines for pings. With a <trigger>
 # file, run it through bash after the first message.
 cat > "$TMP_ROOT/client.py" <<'PY'
@@ -106,24 +108,13 @@ try:
         if msg["type"] == "ping":
             print("ping", flush=True)
         else:
-            print("boards", " ".join(b["key"] for b in msg["boards"]), "|", " ".join(msg["origins"]), flush=True)
+            print("boards", " ".join(b["url"] for b in msg["boards"]), flush=True)
         if trigger and not fired:
             fired = True
             subprocess.run(["bash", trigger], check=True)
 except (socket.timeout, EOFError):
     pass
 PY
-
-test_once_lists_registered_open_boards() {
-  local home out
-  home=$(make_home once)
-  out=$(FM_STATE_OVERRIDE="$home/state" LAVISH_AXI_STATE_DIR="$home/lavish" FM_BOARDS_FEED_PYTHON=python3 "$FEED" once) \
-    || fail "once failed"
-  [ "$(jq -r '[.boards[].key] | join(" ")' <<<"$out")" = "$K1 $K2" ] || fail "once listed the wrong boards: $out"
-  [ "$(jq -r '.boards[0].url' <<<"$out")" = "$HOST/session/$K1" ] || fail "once gave the wrong url: $out"
-  [ "$(jq -r '.origins | join(" ")' <<<"$out")" = "http://127.0.0.1:4387 $HOST" ] || fail "once gave the wrong origins: $out"
-  pass "once lists registered, unended boards with their saved address"
-}
 
 test_push_on_arm_and_retire_only() {
   local home port out
@@ -142,13 +133,76 @@ SH
   out=$(python3 "$TMP_ROOT/client.py" "$port" "chrome-extension://abc" 5 "$home/trigger.sh") || fail "client failed"
   stop_feed
   local expected
-  expected=$(printf 'status 101\nboards %s %s | http://127.0.0.1:4387 %s\nboards %s %s %s | http://127.0.0.1:4387 %s\nboards %s %s | http://127.0.0.1:4387 %s' \
-    "$K1" "$K2" "$HOST" "$K1" "$K2" "$K3" "$HOST" "$K2" "$K3" "$HOST")
+  expected=$(printf 'status 101\nboards %s %s\nboards %s %s %s\nboards %s %s' \
+    "$HOST/session/$K1" "$HOST/session/$K2" \
+    "$HOST/session/$K1" "$HOST/session/$K2" "http://127.0.0.1:4387/session/$K3" \
+    "$HOST/session/$K2" "http://127.0.0.1:4387/session/$K3")
   [ "$out" = "$expected" ] || fail "unexpected pushes:
 $out
 expected:
 $expected"
-  pass "the feed pushes on arm and retire and stays quiet on unrelated writes"
+  pass "the feed lists registered, unended boards at their saved address, pushes on arm and retire, and stays quiet on unrelated writes"
+}
+
+test_a_store_with_no_sessions_object_lists_nothing_until_fixed() {
+  local home port out
+  home=$(make_home badstore)
+  mv "$home/.lavish-axi/state.json" "$home/good.json"
+  printf '[]\n' > "$home/.lavish-axi/state.json"
+  port=$(free_port)
+  start_feed "$home" "$port"
+  cat > "$home/trigger.sh" <<SH
+sleep 0.5
+mv "$home/good.json" "$home/.lavish-axi/state.json"
+SH
+  out=$(python3 "$TMP_ROOT/client.py" "$port" "chrome-extension://abc" 2.5 "$home/trigger.sh") || fail "client failed"
+  stop_feed
+  [ "$out" = "$(printf 'status 101\nboards \nboards %s %s' "$HOST/session/$K1" "$HOST/session/$K2")" ] \
+    || fail "unexpected pushes with an unusable store: $out
+log: $(cat "$home/feed.log")"
+  assert_contains "$(cat "$home/feed.log")" "holds no sessions object" "the unusable store is logged"
+  pass "a store that is not an object lists no board, and the feed keeps watching until it is usable"
+}
+
+test_reads_and_watches_the_store_in_lavish_axi_state_dir() {
+  local home port out
+  home=$(make_home statedir)
+  mkdir -p "$home/lavish-state"
+  mv "$home/.lavish-axi/state.json" "$home/lavish-state/state.json"
+  printf '{"sessions": {}}\n' > "$home/.lavish-axi/state.json"
+  port=$(free_port)
+  LAVISH_AXI_STATE_DIR="$home/lavish-state" start_feed "$home" "$port"
+  cat > "$home/trigger.sh" <<SH
+sleep 0.5
+python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); d["sessions"][sys.argv[2]]["status"] = "ended"; json.dump(d, open(sys.argv[3], "w"))' "$home/lavish-state/state.json" "$K2" "$home/next.json"
+mv "$home/next.json" "$home/lavish-state/state.json"
+SH
+  out=$(python3 "$TMP_ROOT/client.py" "$port" "chrome-extension://abc" 2.5 "$home/trigger.sh") || fail "client failed"
+  stop_feed
+  [ "$out" = "$(printf 'status 101\nboards %s %s\nboards %s' "$HOST/session/$K1" "$HOST/session/$K2" "$HOST/session/$K1")" ] \
+    || fail "unexpected pushes with LAVISH_AXI_STATE_DIR set: $out
+log: $(cat "$home/feed.log")"
+  pass "with LAVISH_AXI_STATE_DIR set, the feed reads and watches the store there, as lavish-axi does, not ~/.lavish-axi"
+}
+
+test_a_folder_it_cannot_watch_ends_the_feed() {
+  local home port rc
+  home=$(make_home nofolder)
+  rm -rf "$home/state/procevent"
+  port=$(free_port)
+  HOME="$home" python3 "$FEED" --state "$home/state" --port "$port" 2>"$home/feed.log" &
+  FEED_PID=$!
+  for _ in $(seq 1 50); do
+    kill -0 "$FEED_PID" 2>/dev/null || break
+    sleep 0.1
+  done
+  kill -0 "$FEED_PID" 2>/dev/null && fail "the feed kept running with a folder it cannot watch"
+  wait "$FEED_PID"
+  rc=$?
+  FEED_PID=''
+  [ "$rc" -ne 0 ] || fail "the feed exited 0 with a folder it cannot watch"
+  assert_contains "$(cat "$home/feed.log")" "cannot watch $home/state/procevent" "it names the folder"
+  pass "a folder it cannot watch ends the feed non-zero, for the launch agent to start it again"
 }
 
 test_refuses_web_page_origin() {
@@ -162,7 +216,47 @@ test_refuses_web_page_origin() {
   pass "a connection from a web page is refused"
 }
 
+test_install_waits_out_a_loaded_agent_before_loading_again() {
+  local h fb out
+  h="$TMP_ROOT/install"
+  fb="$h/fakebin"
+  mkdir -p "$fb" "$h/home" "$h/fmhome/state"
+  cat > "$fb/launchctl" <<'SH'
+#!/usr/bin/env bash
+s="$FAKE_LAUNCHD/state"
+case "$1" in
+  bootout) [ "$(cat "$s" 2>/dev/null)" != loaded ] || echo 'tearing 2' > "$s" ;;
+  print)
+    case "$(cat "$s" 2>/dev/null)" in
+      loaded) exit 0 ;;
+      'tearing 0') rm -f "$s"; exit 113 ;;
+      tearing*) n=$(cut -d' ' -f2 "$s"); echo "tearing $((n - 1))" > "$s"; exit 0 ;;
+      *) exit 113 ;;
+    esac ;;
+  bootstrap)
+    [ ! -e "$s" ] || { echo 'Bootstrap failed: 5: Input/output error' >&2; exit 5; }
+    echo loaded > "$s" ;;
+esac
+exit 0
+SH
+  chmod +x "$fb/launchctl"
+  if ! command -v plutil >/dev/null 2>&1; then
+    printf '#!/bin/sh\nexit 0\n' > "$fb/plutil"
+    chmod +x "$fb/plutil"
+  fi
+  echo loaded > "$h/state"
+  out=$(env HOME="$h/home" PATH="$fb:$PATH" FAKE_LAUNCHD="$h" FM_HOME="$h/fmhome" \
+    "$ROOT/bin/fm-boards-feed.sh" install 2>&1) || fail "install over a loaded agent whose teardown lags failed: $out"
+  assert_contains "$out" "installed: local.firstmate.boards-feed" "install must report the agent it loaded"
+  [ "$(cat "$h/state")" = loaded ] || fail "the agent was not loaded again after its teardown finished"
+  [ -f "$h/home/Library/LaunchAgents/local.firstmate.boards-feed.plist" ] || fail "install did not write the agent's plist"
+  pass "install over a loaded agent waits for its teardown, then loads the new one"
+}
+
 fm_test_run \
-  test_once_lists_registered_open_boards \
   test_push_on_arm_and_retire_only \
-  test_refuses_web_page_origin
+  test_a_store_with_no_sessions_object_lists_nothing_until_fixed \
+  test_reads_and_watches_the_store_in_lavish_axi_state_dir \
+  test_a_folder_it_cannot_watch_ends_the_feed \
+  test_refuses_web_page_origin \
+  test_install_waits_out_a_loaded_agent_before_loading_again

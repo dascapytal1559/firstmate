@@ -138,7 +138,7 @@ Untracked files and directories whose names begin with `scratchpad` are also git
 
 - `bin/fm-spawn.sh` owns the base task-metadata fields it emits, while the runtime-backend section below owns backend-specific fields and selector interpretation.
 
-- [`bin/fm-contributions.sh`](../bin/fm-contributions.sh) owns durable published-contribution records under each task, poll scheduling state in `state/contributions-poll.json`, observation bounds, equivalent triage-label configuration, the [review-bot](#contribution-review-bots-configcontribution-review-bots) and [issue-reply](#issue-replies-configcontribution-issue-replies) settings above, the opt-in `FM_CONTRIBUTIONS_REPLY_AGE` setting (seconds, unset by default) that turns on re-raising unanswered review threads after that age, the opt-in `FM_CONTRIBUTIONS_RERAISE_INTERVAL` / `config/contribution-reraise-interval` setting that re-raises unanswered pull request contributions after that interval (independent of `FM_CONTRIBUTIONS_REPLY_AGE`), and the authenticated contribution check.
+- [`bin/fm-contributions.sh`](../bin/fm-contributions.sh) owns durable published-contribution records under each task, poll scheduling state in `state/contributions-poll.json`, observation bounds, equivalent triage-label configuration, the [review-bot](#contribution-review-bots-configcontribution-review-bots) and [issue-reply](#issue-replies-configcontribution-issue-replies) settings above, the opt-in `FM_CONTRIBUTIONS_REPLY_AGE` setting (seconds, unset by default) that turns on re-raising unanswered review threads after that age, the opt-in `FM_CONTRIBUTIONS_RERAISE_INTERVAL` / `config/contribution-reraise-interval` setting (whole seconds as digits only, `0` or `off` disables, and only poll and arm read it, refusing any other value) that re-raises unanswered pull request contributions after that interval (independent of `FM_CONTRIBUTIONS_REPLY_AGE`; unanswered means the latest comment, review with text, or inline review comment in a thread still unresolved and unanswered from a maintainer, by author association OWNER, MEMBER or COLLABORATOR, or from a configured review bot is newer than both our latest reply and the authored time of the pull request's head commit when our own account authored that commit; a push never answers a review thread), and the authenticated contribution check.
 
 - The producing PR and Relay helpers own the fields they append, [`bin/fm-classify-lib.sh`](../bin/fm-classify-lib.sh) owns status-event vocabulary, optional emission-time syntax, and legacy unknown-time handling, and `bin/fm-crew-state.sh` owns current-state reconciliation.
 
@@ -465,6 +465,7 @@ Line 1 is the hook's absolute path and line 2 the register folder's absolute pat
 Before each engine turn the host runs that hook as Claude's with the engine's session id, under the woken task.
 Absent, unreadable, or naming a hook that cannot run, it registers nothing and the turn runs as before.
 The file is read at every turn and is not inherited into secondmate homes.
+
 ### Mid-turn sweep (config/supervision-midturn-sweep)
 
 Create the empty, home-local `config/supervision-midturn-sweep` file to keep watcher cycles running while one attended Claude primary turn lasts on a home that runs the supervision host.
@@ -532,7 +533,7 @@ The captain-ask freshness gate is opt-in and off by default: a home with no `con
 Create the empty, home-local, gitignored `config/fm-ask-freshness` file to enable the gate for that home.
 The file's presence turns the gate on; its content is not interpreted.
 `FM_CONFIG_OVERRIDE` overrides where the file is read, as for every other `config/` choice.
-While the gate is on, the AGENTS.md section 7 line applies and the script checks a triage report before a row from it becomes a captain ask.
+While the gate is on, the freshness-gate rule in the `captain-hold-lifecycle` skill applies and the script checks a triage report before a row from it becomes a captain ask.
 The script's own header and `--help` own its CLI, exit codes, and the checked table format.
 
 ## Backlog backend (.tasks.toml / config/backlog-backend)
@@ -826,7 +827,7 @@ Beyond the durable `state/.subsuper-inject-wedged` marker and the tmux status-li
 `config/wedge-alarm` (local, gitignored) lists channel directives, one per non-empty, non-comment line; every listed non-`off` channel fires, best-effort.
 `FM_WEDGE_ALARM_CHANNEL` overrides the file with a single directive.
 
-Channel directives are `off` (a position-independent kill switch that disables every active alert), `auto`/`default`, `osascript` (macOS Notification Center banner), `herdr` (herdr UI notification), and `command:<cmd>` (run `<cmd>` via `sh -c`, summary on `$1` and stdin).
+Channel directives are `off` (a position-independent kill switch that disables every active alert), `auto`/`default`, `osascript` (macOS Notification Center banner), `herdr` (herdr UI notification), `rex` (a program-status record and notification on Firstmate's own Rex pane, never chosen by `auto`), `sound:off` (silence the macOS banner's sound; alone it keeps `auto`), and `command:<cmd>` (run `<cmd>` via `sh -c`, summary on `$1` and stdin).
 An absent file means `auto`, i.e. default-on on macOS: the alarm exists so a wedged away-mode primary stays visible, and it fires at most once per max-defer window after a genuine wedge.
 
 A missing or failing channel logs and falls through to the next, never crashing the daemon.
@@ -904,7 +905,8 @@ The flag is a home-local preference and is not inherited by secondmate homes.
 The optional local, gitignored `config/done-head-latch` presence flag opts this home into letting a finished Codex ship reach the named-head done gate.
 It is off by default: with the file absent, a Codex pane, which is unverified by design, keeps reading unknown and `bin/fm-crew-state.sh` records nothing, as before.
 With it present, when the pane verdict is `unknown codex-unverified` and the worker's current status line is a ship `done:`, the reading runs the same named-head gate an idle pane runs: an accepted claim reads done from the status log and names the unverified pane, while a refused claim stays unknown and carries the refusal reason.
-This fork records no landing head: a local-only lane lands the commit its ready report names ([`fm-dod-lib.sh`](../bin/fm-dod-lib.sh)), so the flag only changes the reading.
+The flag's name comes from upstream, where it also latches the ready commit as the lane's landing head.
+This fork latches nothing and records no landing head: a local-only lane lands the commit its ready report names ([`fm-dod-lib.sh`](../bin/fm-dod-lib.sh)), so here the flag only changes the reading.
 Because the Codex pane cannot show whether the worker resumed after its `done:`, the gate runs only while the worker's worktree is clean and the `done:` line is still the status log's last line.
 A dirty tree or a newer status line keeps the pane reading unknown with the reason `work resumed after done` and runs no gate.
 The residual: a worker that is only thinking, without touching files or writing a status line, is indistinguishable from a finished one.
@@ -1181,6 +1183,7 @@ A run that waits only on its own open pull request, with CI ready and the pull r
 While the captain is away, the supervision branch may run that landing for a review whose worker reported done with no question or blocker still open after it; other lines after the report, such as suite results, do not hold it.
 A finished run with no marked task, such as a review that ran before its project's line was set up, lands with `bin/fm-reviewed-line.sh land-run <project> <run-id> --expected-head <commit>`: the same checks, by main only.
 A run on a marked nightly review's branch is refused there and lands only through `land <task-id>`, which checks its switch-ons.
+Files never read after their last change, and commits made after the last review pass (every commit a merge brought in, the tool's own document and lint steps from another run included), pass only on the captain's own words with `--captain-accepts`, and only together with `--expected-head` naming the commit he approved.
 `bin/fm-reviewed-line.sh status` shows, per project, whether the line is published and how much of main is still waiting for review, so a missed push shows as the line being ahead of the cloud.
 The file is a per-machine choice and is not inherited by secondmate homes.
 
@@ -1581,7 +1584,8 @@ A line starting with `!` removes the files it matches, as in `.gitignore`, for e
 A home without the skill is never gated, and the script header owns the mechanics.
 Unlike the skill gate, which counts a skill read in the same command as the step it guards (`cat <skill> && bin/fm-spawn.sh ...` passes), this gate refuses a rule-file write in the same command that reads the runbook: the runbook must be loaded in an earlier call.
 A load lets rule-file writes through for an hour and then must be renewed, because nothing resets a worker's load when its session is compacted.
-After each shell command, a second check reports any rule file the command created, removed or changed while the runbook was not loaded, which catches the writes the gate's shell parser cannot see; a worker's check watches only its own checkout's rule files.
+After each shell command, whether it succeeded or failed, a second check reports any rule file the command created, removed or changed while the runbook was not loaded, which catches the writes the gate's shell parser cannot see; a worker's check watches only its own checkout's rule files.
+A change made by a landing (`bin/fm-reviewed-line.sh` or `bin/fm-merge-local.sh`) is reviewed work, so that report asks for the runbook's intake on it and never for an undo.
 [FORK.md](../FORK.md#rule-changes-checked-on-the-way-in) says why this fork departs from upstream.
 
 ## Operational learnings (data/learnings.md)
@@ -1632,7 +1636,7 @@ Use `bin/fm-startup-memory-budget.sh read` to validate and print the effective v
 The preference files count but change only through the rules intake, so `/stow` curates the data files alone.
 The stable local estimate is `ceil(UTF-8 bytes / 3)` per file, a conservative portable approximation rather than a provider-exact tokenizer.
 
-An inherited `data/captain-shared.md` counts in a secondmate's total but remains primary-owned and read-only there.
+An inherited `data/captain-shared.md` and the shared preference files count in a secondmate's total but remain primary-owned and read-only there.
 The internal [`/stow` skill](../.agents/skills/stow/SKILL.md) owns curation and its automatic secondmate cascade, which accounts every home against this same per-home allowance separately rather than against a fleet total.
 
 The helper's header owns exact parsing, publication, and report output mechanics.
@@ -1655,8 +1659,8 @@ Use `bin/fm-startup-growth-check.sh disarm` to remove the check and its local re
 
 The check evaluates at most once per day and stays silent when nothing meaningful changed.
 A due evaluation uses file metadata and byte sizes before any content inspection: it asks `bin/fm-startup-memory-budget.sh report` for the budget verdict over the files above, watches each of them for growth, watches the `data/projects.md` and `data/secondmates.md` that session start also prints in full for growth without entering that budget total, and separately watches the tracked startup/instruction owner files described by the script header.
-`bin/fm-startup-memory-budget.sh` remains the sole owner of the budget total and its verdict, so the check never re-derives either: when that owner annotates an overrun caused by the primary-owned `data/captain-shared.md` alone, a secondmate home is not woken about an overrun it cannot act on.
-A secondmate home is likewise not notified about per-file growth of that same primary-owned `data/captain-shared.md`, which it receives read-only; the growth is still observed and recorded, and a primary home reports it normally.
+`bin/fm-startup-memory-budget.sh` remains the sole owner of the budget total and its verdict, so the check never re-derives either: when that owner annotates an overrun caused by the primary-owned `data/captain-shared.md` and shared preference files alone, a secondmate home is not woken about an overrun it cannot act on.
+A secondmate home is likewise not notified about per-file growth of those same primary-owned files, which it receives read-only; the growth is still observed and recorded, and a primary home reports it normally.
 Those tracked bytes are code and instruction-surface size, not prompt-memory cost.
 The check does not run session-start, bootstrap, network checks, model calls, repository refreshes, `/stow`, or full preference/learnings rereads.
 
@@ -2087,19 +2091,25 @@ Which readings count:
 - Several instances signed in to one account are one account, answered by its freshest reading.
 - When a provider has several accounts, the standing one is the provider's ordinary row: for Claude the instance `config/t3code-instances` names, else T3's default instance, and for another provider its `config/t3code-instances` line.
 - Every other account of that provider is its own quota lane, keyed by its instance id in lower case.
-- `bin/fm-quota.sh --instance <id>` or `--login claude:<dir>` reads one account; its header owns every option.
+- With `--json`, every row of quota-axi's report also names `t3Instance`, the T3 instance whose reading answered it, and `t3Instances`, every T3 instance signed in to that account.
+- A [planned reset](#planned-resets-configclaude-planned-resets) marked on any of a row's `t3Instances` applies to that row, an unkeyed row included, and to no other account's row.
+- An instance T3's settings list with no saved reading at all is an account with no reading, like one T3 saved without its usage limits.
+- `bin/fm-quota.sh --instance <id>` or `--login claude:<dir>` reads one account, and `--cached` answers from the saved readings alone without asking T3 to read again; its header owns every option.
 
 Each reading keeps its real age, shown in quota-axi's output as `reused` and `last refreshed <time>`.
 When a reading it needs is missing or older than `FM_QUOTA_MAX_AGE` seconds (default 600, two missed T3 refreshes), `bin/fm-quota.sh` first asks T3 to read those accounts again, through the T3 Code fork's on-demand read, which works while the screen is locked; a fresh reading asks nothing.
-The ask waits at most `FM_QUOTA_REFRESH_SECONDS` (default 17), inside worker sizing's 20-second read.
+A read limited to some providers with `--provider` asks only about those providers' accounts.
+The ask waits at most 3 seconds, so even the shortest caller's whole read (lane capacity's 5 seconds) has room for its answer; a read T3 finishes later is saved for the next call.
 Every reading then has one of three trust levels, which [`bin/fm-quota-axi-lib.sh`](../bin/fm-quota-axi-lib.sh) "Freshness" owns:
 
 - **Measured**: taken within the limit.
 - **Last known**: still older after the ask, because T3 is not running, FirstMate is not signed in to it, or its read failed, up to a week old. Its figures are kept and used for ranking and fit, but every picker ranks it below every measured account, and a `fm-quota: ... used as last known` line on standard error gives its age and why T3 did not read it again.
 - **Unknown**: no reading, or one over a week old. quota-axi reports that account unavailable (`not_in_snapshot`), never as a figure, and a `fm-quota: <reason>; reported unknown` line says why.
 
-A window whose reset has passed since T3 read it counts as a fresh window (none of it used, its reset moved on by whole window lengths), and a line says so.
-A reading T3 marked unavailable for any reason but a failed read, one whose windows cannot be named, and one with a window whose reset passed with no length to roll it by, or whose reset cannot be read, are left out, each on its own, so the provider's other accounts still answer.
+A window whose reset passed at most `FM_QUOTA_MAX_AGE` seconds ago counts as a fresh window (none of it used, its reset moved on by whole window lengths), and a line says so.
+A window whose reset passed longer ago is unknown on its own, since what was used after that reset is not known, and so is a window whose reset passed with no length to roll it by or whose reset cannot be read.
+quota-axi reports such a window unknown, a `fm-quota: ... that window counted as unknown` line says why, and the reading's other windows still answer, so a last-known reading keeps its weekly figures after its 5-hour reset passes.
+A reading T3 marked unavailable for any reason but a failed read, one whose windows cannot be named, and one whose every window is unknown are left out, each on its own, so the provider's other accounts still answer.
 There is no fallback to a live vendor read: T3 is the only reader, and each reader handles an unknown account as it handles any account it cannot measure.
 quota-axi computes pace at its own clock, so the pace of a kept reading is as far behind as its age.
 
@@ -2311,6 +2321,7 @@ An account with a standing [planned reset](#planned-resets-configclaude-planned-
 The weekly score is the share of the week's allowance left over the share of the week left, times a weight that grows toward the reset: 1 at a fresh week, 2 with a day to go, and 10 inside the last 24 hours.
 It is taken over the week alone; the 5-hour window only decides whether the job fits now, never which account ranks first.
 A fresh, untouched week is measured (about 1), and an account whose weekly score is unknown (an unmeasurable week) ranks after every measured one; a tie goes to the account whose week resets soonest.
+A week that has not started (no reset yet, such as a Fable week before any Fable use) is a full allowance and leaves the score to the account's other weeks.
 An account on [last-known](#quota-readings-from-t3) figures is sized and ranked the same way but only after every account with measured figures, and its line, the decision and the record (`last_known`) say so.
 The last day's weight never piles more work on an account than it holds: without a planned reset, a job starts only where it fits on the real figures, counting what the account's running workers still need and the reserve.
 `quota_weekly` in [`bin/fm-quota-axi-lib.sh`](../bin/fm-quota-axi-lib.sh) owns the score and why it departs from quota-axi's.
@@ -2427,15 +2438,19 @@ The address selects the existing shared server; it does not authorize starting o
 The captain's open review boards can be kept in one Chrome tab group titled "Boards", which Chrome saves and syncs to his other devices when his profile syncs saved tab groups.
 Two parts do it, and neither changes how boards are made or served.
 
-- **The feed**, `bin/fm-boards-feed.sh serve` (launch agent `local.firstmate.boards-feed`, installed with `bin/fm-boards-feed.sh install`), serves this home's open boards on `ws://127.0.0.1:4391/boards`.
-  A board is open while its Lavish process-event source is registered and its Lavish session is not ended; its address is the one Lavish saved for that session.
+- **The feed**, `bin/fm-boards-feed.sh serve` (launch agent `local.firstmate.boards-feed`, installed with `bin/fm-boards-feed.sh install`), serves this home's open boards on `ws://127.0.0.1:4391/boards`, the only address the extension connects to.
+  A board is open while its Lavish process-event source is registered and its Lavish session is not ended; its address is the one Lavish saved for that session in `state.json` in Lavish's own state folder, `LAVISH_AXI_STATE_DIR` when set and `~/.lavish-axi` otherwise.
+  `bin/fm-boards-feed.sh install` passes the installing shell's `LAVISH_AXI_STATE_DIR`, when set, to the launch agent.
   The feed watches those records with kqueue and pushes the list only when it changed; it never polls and never writes to either record.
   It accepts only browser-extension origins, so an ordinary web page cannot read the list.
-  The script header owns the commands, the launch agent and its log; `bin/fm-boards-feed.py` owns the wire format.
+  When a folder it watches is missing or its watch fails, the feed exits and the launch agent starts it again, so it never keeps serving a list it can no longer update.
+  The script header owns the commands, the launch agent and its log (`state/boards-feed.log`); `bin/fm-boards-feed.py` owns the wire format.
 - **The extension**, `chrome-extension/boards/` (permissions `tabs` and `tabGroups`, host access to the feed's address only), is loaded unpacked in the captain's Chrome profile.
   It adopts the open group titled exactly "Boards", or makes one in the last focused window when none is open and a board exists.
-  It opens each open board there as a background tab and closes a board page in that group once its board is no longer open.
-  It never focuses or raises a window, never changes the active tab, and never touches another tab or group.
+  It opens each open board there as a background tab and closes a board page (a `/session/<16 hex>` page) in that group once its board is no longer open.
+  It keeps one tab per board, matched by the board's key, and points that tab at the board's current address in the background when the address changes.
+  It never focuses or raises a window, never makes a tab active itself, and never touches another tab or group.
+  Closing a retired board page that is the window's active tab lets Chrome show the tab beside it, as closing any active tab does.
   Its header comment owns that behavior.
 
 Limits: the group shows only the boards of the home the feed serves, and only when Chrome is running with the extension loaded.
@@ -3254,6 +3269,15 @@ Arm the check once per home with `bin/fm-tool-update-check.sh arm`.
 - The sweep must finish inside `FM_CHECK_TIMEOUT` (default 30), because a run the watcher kills records nothing and would then surface as a `timed out` check wake on every poll.
 - So a budget larger than that timeout allows is cut down to what fits instead of being refused, and the cut is reported in the report line.
 - A budget that is not a whole number from 1 to 120 is still refused outright.
+
+## Dependency scan exceptions (config/osv-scanner.toml)
+
+[`bin/fm-osv-scan.sh`](../bin/fm-osv-scan.sh), a step of the nightly checks, scans every registered project's tracked lockfiles with OSV-Scanner.
+Every run names the home's own exception list, the optional local, gitignored `config/osv-scanner.toml`, so a project's own `osv-scanner.toml` can never silence a finding.
+The list is in osv-scanner's own format and applies to every project; when it is absent, every project is scanned with no exceptions.
+Each entry's `reason` records the captain's word and the date he gave it; an entry with no reason, or an empty one, stops the whole scan and reports it as failed.
+Every exception is its own `[[IgnoredVulns]]` or `[[PackageOverrides]]` entry; the inline form (`IgnoredVulns = [...]` or `PackageOverrides = [...]`) also stops the scan, because it has no entry of its own to hold the reason.
+`FM_CONFIG_OVERRIDE` overrides where the file is read, and the script's header owns the format.
 
 ## Local Claude usage warner (config/usage-warner)
 

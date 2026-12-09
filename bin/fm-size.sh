@@ -200,6 +200,8 @@ QUOTA_MAX_AGE=$(fm_quota_max_age) || QUOTA_MAX_AGE=600
 . "$SCRIPT_DIR/fm-claude-login-lib.sh"
 # shellcheck source=bin/fm-planned-reset-lib.sh
 . "$SCRIPT_DIR/fm-planned-reset-lib.sh"
+# shellcheck source=bin/fm-timing-lib.sh
+. "$SCRIPT_DIR/fm-timing-lib.sh"
 
 die() { printf 'error: %s\n' "$1" >&2; exit 2; }
 usage() {
@@ -210,25 +212,19 @@ usage() {
   ' "${BASH_SOURCE[0]}"
 }
 now() { printf '%s' "${FM_SIZE_NOW:-$(date +%s)}"; }
-# Milliseconds since the epoch where bash offers it, else whole seconds.
-now_ms() {
-  if [ -n "${EPOCHREALTIME:-}" ]; then
-    local s=${EPOCHREALTIME%[.,]*} f=${EPOCHREALTIME#*[.,]}000
-    printf '%s' "$((s * 1000 + 10#${f:0:3}))"
-  else
-    printf '%s' "$(( $(date +%s) * 1000 ))"
-  fi
-}
-# with_note <reading-json> <note-file>: an unmeasured or last-known reading
-# takes bin/fm-quota.sh's own reason (its first stderr line) when it gave one.
+# with_note <reading-json> <note-file>: an unmeasured reading takes
+# bin/fm-quota.sh's own reason (its `; reported unknown` line) and a
+# last-known one its `; used as last known` line, when it gave one.
 with_note() {
-  local note=
-  [ ! -s "$2" ] || note=$(sed -n 's/^fm-quota: //p' "$2" | head -1)
-  if [ -n "$note" ]; then
-    printf '%s' "$1" | jq -c --arg n "$note" 'if .measured == false or .trust == "last-known" then .why = $n else . end'
-  else
-    printf '%s' "$1"
+  local unknown='' last=''
+  if [ -s "$2" ]; then
+    unknown=$(sed -n 's/^fm-quota: \(.*reported unknown\)$/\1/p' "$2" | head -1)
+    last=$(sed -n 's/^fm-quota: \(.*used as last known\)$/\1/p' "$2" | head -1)
   fi
+  printf '%s' "$1" | jq -c --arg u "$unknown" --arg l "$last" '
+    if .measured == false and $u != "" then .why = $u
+    elif .trust == "last-known" and $l != "" then .why = $l
+    else . end'
 }
 meta_get() {  # <file> <key>: the last <key>= value, or nothing
   [ -f "$1" ] || return 0
@@ -311,7 +307,8 @@ JQ_MARK='
 # five, week and fable stay the real figures every fit check reads. trust and
 # age are quota_trust's at $now against $maxAge (fm_quota_max_age): a
 # last-known reading is measured, ranked below every measured one. $now is
-# the wall clock bin/fm-quota.sh aged the reading by, never FM_SIZE_NOW.
+# the wall clock as the read began, the one bin/fm-quota.sh aged the reading
+# by, never FM_SIZE_NOW.
 # shellcheck disable=SC2016  # jq program text: its $names are jq variables.
 JQ_READING="$JQ_DEFS$FM_QUOTA_ROW_JQ$FM_QUOTA_WEEKLY_JQ$JQ_MARK"'
   def left($w):
@@ -833,12 +830,13 @@ ensure_check_script() {
 # and SIZE_MS its time; else SIZE_WHY is one line and it returns 1.
 size_job() {
   local backend=$1 task=$2 kind=$3 model=$4 family=$5 eff=$6 explicit=$7 filter=$8
-  local t0 started work sel n i id plan root reading accounts out rc marks ids
+  local t0 started read_at work sel n i id plan root reading accounts out rc marks ids
   SIZE_OUT=
   SIZE_WHY=
   SIZE_MS=0
-  t0=$(now_ms)
+  t0=$(fm_timing_now_ms)
   started=$(now)
+  read_at=$(date +%s)
   work=$(mktemp -d "${TMPDIR:-/tmp}/fm-size.XXXXXX") || { SIZE_WHY="no scratch directory"; return 1; }
   sel=$(cfg "[.accounts[] | select($filter)]")
   marks=$(fm_planned_resets_json "$CONFIG" "$(cfg '.t3_home')") || :
@@ -870,7 +868,7 @@ size_job() {
       ids=$(mark_names "$id" "$root")
       if [ -s "$work/q.$i.json" ] && fm_quota_json_valid < "$work/q.$i.json" 2>/dev/null; then
         reading=$(jq -c --argjson marks "${marks:-[]}" --argjson ids "$ids" \
-          --argjson now "$(date +%s)" --argjson maxAge "$QUOTA_MAX_AGE" "$JQ_READING" "$work/q.$i.json" 2>/dev/null) ||
+          --argjson now "$read_at" --argjson maxAge "$QUOTA_MAX_AGE" "$JQ_READING" "$work/q.$i.json" 2>/dev/null) ||
           reading='{"measured":false,"why":"cannot read the quota-axi snapshot"}'
       elif command -v quota-axi >/dev/null 2>&1; then
         reading='{"measured":false,"why":"quota-axi could not measure it"}'
@@ -898,7 +896,7 @@ size_job() {
     return 1
   fi
   SIZE_OUT=$out
-  SIZE_MS=$(( $(now_ms) - t0 ))
+  SIZE_MS=$(( $(fm_timing_now_ms) - t0 ))
   return 0
 }
 
@@ -1230,7 +1228,7 @@ cmd_finish() {
   start_rec=$(last_start "$task")
   [ -n "$start_rec" ] || return 0
   [ -f "$CONFIG_FILE" ] && load_config || CFG_JSON='{"prices":{"fable":[8,40],"opus":[4,20],"sonnet":[2,10]},"read_seconds":20,"t3_home":""}'
-  local meta="$STATE/$task.meta" started backend account root wt usage reading limited window ended work
+  local meta="$STATE/$task.meta" started read_at backend account root wt usage reading limited window ended work
   started=$(printf '%s' "$start_rec" | jq -r '.ts')
   backend=$(printf '%s' "$start_rec" | jq -r '.backend')
   account=$(printf '%s' "$start_rec" | jq -r '.account // empty')
@@ -1242,9 +1240,10 @@ cmd_finish() {
     root=$ACCT_ROOT
     work=$(mktemp -d "${TMPDIR:-/tmp}/fm-size.XXXXXX") || work=
     if [ -n "$work" ]; then
+      read_at=$(date +%s)
       if fm_claude_login_read "$(cfg '.t3_home // ""')" "$root" 15 "$work/q.json"; then
         reading=$(jq -c --argjson marks "$(fm_planned_resets_json "$CONFIG" "$(cfg '.t3_home // ""')" 2>/dev/null)" \
-          --argjson ids "$(mark_names "$account" "$root")" --argjson now "$(date +%s)" --argjson maxAge "$QUOTA_MAX_AGE" \
+          --argjson ids "$(mark_names "$account" "$root")" --argjson now "$read_at" --argjson maxAge "$QUOTA_MAX_AGE" \
           "$JQ_READING" "$work/q.json" 2>/dev/null) || reading='{"measured":false,"why":"cannot read the snapshot"}'
       else
         reading='{"measured":false,"why":"quota-axi could not measure it"}'

@@ -11,9 +11,12 @@
 // byte of the command.
 //
 // Refused, wherever the command runs it (top level, a subshell, a brace group,
-// a command substitution, a `bash -c` / `sh -c` / `zsh -c` payload, an eval or
-// trap action, a command given to ssh, or behind env, exec, command, builtin, sudo, nohup, timeout,
-// nice, caffeinate, time, stdbuf, setsid, xargs, or find -exec):
+// a command substitution, including one in an unquoted here-document body, a
+// `bash -c` / `sh -c` / `zsh -c` payload, a shell's
+// here-document or here-string, an eval or trap action, a command given to
+// ssh, flock, script or watch, or behind env, exec, command, builtin, sudo,
+// nohup, timeout, nice, caffeinate, time, stdbuf, setsid, coproc, arch,
+// ionice, taskpolicy, xargs, or find -exec):
 //   by-name       pkill or killall in any form, path-qualified included
 //   piped         kill run by xargs, parallel or find -exec: its targets come
 //                 from a pipe or a search
@@ -23,15 +26,20 @@
 //   broadcast     a kill target of 0, 1, or any negative number (-1 is every
 //                 process, 0 and -N whole process groups, 1 launchd), and a
 //                 lone `kill -N`, whose -N reads either as a signal or as -1
-//   found         a kill target held in a variable while the same command
-//                 runs a process finder (pgrep, pidof, lsof or ps without -p,
-//                 fuser), which is how a pid found by name reaches a variable
+//   found         a kill target held in a variable or read by $(cat <file>)
+//                 while the same command runs a process finder (pgrep, pidof,
+//                 lsof or ps without -p, fuser), which is how a pid found by
+//                 name reaches a variable or a file
 //   unreadable    a kill target that is neither a number, a job spec, nor one
 //                 plain variable ($pid, "${pid}", $!, $$, ${pids[@]}): another
 //                 expansion, or a word such as the `{}` xargs fills in
+//   stdin         a shell that reads its program from a pipe, a file or the
+//                 terminal, which this check cannot see, in a command that
+//                 mentions kill
 // Allowed: kill [-SIGNAL | -s SIGNAL | -n NUMBER] <pid>... with literal pids
 // of 2 or more, job specs (%1), plain variables, $(jobs -p) and
-// $(cat <file>); kill -l and kill -L; kill with no target (a usage error).
+// $(cat <file>) (the file a literal path or one plain variable); kill -l and
+// kill -L; kill with no target (a usage error).
 //
 // Usage: node fm-kill-command-policy.mjs --command '<cmd>'
 // Prints `allow`, or `deny<TAB><code><TAB><what>` for the first refusal, where
@@ -46,20 +54,37 @@ const NAME_KILLERS = new Set(["pkill", "killall"]);
 const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
 const KEYWORDS = new Set(["if", "then", "else", "elif", "while", "until", "do", "!"]);
 // Runners that run their first operand as a command. Each lists the short
-// options that take a separate argument, so `nice -n 5 kill` finds kill.
+// option letters and the whole options that take a separate argument, so
+// `nice -n 5 kill` and `nice --adjustment 5 kill` find kill.
 const RUNNERS = {
-  nice: new Set(["n"]),
+  nice: new Set(["n", "--adjustment"]),
   caffeinate: new Set(["t", "w"]),
-  time: new Set([]),
-  stdbuf: new Set(["i", "o", "e"]),
+  time: new Set(["f", "o", "--format", "--output"]),
+  stdbuf: new Set(["i", "o", "e", "--input", "--output", "--error"]),
   setsid: new Set([]),
   doas: new Set(["u", "C"]),
   builtin: new Set([]),
+  coproc: new Set([]),
+  arch: new Set(["e", "d", "-arch"]),
+  ionice: new Set(["c", "n", "p", "P", "u", "--class", "--classdata", "--pid", "--pgid", "--uid"]),
+  taskpolicy: new Set(["c", "d", "g", "t", "l", "p"]),
 };
+// Runners that run a command after one operand of their own (flock's lock
+// file, script's typescript file), or run the string given to their -c.
+const OPERAND_RUNNERS = {
+  flock: new Set(["w", "E", "--timeout", "--wait", "--conflict-exit-code"]),
+  script: new Set(["F", "t", "T", "I", "O", "B", "E", "m", "--log-in", "--log-out", "--log-io", "--log-timing", "--logging-format", "--output-limit", "--echo"]),
+};
+const WATCH_ARGUMENT_OPTIONS = new Set(["n", "q", "--interval", "--equexit"]);
+// Shell options that take a separate argument: every o or O in a cluster
+// (-euo pipefail, +O extglob) and these long ones.
+const SHELL_ARGUMENT_OPTIONS = new Set(["--rcfile", "--init-file"]);
 // Runners whose command receives operands from a pipe or a search.
 const FEEDERS = {
-  xargs: new Set(["E", "I", "J", "L", "n", "P", "R", "S", "s", "a", "d", "e", "i", "l"]),
-  parallel: new Set(["j", "S", "a"]),
+  xargs: new Set(["E", "I", "J", "L", "n", "P", "R", "S", "s", "a", "d", "e", "i", "l",
+    "--max-args", "--max-procs", "--max-chars", "--arg-file", "--delimiter", "--process-slot-var"]),
+  parallel: new Set(["j", "S", "a", "--jobs", "--sshlogin", "--arg-file", "--delimiter", "--colsep", "--timeout",
+    "--retries", "--joblog", "--results", "--tagstring", "--load", "--memfree", "--delay", "--workdir"]),
 };
 const FIND_EXEC = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
 // ssh options that take a separate argument; its first operand is the host
@@ -74,8 +99,9 @@ const DESCRIPTIONS = {
   piped: (runner) => `kill run by ${runner} takes its targets from a pipe or a search`,
   substitution: () => "kill takes its targets from a command substitution",
   broadcast: (target) => `kill ${target} signals a whole process group, every process, or launchd, not one process`,
-  found: (finder) => `this command searches for processes (${finder}) and kills a pid held in a variable`,
+  found: (finder) => `this command searches for processes (${finder}) and kills a pid held in a variable or a file`,
   unreadable: (target) => `kill's target ${target} is not a pid, a job, or one variable holding a recorded pid`,
+  stdin: (shell) => `${shell} reads its commands from a pipe, a file or the terminal, which this check cannot read`,
 };
 
 function basename(value) {
@@ -89,22 +115,21 @@ function stripKeywords(tokens) {
   return tokens.slice(index);
 }
 
+// Whether an option word consumes the next word: a listed whole option, or a
+// single short letter listed in <takesArgument>.
+function takesNext(value, takesArgument) {
+  return takesArgument.has(value) || (value.length === 2 && value[0] === "-" && takesArgument.has(value[1]));
+}
+
 // Index of the first operand after a runner's options, skipping the argument
-// of each short option in <takesArgument>, or -1 when there is none.
+// of each option in <takesArgument>, or -1 when there is none.
 function afterOptions(words, start, takesArgument) {
   let index = start;
   while (index < words.length) {
     const value = words[index].value;
     if (value === "--") return index + 1 < words.length ? index + 1 : -1;
     if (!value.startsWith("-") || value === "-") return index;
-    if (value.startsWith("--")) {
-      index += 1;
-      continue;
-    }
-    const last = value[value.length - 1];
-    // A long-option-like word or a cluster ending in an argument-taking letter
-    // with no attached value consumes the next word.
-    index += value.length === 2 && takesArgument.has(last) ? 2 : 1;
+    index += takesNext(value, takesArgument) ? 2 : 1;
   }
   return -1;
 }
@@ -123,6 +148,50 @@ function queriesCommand(words, from, to) {
     else if (!word.value.startsWith("-")) afterCommand = false;
   }
   return query;
+}
+
+// How a shell gets its program: the word after -c ({ payload }), or standard
+// input ({ stdin: true }) when -s is given or no script operand follows its
+// options; otherwise it runs a script file ({}).
+function shellProgram(args) {
+  let command = false;
+  let stdin = false;
+  let at = 0;
+  for (; at < args.length; at += 1) {
+    const value = args[at].value;
+    if (value === "--" || value === "-") {
+      at += 1;
+      break;
+    }
+    if (SHELL_ARGUMENT_OPTIONS.has(value)) {
+      at += 1;
+      continue;
+    }
+    if (value.startsWith("--")) continue;
+    if (!/^[-+]./.test(value)) break;
+    const letters = value.slice(1);
+    if (value[0] === "-" && letters.includes("c")) command = true;
+    if (value[0] === "-" && letters.includes("s")) stdin = true;
+    at += [...letters].filter((letter) => letter === "o" || letter === "O").length;
+  }
+  if (command) return at < args.length ? { payload: args[at].value } : {};
+  return stdin || at >= args.length ? { stdin: true } : {};
+}
+
+// The program a node's standard input carries when the command text holds it
+// (the last input redirection is a here-document or a literal here-string), or
+// null when it comes from a pipe, a file or the terminal.
+function stdinProgram(tokens) {
+  let program = null;
+  tokens.forEach((token, at) => {
+    if (token.type !== "redir" || token.fd !== 0) return;
+    if (typeof token.heredoc === "string") program = token.heredoc;
+    else if (token.value === "<<<") {
+      const word = tokens[at + 1];
+      program = word?.type === "word" && word.literal && word.subs.length === 0 ? word.value : null;
+    } else program = null;
+  });
+  return program;
 }
 
 // The command a node finally runs: its name, its argument words, the feeders
@@ -145,6 +214,32 @@ function resolveRun(tokens) {
     if (Object.hasOwn(RUNNERS, name)) {
       index = afterOptions(words, index + 1, RUNNERS[name]);
       continue;
+    }
+    if (Object.hasOwn(OPERAND_RUNNERS, name)) {
+      const isCommandOption = (word) => Boolean(word) && (/^-[A-Za-z]*c$/.test(word.value) || word.value === "--command");
+      let at = index + 1;
+      while (at < words.length && words[at].value.startsWith("-") && words[at].value !== "-" && !isCommandOption(words[at])) {
+        if (words[at].value === "--") {
+          at += 1;
+          break;
+        }
+        at += takesNext(words[at].value, OPERAND_RUNNERS[name]) ? 2 : 1;
+      }
+      const option = isCommandOption(words[at]) ? at : isCommandOption(words[at + 1]) ? at + 1 : -1;
+      if (option !== -1) {
+        if (words[option + 1]) payloads.push(words[option + 1].value);
+        index = -1;
+        break;
+      }
+      index = at + 1;
+      continue;
+    }
+    if (name === "watch") {
+      // watch hands its operands, joined, to sh -c.
+      const at = afterOptions(words, index + 1, WATCH_ARGUMENT_OPTIONS);
+      if (at !== -1) payloads.push(words.slice(at).map((word) => word.value).join(" "));
+      index = -1;
+      break;
     }
     if (Object.hasOwn(FEEDERS, name)) {
       feeders.push(name);
@@ -174,47 +269,68 @@ function resolveRun(tokens) {
   if (index < 0 || index >= words.length) return { name: "", args: [], feeders, payloads };
   const name = basename(words[index].value);
   const args = words.slice(index + 1);
+  let stdin = false;
   if (SHELLS.has(name)) {
-    for (let at = 0; at < args.length && args[at].value.startsWith("-"); at += 1) {
-      if (/^-[A-Za-z]*c[A-Za-z]*$/.test(args[at].value)) {
-        if (args[at + 1]) payloads.push(args[at + 1].value);
-        break;
-      }
+    const program = shellProgram(args);
+    if (program.payload !== undefined) payloads.push(program.payload);
+    else if (program.stdin) {
+      const source = stdinProgram(tokens);
+      if (source === null) stdin = true;
+      else payloads.push(source);
     }
   }
   if (name === "ssh") {
+    // OpenSSH reads options, and a `--`, after the host too.
     const host = afterOptions(args, 0, SSH_ARGUMENT_OPTIONS);
-    if (host !== -1 && host + 1 < args.length) payloads.push(args.slice(host + 1).map((word) => word.value).join(" "));
+    const remote = host === -1 ? -1 : afterOptions(args, host + 1, SSH_ARGUMENT_OPTIONS);
+    if (remote !== -1) payloads.push(args.slice(remote).map((word) => word.value).join(" "));
   }
   if ((name === "eval" || name === "trap") && args.length > 0) {
     // eval runs its words joined; trap runs its first operand as the action.
     const operands = name === "trap" ? args.slice(args[0].value === "--" ? 1 : 0, (args[0].value === "--" ? 1 : 0) + 1) : args;
     payloads.push(operands.map((word) => word.value).join(" "));
   }
-  return { name, args, feeders, payloads };
+  return { name, args, feeders, payloads, stdin };
+}
+
+// The option letters of ps and lsof after which the rest of the word is that
+// option's argument, so the p in `ps -eopid` names a column, not a pid.
+const ARGUMENT_LETTERS = { ps: "CGgOopqstUu", lsof: "ADFKLSTZcdegikmoprsuxz" };
+
+function selectsPid(name, value) {
+  if (value === "--pid" || value.startsWith("--pid=")) return true;
+  if (!/^-[A-Za-z]/.test(value)) return false;
+  for (const letter of value.slice(1)) {
+    if (letter === "p") return true;
+    if (ARGUMENT_LETTERS[name].includes(letter)) return false;
+  }
+  return false;
 }
 
 function finderIn(run) {
   if (["pgrep", "pidof", "fuser"].includes(run.name)) return run.name;
   if (run.name === "ps" || run.name === "lsof") {
-    const selectsPid = run.args.some((word) => /^-[A-Za-z]*p/.test(word.value) || word.value === "--pid");
-    return selectsPid ? "" : run.name;
+    return run.args.some((word) => selectsPid(run.name, word.value)) ? "" : run.name;
   }
   return "";
 }
 
-// A substitution that names only processes the worker recorded: the shell's
-// own background jobs, or one pid file it wrote.
+// A substitution that names only processes the worker recorded: "jobs" for
+// the shell's own background jobs, "file" for one pid file it wrote, and ""
+// for anything else.
 function recordedSubstitution(content) {
   const trimmed = content.trim();
-  if (/^jobs\s+-[A-Za-z]*p[A-Za-z]*(?:\s+%?[A-Za-z0-9+-]+)*$/.test(trimmed)) return true;
+  if (/^jobs\s+-[A-Za-z]*p[A-Za-z]*(?:\s+%?[A-Za-z0-9+-]+)*$/.test(trimmed)) return "jobs";
   const lexed = new Lexer(trimmed).tokenize();
-  if (lexed.error) return false;
+  if (lexed.error) return "";
   const { nodes } = splitProgram(lexed.tokens);
-  if (nodes.length !== 1) return false;
+  if (nodes.length !== 1) return "";
   const words = nodes[0];
-  return words.length === 2 && words.every((token) => token.type === "word" && token.literal && token.subs.length === 0)
-    && basename(words[0].value) === "cat" && !words[1].value.startsWith("-");
+  const [program, file] = words;
+  const pidFile = words.length === 2 && words.every((token) => token.type === "word" && token.subs.length === 0)
+    && program.literal && basename(program.value) === "cat"
+    && (file.literal ? !file.value.startsWith("-") : PLAIN_VARIABLE.test(file.value));
+  return pidFile ? "file" : "";
 }
 
 // The kill targets: the words after its signal and options. kill -l and -L
@@ -256,8 +372,10 @@ function judgeKill(run, context) {
     if (target.subs.length > 0) {
       // The value holds only the word's text outside its substitutions, so an
       // empty value is a word that is nothing but substitutions.
-      if (value === "" && target.subs.every((sub) => sub.kind === "command" && recordedSubstitution(sub.content))) continue;
-      return ["substitution", DESCRIPTIONS.substitution()];
+      const kinds = value === "" ? target.subs.map((sub) => (sub.kind === "command" ? recordedSubstitution(sub.content) : "")) : [""];
+      if (kinds.includes("")) return ["substitution", DESCRIPTIONS.substitution()];
+      if (context.finder && kinds.includes("file")) return ["found", DESCRIPTIONS.found(context.finder)];
+      continue;
     }
     if (target.literal) {
       if (NEGATIVE.test(value) || (NUMBER.test(value) && Number(value) <= 1)) return ["broadcast", DESCRIPTIONS.broadcast(value)];
@@ -289,7 +407,9 @@ function collect(command, runs, depth = 0, feeders = []) {
       if (nested.error) return nested;
     }
     for (const token of tokens) {
-      const nestedSources = token.type === "group" ? [token.content] : token.type === "word" ? token.subs.map((sub) => sub.content) : [];
+      const nestedSources = token.type === "group" ? [token.content]
+        : token.type === "word" ? token.subs.map((sub) => sub.content)
+          : (token.heredocSubs || []).map((sub) => sub.content);
       for (const source of nestedSources) {
         const nested = collect(source, runs, depth + 1);
         if (nested.error) return nested;
@@ -306,6 +426,7 @@ export function decide(command) {
   const context = { finder: runs.map(finderIn).find(Boolean) || "" };
   for (const run of runs) {
     if (NAME_KILLERS.has(run.name)) return { decision: "deny", code: "by-name", what: DESCRIPTIONS["by-name"](run.name) };
+    if (run.stdin) return { decision: "deny", code: "stdin", what: DESCRIPTIONS.stdin(run.name) };
     if (run.name === "kill") {
       const verdict = judgeKill(run, context);
       if (verdict) return { decision: "deny", code: verdict[0], what: verdict[1] };

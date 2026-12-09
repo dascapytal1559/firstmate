@@ -138,6 +138,7 @@ handle_push_transition herdr default "$(fm_transition_record fm-other "" "" bloc
 grep -q 'leftover endpoint, no task record): default:fm-other' "$STATE_DIR/.watch-triage.log" \
   || fail "the unowned endpoint must be logged as a leftover: $(cat "$STATE_DIR/.watch-triage.log" 2>/dev/null)"
 pass "handle_push_transition: only a task record whose endpoint matches counts as an owner"
+rm -f "$CONFIG/orphan-terminal-alarms"
 
 # --- handle_push_transition: absorb (no wake, no enqueue) for a declared pause -
 

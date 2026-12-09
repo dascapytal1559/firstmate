@@ -54,7 +54,8 @@
 #          is a done report, and no question or blocker is open after it
 #          (other lines after it, such as suite results, do not hold it). --captain-accepts
 #          passes files the record shows were never read and commits made
-#          after the last review round (below), only for main, only with the
+#          after the last review round (below), only for main, only with
+#          --expected-head naming the commit he approved, only with the
 #          captain's own words, which the record keeps beside the count of
 #          files and the id of every commit they passed. The worker's
 #          newest ready report must declare its switch-ons, each one applied
@@ -85,10 +86,12 @@
 #     earlier round and unchanged since counts, as the tool's own repair does);
 #   - commits after the last reviewed head are only the tool's document and
 #     lint steps (subject `no-mistakes(document): ...` or `no-mistakes(lint):
-#     ...`, never a merge), which the tool makes by design after its last pass.
-#     Any other commit there, a review, test or CI fix or a merge included,
-#     holds the line, named: no review round read it. Only the captain's word
-#     (--captain-accepts) passes it. The record counts the files every commit
+#     ...`, never a merge, and on the branch's own first-parent history),
+#     which the tool makes by design after its last pass. Any other commit
+#     there, a review, test or CI fix, a merge, or any commit a merge brought
+#     in (another run's document step included) holds the line, named: no
+#     review round read it. Only the captain's word (--captain-accepts, with
+#     --expected-head naming the run's final commit) passes it. The record counts the files every commit
 #     after the last reviewed head changed;
 #   - the run's approved head, when recorded, is that last reviewed head.
 # The record is the tool's own database (<NM_HOME or ~/.no-mistakes>/
@@ -223,7 +226,7 @@ nm_query() {  # <sql> [<param>...] - single-quoted literals only; params are esc
   local sql=$1 db
   db="$(nm_root)/state.sqlite"
   [ -f "$db" ] || die "the review tool's record $db does not exist"
-  sqlite3 -cmd '.timeout 5000' -separator $'\t' "file:$db?mode=ro" "$sql"
+  sqlite3 -cmd '.timeout 5000' -separator $'\x1f' "file:$db?mode=ro" "$sql"
 }
 
 sql_quote() { printf "'%s'" "${1//\'/\'\'}"; }
@@ -238,7 +241,7 @@ load_run() {  # <run-id>
   row=$(nm_query "select status, repo_id, branch, head_sha, ifnull(review_approved_head_sha,''), ifnull(pr_url,''), ifnull(pr_state,''), ifnull(ci_ready_at,''), ifnull(last_pushed_sha,'') from runs where id=$(sql_quote "$1")") \
     || die "the review tool's record could not be read"
   [ -n "$row" ] || die "no review run $1 in the tool's record"
-  IFS=$'\t' read -r R_STATUS R_REPO R_BRANCH R_HEAD R_APPROVED R_PR_URL R_PR_STATE R_CI_READY R_PUSHED <<<"$row"
+  IFS=$'\x1f' read -r R_STATUS R_REPO R_BRANCH R_HEAD R_APPROVED R_PR_URL R_PR_STATE R_CI_READY R_PUSHED <<<"$row"
   R_OPEN_STEPS=$(nm_query "select step_name || ':' || status from step_results where run_id=$(sql_quote "$1") and status not in ('completed','skipped') order by step_order") \
     || die "the steps of run $1 could not be read"
   R_OPEN_STEPS=$(printf '%s' "$R_OPEN_STEPS" | tr '\n' ' ')
@@ -291,7 +294,7 @@ load_rounds() {
   ROUND_HEADS='' ROUNDS=''
   READ_DIR="$WORK/read"
   mkdir -p "$READ_DIR"
-  while IFS=$'\t' read -r round head; do
+  while IFS=$'\x1f' read -r round head; do
     case "$head" in *[!0-9a-f]*|'') die "run $R_ID round $round names no reviewed head" ;; esac
     { nm_query "select ifnull(json_extract(ro.findings_json,'\$.reviewed_paths'),'[]') from step_rounds ro join step_results sr on sr.id=ro.step_result_id where sr.run_id=$(sql_quote "$R_ID") and sr.step_name='review' and ro.round=$round" > "$WORK/paths.json" \
       && jq -r '.[]' < "$WORK/paths.json" > "$READ_DIR/$round"; } || die "run $R_ID round $round's reviewed files could not be read"
@@ -377,6 +380,8 @@ post_review_commits() {  # <final>
     echo "the run ended on $(short "$final"), which does not descend from its last reviewed head $(short "$LAST_HEAD")" >&2
     return 1
   fi
+  vgit "$P_COPY" rev-list --first-parent "$LAST_HEAD..$final" > "$WORK/first-parent" \
+    || { echo "the commits after the last review could not be listed" >&2; return 1; }
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     commit=${line%% *} line=${line#* }
@@ -388,6 +393,11 @@ post_review_commits() {  # <final>
         continue
         ;;
     esac
+    if ! grep -qx "$commit" "$WORK/first-parent"; then
+      echo "commit $(short "$commit") (\"$subject\") came after the last review through a merge; no review round read it" >&2
+      printf '%s %s\n' "$commit" "$subject" >> "$LATE_FILE"
+      continue
+    fi
     case "$subject" in
       'no-mistakes(document): '*|'no-mistakes(lint): '*) ;;
       *)
@@ -639,6 +649,8 @@ cmd_land() {
   elif [ "$(meta_value yolo)" != on ]; then
     die "task $id lands on the captain's approval of one commit; pass --expected-head $final, the commit the run ended on"
   fi
+  [ -z "$words" ] || [ -n "$expected" ] \
+    || die "the captain's word passes only the commit he approved; pass --expected-head $final, the commit the run ended on, with --captain-accepts"
   # A local-only ready report, when there is one, must name the run's commit.
   line=$(fm_dod_local_newest_ready "$status_file" || true)
   case "$line" in
@@ -693,7 +705,7 @@ land_final() {  # <task-id or -> <final commit> <captain's words or empty>
       ways=''
       [ ! -s "$GAP_FILE" ] || ways="run the review tool's repair at the gate or review these files"
       [ ! -s "$LATE_FILE" ] || ways="${ways:+$ways; }have a review round read the commit(s) made after the last review"
-      die "refused; nothing moved. To land, $ways, or pass them only on the captain's word (--captain-accepts <his words>)"
+      die "refused; nothing moved. To land, $ways, or pass them only on the captain's word (--captain-accepts <his words> --expected-head $final)"
     fi
     if [ -s "$GAP_FILE" ]; then
       accepted=$(wc -l < "$GAP_FILE" | tr -d ' ')

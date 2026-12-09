@@ -49,10 +49,16 @@
 # on shell commands, catches what it missed: before a shell command runs while
 # captain-rules is not loaded (or its load has expired), the check records each
 # rule file's inode, size and modification time under the session's marks,
-# keyed by the tool call id; after the command it compares them again, and a
+# keyed by the tool call id; after the command, whether it succeeded or failed
+# (PostToolUse and Claude's PostToolUseFailure), it compares them again, and a
 # rule file created, removed or changed in between is reported to the session
-# as a block decision naming the files, so it runs the intake or undoes the
-# change; a task worker watches only its own checkout's rule files. With
+# naming the files, so it runs the intake or undoes the change; a change made
+# by a command that is a landing and nothing else (bin/fm-reviewed-line.sh
+# land or land-run, or bin/fm-merge-local.sh) is reviewed work, so the report
+# asks for the intake only and never an undo. A record
+# left by a command that never reached its after-command check (a later hook
+# refused it) is removed once it is RULE_MARK_TTL_MINUTES old. A task worker
+# watches only its own checkout's rule files. With
 # captain-rules loaded nothing is recorded, because the gate let the change
 # through and the home's turn-end intake check judges it. Cost per shell
 # command while the runbook is not loaded: two rule-file listings and two stat
@@ -111,10 +117,13 @@
 #               the session-start self-test is what reports that state.
 #   --post - exit 0; a rule file changed during the command prints one
 #            {"decision":"block","reason":...} object on stdout, the
-#            PostToolUse shape Claude and Codex both read, and nothing
-#            otherwise.
-# Registered for Claude (.claude/settings.json, before and after a shell
-# command) and for the Codex primary's Bash tool (.codex/hooks.json, the same).
+#            PostToolUse shape Claude and Codex both read, or, for Claude's
+#            PostToolUseFailure, a hookSpecificOutput object carrying the
+#            same text as additionalContext, and nothing otherwise.
+# Registered for Claude (.claude/settings.json, before a shell command and
+# after it succeeds or fails) and for the Codex primary's Bash tool
+# (.codex/hooks.json, before and after; Codex's PostToolUse follows a failed
+# command too).
 set -u
 
 CLAUDE_MODE=0
@@ -325,8 +334,12 @@ rule_files_fingerprint() {
 $(print_rule_files)
 EOF
   [ "${#files[@]}" -gt 0 ] || return 0
-  stat -f '%i %z %Fm %N' "${files[@]}" 2>/dev/null \
-    || stat -c '%i %s %.9Y %n' "${files[@]}" 2>/dev/null
+  if stat -c '%i' / >/dev/null 2>&1; then
+    stat -c '%i %s %.9Y %n' "${files[@]}" 2>/dev/null
+  else
+    stat -f '%i %z %Fm %N' "${files[@]}" 2>/dev/null
+  fi
+  return 0
 }
 
 # Whether a command's text names a rule file, so its writes are worth parsing:
@@ -578,8 +591,18 @@ if [ "$MODE" = post ]; then
     | sed -e 's/^[[:space:]]*//' -e 's/^[^ ]* [^ ]* [^ ]* //' | grep -v '^$' | sort -u \
     | sed "s#^$FM_HOME/##" | paste -s -d ',' - | sed 's/,/, /g')
   [ -n "$changed" ] || exit 0
-  jq -cn --arg r "[rule-file-after] $changed changed while this command ran, a write the rule-file gate could not see, and the $RULES_SKILL skill was not loaded (or was loaded over $RULE_MARK_TTL_MINUTES minutes ago). If this command made the change, load $RULES_SKILL ($FM_HOME/.agents/skills/$RULES_SKILL/SKILL.md) and run its intake on it now, or undo it; a change someone else made meanwhile is theirs to keep." \
-    '{decision:"block", reason:$r}'
+  reason="[rule-file-after] $changed changed while this command ran, a write the rule-file gate could not see, and the $RULES_SKILL skill was not loaded (or was loaded over $RULE_MARK_TTL_MINUTES minutes ago). If this command made the change, load $RULES_SKILL ($FM_HOME/.agents/skills/$RULES_SKILL/SKILL.md) and run its intake on it now, or undo it; a change someone else made meanwhile is theirs to keep."
+  CMD=$(printf '%s' "$PAYLOAD" | jq -r '.tool_input.command // empty' 2>/dev/null) || CMD=
+  if [ -n "$CMD" ] && [ -f "$POLICY" ] && command -v node >/dev/null 2>&1 \
+    && node "$POLICY" --command "$CMD" 2>/dev/null | grep -Eq '^invoked'$'\t''[^'$'\t'']*'$'\t''([^,]*,)*land(,|$)'; then
+    reason="[rule-file-after] $changed changed while this command ran, which landed reviewed work, and the $RULES_SKILL skill was not loaded (or was loaded over $RULE_MARK_TTL_MINUTES minutes ago). Keep the landed change: load $RULES_SKILL ($FM_HOME/.agents/skills/$RULES_SKILL/SKILL.md) and run its intake on it now."
+  fi
+  EVENT=$(printf '%s' "$PAYLOAD" | jq -r '.hook_event_name // empty' 2>/dev/null) || EVENT=
+  if [ "$EVENT" = PostToolUseFailure ]; then
+    jq -cn --arg r "$reason" '{hookSpecificOutput:{hookEventName:"PostToolUseFailure", additionalContext:$r}}'
+  else
+    jq -cn --arg r "$reason" '{decision:"block", reason:$r}'
+  fi
   exit 0
 fi
 
@@ -624,6 +647,7 @@ esac
 # Before a shell command the gate may not see into: record the rule files, so
 # --post can tell what the command changed.
 if rule_gate_active && ! rules_loaded && mkdir -p "$MARKS" 2>/dev/null; then
+  find "$MARKS_ROOT/.skill-gate" -mindepth 2 -maxdepth 2 -name '.before-*' -mmin +"$RULE_MARK_TTL_MINUTES" -exec rm -f {} + 2>/dev/null
   rule_files_fingerprint > "$BEFORE" 2>/dev/null || rm -f "$BEFORE"
 fi
 

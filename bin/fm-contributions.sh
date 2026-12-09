@@ -148,13 +148,18 @@
 # A crash after enqueue can duplicate a wake but cannot consume the pending signal.
 #
 # An unanswered condition holds per owned open pull request when the latest
-# comment, review or review-thread reply from someone other than our own
-# account is newer than our latest reply on that PR (or our latest push after
-# it). While that condition holds, poll wakes firstmate after a re-raise
-# interval (opt-in; off unless FM_CONTRIBUTIONS_RERAISE_INTERVAL or
-# config/contribution-reraise-interval is set; 0 or off disables), even if an
-# earlier signal was acknowledged; ack restarts the snooze until the next
-# interval from the acknowledgement. Disabling the interval (0 or off) also
+# comment, review with text, or inline review comment from a maintainer (author
+# association OWNER, MEMBER or COLLABORATOR) or a configured review bot is newer
+# than our latest comment, review text or inline reply on that PR, and no push
+# of ours came after it. An inline comment counts only while its thread is
+# unresolved and we have not replied in it, and a review only until the same
+# reviewer later approves or dismisses. While that condition holds, poll wakes
+# firstmate after a re-raise interval, even if an earlier signal was acknowledged. The interval is opt-in:
+# FM_CONTRIBUTIONS_RERAISE_INTERVAL, else config/contribution-reraise-interval,
+# in whole seconds as digits only; unset, 0 or off disables it. Only poll and
+# arm read it, and both refuse any other value; every other subcommand ignores
+# it. An ack restarts the snooze until the next interval from the
+# acknowledgement. Disabling the interval (0 or off) also
 # withdraws a reminder that is already pending, so a contribution with no
 # pending reminder stops needing triage.
 # Review-thread and pull-request reminders keep separate snoozes, and a poll
@@ -162,7 +167,10 @@
 # the pull-request reminder.
 # A verdict recording actor nobody (e.g. thanks-only) for that comment clears
 # it. The condition clears automatically once we reply or push after it (push
-# evidence tied to this pull request's head sha changing). The wake text names
+# evidence: the pull request's head commit, authored by our own account, with
+# an authored time after it; a head commit someone else made, such as a
+# maintainer's branch update, never clears it, and neither does a rebase that
+# only restamps the commit time of an older commit of ours). The wake text names
 # the PR URL, who commented and how long it has waited:
 # "check: contributions <task> <key> unanswered <url> <author> <age>".
 #
@@ -229,21 +237,6 @@ NOW=${FM_CONTRIBUTIONS_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}
 EPOCH=$(jq -nr --arg now "$NOW" '$now | fromdateiso8601') || fail 'invalid observation clock'
 MAX_AGE=${FM_CONTRIBUTIONS_MAX_AGE:-900}
 REPLY_AGE=${FM_CONTRIBUTIONS_REPLY_AGE:-}
-RERAISE_INTERVAL=${FM_CONTRIBUTIONS_RERAISE_INTERVAL:-}
-if [ -z "$RERAISE_INTERVAL" ] && [ -f "$CONFIG/contribution-reraise-interval" ]; then
-  RERAISE_INTERVAL=$(tr -d '[:space:]' < "$CONFIG/contribution-reraise-interval")
-fi
-if [ -z "$RERAISE_INTERVAL" ]; then
-  RERAISE_INTERVAL=0
-fi
-case "$RERAISE_INTERVAL" in
-  0|off) RERAISE_INTERVAL=0 ;;
-  *[!0-9]*) fail 'invalid reraise interval' ;;
-  *)
-    RERAISE_INTERVAL=${RERAISE_INTERVAL#"${RERAISE_INTERVAL%%[!0]*}"}
-    [ -n "$RERAISE_INTERVAL" ] || RERAISE_INTERVAL=0
-    ;;
-esac
 BUDGET=${FM_CONTRIBUTIONS_BUDGET:-20}
 case "$MAX_AGE" in ''|*[!0-9]*) fail 'invalid freshness bound' ;; esac
 TRACK_THREADS=false
@@ -259,6 +252,21 @@ case "$BUDGET" in ''|*[!0-9]*) fail 'invalid poll budget' ;; esac
 CHECK_TIMEOUT=${FM_CHECK_TIMEOUT:-30}
 case "$CHECK_TIMEOUT" in ''|*[!0-9]*|0) CHECK_TIMEOUT=30 ;; esac
 BUDGET_CAP=$((CHECK_TIMEOUT - 3))
+read_reraise_interval() { # poll and arm only, so a bad value never breaks a read
+  RERAISE_INTERVAL=${FM_CONTRIBUTIONS_RERAISE_INTERVAL:-}
+  if [ -z "$RERAISE_INTERVAL" ] && [ -f "$CONFIG/contribution-reraise-interval" ]; then
+    RERAISE_INTERVAL=$(tr -d '[:space:]' < "$CONFIG/contribution-reraise-interval")
+  fi
+  case "$RERAISE_INTERVAL" in
+    ''|off) RERAISE_INTERVAL=0 ;;
+    *[!0-9]*) fail 'invalid reraise interval: whole seconds, 0 or off' ;;
+    *)
+      RERAISE_INTERVAL=${RERAISE_INTERVAL#"${RERAISE_INTERVAL%%[!0]*}"}
+      [ -n "$RERAISE_INTERVAL" ] || RERAISE_INTERVAL=0
+      ;;
+  esac
+}
+
 review_bots() { # config/contribution-review-bots -> JSON array of logins
   [ -f "$CONFIG/contribution-review-bots" ] || { printf '[]\n'; return 0; }
   jq -Rn '[inputs | gsub("^\\s+|\\s+$"; "") | select(length > 0 and (startswith("#") | not))]' "$CONFIG/contribution-review-bots"
@@ -563,7 +571,7 @@ observe() { # canonical GitHub URL -> normalized JSON
            | {author:.user.login, at:.submitted_at, source:(.html_url // ($c.html_url + "#pullrequestreview-" + (.id|tostring))), id:.id}
                + (if ((.user.login // "") | IN($bots[])) then {review_bot:true} else {} end)])
          | sort_by([.at, .id]) | last // null) as $latest_external
-      | ($c.pushed_at // $c.head.pushed_at // ($after[0].commits // [] | map(select(.oid == $c.head.sha)) | last | (.committedDate // .pushedDate)) // null) as $pushed_at
+      | (($after[0].commits // [] | map(select(.oid == $c.head.sha and any(.authors[]?; .login == $c.user.login))) | last | .authoredDate) // null) as $pushed_at
       | {head:$c.head.sha,state:(if $c.merged_at != null then "merged" else $c.state end),
           draft:$c.draft,mergeable:(if $c.mergeable == true then "mergeable" elif $c.mergeable == false then "conflicting" else "unknown" end),
           can_merge:($repo[0].permissions.push // false),
@@ -764,6 +772,7 @@ record_attempt() { # supported URL; scheduling evidence only
 poll() {
   local task url old error observed why unreported=$'\n'
   local -a row
+  read_reraise_interval
   acquire
   get_input
   read_saved
@@ -859,10 +868,9 @@ poll() {
           | ($due | map(.key)) as $due_keys
           | $o.latest_external as $ext
           | ($old.verdict // null) as $verdict
-          | ($o.pushed_at // (if $old.observation != null and $old.observation.head == $o.head then $old.observation.pushed_at else null end)) as $pushed_at
           | (if $o.state == "open" and $ext != null
                  and ($o.latest_reply == null or $ext.at > $o.latest_reply)
-                 and ($pushed_at == null or $pushed_at <= $ext.at)
+                 and ($o.pushed_at == null or $o.pushed_at <= $ext.at)
                  and ($verdict == null or $verdict.source != $ext.source or $verdict.actor != "nobody")
              then true else false end) as $unanswered_cond
           | ($old.unanswered // null) as $old_un
@@ -885,7 +893,7 @@ poll() {
                  + (if $ext.review_bot == true then {review_bot:true} else {} end)]
              else [] end) as $pr_due_events
           | $old + {checked_at:$now,error:null,
-            observation:($o + {pushed_at:$pushed_at, absent_checks:((($old.observation.absent_checks // []) + [($old.observation.checks // [])[] | .name]) - [$o.checks[].name] | unique)}),
+            observation:($o + {absent_checks:((($old.observation.absent_checks // []) + [($old.observation.checks // [])[] | .name]) - [$o.checks[].name] | unique)}),
             seen:((($old.seen // []) + ($events | map(.token))) | unique),
             pending:((($old.pending // []) + $arrived
                 | map(select(
@@ -923,6 +931,7 @@ poll() {
 arm() {
   local device staged
   local -a shim
+  read_reraise_interval
   acquire
   if [ "${1:-}" = --if-owned ]; then
     get_input; read_saved

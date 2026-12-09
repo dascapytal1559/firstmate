@@ -66,12 +66,15 @@
 # A Queued row that `tasks-axi ready` lists (unblocked, unheld, no active date
 # gate) is progressing only while capacity is genuinely full:
 #   away-capacity-full     the away-posture spend cap is reached
-#   lane-capacity-full     bin/fm-capacity.sh reports free_lanes=0: the
-#                          config/lane-capacity cap is reached or a host
-#                          headroom constraint holds
+#   lane-capacity-full     bin/fm-capacity.sh reports free_lanes=0 for a
+#                          measured reason: the config/lane-capacity cap is
+#                          reached, a host headroom constraint or auto-mode
+#                          gate holds, or the auto budget is spent
 #   project-capacity-full  the project's declared capacity is reached
 # otherwise it is the orphan queued-ready. A capacity read that fails or
-# cannot be determined never counts as full.
+# cannot be determined (fm-capacity.sh's auto-needs-jq, auto-unavailable,
+# unmeasurable, or any reason it does not name as a measured hold) never
+# counts as full.
 #
 # Rows owned by secondmate homes are out of scope: only this home's backlog is
 # read, and a row or task record of kind secondmate, or a task record naming a
@@ -303,11 +306,31 @@ if [ -f "$STATE/.afk-contract" ] \
   esac
 fi
 
+# 0 when a comma-separated fm-capacity.sh reason names a measured hold: the
+# lane cap reached, a host constraint, an auto-mode gate, or a spent auto
+# budget. auto-needs-jq, auto-unavailable, unmeasurable, and any other reason
+# could not determine capacity.
+measured_capacity_reason() {  # <reasons>
+  local r IFS=,
+  for r in $1; do
+    case "$r" in
+      full|cpu|memory|disk|pressure|load|reserve|battery|memory-pressure|swap|io|host-memory|thermal|gpu|ceiling|damped) return 0 ;;
+    esac
+  done
+  return 1
+}
+
 lane_full=0
 if [ -e "$CONFIG/lane-capacity" ] \
   && cap_out=$(FM_HOME="$HOME_DIR" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" \
     FM_PROJECTS_OVERRIDE="$PROJECTS" "$SCRIPT_DIR/fm-capacity.sh" 2>/dev/null); then
-  case "${cap_out%%$'\n'*}" in "capacity: free_lanes=0 "*) lane_full=1 ;; esac
+  cap_line=${cap_out%%$'\n'*}
+  case "$cap_line" in
+    "capacity: free_lanes=0 reason="*)
+      cap_reason=${cap_line#capacity: free_lanes=0 reason=}
+      if measured_capacity_reason "${cap_reason%% *}"; then lane_full=1; fi
+      ;;
+  esac
 fi
 
 # 0 when <repo>'s declared machine capacity is reached. An undeclared,

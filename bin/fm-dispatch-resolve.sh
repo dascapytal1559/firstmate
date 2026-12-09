@@ -105,7 +105,11 @@
 #     preferred_provider: <family and preference or fallback decision, when applied>
 #     candidate: <harness>:<model> provider=.. scope=.. remaining=..% weeklyScore=.. runway=.. [inflated=planned-reset] [trust=last-known age=<n>s] -> eligible | eligible, unranked: <reason> | not eligible: <reason>
 #        (inflated=planned-reset: the score counts an extra week for a standing
-#        planned-reset mark, bin/fm-planned-reset.sh; quota_weekly owns it)
+#        planned-reset mark on any of the row's t3Instances, the T3 instances
+#        signed in to its account, bin/fm-planned-reset.sh; quota_weekly owns it)
+#        (a scope quota-axi calls unknown only through a non-weekly window, such
+#        as a 5-hour window T3 last read before its reset, still ranks by its
+#        weekly score)
 #        (with the shared-quota opt-out: <harness>:<model> provider=.. -> eligible (quota ranking off: home declares a single shared quota))
 #     profile: --harness <h> [--model <m>] [--effort <e>]     (status clear only)
 #   Task record: for <data>/<id>/brief.md, where <data> is FM_DATA_OVERRIDE,
@@ -642,6 +646,7 @@ jq -e --slurpfile rules "$RULES" '
 # ---- quota evidence: one fm-quota.sh --full --json snapshot, skipped entirely under the
 # ---- shared-quota opt-out (a stub keeps the slurpfile contract intact) ---------
 SQ=false
+QUOTA_NOW=$(date +%s)
 SHARED_QUOTA=$(jq -r '.shared_quota // false' "$RULES" 2>/dev/null) || SHARED_QUOTA=false
 if [ "$SHARED_QUOTA" = true ]; then
   printf '{"providers":[]}\n' > "$QUOTA"
@@ -657,7 +662,7 @@ MARKS='[]'
 [ "$SQ" = true ] || MARKS=$(fm_planned_resets_json "$CONFIG") || :
 QUOTA_MAX_AGE=$(fm_quota_max_age) || QUOTA_MAX_AGE=600
 RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg none_criterion "$DEFAULT_WHEN" --argjson pmap "$PMAP" --argjson sq "$SQ" \
-  --argjson now "$(date +%s)" --argjson maxAge "$QUOTA_MAX_AGE" \
+  --argjson now "$QUOTA_NOW" --argjson maxAge "$QUOTA_MAX_AGE" \
   --argjson marks "${MARKS:-[]}" --slurpfile resp "$RESP_FILE" --slurpfile rules "$RULES" --slurpfile quota "$QUOTA" "$FM_QUOTA_ROW_JQ$FM_QUOTA_WEEKLY_JQ"'
   ($resp[0]) as $r | ($rules[0]) as $cfg | ($quota[0]) as $q | ($r.answers.rule) as $a |
   def profiles($v): if ($v | type) == "array" then $v elif ($v | type) == "object" then [$v] else [] end;
@@ -699,7 +704,7 @@ RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg non
                 else "provider \($p) not in the quota snapshot" end)}
     else
       (prov($p; $lane)) as $prow |
-      quota_planned_reset($marks; $prow; [$prow.accountKey // "default"]) as $mark |
+      quota_planned_reset($marks; $prow; $prow.t3Instances // []) as $mark |
       (applicable($p; $lane; ($c.model // ""); ($c.quota_scope // null)) | map(. + {weekly: quota_weekly($prow; .; $mark)})) as $rows |
       (evidence($rows)) as $bounds |
       (floor_state($c.floor; $p; $lane)) as $profile_floor_state |
@@ -725,8 +730,8 @@ RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg non
       elif $profile_floor_state == "unknown" then
         ([rows($p; $lane)[] | select(.scope == $c.floor.scope)] | first) as $floor_row |
         {profile: $c, provider: $p, bounds: $bounds, scope: $c.floor.scope, pct: ($floor_row.effectivePercentRemaining // null), runway: ($floor_row.runway.status // null), eligible: true, unranked: true, unknown: true, reason: "profile floor \($c.floor.scope) is unverifiable: not rankable"}
-      elif any($rows[]; .status != "known") then
-        ($rows | map(select(.status != "known")) | first) as $bad |
+      elif any($rows[]; .status != "known" and .weekly.value == null) then
+        ($rows | map(select(.status != "known" and .weekly.value == null)) | first) as $bad |
         {profile: $c, provider: $p, bounds: $bounds, scope: $bad.scope, eligible: true, unranked: true, unknown: true, reason: "quota row \($bad.scope) unknown: not rankable"}
       elif any($rows[]; .weekly.value == null) then
         ($rows | map(select(.weekly.value == null)) | first) as $bad |
