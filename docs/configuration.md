@@ -1179,20 +1179,24 @@ Each such project keeps a reviewed line: a branch that trails main, holds only w
 Each line of the file names one project and where its pieces live, for example:
 
 ```text
-t3code-fork landing=/path/to/home/projects/t3code-fork copy=/path/to/captains/t3code-fork main=main marker=nightly-reviewed cloud=origin/main guard=required
+t3code-fork landing=/path/to/home/projects/t3code-fork copy=/path/to/captains/t3code-fork main=main marker=nightly-reviewed cloud=origin/main upstream=upstream/main guard=required
 ```
 
-`landing` is the copy firstmate lands work in, `copy` is the captain's copy that holds the line and pushes it (it may be the same directory), `cloud` is the remote branch the line is published to or `none`, and `guard=required` makes every move refuse unless the captain's copy has its pre-push privacy guard installed.
+`landing` is the copy firstmate lands work in, `copy` is the captain's copy that holds the line and pushes it (it may be the same directory), `cloud` is the remote branch the line is published to or `none`, `upstream` is a fork's upstream branch (a remote of the captain's copy) fetched before every push or `none`, and `guard=required` makes every move refuse unless the captain's copy has its pre-push privacy guard installed.
+Every setting is required.
 A project's review worker is started with `bin/fm-spawn.sh --nightly-review`, which is refused for a project this file does not name.
 A review whose run opens a pull request is scaffolded with `bin/fm-brief.sh --mode no-mistakes --nightly-review`, so its worker starts the run itself instead of waiting to be told; `bin/fm-spawn.sh` refuses that review on the ordinary brief.
 Such a task lands only through `bin/fm-reviewed-line.sh land <task>`: `bin/fm-merge-local.sh` and `bin/fm-pr-merge.sh` refuse it.
 The landing joins the reviewed commit to main by a merge, moves the line to it, pushes it, and appends one line to `data/reviewed-line.log`.
+Fetching the upstream branch first lets the privacy guard pass over upstream's own commits after an upstream merge, instead of stopping on their authors' addresses.
+A push that does not go through, whether the guard stopped it, the cloud refused it, or the cloud could not be reached, is recorded with git's and the guard's own words and gets a line in that day's morning report (`data/morning/<date>.md`, under "Pushes after review") at once.
 A run that waits only on its own open pull request, with CI ready and the pull request on the run's final commit, counts as finished: the landing's push is what merges that pull request.
 While the captain is away, the supervision branch may run that landing for a review whose worker reported done with no question or blocker still open after it; other lines after the report, such as suite results, do not hold it.
 A finished run with no marked task, such as a review that ran before its project's line was set up, lands with `bin/fm-reviewed-line.sh land-run <project> <run-id> --expected-head <commit>`: the same checks, by main only.
 A run on a marked nightly review's branch is refused there and lands only through `land <task-id>`, which checks its switch-ons.
 Files never read after their last change, and commits made after the last review pass (every commit a merge brought in, the tool's own document and lint steps from another run included), pass only on the captain's own words with `--captain-accepts`, and only together with `--expected-head` naming the commit he approved.
-`bin/fm-reviewed-line.sh status` shows, per project, whether the line is published and how much of main is still waiting for review, so a missed push shows as the line being ahead of the cloud.
+`bin/fm-reviewed-line.sh status` shows, per project, whether the line is published and how much of main is still waiting for review, so a missed push shows as the line being ahead of the cloud, with why its last push did not go through or that the line was moved without one.
+`bin/fm-reviewed-line.sh report`, a step of `bin/fm-nightly-checks.sh`, puts each line still not published into the morning report, so one moved outside the script or stopped on an earlier night is raised every morning until it is published.
 The file is a per-machine choice and is not inherited by secondmate homes.
 
 ## Night plan (config/night-plan)

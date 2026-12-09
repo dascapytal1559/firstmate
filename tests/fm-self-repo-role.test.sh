@@ -675,7 +675,7 @@ test_spawn_consent_agreement() {
 test_spawn_nightly_review_agreement() {
   local home out rc
   home=$(make_role_home spawn-nightly)
-  printf 'fm landing=%s copy=%s main=main marker=nightly-reviewed cloud=none guard=none\n' "$ROOT" "$ROOT" \
+  printf 'fm landing=%s copy=%s main=main marker=nightly-reviewed cloud=none upstream=none guard=none\n' "$ROOT" "$ROOT" \
     > "$home/config/reviewed-line"
 
   write_ship_brief "$home" spawn-nightly-b1

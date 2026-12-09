@@ -6,7 +6,9 @@
 # on, only when the tool's own record shows every changed file read after its
 # last change, and only as a straight fast-forward; the reviewed commit then
 # joins main by a merge (never a rewrite), the line moves, the line is pushed
-# behind the copy's privacy guard, and one record line is written.
+# behind the copy's privacy guard, and one record line is written. A push that
+# does not go through is never silent: its outcome and git's own words for why
+# go in the record, `status` shows them, and the morning report gets a line.
 #
 # Usage:
 #   fm-reviewed-line.sh status [<project>...]
@@ -16,13 +18,17 @@
 #   fm-reviewed-line.sh land <task-id> [--expected-head <commit>] [--captain-accepts <words>]
 #   fm-reviewed-line.sh land-run <project> <run-id> --expected-head <commit> [--captain-accepts <words>]
 #   fm-reviewed-line.sh push <project>
+#   fm-reviewed-line.sh report
 #   fm-reviewed-line.sh project <landing-dir>
 #   fm-reviewed-line.sh -h | --help
 #
 # status   For each project (all configured ones by default): the reviewed
 #          line's commit, how far it is ahead of the cloud (a missed push) or
 #          behind it (the cloud holds commits the line does not), and how far
-#          main is ahead of it (work still waiting for review). Read-only; the
+#          main is ahead of it (work still waiting for review). A line not
+#          published also names its newest recorded push and why it did not
+#          go through, or that no landing or push of that commit is recorded
+#          (the line was moved outside this script). Read-only; the
 #          cloud position is the copy's remote-tracking branch, which this
 #          script's own pushes keep current.
 # pending  The machine-read form of what is waiting for review, for
@@ -51,10 +57,11 @@
 #          the run's final commit), which this landing's push merges. Its final
 #          commit is what lands. Then, in order:
 #          verify (below), join main by a merge in the landing copy, move the
-#          line in the captain's copy, push the line, append the record. A
-#          refusal before the join changes nothing anywhere. A push that fails
-#          after the line moved is recorded and exits 4: the line is then ahead
-#          of the cloud, as status shows, and `push` retries it.
+#          line in the captain's copy, publish the line (below), append the
+#          record. A refusal before the join changes nothing anywhere. A push
+#          that does not go through after the line moved exits 4: the line is
+#          then ahead of the cloud, as status and the morning report show, and
+#          `push` retries it once its cause is settled.
 #          Authority mirrors bin/fm-merge-local.sh: a task whose record does
 #          not say yolo=on needs --expected-head naming the run's final commit,
 #          a task still held for the captain refuses, and the supervision
@@ -79,9 +86,32 @@
 #          review task of this project is refused before anything moves: it
 #          lands only through `land <task-id>`, which checks its switch-ons.
 # push     Publish the reviewed line where it is ahead of the cloud (the retry
-#          after a failed push). Appends a record line.
+#          after a push that did not go through). Appends a record line.
+# report   The morning report's check, a step of bin/fm-nightly-checks.sh:
+#          one morning line (below) for each project with a cloud whose line
+#          is not published, with what status says of it. Writes nothing when
+#          every line is published or no project is configured; exits 1 only
+#          when a project could not be read.
 # project  Print the configured project whose landing copy is <landing-dir>,
 #          or exit 1; bin/fm-spawn.sh --nightly-review asks it.
+#
+# Publishing, in land and push: where the project names an upstream, first
+# fetch that branch into the captain's copy, so the copy's privacy guard,
+# which passes over what the upstream remote already holds, reads only the
+# fork's own commits (after an upstream merge it otherwise stops on upstream
+# authors' addresses); a failed fetch is noted and the push still tried. Then
+# push the line to the cloud. The outcome is one word: pushed; stopped (the
+# copy's pre-push hook, its privacy guard where guard=required, refused before
+# anything was sent); rejected (the cloud refused it); failed (anything else,
+# such as an unreachable cloud); none (no cloud). For any but pushed and none,
+# the record keeps git's and the hook's own words (why=), and the morning
+# report gets a line at once.
+#
+# Morning lines go in <data>/morning/<local date>.md under "## Pushes after
+# review", once per project and day (bin/fm-security-log-lib.sh's
+# fm_security_briefing_line): "<project> not published" with the reason, and,
+# when a later push or the report finds the line published after such a line
+# that day, "<project> published after all".
 #
 # Verification, for a run whose review step recorded rounds 1..n:
 #   - the run belongs to this project: its gate repository is the landing
@@ -112,21 +142,26 @@
 #
 # Configuration: <config>/reviewed-line (config/ of FM_HOME, or
 # FM_CONFIG_OVERRIDE), one project per line, `#` comments:
-#   <project> landing=<dir> copy=<dir> main=<branch> marker=<branch> cloud=<remote>/<branch>|none guard=required|none
+#   <project> landing=<dir> copy=<dir> main=<branch> marker=<branch> cloud=<remote>/<branch>|none upstream=<remote>/<branch>|none guard=required|none
 # landing  the copy firstmate lands work in (a task record's project=), where
 #          main is joined, under bin/fm-merge-local.sh's landing lock;
 # copy     the captain's copy, which holds the reviewed line and pushes it;
 #          it may be the landing copy itself;
 # cloud    the remote branch the line is published to, or none;
+# upstream the branch of the project's upstream, a remote of the captain's
+#          copy, fetched before every push (a fork), or none;
 # guard    required: the copy's own pre-push hook (the privacy guard) must be
 #          installed and executable, or nothing moves; none: published with no
 #          such check, and the record says so.
+# Every setting is required.
 # Record: <data>/reviewed-line.log (data/ of FM_HOME, or FM_DATA_OVERRIDE), one
-# line per move or push: tab-separated key=value fields, never rewritten.
+# line per move or push: tab-separated key=value fields, never rewritten; a
+# land or push line's push= is the outcome word above and why= its reason.
 #
 # Exit codes: 0 done (or nothing to do); 1 refused or failed before anything
-# moved; 2 usage; 4 the line moved but its push failed; 6 the supervision
-# branch holds no authority for this action (bin/fm-lease-lib.sh).
+# moved; 2 usage; 4 the line moved (or, for push, stood) but its push did not
+# go through; 6 the supervision branch holds no authority for this action
+# (bin/fm-lease-lib.sh).
 # docs/configuration.md "Reviewed line" owns the operator view;
 # tests/fm-reviewed-line.test.sh covers every rule above.
 set -u
@@ -153,7 +188,8 @@ die() {  # <message> [<exit>]
 # --- configuration --------------------------------------------------------
 
 # Load project $1's entry into P_NAME, P_LANDING, P_COPY, P_MAIN, P_MARKER,
-# P_REMOTE, P_CLOUD_BRANCH (both empty for cloud=none) and P_GUARD.
+# P_REMOTE, P_CLOUD_BRANCH (both empty for cloud=none), P_UP_REMOTE,
+# P_UP_BRANCH (both empty for upstream=none) and P_GUARD.
 load_project() {  # <project>
   local want=$1 line name rest field key value found=0
   [ -f "$CONFIG_FILE" ] || die "no reviewed-line configuration at $CONFIG_FILE"
@@ -164,7 +200,8 @@ load_project() {  # <project>
     [ "$name" = "$want" ] || continue
     found=1
     P_NAME=$name P_LANDING='' P_COPY='' P_MAIN='' P_MARKER='' P_REMOTE='' P_CLOUD_BRANCH='' P_GUARD=''
-    local cloud=''
+    P_UP_REMOTE='' P_UP_BRANCH=''
+    local cloud='' upstream=''
     for field in $rest; do
       key=${field%%=*} value=${field#*=}
       [ "$key" != "$field" ] || die "project $want: '$field' is not key=value"
@@ -174,6 +211,7 @@ load_project() {  # <project>
         main) P_MAIN=$value ;;
         marker) P_MARKER=$value ;;
         cloud) cloud=$value ;;
+        upstream) upstream=$value ;;
         guard) P_GUARD=$value ;;
         *) die "project $want: unknown setting '$key'" ;;
       esac
@@ -195,12 +233,23 @@ load_project() {  # <project>
       ;;
     *) die "project $want: cloud must be <remote>/<branch> or none" ;;
   esac
+  case "$upstream" in
+    none) ;;
+    */*)
+      P_UP_REMOTE=${upstream%%/*} P_UP_BRANCH=${upstream#*/}
+      { [ -n "$P_UP_REMOTE" ] && git check-ref-format --branch "$P_UP_BRANCH" >/dev/null 2>&1; } \
+        || die "project $want: upstream must be <remote>/<branch> or none"
+      ;;
+    *) die "project $want: upstream must be <remote>/<branch> or none" ;;
+  esac
   case "$P_GUARD" in
     required|none) ;;
     *) die "project $want: guard must be required or none" ;;
   esac
   { [ -d "$P_LANDING" ] && git -C "$P_LANDING" rev-parse --git-dir >/dev/null 2>&1; } || die "project $want: landing copy $P_LANDING is not a git repository"
   { [ -d "$P_COPY" ] && git -C "$P_COPY" rev-parse --git-dir >/dev/null 2>&1; } || die "project $want: copy $P_COPY is not a git repository"
+  [ -z "$P_UP_REMOTE" ] || git -C "$P_COPY" remote get-url "$P_UP_REMOTE" >/dev/null 2>&1 \
+    || die "project $want: upstream remote $P_UP_REMOTE is not a remote of $P_COPY"
 }
 
 configured_projects() {
@@ -448,18 +497,144 @@ record() {  # <key=value>...
   printf '%s\n' "$line" >> "$RECORD_FILE"
 }
 
-# Push the reviewed line to the cloud from the copy. Prints the outcome word.
+# The words a command left in file $1, on one line: git's generic closing
+# error and its hints left out, at most five lines and 400 characters.
+words_of() {  # <file>
+  grep -v -e '^hint:' -e '^error: failed to push some refs' "$1" 2>/dev/null \
+    | tr -d '\r' | tr '\t' ' ' | sed -e 's/[[:space:]]*$//' -e '/^$/d' | head -5 \
+    | paste -sd' ' - | cut -c1-400
+}
+
+# Publish the reviewed line ("Publishing" above). Sets PUSH_OUTCOME and
+# PUSH_WHY; returns 0 only for pushed and none.
 publish_line() {
-  if [ -z "$P_REMOTE" ]; then
-    printf 'none\n'
+  local rc=0 out="$WORK/push.out" err="$WORK/push.err" fetch_note='' refused words
+  PUSH_OUTCOME=none PUSH_WHY=''
+  [ -n "$P_REMOTE" ] || return 0
+  if [ -n "$P_UP_REMOTE" ] && ! git -C "$P_COPY" fetch --quiet --no-tags "$P_UP_REMOTE" \
+      "+refs/heads/$P_UP_BRANCH:refs/remotes/$P_UP_REMOTE/$P_UP_BRANCH" 2> "$err"; then
+    cat "$err" >&2
+    fetch_note="the fetch of $P_UP_REMOTE/$P_UP_BRANCH before it failed ($(words_of "$err")); "
+  fi
+  # --porcelain gives one stable line per ref git tried to send, so a refusal
+  # by the cloud is told apart from a stop before anything was sent.
+  git -C "$P_COPY" push --porcelain "$P_REMOTE" "$(marker_ref):refs/heads/$P_CLOUD_BRANCH" > "$out" 2> "$err" || rc=$?
+  cat "$err" >&2
+  if [ "$rc" -eq 0 ]; then
+    PUSH_OUTCOME=pushed
     return 0
   fi
-  if git -C "$P_COPY" push --quiet "$P_REMOTE" "$(marker_ref):refs/heads/$P_CLOUD_BRANCH" >&2; then
-    printf 'pushed\n'
-    return 0
+  words=$(words_of "$err")
+  refused=$(grep "^!"$'\t' "$out" | head -1 | cut -f3)
+  if [ -n "$refused" ]; then
+    PUSH_OUTCOME=rejected PUSH_WHY="$P_REMOTE refused it: $refused${words:+ ($words)}"
+  elif [ "$rc" -eq 1 ] && ! grep -q "^."$'\t' "$out"; then
+    PUSH_OUTCOME=stopped PUSH_WHY="the copy's pre-push hook$([ "$P_GUARD" != required ] || printf ' (its privacy guard)') said: ${words:-nothing}"
+  else
+    PUSH_OUTCOME=failed PUSH_WHY="git exited $rc: ${words:-no words}"
   fi
-  printf 'failed\n'
+  PUSH_WHY="$fetch_note$PUSH_WHY"
   return 1
+}
+
+# A field of a record line.
+record_field() {  # <line> <key>
+  printf '%s\n' "$1" | tr '\t' '\n' | sed -n "s/^$2=//p" | head -1
+}
+
+# The newest record line of project P_* (init, land or push): sets LAST_EVENT,
+# LAST_AT, LAST_TO, LAST_PUSH and LAST_WHY, all empty when there is none.
+last_publication() {
+  local line=''
+  LAST_EVENT='' LAST_AT='' LAST_TO='' LAST_PUSH='' LAST_WHY=''
+  [ -f "$RECORD_FILE" ] && line=$(awk -F'\t' -v p="project=$P_NAME" '
+    { for (i = 1; i <= NF; i++) if ($i == p) last = $0 }
+    END { if (last != "") print last }' "$RECORD_FILE")
+  [ -n "$line" ] || return 0
+  LAST_EVENT=$(record_field "$line" event)
+  LAST_AT=$(record_field "$line" at)
+  LAST_TO=$(record_field "$line" to)
+  LAST_PUSH=$(record_field "$line" push)
+  LAST_WHY=$(record_field "$line" why)
+}
+
+when() {  # <epoch>
+  date -r "$1" '+%H:%M on %e %b' 2>/dev/null || date -d "@$1" '+%H:%M on %e %b' 2>/dev/null || printf '%s' "$1"
+}
+
+# What became of the push of the line at <reviewed>, from the record, for a
+# line that is not published: one clause, or nothing when the record holds no
+# reason (its push went through, so the cloud moved since).
+push_clause() {  # <reviewed>
+  local what
+  last_publication
+  if [ "$LAST_TO" != "$1" ]; then
+    printf 'no landing or push of %s is recorded, so the line was moved outside this script and never pushed' "$(short "$1")"
+    return 0
+  fi
+  if [ "$LAST_EVENT" = init ]; then
+    printf 'init set the line there and nothing has pushed it since'
+    return 0
+  fi
+  case "$LAST_PUSH" in
+    stopped) what='was stopped before anything was sent' ;;
+    rejected) what='was refused' ;;
+    pushed|none|'') return 0 ;;
+    *) what='failed' ;;
+  esac
+  printf 'its push at %s %s%s' "$(when "$LAST_AT" | sed 's/  */ /g')" "$what" "${LAST_WHY:+: $LAST_WHY}"
+}
+
+# Whether project P_*'s line is published: sets REVIEWED (empty when there is
+# no line), PUB_OK (1 when the cloud holds exactly the line) and PUB_TEXT (the
+# status clause about the cloud).
+publication_state() {
+  local cloud ahead behind clause
+  PUB_OK=0 PUB_TEXT=''
+  REVIEWED=$(git -C "$P_COPY" rev-parse --verify --quiet "$(marker_ref)^{commit}") || {
+    REVIEWED=''
+    PUB_TEXT="no reviewed line ($P_MARKER is absent from $P_COPY; create it with init)"
+    return 0
+  }
+  if [ -z "$P_REMOTE" ]; then
+    PUB_OK=1 PUB_TEXT='no cloud'
+    return 0
+  fi
+  if ! cloud=$(git -C "$P_COPY" rev-parse --verify --quiet "$(cloud_ref)^{commit}"); then
+    PUB_TEXT="cloud $P_REMOTE/$P_CLOUD_BRANCH unknown (no remote-tracking branch)"
+  else
+    ahead=$(git -C "$P_COPY" rev-list --count "$cloud..$REVIEWED")
+    behind=$(git -C "$P_COPY" rev-list --count "$REVIEWED..$cloud")
+    if [ "$ahead" = 0 ] && [ "$behind" = 0 ]; then
+      PUB_OK=1 PUB_TEXT="published ($P_REMOTE/$P_CLOUD_BRANCH matches)"
+      return 0
+    fi
+    [ "$ahead" = 0 ] || PUB_TEXT="NOT PUBLISHED: reviewed is $ahead commit(s) ahead of $P_REMOTE/$P_CLOUD_BRANCH"
+    [ "$behind" = 0 ] || PUB_TEXT="${PUB_TEXT:+$PUB_TEXT; }$P_REMOTE/$P_CLOUD_BRANCH holds $behind commit(s) not on the reviewed line"
+  fi
+  clause=$(push_clause "$REVIEWED")
+  PUB_TEXT="$PUB_TEXT${clause:+; $clause}"
+}
+
+# --- the morning report ------------------------------------------------------
+
+MORNING_HEADING='## Pushes after review'
+morning_file() { printf '%s/morning/%s.md\n' "$DATA_DIR" "$(date +%F)"; }
+
+# Today's morning line for project P_*, from publication_state's verdict.
+morning_note() {
+  local file text
+  file=$(morning_file)
+  if [ "$PUB_OK" = 1 ]; then
+    [ -n "$P_REMOTE" ] && [ -f "$file" ] && grep -qF -- "- **$P_NAME not published:**" "$file" || return 0
+    fm_security_briefing_line "$file" "$MORNING_HEADING" \
+      "- **$P_NAME published after all:** $P_REMOTE/$P_CLOUD_BRANCH holds the reviewed line at $(short "$REVIEWED") as of $(date +%H:%M)."
+  else
+    text=$PUB_TEXT
+    case "$text" in "NOT PUBLISHED: reviewed is "*) text="the reviewed line is ${text#NOT PUBLISHED: reviewed is }" ;; esac
+    fm_security_briefing_line "$file" "$MORNING_HEADING" \
+      "- **$P_NAME not published:** $text. Once the cause is settled: bin/fm-reviewed-line.sh push $P_NAME"
+  fi
 }
 
 # --- locks ------------------------------------------------------------------
@@ -478,39 +653,26 @@ cleanup() {
 # --- subcommands ------------------------------------------------------------
 
 cmd_status() {
-  local name reviewed cloud main ahead behind waiting files out rc=0
+  local name main waiting files out rc=0
   # shellcheck disable=SC2046 # project names hold no whitespace
   [ "$#" -gt 0 ] || set -- $(configured_projects)
   for name in "$@"; do
     if ! out=$(
       load_project "$name"
-      reviewed=$(git -C "$P_COPY" rev-parse --verify --quiet "$(marker_ref)^{commit}") || {
-        printf '%s: no reviewed line (%s is absent from %s; create it with init)\n' "$name" "$P_MARKER" "$P_COPY"
+      publication_state
+      if [ -z "$REVIEWED" ]; then
+        printf '%s: %s\n' "$name" "$PUB_TEXT"
         exit 0
-      }
-      line="$name: reviewed at $(short "$reviewed") ($(git -C "$P_COPY" log -1 --format=%cd --date=format:'%Y-%m-%d %H:%M' "$reviewed"))"
-      if [ -z "$P_REMOTE" ]; then
-        line="$line; no cloud"
-      elif ! cloud=$(git -C "$P_COPY" rev-parse --verify --quiet "$(cloud_ref)^{commit}"); then
-        line="$line; cloud $P_REMOTE/$P_CLOUD_BRANCH unknown (no remote-tracking branch)"
-      else
-        ahead=$(git -C "$P_COPY" rev-list --count "$cloud..$reviewed")
-        behind=$(git -C "$P_COPY" rev-list --count "$reviewed..$cloud")
-        if [ "$ahead" = 0 ] && [ "$behind" = 0 ]; then
-          line="$line; published ($P_REMOTE/$P_CLOUD_BRANCH matches)"
-        else
-          [ "$ahead" = 0 ] || line="$line; NOT PUBLISHED: reviewed is $ahead commit(s) ahead of $P_REMOTE/$P_CLOUD_BRANCH"
-          [ "$behind" = 0 ] || line="$line; $P_REMOTE/$P_CLOUD_BRANCH holds $behind commit(s) not on the reviewed line"
-        fi
       fi
+      line="$name: reviewed at $(short "$REVIEWED") ($(git -C "$P_COPY" log -1 --format=%cd --date=format:'%Y-%m-%d %H:%M' "$REVIEWED")); $PUB_TEXT"
       main=$(git -C "$P_LANDING" rev-parse --verify --quiet "refs/heads/$P_MAIN^{commit}") || {
         printf '%s; main unknown (no %s in %s)\n' "$line" "$P_MAIN" "$P_LANDING"
         exit 0
       }
-      if git -C "$P_LANDING" cat-file -e "$reviewed^{commit}" 2>/dev/null; then
-        waiting=$(git -C "$P_LANDING" rev-list --count "$reviewed..$main")
-        files=$(git -C "$P_LANDING" diff --name-only --no-renames "$reviewed" "$main" | wc -l | tr -d ' ')
-        if git -C "$P_LANDING" merge-base --is-ancestor "$reviewed" "$main"; then
+      if git -C "$P_LANDING" cat-file -e "$REVIEWED^{commit}" 2>/dev/null; then
+        waiting=$(git -C "$P_LANDING" rev-list --count "$REVIEWED..$main")
+        files=$(git -C "$P_LANDING" diff --name-only --no-renames "$REVIEWED" "$main" | wc -l | tr -d ' ')
+        if git -C "$P_LANDING" merge-base --is-ancestor "$REVIEWED" "$main"; then
           line="$line; main is $waiting commit(s), $files file(s) ahead of it"
         else
           line="$line; main does not contain the reviewed line ($waiting commit(s), $files file(s) differ): join it"
@@ -552,6 +714,25 @@ cmd_pending() {
     ) || exit 1
     printf '%s\n' "$out"
   done
+}
+
+cmd_report() {
+  local name out rc=0
+  [ "$#" -eq 0 ] || { usage >&2; exit 2; }
+  [ -f "$CONFIG_FILE" ] || return 0
+  for name in $(configured_projects); do
+    if ! out=$(
+      load_project "$name"
+      [ -n "$P_REMOTE" ] || exit 0
+      publication_state
+      morning_note || die "could not write the morning line for $name to $(morning_file)"
+      [ "$PUB_OK" = 1 ] || printf '%s: %s\n' "$name" "$PUB_TEXT"
+    ); then
+      rc=1
+    fi
+    [ -z "$out" ] || printf '%s\n' "$out"
+  done
+  return "$rc"
 }
 
 cmd_init() {
@@ -792,12 +973,14 @@ It joins main by a merge so the reviewed commit keeps its identity."
     || die "main is joined, but the reviewed commit could not be brought into $P_COPY; the line did not move; land again"
   git -C "$P_COPY" update-ref -m "fm-reviewed-line: run $R_ID" "$(marker_ref)" "$final" "$reviewed" \
     || die "main is joined, but the reviewed line moved meanwhile; it did not move; land again"
-  outcome=$(publish_line) || true
+  publish_line || true
+  outcome=$PUSH_OUTCOME
   record "event=land" "project=$P_NAME" "task=$id" "run=$R_ID" "from=$reviewed" "to=$final" \
     "main=$join:$merge_commit" "after_review_files=$AFTER_REVIEW_FILES" "unread_accepted=$accepted" \
     "commits_accepted=$late_accepted" "words=$words" \
-    "cloud=${P_REMOTE:+$P_REMOTE/$P_CLOUD_BRANCH}" "push=$outcome" "guard=$P_GUARD" \
+    "cloud=${P_REMOTE:+$P_REMOTE/$P_CLOUD_BRANCH}" "push=$outcome" "why=$PUSH_WHY" "guard=$P_GUARD" \
     || echo "fm-reviewed-line: warning: the record line could not be written to $RECORD_FILE" >&2
+  publish_morning
   printf '%s: reviewed line moved %s -> %s (run %s); main %s' "$P_NAME" "$(short "$reviewed")" "$(short "$final")" "$R_ID" "$join"
   [ "$join" != merge ] || printf ' at %s' "$(short "$merge_commit")"
   if [ "$late_count" != 0 ]; then
@@ -809,10 +992,17 @@ It joins main by a merge so the reviewed commit keeps its identity."
     pushed) printf '; published to %s/%s\n' "$P_REMOTE" "$P_CLOUD_BRANCH" ;;
     none) printf '; no cloud\n' ;;
     *)
-      printf '; NOT PUBLISHED: the push to %s/%s failed (retry: %s push %s)\n' "$P_REMOTE" "$P_CLOUD_BRANCH" "$0" "$P_NAME"
+      printf '; NOT PUBLISHED: the push to %s/%s did not go through (%s): %s (in the morning report; once the cause is settled: %s push %s)\n' \
+        "$P_REMOTE" "$P_CLOUD_BRANCH" "$outcome" "$PUSH_WHY" "$0" "$P_NAME"
       exit 4
       ;;
   esac
+}
+
+# After a push: today's morning line for the project, from the line's state.
+publish_morning() {
+  publication_state
+  morning_note || echo "fm-reviewed-line: warning: the morning line could not be written to $(morning_file)" >&2
 }
 
 cmd_land_run() {
@@ -873,10 +1063,12 @@ cmd_push() {
     printf '%s: nothing to publish; %s/%s is at the reviewed line\n' "$P_NAME" "$P_REMOTE" "$P_CLOUD_BRANCH"
     return 0
   fi
-  outcome=$(publish_line) || true
-  record "event=push" "project=$P_NAME" "to=$reviewed" "cloud=$P_REMOTE/$P_CLOUD_BRANCH" "push=$outcome" "guard=$P_GUARD" \
+  publish_line || true
+  outcome=$PUSH_OUTCOME
+  record "event=push" "project=$P_NAME" "to=$reviewed" "cloud=$P_REMOTE/$P_CLOUD_BRANCH" "push=$outcome" "why=$PUSH_WHY" "guard=$P_GUARD" \
     || echo "fm-reviewed-line: warning: the record line could not be written to $RECORD_FILE" >&2
-  [ "$outcome" = pushed ] || die "the push of $(short "$reviewed") to $P_REMOTE/$P_CLOUD_BRANCH failed" 4
+  publish_morning
+  [ "$outcome" = pushed ] || die "the push of $(short "$reviewed") to $P_REMOTE/$P_CLOUD_BRANCH did not go through ($outcome): $PUSH_WHY (in the morning report)" 4
   printf '%s: published %s to %s/%s\n' "$P_NAME" "$(short "$reviewed")" "$P_REMOTE" "$P_CLOUD_BRANCH"
 }
 
@@ -889,7 +1081,7 @@ cmd_project() {
 
 case "${1:-}" in
   -h|--help) usage; exit 0 ;;
-  status|pending|init|check|land|push|project) ;;
+  status|pending|init|check|land|push|report|project) ;;
   land-run) set -- land_run "${@:2}" ;;
   *) usage >&2; exit 2 ;;
 esac
@@ -902,6 +1094,8 @@ esac
 . "$SCRIPT_DIR/fm-dod-lib.sh"
 # shellcheck source=bin/fm-classify-lib.sh
 . "$SCRIPT_DIR/fm-classify-lib.sh"
+# shellcheck source=bin/fm-security-log-lib.sh
+. "$SCRIPT_DIR/fm-security-log-lib.sh"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/fm-reviewed-line.XXXXXX") || die "no scratch directory"
 trap cleanup EXIT
 AFTER_REVIEW_FILES=0

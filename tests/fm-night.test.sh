@@ -33,7 +33,7 @@ make_world() {  # <name>
   git -C "$PROJ" branch nightly-reviewed
   git -C "$PROJ" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'Land the first change'
   git -C "$PROJ" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'Land the second change'
-  printf 'proj landing=%s copy=%s main=main marker=nightly-reviewed cloud=none guard=none\n' "$PROJ" "$PROJ" \
+  printf 'proj landing=%s copy=%s main=main marker=nightly-reviewed cloud=none upstream=none guard=none\n' "$PROJ" "$PROJ" \
     > "$HOME_DIR/config/reviewed-line"
   cat > "$HOME_DIR/config/night-plan" <<'EOF'
 # test plan
@@ -168,7 +168,7 @@ test_skips_and_gaps_are_stated() {
   local out rc=0
   make_world skips
   git -C "$PROJ" branch -f nightly-reviewed main
-  printf 'other landing=%s copy=%s main=main marker=nightly-reviewed cloud=none guard=none\n' "$PROJ" "$PROJ" \
+  printf 'other landing=%s copy=%s main=main marker=nightly-reviewed cloud=none upstream=none guard=none\n' "$PROJ" "$PROJ" \
     >> "$HOME_DIR/config/reviewed-line"
   out=$(night '2026-12-12 23:10' start --words 'night' --skip proj-sync='upstream is on hold tonight' 2>&1) || rc=$?
   [ "$rc" -eq 1 ] || fail "a night with a project left out exited $rc: $out"

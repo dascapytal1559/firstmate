@@ -3660,3 +3660,39 @@ The choices made:
 
 The evidence: replaying the backlog as it stood on 30 November with 1 December as the day, the check named the lapsed review and eight other items already past their date, started the collection, and stayed silent on the second run.
 The check's suite covers which rows count, waking once per date and again after a new date, the started command, a backlog it cannot read, and arming.
+
+## 131. A push that does not go through reaches the morning report (10 December 2026)
+
+![Before, a stopped push left only push=failed in the record; now the record keeps the guard's or git's own words, the morning report gets a line under "Pushes after review" at once, and the 05:30 checks raise any line still ahead of GitHub every morning](media/push-stop-morning-report.svg)
+
+The ask, answering the idea of turning standing rules into tools:
+
+> This reminds me of potatoes treat that we should try to turn as many run books. into scripts as possible.
+>
+> — 9 December 2026
+
+And the go for the first wave, which includes this piece:
+
+> Yep ok go
+>
+> — 10 December 2026
+
+On 2, 3 and 4 December the T3 Code reviews were landed and the reviewed line moved, but the push to GitHub never ran: the push was a sentence in the nightly routine.
+The landing script added on 5 December already pushes as part of the landing.
+What was left was the push that does not go through: on 9 December two landings' pushes were stopped and retried by hand, and on 10 December at 02:41 the T3 Code push was stopped by the privacy guard, and the record said only `push=failed`.
+
+What was built, in `bin/fm-reviewed-line.sh`:
+
+- Each push's outcome is one word: pushed, stopped (the copy's pre-push hook, the privacy guard, refused before anything was sent), rejected (GitHub refused it), or failed (anything else). Git's machine-readable push output tells these apart.
+- The record keeps the guard's or git's own words for why, and `status` shows them on a line that is not published.
+- The morning report gets a line at once, and a second line if a later push publishes it the same day.
+- A new `report` step in the 05:30 nightly checks raises every line still not published, so a line moved without its push is named the next morning.
+- A fork's upstream branch is fetched before every push, so the guard passes over upstream's own commits after an upstream merge instead of stopping on their authors' addresses, the known stop from 5 and 9 December.
+
+The choices made:
+
+- The upstream branch is a new required setting (`upstream=<remote>/<branch>` or `none`), named for each project rather than guessed from the copy's remotes.
+- The nightly check writes only when something is wrong, like the other nightly checks.
+
+The evidence: the reviewed-line suite stops a push with a stand-in guard and finds the reason in the record, in `status` and once in the morning report; stops a push on upstream authors until the upstream branch is fetched; and raises a line moved by hand.
+A replay of the 4 December state of the T3 Code line, in a throwaway copy, names the line as moved and never pushed, puts it in the morning report, and publishes it with `push`.

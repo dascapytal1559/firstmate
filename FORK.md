@@ -865,12 +865,14 @@ Before, "reviewed" was a marker moved by hand and the push was a sentence in the
 - **Every file read.** It reads the review tool's own record and moves nothing while a file changed since the line was never read after its last change, crediting a read from an earlier pass when the file has not changed since, as the tool's own repair does; the tool's documentation and lint commits after its last pass are listed, not held, and any other commit after it, a test or CI fix included, holds the line.
   At the review gate the worker runs the same check with `--repair`, which first asks the tool for its own coverage pass.
 - **A merge, never a rewrite.** The reviewed commit joins main by a merge, so daytime work landed during the review needs no second worker and the reviewed commit keeps its identity.
-- **Published or visibly not.** The line is pushed behind the copy's privacy guard as part of the move, one record line is kept per move, and `status` shows a line ahead of the cloud as not published until `push` retries it.
+- **Published or visibly not.** The line is pushed behind the copy's privacy guard as part of the move, after fetching a fork's upstream so the guard passes over upstream's own commits, and one record line is kept per move.
+  A push that does not go through is recorded with the guard's or git's own words and reaches the morning report at once, and `status` and the nightly checks show the line as not published until `push` retries it, so a line moved without its push, as on 3 and 4 December, is raised the next morning.
 - **By itself overnight.** A review started with `fm-spawn --nightly-review` lands only through this script, and while the captain is away the overnight supervisor lands and publishes one whose worker reported done with no question or blocker left open after it, as it already lands the nightly upstream merges.
   A review that opens a pull request starts its own run and lands while the run waits on that pull request, since the landing's push is what merges it.
 
 Upstream reviews each task on its own worker before it lands, so it has no line to keep; the fork reviews after landing because the captain wants his changes live at once and never blocked by a review.
 Approved by the captain on 2026-12-05 ("ok lets try this."), with the overnight landing granted the same day ("sure").
+A stopped push reaching the morning report, and the upstream fetch before it, follow his go on 2026-12-10 for turning the standing rules into scripts ("Yep ok go").
 Details: [Reviewed line](docs/configuration.md#reviewed-line-configreviewed-line) and [`fm-reviewed-line.sh`](bin/fm-reviewed-line.sh).
 
 Upstream: none.

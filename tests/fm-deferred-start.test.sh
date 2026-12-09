@@ -501,7 +501,7 @@ test_start_by_and_spawn_flags_are_validated() {
   [ "$rc" -eq 1 ] || fail "--nightly-review on an unconfigured project exited $rc, not 1: $out"
   assert_contains "$out" "--nightly-review needs a project whose reviewed line is configured" "--nightly-review on an unconfigured project"
   assert_absent "$HOME_DIR/state/task-x.meta" "a refused --nightly-review start wrote a task record"
-  printf 'other landing=%s copy=%s main=main marker=nightly-reviewed cloud=none guard=none\n' \
+  printf 'other landing=%s copy=%s main=main marker=nightly-reviewed cloud=none upstream=none guard=none\n' \
     "$TMP_ROOT/flags/other-project" "$TMP_ROOT/flags/other-project" > "$HOME_DIR/config/reviewed-line"
   out=$(FM_SPAWN_NO_GUARD=1 spawn task-x "$TMP_ROOT/flags/other-project" claude --mode no-mistakes --yolo on --upkeep --nightly-review 2>&1) \
     && fail "the fixture's unreadable capacity declaration did not stop the nightly review start"

@@ -34,7 +34,7 @@ A home's own private preferences win where they conflict.
 
 ## Delivery
 
-- Land locally by day; review everything landed in one pass per project at night, then push.
+- Land locally by day; review everything landed in one pass per project at night.
   Nothing reaches the cloud unreviewed.
 - Every project keeps a devlog unless firstmate tells him it is unsuitable.
 - Demos happen only when he asks.
