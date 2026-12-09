@@ -3224,7 +3224,7 @@ What was built:
 
 - **A board note keeps naming what it was left on.** When a settled call is carried into a later round of a review board, the earliest copy keeps the plain id and each later copy takes its round as a suffix, so a note from round one still lands on round one's copy.
 - **Loading the rules runbook lasts an hour.** A worker's session keeps its id through a compaction that drops the runbook's text, and nothing reset its load, so a compacted worker could edit a rule file without the runbook in mind; a load now lets rule-file writes through for an hour and is then needed again.
-- **Rule files are checked after each command.** The rule-file gate reads a shell command before it runs and cannot see every write (`xargs`, `find -exec`, `git checkout`, `rsync`). Before a command run without the runbook loaded, FirstMate now notes each rule file's size and change time, and after it reports any rule file the command created, removed or changed, so the change gets its intake or is undone. A command that is only a landing (`bin/fm-reviewed-line.sh land` or `land-run`, or `bin/fm-merge-local.sh`) brings in reviewed work, so its change is sent to the intake and never undone. A worker watches only its own copy, so a change someone else makes meanwhile is never reported to it as its own; it costs about 0.15 seconds a command, and nothing while the runbook is loaded.
+- **Rule files are checked after each command.** The rule-file gate reads a shell command before it runs and cannot see every write (`xargs`, `find -exec`, `git checkout`, `rsync`). Before a command run without the runbook loaded, FirstMate now notes each rule file's size and change time, and after it reports any rule file the command created, removed or changed, so the change gets its intake, or is undone unless the command was only a landing. A command that is only a landing (`bin/fm-reviewed-line.sh land` or `land-run`, or `bin/fm-merge-local.sh`) brings in reviewed work, so its change is sent to the intake and never undone. A worker watches only its own copy, so a change someone else makes meanwhile is never reported to it as its own; it costs about 0.15 seconds a command, and nothing while the runbook is loaded.
 - **A project declares how it goes live in its registry line.** The rules said FirstMate runs each project's declared go-live after landing, but not where a project declares one. A project's registry entry now carries `go-live=` naming a command or a runbook, `bin/fm-project-mode.sh --go-live` reads it, and a project without one is finished at landing.
 - **A project's own file can no longer silence the dependency scan.** OSV-Scanner reads an `osv-scanner.toml` beside each lockfile, so a project could hide a finding from the nightly scan. The scan now always passes the home's own exception list, where each entry records his word and its date, and an entry without one stops the scan as a failure.
 - **The startup memory budget counts the shared preferences** session start prints, and the daily growth check watches them.
@@ -3293,7 +3293,7 @@ The first live run found one false refusal, `command -v pkill` (a lookup), which
 
 ## 120. An alert can take over a busy turn in one step (9 December 2026)
 
-![An alert reaching a busy FirstMate thread with a message already queued: before, interrupt then send lets the queued message start first and the alert waits behind it; with a restart send, one command stops the turn and the alert runs next while the queued message waits](media/send-restart-runs-first.svg)
+![An alert reaching a busy FirstMate thread with a message already queued: interrupt then send lets the queued message start first and the alert waits behind it; the one-command restart send that would have run the alert next was withdrawn on 9 December, so send always uses T3's default mode](media/send-restart-runs-first.svg)
 
 On 9 December an incident alert interrupted FirstMate's running turn, but a message he had already queued started first and the alert waited behind it until someone pressed Steer.
 After seeing that:
@@ -3321,6 +3321,9 @@ The choices made:
 - No T3 change: restart's refusal on an idle thread is upstream's deliberate design, and the fallback covers it.
 
 The evidence: the client's suite gains a case for the default auto, restart passed through to T3, a bad mode refused, restart on an idle thread refused as not delivered, its same-id fallback landing once, and restart on a running turn reported as restarted; the whole client suite passes.
+
+Correction (9 December 2026): the nightly review removed `send --mode` before the alert's sender ever used it, because nothing in this repository called restart mode.
+The client's `send` now always uses T3's default mode, its suite no longer has the mode cases above, and an alert still arrives by interrupt, then send.
 
 ## 121. The review boards in one Chrome tab group (9 December 2026)
 
@@ -3370,7 +3373,7 @@ What changed in FirstMate:
 
 - Every quota read checks its saved figures first, and when any it needs are older than ten minutes, asks T3 once to read those accounts again, for the providers it was asked about only, waiting at most 3 seconds so the shortest caller's limit still has room for its answer.
 - A figure T3 still cannot refresh is no longer thrown away: up to a week old it is kept as "last known", used for ranking and for the fit check, ranked below every account with fresh figures, and flagged with its age and the reason in the sizing line, the decision and the sizing record.
-- A window whose reset passed at most ten minutes ago now counts as a fresh window instead of making the whole reading unusable; one that reset longer ago is unknown, since what was used since cannot be told.
+- A window whose reset passed at most ten minutes ago now counts as a fresh window instead of making the whole reading unusable; one that reset longer ago is unknown on its own, since what was used since cannot be told, and the reading's other windows, its weekly figures included, are kept.
 - The review-run launcher's separate pass on week-old figures is gone, since every read now does what it did.
 - Dispatch intake and the per-account quota rows also rank last-known figures below fresh ones and say so.
 

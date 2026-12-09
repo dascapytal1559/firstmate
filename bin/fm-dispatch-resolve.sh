@@ -105,8 +105,11 @@
 #     preferred_provider: <family and preference or fallback decision, when applied>
 #     candidate: <harness>:<model> provider=.. scope=.. remaining=..% weeklyScore=.. runway=.. [inflated=planned-reset] [trust=last-known age=<n>s] -> eligible | eligible, unranked: <reason> | not eligible: <reason>
 #        (inflated=planned-reset: the score counts an extra week for a standing
-#        planned-reset mark on the row's t3Instance, the T3 instance whose
-#        reading answered it, bin/fm-planned-reset.sh; quota_weekly owns it)
+#        planned-reset mark on any of the row's t3Instances, the T3 instances
+#        signed in to its account, bin/fm-planned-reset.sh; quota_weekly owns it)
+#        (a scope quota-axi calls unknown only through a non-weekly window, such
+#        as a 5-hour window T3 last read before its reset, still ranks by its
+#        weekly score)
 #        (with the shared-quota opt-out: <harness>:<model> provider=.. -> eligible (quota ranking off: home declares a single shared quota))
 #     profile: --harness <h> [--model <m>] [--effort <e>]     (status clear only)
 #   Task record: for <data>/<id>/brief.md, where <data> is FM_DATA_OVERRIDE,
@@ -701,7 +704,7 @@ RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg non
                 else "provider \($p) not in the quota snapshot" end)}
     else
       (prov($p; $lane)) as $prow |
-      quota_planned_reset($marks; $prow; [$prow.t3Instance // empty]) as $mark |
+      quota_planned_reset($marks; $prow; $prow.t3Instances // []) as $mark |
       (applicable($p; $lane; ($c.model // ""); ($c.quota_scope // null)) | map(. + {weekly: quota_weekly($prow; .; $mark)})) as $rows |
       (evidence($rows)) as $bounds |
       (floor_state($c.floor; $p; $lane)) as $profile_floor_state |
@@ -727,8 +730,8 @@ RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg non
       elif $profile_floor_state == "unknown" then
         ([rows($p; $lane)[] | select(.scope == $c.floor.scope)] | first) as $floor_row |
         {profile: $c, provider: $p, bounds: $bounds, scope: $c.floor.scope, pct: ($floor_row.effectivePercentRemaining // null), runway: ($floor_row.runway.status // null), eligible: true, unranked: true, unknown: true, reason: "profile floor \($c.floor.scope) is unverifiable: not rankable"}
-      elif any($rows[]; .status != "known") then
-        ($rows | map(select(.status != "known")) | first) as $bad |
+      elif any($rows[]; .status != "known" and .weekly.value == null) then
+        ($rows | map(select(.status != "known" and .weekly.value == null)) | first) as $bad |
         {profile: $c, provider: $p, bounds: $bounds, scope: $bad.scope, eligible: true, unranked: true, unknown: true, reason: "quota row \($bad.scope) unknown: not rankable"}
       elif any($rows[]; .weekly.value == null) then
         ($rows | map(select(.weekly.value == null)) | first) as $bad |

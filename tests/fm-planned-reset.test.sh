@@ -20,6 +20,7 @@ NOW=1796600000
 RESET_A=2026-12-09T01:59:59.771Z
 RESET_B=2026-12-10T06:00:00.080Z
 EXPIRY=2026-12-10T22:00:00.000Z
+EARLY_EXPIRY=2026-12-08T12:00:00.000Z
 
 # new_case <name> -> sets CASE T3 HOME_DIR
 new_case() {
@@ -158,8 +159,16 @@ test_a_mark_ends_by_itself() {
   out=$(AT=$(( $(jq -nr --arg e "$EXPIRY" '$e | sub("\\.[0-9]+"; "") | fromdateiso8601') + 1 )) run_tool list)
   assert_contains "$out" "claudeAgent state=ended" "past its expiry the mark has ended"
   assert_contains "$out" "why=its banked reset expired at $EXPIRY" "and says why"
-  assert_equals '[]' "$(AT=1797000000 marks_json)" "the ranking reads no mark past the expiry"
-  assert_equals '["claudeAgent"]' "$(marks_json)" "before it, the ranking reads the mark"
+  # A second account whose banked reset expires on 8 Dec, before its week
+  # resets on 10 Dec: between the two, only the expiry can end its mark.
+  instance claudeEarly
+  reading claudeEarly "$RESET_B" 1 "$EARLY_EXPIRY"
+  run_tool set claudeEarly --words "use it early" >/dev/null 2>&1
+  assert_equals '["claudeAgent","claudeEarly"]' "$(marks_json)" "before the expiry, the ranking reads the mark"
+  assert_equals '["claudeAgent"]' \
+    "$(AT=$(( $(jq -nr --arg e "$EARLY_EXPIRY" '$e | sub("\\.[0-9]+"; "") | fromdateiso8601') + 1 )) marks_json)" \
+    "the ranking reads no mark past its expiry, while its week and banked count still stand"
+  run_clear claudeEarly >/dev/null
 
   # The captain applied the banked reset: T3 shows none left, before the
   # fresh week is even read.
@@ -182,6 +191,47 @@ test_a_mark_ends_by_itself() {
   assert_equals '[]' "$(AT=$rolled marks_json)" \
     "the ranking reads no mark past its week's reset, even with no reading to match it against"
   pass "a mark ends by itself at the banked reset's expiry, when the reset is applied, or when the week moves on, read or not"
+}
+
+test_digest_reads_only_saved_readings() {
+  local out rc
+  new_case digest-cached
+  instance claudeAgent
+  reading claudeAgent "$RESET_A" 1 "$EXPIRY"
+  run_tool set claudeAgent --words "use it" >/dev/null 2>&1
+  # An hour on, the reading is old and FirstMate is signed in to T3, so a read
+  # that asks T3 to read it again runs node, which records its call here.
+  mkdir -p "$CASE/fakebin"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/node-calls"\nexit 1\n' "$CASE" > "$CASE/fakebin/node"
+  chmod +x "$CASE/fakebin/node"
+  printf '{}\n' > "$HOME_DIR/config/t3code-token"
+  out=$(env -i HOME="$CASE/user-home" PATH="$CASE/fakebin:$PATH" FM_HOME="$HOME_DIR" FM_PLANNED_RESET_NOW="$NOW" \
+    FM_QUOTA_NOW="$((NOW + 3600))" "$TOOL" digest --t3-home "$T3"); rc=$?
+  expect_code 0 "$rc" "digest succeeds"
+  assert_contains "$out" "PLANNED RESETS: claudeAgent (inflated until $EXPIRY)" "digest reads the saved reading, kept as last known"
+  assert_absent "$CASE/node-calls" "digest never asks T3 to read again"
+  env -i HOME="$CASE/user-home" PATH="$CASE/fakebin:$PATH" FM_HOME="$HOME_DIR" FM_PLANNED_RESET_NOW="$NOW" \
+    FM_QUOTA_NOW="$((NOW + 3600))" "$TOOL" list --t3-home "$T3" >/dev/null
+  assert_grep "usage-refresh" "$CASE/node-calls" "list does ask T3 to read the old reading again"
+  pass "digest answers from T3's saved readings alone, never waiting on T3"
+}
+
+test_no_marks_print_nothing_without_jq() {
+  local out rc tool
+  new_case no-jq
+  mkdir -p "$CASE/bin"
+  for tool in bash dirname; do ln -s "$(command -v "$tool")" "$CASE/bin/$tool"; done
+  out=$(env -i HOME="$CASE/user-home" PATH="$CASE/bin" FM_HOME="$HOME_DIR" "$TOOL" digest 2>&1); rc=$?
+  expect_code 0 "$rc" "digest with no marks succeeds without jq"
+  assert_equals "" "$out" "and prints nothing, not an error"
+  out=$(env -i HOME="$CASE/user-home" PATH="$CASE/bin" FM_HOME="$HOME_DIR" "$TOOL" list 2>&1); rc=$?
+  expect_code 0 "$rc" "list with no marks succeeds without jq"
+  assert_equals "" "$out" "and prints nothing"
+  printf 'claudeAgent reset=%s expires=%s credits=1 set=2026-12-06T23:33:20Z words=x\n' "$RESET_A" "$EXPIRY" > "$HOME_DIR/config/claude-planned-resets"
+  out=$(env -i HOME="$CASE/user-home" PATH="$CASE/bin" FM_HOME="$HOME_DIR" "$TOOL" digest 2>&1); rc=$?
+  expect_code 2 "$rc" "with a mark recorded, digest needs jq"
+  assert_contains "$out" "jq is required" "and says so"
+  pass "with no mark recorded, list and digest print nothing even where jq is missing"
 }
 
 test_a_zoned_time_is_the_same_instant_on_any_host() {
@@ -258,6 +308,8 @@ test_set_list_digest_and_clear
 test_a_login_folder_with_quotes_keeps_its_mark
 test_set_refuses_without_an_instance_a_reset_or_an_expiry
 test_a_mark_ends_by_itself
+test_digest_reads_only_saved_readings
+test_no_marks_print_nothing_without_jq
 test_a_zoned_time_is_the_same_instant_on_any_host
 test_a_malformed_file_is_refused_by_the_command
 test_the_score_counts_an_extra_week_while_a_mark_stands

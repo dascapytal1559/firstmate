@@ -310,8 +310,6 @@ test_kill_guard_zdotdir_floor_is_for_workers_only() {
     case "$kind" in
     ship)
       out=$(run_case_spawn "$id" "$PROJ_DIR" --mode no-mistakes --yolo off)
-      want="$(task_tmp_root "$PANE_LOG")/zdotdir"
-      [ -d "$want" ] || fail "the ship spawn did not write the kill guard's startup folder $want: $out"
       ;;
     secondmate)
       want='unset'
@@ -327,6 +325,10 @@ test_kill_guard_zdotdir_floor_is_for_workers_only() {
     esac
     status=$?
     expect_code 0 "$status" "$kind spawn under an allowlist should succeed: $out"
+    if [ "$kind" = ship ]; then
+      want="$(task_tmp_root "$PANE_LOG")/zdotdir"
+      [ -d "$want" ] || fail "the ship spawn did not write the kill guard's startup folder $want: $out"
+    fi
     install_env_probe "$FAKEBIN_DIR" codex ZDOTDIR
     preamble=$(grep '^export ' "$PANE_LOG")
     launch=$(cat "$LAUNCH_LOG")

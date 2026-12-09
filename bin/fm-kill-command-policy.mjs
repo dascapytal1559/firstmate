@@ -11,7 +11,8 @@
 // byte of the command.
 //
 // Refused, wherever the command runs it (top level, a subshell, a brace group,
-// a command substitution, a `bash -c` / `sh -c` / `zsh -c` payload, a shell's
+// a command substitution, including one in an unquoted here-document body, a
+// `bash -c` / `sh -c` / `zsh -c` payload, a shell's
 // here-document or here-string, an eval or trap action, a command given to
 // ssh, flock, script or watch, or behind env, exec, command, builtin, sudo,
 // nohup, timeout, nice, caffeinate, time, stdbuf, setsid, coproc, arch,
@@ -53,33 +54,37 @@ const NAME_KILLERS = new Set(["pkill", "killall"]);
 const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
 const KEYWORDS = new Set(["if", "then", "else", "elif", "while", "until", "do", "!"]);
 // Runners that run their first operand as a command. Each lists the short
-// options that take a separate argument, so `nice -n 5 kill` finds kill.
+// option letters and the whole options that take a separate argument, so
+// `nice -n 5 kill` and `nice --adjustment 5 kill` find kill.
 const RUNNERS = {
-  nice: new Set(["n"]),
+  nice: new Set(["n", "--adjustment"]),
   caffeinate: new Set(["t", "w"]),
-  time: new Set([]),
-  stdbuf: new Set(["i", "o", "e"]),
+  time: new Set(["f", "o", "--format", "--output"]),
+  stdbuf: new Set(["i", "o", "e", "--input", "--output", "--error"]),
   setsid: new Set([]),
   doas: new Set(["u", "C"]),
   builtin: new Set([]),
   coproc: new Set([]),
   arch: new Set(["e", "d", "-arch"]),
-  ionice: new Set(["c", "n", "p", "P", "u"]),
+  ionice: new Set(["c", "n", "p", "P", "u", "--class", "--classdata", "--pid", "--pgid", "--uid"]),
   taskpolicy: new Set(["c", "d", "g", "t", "l", "p"]),
 };
 // Runners that run a command after one operand of their own (flock's lock
 // file, script's typescript file), or run the string given to their -c.
 const OPERAND_RUNNERS = {
-  flock: new Set(["w", "E"]),
-  script: new Set(["F", "t", "T", "I", "O", "B", "E", "m"]),
+  flock: new Set(["w", "E", "--timeout", "--wait", "--conflict-exit-code"]),
+  script: new Set(["F", "t", "T", "I", "O", "B", "E", "m", "--log-in", "--log-out", "--log-io", "--log-timing", "--logging-format", "--output-limit", "--echo"]),
 };
+const WATCH_ARGUMENT_OPTIONS = new Set(["n", "q", "--interval", "--equexit"]);
 // Shell options that take a separate argument: every o or O in a cluster
 // (-euo pipefail, +O extglob) and these long ones.
 const SHELL_ARGUMENT_OPTIONS = new Set(["--rcfile", "--init-file"]);
 // Runners whose command receives operands from a pipe or a search.
 const FEEDERS = {
-  xargs: new Set(["E", "I", "J", "L", "n", "P", "R", "S", "s", "a", "d", "e", "i", "l"]),
-  parallel: new Set(["j", "S", "a"]),
+  xargs: new Set(["E", "I", "J", "L", "n", "P", "R", "S", "s", "a", "d", "e", "i", "l",
+    "--max-args", "--max-procs", "--max-chars", "--arg-file", "--delimiter", "--process-slot-var"]),
+  parallel: new Set(["j", "S", "a", "--jobs", "--sshlogin", "--arg-file", "--delimiter", "--colsep", "--timeout",
+    "--retries", "--joblog", "--results", "--tagstring", "--load", "--memfree", "--delay", "--workdir"]),
 };
 const FIND_EXEC = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
 // ssh options that take a separate argument; its first operand is the host
@@ -110,22 +115,21 @@ function stripKeywords(tokens) {
   return tokens.slice(index);
 }
 
+// Whether an option word consumes the next word: a listed whole option, or a
+// single short letter listed in <takesArgument>.
+function takesNext(value, takesArgument) {
+  return takesArgument.has(value) || (value.length === 2 && value[0] === "-" && takesArgument.has(value[1]));
+}
+
 // Index of the first operand after a runner's options, skipping the argument
-// of each short option in <takesArgument>, or -1 when there is none.
+// of each option in <takesArgument>, or -1 when there is none.
 function afterOptions(words, start, takesArgument) {
   let index = start;
   while (index < words.length) {
     const value = words[index].value;
     if (value === "--") return index + 1 < words.length ? index + 1 : -1;
     if (!value.startsWith("-") || value === "-") return index;
-    if (value.startsWith("--")) {
-      index += 1;
-      continue;
-    }
-    const last = value[value.length - 1];
-    // A listed whole option, or a cluster ending in an argument-taking letter
-    // with no attached value, consumes the next word.
-    index += takesArgument.has(value) || (value.length === 2 && takesArgument.has(last)) ? 2 : 1;
+    index += takesNext(value, takesArgument) ? 2 : 1;
   }
   return -1;
 }
@@ -219,8 +223,7 @@ function resolveRun(tokens) {
           at += 1;
           break;
         }
-        const value = words[at].value;
-        at += value.length === 2 && OPERAND_RUNNERS[name].has(value[1]) ? 2 : 1;
+        at += takesNext(words[at].value, OPERAND_RUNNERS[name]) ? 2 : 1;
       }
       const option = isCommandOption(words[at]) ? at : isCommandOption(words[at + 1]) ? at + 1 : -1;
       if (option !== -1) {
@@ -233,7 +236,7 @@ function resolveRun(tokens) {
     }
     if (name === "watch") {
       // watch hands its operands, joined, to sh -c.
-      const at = afterOptions(words, index + 1, new Set(["n"]));
+      const at = afterOptions(words, index + 1, WATCH_ARGUMENT_OPTIONS);
       if (at !== -1) payloads.push(words.slice(at).map((word) => word.value).join(" "));
       index = -1;
       break;
@@ -277,8 +280,10 @@ function resolveRun(tokens) {
     }
   }
   if (name === "ssh") {
+    // OpenSSH reads options, and a `--`, after the host too.
     const host = afterOptions(args, 0, SSH_ARGUMENT_OPTIONS);
-    if (host !== -1 && host + 1 < args.length) payloads.push(args.slice(host + 1).map((word) => word.value).join(" "));
+    const remote = host === -1 ? -1 : afterOptions(args, host + 1, SSH_ARGUMENT_OPTIONS);
+    if (remote !== -1) payloads.push(args.slice(remote).map((word) => word.value).join(" "));
   }
   if ((name === "eval" || name === "trap") && args.length > 0) {
     // eval runs its words joined; trap runs its first operand as the action.
@@ -402,7 +407,9 @@ function collect(command, runs, depth = 0, feeders = []) {
       if (nested.error) return nested;
     }
     for (const token of tokens) {
-      const nestedSources = token.type === "group" ? [token.content] : token.type === "word" ? token.subs.map((sub) => sub.content) : [];
+      const nestedSources = token.type === "group" ? [token.content]
+        : token.type === "word" ? token.subs.map((sub) => sub.content)
+          : (token.heredocSubs || []).map((sub) => sub.content);
       for (const source of nestedSources) {
         const nested = collect(source, runs, depth + 1);
         if (nested.error) return nested;

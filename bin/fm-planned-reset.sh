@@ -36,6 +36,9 @@
 # clear removes the account's mark, and the file with its last mark.
 # digest prints the one session-start line naming the marked accounts, until
 #   when each reads inflated, and why, or nothing when no mark is recorded.
+#   It reads T3's saved readings alone (bin/fm-quota.sh --cached), so it
+#   never waits on T3; list asks T3 to read an old reading again first.
+#   With no mark recorded, list and digest print nothing even without jq.
 #
 # Exit 0 success, 1 a refused set or clear (one `error:` line), 2 a usage
 # error or a malformed file. FM_PLANNED_RESET_NOW pins the clock (epoch
@@ -63,8 +66,6 @@ usage() {
   ' "${BASH_SOURCE[0]}"
 }
 iso() { jq -rn --argjson t "$1" '$t | todate'; }
-
-command -v jq >/dev/null 2>&1 || die "jq is required"
 
 # header <mark-lines>: the note every written file opens with, naming each
 # marked account and until when it reads inflated.
@@ -109,9 +110,10 @@ resolve() {
   done < <(claude_instances "$2")
 }
 
-# The instance's current weekly reset time from T3's reading, or nothing.
-current_reset() {  # <instance> <t3-home>
-  "$SCRIPT_DIR/fm-quota.sh" snapshot --t3-home "$2" --instance "$1" 2>/dev/null |
+# The instance's current weekly reset time from T3's reading, or nothing;
+# --cached reads T3's saved reading alone, never asking T3 to read again.
+current_reset() {  # <instance> <t3-home> [--cached]
+  "$SCRIPT_DIR/fm-quota.sh" snapshot --t3-home "$2" ${3:+"$3"} --instance "$1" 2>/dev/null |
     jq -r '[.providers[]? | select(.provider == "claude") | .windows[]? | select(.id == "seven_day") | .resetsAt // empty] | first // empty' 2>/dev/null
 }
 
@@ -153,11 +155,11 @@ lines_without() {  # <instance>
 }
 
 # One JSON object per mark: {instance, reset, expires, set, words, state, now, why}.
-states() {  # <t3-home>
-  local t3_home=$1 instance reset expires credits set words current t count why
+states() {  # <t3-home> [--cached]
+  local t3_home=$1 cached=${2-} instance reset expires credits set words current t count why
   t=$(fm_planned_reset_now)
   fm_planned_reset_lines "$CONFIG" | while IFS='	' read -r instance reset expires credits set words; do
-    current=$(current_reset "$instance" "$t3_home")
+    current=$(current_reset "$instance" "$t3_home" "$cached")
     count=$(banked "$instance" "$t3_home")
     count=${count#*	}
     why=$(fm_planned_reset_ended "$reset" "$expires" "$credits" "$count" "$t") || why=''
@@ -187,9 +189,10 @@ while [ "$#" -gt 0 ]; do
     *) die "unexpected argument: $1" ;;
   esac
 done
-T3_HOME=$(fm_claude_login_default_t3_home "$T3_SETTING" "$CONFIG")
-
 fm_planned_reset_lines "$CONFIG" >/dev/null || exit 2
+case "$MODE" in list|digest) [ -n "$(fm_planned_reset_lines "$CONFIG")" ] || exit 0 ;; esac
+command -v jq >/dev/null 2>&1 || die "jq is required"
+T3_HOME=$(fm_claude_login_default_t3_home "$T3_SETTING" "$CONFIG")
 
 case "$MODE" in
   set)
@@ -238,8 +241,7 @@ case "$MODE" in
       + (if .why then " why=\(.why)" else "" end)'
     ;;
   digest)
-    [ -n "$(fm_planned_reset_lines "$CONFIG")" ] || exit 0
-    states "$T3_HOME" | jq -rs '
+    states "$T3_HOME" --cached | jq -rs '
       "PLANNED RESETS: " + ([.[] | "\(.instance) (" + (if .state == "standing" then "inflated until \(.expires)"
           elif .state == "unread" then "no current reading; marked until \(.expires)"
           else "ended: \(.why)" end) + ")"] | join(", "))

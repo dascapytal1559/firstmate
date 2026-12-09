@@ -410,9 +410,16 @@ test_sweep_undeterminable_lane_capacity_still_orphans() {
 # budget cannot be computed (here: no temporary directory). That is capacity
 # nobody measured, so the idle ready row is still an orphan.
 test_sweep_unmeasured_auto_capacity_still_orphans() {
-  local home out line envs=()
+  local home out cap line envs=()
   home=$(make_home pred-lanes-auto)
   seed_full_lanes "$home" auto
+  cap=$(env PATH="$home/fakebin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
+    FM_PROJECTS_OVERRIDE="$home/projects" TMPDIR="$home/no-such-tmp" "$(dirname "$SWEEP")/fm-capacity.sh" 2>/dev/null) \
+    || fail "fm-capacity.sh failed under a missing temporary directory: $cap"
+  case "${cap%%$'\n'*}" in
+    "capacity: free_lanes=0 reason=auto-unavailable "*) ;;
+    *) fail "the test needs fm-capacity.sh to report an auto budget nobody could compute, got: ${cap%%$'\n'*}" ;;
+  esac
   while IFS= read -r line; do envs+=("$line"); done < <(full_lane_env)
   out=$(run_sweep "$home" "${envs[@]}" TMPDIR="$home/no-such-tmp") || fail "sweep failed: $out"
   assert_equals "orphan queued-ready" "$(row_of "$out" next-unit)" "an auto budget nobody could compute must never make an idle ready row look held"

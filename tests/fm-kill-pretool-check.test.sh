@@ -50,6 +50,10 @@ by-name	script -qc 'pkill x' /dev/null
 by-name	arch -arm64 pkill x
 by-name	arch -arch x86_64 pkill x
 by-name	taskpolicy -b pkill x
+by-name	ssh nas -t 'pkill -f x'
+by-name	watch --interval 1 pkill x
+by-name	nice --adjustment 5 pkill x
+by-name	stdbuf --output L pkill x
 substitution	kill $(pgrep -f foo)
 substitution	kill `pgrep foo`
 substitution	kill -9 $(lsof -ti :3000)
@@ -61,6 +65,8 @@ piped	xargs -I{} sh -c "kill {}"
 piped	xargs sudo kill
 piped	find . -name x -exec kill {} \;
 piped	parallel kill ::: 1 2
+piped	xargs --max-args 1 kill
+piped	parallel --jobs 4 kill ::: 1 2
 broadcast	kill -1
 broadcast	kill 0
 broadcast	kill -- -1
@@ -80,6 +86,15 @@ broadcast	watch -n 1 'kill 0'
 broadcast	coproc kill 0
 broadcast	ionice -c3 kill 0
 broadcast	bash <<< 'kill 0'
+broadcast	ssh nas -- kill -1
+broadcast	ssh -t nas -- 'kill -1'
+broadcast	ssh -l me nas -o BatchMode=yes kill 0
+broadcast	flock --timeout 5 /tmp/l kill -1
+broadcast	flock --timeout=5 /tmp/l kill -1
+broadcast	nice --adjustment 5 kill -1
+broadcast	stdbuf --output=L kill 0
+broadcast	watch --interval=1 kill 0
+broadcast	ionice --class 3 kill 0
 found	pid=$(pgrep x); kill "$pid"
 found	for p in $(pgrep x); do kill $p; done
 found	pgrep x | while read p; do kill "$p"; done
@@ -114,6 +129,8 @@ allow	kill "$(cat /tmp/server.pid)"
 allow	kill "$(cat "$PIDFILE")"
 allow	bash -euo pipefail -c 'kill "$pid"'
 allow	flock /tmp/l kill 1234
+allow	flock --timeout 5 /tmp/l kill 1234
+allow	nice --adjustment 5 kill 1234
 allow	bash <<< 'kill 1234'
 allow	ps -p "$pid" -o command= && kill "$pid"
 allow	ps -o pid=,comm= -p "$pid" && kill "$pid"
@@ -129,6 +146,7 @@ allow	man pkill
 allow	xargs grep -l kill
 allow	git commit -m "kill pkill"
 allow	ssh nas uptime
+allow	ssh nas -t uptime
 allow	command -v pkill killall
 allow	zsh -lc 'command -v pkill'
 allow	type pkill; which killall
@@ -175,6 +193,32 @@ test_payload_transport() {
   out=$(jq -cn --arg c $'bash <<\'EOF\'\nkill 1234\nEOF' '{tool_input:{command:$c}}' | "$CHECK" 2>&1); rc=$?
   expect_code 0 "$rc" "an exact pid in a here-document must be allowed: $out"
   pass "kill guard: reads the Claude and Codex PreToolUse payload"
+}
+
+test_unquoted_heredoc_substitutions_are_read() {
+  local out rc
+  out=$("$CHECK" --command $'cat <<EOF\n$(kill -1)\nEOF' 2>&1); rc=$?
+  expect_code 2 "$rc" "a substitution in an unquoted here-document runs before cat and must be read"
+  assert_contains "$out" "kill -1 signals a whole process group" "the refusal must name the broadcast in the here-document body"
+  out=$("$CHECK" --command $'cat <<EOF > f\n$(pkill node)\nEOF' 2>&1); rc=$?
+  expect_code 2 "$rc" "a pkill in an unquoted here-document substitution must be refused"
+  assert_contains "$out" "pkill picks processes by name or pattern" "the refusal must name pkill"
+  out=$("$CHECK" --command $'cat <<EOF\n`kill -1`\nEOF' 2>&1); rc=$?
+  expect_code 2 "$rc" "a backtick substitution in an unquoted here-document must be read"
+  out=$("$CHECK" --command $'cat <<-EOF\n\tx ${a:-$(kill 0)}\n\tEOF' 2>&1); rc=$?
+  expect_code 2 "$rc" "a substitution inside a parameter default in a <<- body must be read"
+  out=$("$CHECK" --command $'cat <<EOF\n\\\\$(kill -1)\nEOF' 2>&1); rc=$?
+  expect_code 2 "$rc" "an escaped backslash leaves the substitution after it live"
+  local delimiter
+  for delimiter in "'EOF'" '"EOF"' '\EOF' "E'O'F"; do
+    out=$("$CHECK" --command "cat <<$delimiter"$'\n$(kill -1)\nEOF' 2>&1); rc=$?
+    expect_code 0 "$rc" "a quoted delimiter ($delimiter) leaves the body as text, so nothing in it runs: $out"
+  done
+  out=$("$CHECK" --command $'cat <<EOF\n\\$(kill -1)\nEOF' 2>&1); rc=$?
+  expect_code 0 "$rc" "an escaped substitution in an unquoted body is text: $out"
+  out=$("$CHECK" --command $'cat <<EOF\nkill -1 $(date)\nEOF' 2>&1); rc=$?
+  expect_code 0 "$rc" "words of an unquoted body outside its substitutions are text: $out"
+  pass "kill guard: reads the substitutions an unquoted here-document runs, and only those"
 }
 
 # path_without <tool>...: a PATH holding this host's tools except those named.
@@ -303,6 +347,7 @@ test_scripts_are_lint_clean() {
 
 test_decision_matrix
 test_payload_transport
+test_unquoted_heredoc_substitutions_are_read
 test_unreadable_command_mentioning_kill_is_refused
 test_quoting_cannot_hide_kill
 test_standins_refuse

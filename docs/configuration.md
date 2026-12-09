@@ -138,7 +138,7 @@ Untracked files and directories whose names begin with `scratchpad` are also git
 
 - `bin/fm-spawn.sh` owns the base task-metadata fields it emits, while the runtime-backend section below owns backend-specific fields and selector interpretation.
 
-- [`bin/fm-contributions.sh`](../bin/fm-contributions.sh) owns durable published-contribution records under each task, poll scheduling state in `state/contributions-poll.json`, observation bounds, equivalent triage-label configuration, the [review-bot](#contribution-review-bots-configcontribution-review-bots) and [issue-reply](#issue-replies-configcontribution-issue-replies) settings above, the opt-in `FM_CONTRIBUTIONS_REPLY_AGE` setting (seconds, unset by default) that turns on re-raising unanswered review threads after that age, the opt-in `FM_CONTRIBUTIONS_RERAISE_INTERVAL` / `config/contribution-reraise-interval` setting (whole seconds as digits only, `0` or `off` disables, and only poll and arm read it, refusing any other value) that re-raises unanswered pull request contributions after that interval (independent of `FM_CONTRIBUTIONS_REPLY_AGE`; unanswered means the latest comment, review or thread reply from a maintainer, by author association OWNER, MEMBER or COLLABORATOR, or from a configured review bot is newer than both our latest reply and the pull request's head commit when our own account authored that commit), and the authenticated contribution check.
+- [`bin/fm-contributions.sh`](../bin/fm-contributions.sh) owns durable published-contribution records under each task, poll scheduling state in `state/contributions-poll.json`, observation bounds, equivalent triage-label configuration, the [review-bot](#contribution-review-bots-configcontribution-review-bots) and [issue-reply](#issue-replies-configcontribution-issue-replies) settings above, the opt-in `FM_CONTRIBUTIONS_REPLY_AGE` setting (seconds, unset by default) that turns on re-raising unanswered review threads after that age, the opt-in `FM_CONTRIBUTIONS_RERAISE_INTERVAL` / `config/contribution-reraise-interval` setting (whole seconds as digits only, `0` or `off` disables, and only poll and arm read it, refusing any other value) that re-raises unanswered pull request contributions after that interval (independent of `FM_CONTRIBUTIONS_REPLY_AGE`; unanswered means the latest comment, review with text, or inline review comment in a thread still unresolved and unanswered from a maintainer, by author association OWNER, MEMBER or COLLABORATOR, or from a configured review bot is newer than both our latest reply and the authored time of the pull request's head commit when our own account authored that commit; a push never answers a review thread), and the authenticated contribution check.
 
 - The producing PR and Relay helpers own the fields they append, [`bin/fm-classify-lib.sh`](../bin/fm-classify-lib.sh) owns status-event vocabulary, optional emission-time syntax, and legacy unknown-time handling, and `bin/fm-crew-state.sh` owns current-state reconciliation.
 
@@ -2091,9 +2091,10 @@ Which readings count:
 - Several instances signed in to one account are one account, answered by its freshest reading.
 - When a provider has several accounts, the standing one is the provider's ordinary row: for Claude the instance `config/t3code-instances` names, else T3's default instance, and for another provider its `config/t3code-instances` line.
 - Every other account of that provider is its own quota lane, keyed by its instance id in lower case.
-- With `--json`, every row of quota-axi's report also names `t3Instance`, the T3 instance whose reading answered it, so a [planned reset](#planned-resets-configclaude-planned-resets) applies to exactly the account its mark names, an unkeyed row included.
+- With `--json`, every row of quota-axi's report also names `t3Instance`, the T3 instance whose reading answered it, and `t3Instances`, every T3 instance signed in to that account.
+- A [planned reset](#planned-resets-configclaude-planned-resets) marked on any of a row's `t3Instances` applies to that row, an unkeyed row included, and to no other account's row.
 - An instance T3's settings list with no saved reading at all is an account with no reading, like one T3 saved without its usage limits.
-- `bin/fm-quota.sh --instance <id>` or `--login claude:<dir>` reads one account; its header owns every option.
+- `bin/fm-quota.sh --instance <id>` or `--login claude:<dir>` reads one account, and `--cached` answers from the saved readings alone without asking T3 to read again; its header owns every option.
 
 Each reading keeps its real age, shown in quota-axi's output as `reused` and `last refreshed <time>`.
 When a reading it needs is missing or older than `FM_QUOTA_MAX_AGE` seconds (default 600, two missed T3 refreshes), `bin/fm-quota.sh` first asks T3 to read those accounts again, through the T3 Code fork's on-demand read, which works while the screen is locked; a fresh reading asks nothing.
@@ -2106,8 +2107,9 @@ Every reading then has one of three trust levels, which [`bin/fm-quota-axi-lib.s
 - **Unknown**: no reading, or one over a week old. quota-axi reports that account unavailable (`not_in_snapshot`), never as a figure, and a `fm-quota: <reason>; reported unknown` line says why.
 
 A window whose reset passed at most `FM_QUOTA_MAX_AGE` seconds ago counts as a fresh window (none of it used, its reset moved on by whole window lengths), and a line says so.
-A window whose reset passed longer ago makes its reading unknown, since what was used after that reset is not known.
-A reading T3 marked unavailable for any reason but a failed read, one whose windows cannot be named, and one with a window whose reset passed with no length to roll it by, or whose reset cannot be read, are left out, each on its own, so the provider's other accounts still answer.
+A window whose reset passed longer ago is unknown on its own, since what was used after that reset is not known, and so is a window whose reset passed with no length to roll it by or whose reset cannot be read.
+quota-axi reports such a window unknown, a `fm-quota: ... that window counted as unknown` line says why, and the reading's other windows still answer, so a last-known reading keeps its weekly figures after its 5-hour reset passes.
+A reading T3 marked unavailable for any reason but a failed read, one whose windows cannot be named, and one whose every window is unknown are left out, each on its own, so the provider's other accounts still answer.
 There is no fallback to a live vendor read: T3 is the only reader, and each reader handles an unknown account as it handles any account it cannot measure.
 quota-axi computes pace at its own clock, so the pace of a kept reading is as far behind as its age.
 

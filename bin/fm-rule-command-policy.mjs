@@ -301,7 +301,7 @@ export function analyze(command, facts = [], depth = 0, directory = "") {
     if (SCRIPT_RE.test(run.name)) {
       const whole = depth === 0 && nodes.length === 1 && run.payloads.length === 0
         && redirectionTargets(tokens).length === 0
-        && !tokens.some((token) => token.type === "group" || (token.type === "word" && token.subs.length > 0));
+        && !tokens.some((token) => token.type === "group" || (token.type === "word" && token.subs.length > 0) || (token.heredocSubs || []).length > 0);
       const flags = flagsFor(run.name, run.args, whole);
       facts.push(["invoked", run.name, flags.length ? flags.join(",") : "-"]);
     }
@@ -321,6 +321,7 @@ export function analyze(command, facts = [], depth = 0, directory = "") {
     for (const token of tokens) {
       if (token.type === "group") analyze(token.content, facts, depth + 1, directory);
       if (token.type === "word") for (const substitution of token.subs) analyze(substitution.content, facts, depth + 1, directory);
+      for (const substitution of token.heredocSubs || []) analyze(substitution.content, facts, depth + 1, directory);
     }
     if (piped && run.name === "fm-wake-drain.sh" && !flagsFor(run.name, run.args).includes("ack")) {
       const next = runs[index + 1];

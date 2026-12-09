@@ -216,9 +216,47 @@ test_refuses_web_page_origin() {
   pass "a connection from a web page is refused"
 }
 
+test_install_waits_out_a_loaded_agent_before_loading_again() {
+  local h fb out
+  h="$TMP_ROOT/install"
+  fb="$h/fakebin"
+  mkdir -p "$fb" "$h/home" "$h/fmhome/state"
+  cat > "$fb/launchctl" <<'SH'
+#!/usr/bin/env bash
+s="$FAKE_LAUNCHD/state"
+case "$1" in
+  bootout) [ "$(cat "$s" 2>/dev/null)" != loaded ] || echo 'tearing 2' > "$s" ;;
+  print)
+    case "$(cat "$s" 2>/dev/null)" in
+      loaded) exit 0 ;;
+      'tearing 0') rm -f "$s"; exit 113 ;;
+      tearing*) n=$(cut -d' ' -f2 "$s"); echo "tearing $((n - 1))" > "$s"; exit 0 ;;
+      *) exit 113 ;;
+    esac ;;
+  bootstrap)
+    [ ! -e "$s" ] || { echo 'Bootstrap failed: 5: Input/output error' >&2; exit 5; }
+    echo loaded > "$s" ;;
+esac
+exit 0
+SH
+  chmod +x "$fb/launchctl"
+  if ! command -v plutil >/dev/null 2>&1; then
+    printf '#!/bin/sh\nexit 0\n' > "$fb/plutil"
+    chmod +x "$fb/plutil"
+  fi
+  echo loaded > "$h/state"
+  out=$(env HOME="$h/home" PATH="$fb:$PATH" FAKE_LAUNCHD="$h" FM_HOME="$h/fmhome" \
+    "$ROOT/bin/fm-boards-feed.sh" install 2>&1) || fail "install over a loaded agent whose teardown lags failed: $out"
+  assert_contains "$out" "installed: local.firstmate.boards-feed" "install must report the agent it loaded"
+  [ "$(cat "$h/state")" = loaded ] || fail "the agent was not loaded again after its teardown finished"
+  [ -f "$h/home/Library/LaunchAgents/local.firstmate.boards-feed.plist" ] || fail "install did not write the agent's plist"
+  pass "install over a loaded agent waits for its teardown, then loads the new one"
+}
+
 fm_test_run \
   test_push_on_arm_and_retire_only \
   test_a_store_with_no_sessions_object_lists_nothing_until_fixed \
   test_reads_and_watches_the_store_in_lavish_axi_state_dir \
   test_a_folder_it_cannot_watch_ends_the_feed \
-  test_refuses_web_page_origin
+  test_refuses_web_page_origin \
+  test_install_waits_out_a_loaded_agent_before_loading_again

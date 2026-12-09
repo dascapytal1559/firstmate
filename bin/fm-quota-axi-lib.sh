@@ -56,9 +56,10 @@ FM_QUOTA_ROW_JQ='
 #               fresh window, are still used for ranking and fit, ranked
 #               below every measured account, and flagged in the decision's
 #               record.
-#   unknown     no reading, an older one, or one with a window whose reset
-#               passed longer ago than FM_QUOTA_MAX_AGE: left out of the
-#               snapshot.
+#   unknown     no reading or an older one: left out of the snapshot. A
+#               window whose reset passed longer ago than FM_QUOTA_MAX_AGE
+#               is unknown on its own: it keeps no figures, while the
+#               reading's other windows keep their trust level.
 FM_QUOTA_LAST_KNOWN_SECONDS=604800
 
 # fm_quota_max_age: prints FM_QUOTA_MAX_AGE (default 600); 1 when it is not a

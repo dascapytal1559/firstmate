@@ -20,7 +20,8 @@ It does not cover the main firstmate session, secondmates, or the no-mistakes pi
 ## What is refused
 
 Each refusal says what was refused, why, and what to do instead.
-The policy reads every place a command runs: the top level, subshells, brace groups, function bodies, command substitutions, `bash -c` / `sh -c` / `zsh -c` payloads (past any shell options, such as `bash -euo pipefail -c`), a here-document or here-string a shell reads as its program, `eval` and `trap` actions, a command given to `ssh`, `flock`, `script` or `watch`, and commands behind `env`, `exec`, `command`, `builtin`, `sudo`, `nohup`, `timeout`, `nice`, `caffeinate`, `time`, `stdbuf`, `setsid`, `coproc`, `arch`, `ionice`, `taskpolicy`, `xargs`, `parallel` and `find -exec`.
+The policy reads every place a command runs: the top level, subshells, brace groups, function bodies, command substitutions (including those in an unquoted here-document body, which run before the command does), `bash -c` / `sh -c` / `zsh -c` payloads (past any shell options, such as `bash -euo pipefail -c`), a here-document or here-string a shell reads as its program, `eval` and `trap` actions, a command given to `ssh`, `flock`, `script` or `watch`, and commands behind `env`, `exec`, `command`, `builtin`, `sudo`, `nohup`, `timeout`, `nice`, `caffeinate`, `time`, `stdbuf`, `setsid`, `coproc`, `arch`, `ionice`, `taskpolicy`, `xargs`, `parallel` and `find -exec`.
+A wrapper's options are skipped with their values, long options included, such as `nice --adjustment 5` or `flock --timeout 5`.
 
 - **By name.** `pkill` and `killall` in any form, by full path included.
 - **From a pipe or search.** `kill` run by `xargs`, `parallel` or `find -exec`, whose targets come from their input.
@@ -48,6 +49,7 @@ The policy reads every place a command runs: the top level, subshells, brace gro
 - **A variable or a pid file is trusted unless the same command searches for processes.** A tool call cannot see a variable set or a file written by an earlier call, so either is taken to hold a recorded pid.
 - **`ps -eopid,comm` is a search.** Only `-p` as an option of its own selects a pid; the `p` there is part of the `-o` column list.
 - **`ssh` payloads are read.** The captain's other machines are shared too.
+Options and a `--` placed after the host are skipped, as OpenSSH does, so `ssh nas -- kill -1` is read as `kill -1`.
 
 ## The two layers
 

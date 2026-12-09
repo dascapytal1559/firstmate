@@ -51,7 +51,7 @@ Outside T3 Code:
 - [Codex efforts](FORK.md#codex-efforts): a Codex model's efforts come from Codex's own catalog, not a model name.
 - [Fable quota floor](FORK.md#fable-quota-floor): a Fable worker never starts on a Claude account nearly out of its allowance.
 - [Sized worker starts](FORK.md#sized-worker-starts): each Claude worker is sized against every account's quota and starts where it fits, or waits for the soonest reset.
-- [Ranking by the week](FORK.md#ranking-by-the-week): accounts and models are ranked by how much of their weekly allowance is on track to go unused, never by an untouched 5-hour window, with figures T3 could not read again ranked last.
+- [Ranking by the week](FORK.md#ranking-by-the-week): accounts and models are ranked by the weekly allowance most at risk of being thrown away at its reset, weighted toward the reset and taken at each scope's tightest week, never by an untouched 5-hour window, with figures T3 could not read again ranked last.
 - [Supply-chain checks](FORK.md#supply-chain-checks): a new library gets a first look, dependencies are scanned nightly for advisories and malware, remote MCP servers are watched for changes, and every finding goes in one security log.
 - [Worker kill guard](FORK.md#worker-kill-guard): a worker stops only the processes it started, by their recorded pid, never by name, pattern or broadcast.
 - [Shared preferences](FORK.md#shared-preferences): the captain's way of working travels with the fork, read by FirstMate and every worker.

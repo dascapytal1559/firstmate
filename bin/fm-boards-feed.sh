@@ -16,7 +16,8 @@
 #            runs `serve` at login with the installing shell's PATH (and its
 #            LAVISH_AXI_STATE_DIR when set) and restarts it if it exits. Its
 #            log is $STATE/boards-feed.log. Idempotent: an existing agent
-#            is reloaded with the current settings.
+#            is unloaded, waited out (up to 5 s) and reloaded with the
+#            current settings.
 # uninstall  Unload and delete that launch agent and its log.
 #
 # Environment: FM_HOME selects the home (FM_STATE_OVERRIDE its state folder).
@@ -76,6 +77,10 @@ PLIST
   plutil -lint "$tmp" >/dev/null || { rm -f "$tmp"; die "generated plist is invalid"; }
   mv "$tmp" "$PLIST" || die "cannot install $PLIST"
   launchctl bootout "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || true
+  for _ in $(seq 50); do
+    launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || break
+    sleep 0.1
+  done
   launchctl bootstrap "gui/$(id -u)" "$PLIST" || die "launchctl could not load $LABEL"
   printf 'installed: %s (log %s)\n' "$LABEL" "$LOG"
 }

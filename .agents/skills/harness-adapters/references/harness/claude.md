@@ -86,7 +86,7 @@ Put either in user settings or the untracked `.claude/settings.local.json`, neve
 ## Primary integration
 
 [`../../../../../docs/verification/supervision.md`](../../../../../docs/verification/supervision.md#turn-end-guard) records the current primary and Stop auto-arm live evidence.
-This differs from the worker hooks in `.claude/settings.local.json`, which only touch a task marker and run the [kill guard](../../../../../docs/kill-guard.md)'s command check.
+This differs from the worker hooks in `.claude/settings.local.json`: `UserPromptSubmit`, `Stop`, `StopFailure` and `SessionEnd` record the worker's busy state through `bin/fm-busy-event.sh` (`Stop` may also touch the task's turn-end marker), and `PreToolUse` runs the [kill guard](../../../../../docs/kill-guard.md)'s command check.
 A Claude secondmate's busy hooks are not that file: `bin/fm-spawn.sh` passes the parent home's `state/<id>.claude-settings.json` through `--settings` and does not edit the mate home's `settings.local.json`.
 
 Primary `.claude/settings.json` registers `../../../bin/fm-turnend-guard.sh --claude` and `../../../bin/fm-claude-stop-autoarm.sh` under `Stop` and `../../../bin/fm-claude-stop-autoarm.sh` again under `StopFailure`, both auto-arm entries with `asyncRewake: true` and `timeout: 28800`.

@@ -301,6 +301,11 @@ test_shell_forms_that_reach_a_rule_file_are_gated() {
     expect_code 2 "$RC" "a shell form that reaches a rule file must be refused: $cmd"
     assert_contains "$OUT" '[rule-file] data/captain.md is a rule file' "the refusal must name the file the form reaches: $cmd"
   done
+  home_call "$home" "$(shell_payload s1 "$home" $'cat <<EOF\n$(echo x > data/captain.md)\nEOF')"
+  expect_code 2 "$RC" "a substitution in an unquoted here-document body runs before the command and must be refused"
+  assert_contains "$OUT" '[rule-file] data/captain.md is a rule file' "the here-document refusal must name the file"
+  home_call "$home" "$(shell_payload s1 "$home" $'cat <<\'EOF\'\n$(echo x > data/captain.md)\nEOF')"
+  expect_code 0 "$RC" "a quoted here-document body is text and must pass"
   home_call "$home" "$(shell_payload s1 "$home" 'sed -i s/a/b/ pref*/crew.md')"
   expect_code 2 "$RC" "a glob that names no rule file's folder must still be refused"
   assert_contains "$OUT" '[rule-file] preferences/crew.md is a rule file' "the refusal must name the tracked preferences file"

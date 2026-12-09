@@ -177,6 +177,36 @@ function decodeAnsiCQuoted(source, start) {
   return null;
 }
 
+// The command substitutions an unquoted here-document body runs before its
+// command does: every $(...) and `...` not escaped by a backslash.
+function bodySubstitutions(body) {
+  const subs = [];
+  let index = 0;
+  while (index < body.length) {
+    const char = body[index];
+    if (char === "\\") {
+      index += 2;
+      continue;
+    }
+    if (body.startsWith("$(", index)) {
+      const balanced = extractBalanced(body, index + 2, "(", ")");
+      if (!balanced) break;
+      subs.push({ kind: "command", content: balanced.content });
+      index = balanced.next;
+      continue;
+    }
+    if (char === "`") {
+      const backticks = extractBackticks(body, index + 1);
+      if (!backticks) break;
+      subs.push({ kind: "command", content: backticks.content });
+      index = backticks.next;
+      continue;
+    }
+    index += 1;
+  }
+  return subs;
+}
+
 export class Lexer {
   constructor(source) {
     this.source = source;
@@ -227,6 +257,7 @@ export class Lexer {
         this.index = balanced.next;
         continue;
       }
+      const wordStart = this.index;
       const word = this.readWord();
       if (!word) {
         this.error = `unsupported token at byte ${this.index}`;
@@ -234,7 +265,8 @@ export class Lexer {
       }
       this.tokens.push(word);
       if (this.expectHeredoc) {
-        this.pendingHeredocs.push({ delimiter: word.value, stripTabs: this.expectHeredoc.stripTabs, token: this.expectHeredoc.token });
+        const quoted = /['"\\]/.test(this.source.slice(wordStart, this.index));
+        this.pendingHeredocs.push({ delimiter: word.value, quoted, stripTabs: this.expectHeredoc.stripTabs, token: this.expectHeredoc.token });
         this.expectHeredoc = null;
       }
     }
@@ -268,6 +300,7 @@ export class Lexer {
         break;
       }
       heredoc.token.heredoc = body;
+      heredoc.token.heredocSubs = heredoc.quoted ? [] : bodySubstitutions(body);
     }
     this.pendingHeredocs = [];
   }

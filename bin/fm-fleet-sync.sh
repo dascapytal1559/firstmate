@@ -316,7 +316,7 @@ run_fast_forward() {
   out=$(mktemp "${TMPDIR:-/tmp}/fm-fleet-sync-ff.XXXXXX") || return 1
   trap 'FF_TERM_PENDING=$((FF_TERM_PENDING + 1))' TERM
   set -m 2>/dev/null || true
-  git -C "$PROJ" merge --ff-only "$BASE" >"$out" 2>&1 &
+  git -C "$PROJ" merge --ff-only "$BASE" </dev/null >"$out" 2>&1 &
   pid=$!
   set +m 2>/dev/null || true
   while :; do
