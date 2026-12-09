@@ -50,6 +50,73 @@ not ok - immediate-child-data teardown failed: REFUSED: task atomic-immediate-ch
 
 Confirmed on 2026-12-02 at `317302af` and at `e831ab8d`, with `bash tests/fm-backlog-atomicity.test.sh`; the cause is not yet diagnosed.
 
+### `tests/fm-gate-refuse.test.sh`: no `tmux`
+
+Its lab-socket case needs `tmux`, which this Mac does not have:
+
+```text
+not ok - tmux is required for the lab socket behavioral test
+```
+
+Confirmed on 2026-12-09 at `4295384a` and on 2026-12-10 at `11af996d`, with `bash bin/fm-test-run.sh tests/fm-gate-refuse.test.sh`.
+It passes only where `tmux` is installed.
+
+### `tests/fm-session-lock-ps-denied.test.sh`: macOS `ps` escapes control bytes differently
+
+Its control-byte case compares the process provider's command line with `ps`'s, and on macOS the two escape a tab, newline and non-ASCII byte differently (`^I` against `\011`):
+
+```text
+not ok - control-byte routes disagree: provider '<pid>	<python3>	<python3> -c ... tab^Inewline^JhighM-CM-)', ps '<pid>	<python3>	<python3> -c ... tab\011newline\012highé'
+```
+
+Confirmed on 2026-12-09 at `4295384a` and on 2026-12-10 at `11af996d`, with `bash bin/fm-test-run.sh tests/fm-session-lock-ps-denied.test.sh`, and on upstream's `b9f97fa5` with the same line.
+
+### `tests/fm-hermes-harness.test.sh`: fails on upstream's code too
+
+Its blind-process-name case fails here on the fork and on upstream alike:
+
+```text
+not ok - NUL argv identity lost when names/ps args are blind
+```
+
+Confirmed on 2026-12-09 at `4295384a` and on 2026-12-10 at `11af996d`, with `bash bin/fm-test-run.sh tests/fm-hermes-harness.test.sh`, and on upstream's `b9f97fa5` with `bash tests/fm-hermes-harness.test.sh`; the cause is not yet diagnosed.
+
+### `tests/fm-secondmate-safety.test.sh`: the fork's switch-on check refuses its ready report
+
+Its home-isolation case runs `bin/fm-pr-check.sh` with a ready report that carries no `[switch-ons=...]` tag, which the fork's switch-on check requires:
+
+```text
+error: the ready report does not declare its switch-ons; append it again with `[switch-ons=none]` before its colon ...
+not ok - fm-pr-check failed under FM_HOME
+```
+
+Confirmed on 2026-12-09 at `4295384a` and on 2026-12-10 at `11af996d`, with `bash bin/fm-test-run.sh tests/fm-secondmate-safety.test.sh` (the error line is the check's own output with the test's redirection removed).
+It goes away when the test's ready report declares its switch-ons.
+
+### `tests/fm-afk-launch.test.sh`: no Herdr session
+
+Its Herdr end-to-end case cannot prepare a lab session without a running default Herdr session; its `tmux` and Rex cases skip:
+
+```text
+fm-herdr-lab: fleet-state tripwire requires exactly one running default session
+not ok - herdr e2e: could not prepare isolated lab session
+```
+
+Confirmed on 2026-12-09 at `4295384a` and on 2026-12-10 at `11af996d`, with `bash bin/fm-test-run.sh tests/fm-afk-launch.test.sh`.
+It passes only where a default Herdr session runs.
+
+### `tests/fm-backend-autodetect-smoke.test.sh`: no Herdr session
+
+Its lab guard refuses before it creates anything:
+
+```text
+fm-herdr-lab: fleet-state tripwire requires exactly one running default session
+not ok - could not provision isolated Herdr lab session
+```
+
+Confirmed on 2026-12-09 at `4295384a` and on 2026-12-10 at `11af996d`, with `bash bin/fm-test-run.sh tests/fm-backend-autodetect-smoke.test.sh`.
+It passes only where a default Herdr session runs.
+
 ## Intermittent
 
 ### `tests/fm-park.test.sh`: the detached start's process group
