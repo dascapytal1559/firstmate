@@ -10,6 +10,7 @@
 #
 # Usage:
 #   fm-reviewed-line.sh status [<project>...]
+#   fm-reviewed-line.sh pending [<project>...]
 #   fm-reviewed-line.sh init <project> [--at <commit>]
 #   fm-reviewed-line.sh check <project> <run-id> [--repair]
 #   fm-reviewed-line.sh land <task-id> [--expected-head <commit>] [--captain-accepts <words>]
@@ -24,6 +25,14 @@
 #          main is ahead of it (work still waiting for review). Read-only; the
 #          cloud position is the copy's remote-tracking branch, which this
 #          script's own pushes keep current.
+# pending  The machine-read form of what is waiting for review, for
+#          bin/fm-night.sh: one line per project (all configured ones by
+#          default), `project=<name> landing=<dir> copy=<dir> main=<branch>
+#          marker=<branch> line=<commit> head=<commit>` where line is the
+#          reviewed line as the captain's copy holds it and head is main in
+#          the landing copy, or `project=<name> refused=<why>` when no review
+#          can start from it (no line, no main, or main not containing the
+#          line). Read-only; exits 0 when every project printed.
 # init     Create a project's reviewed line where it is absent: at the cloud
 #          branch's commit by default, or at --at. Refuses an existing line.
 # check    The review gate's check, for the worker driving a run before it
@@ -518,6 +527,33 @@ cmd_status() {
   return "$rc"
 }
 
+cmd_pending() {
+  local name out
+  # shellcheck disable=SC2046 # project names hold no whitespace
+  [ "$#" -gt 0 ] || set -- $(configured_projects)
+  for name in "$@"; do
+    out=$(
+      load_project "$name"
+      reviewed=$(git -C "$P_COPY" rev-parse --verify --quiet "$(marker_ref)^{commit}") || {
+        printf 'project=%s refused=no reviewed line (%s is absent from %s; create it with init)\n' "$name" "$P_MARKER" "$P_COPY"
+        exit 0
+      }
+      main=$(git -C "$P_LANDING" rev-parse --verify --quiet "refs/heads/$P_MAIN^{commit}") || {
+        printf 'project=%s refused=main unknown (no %s in %s)\n' "$name" "$P_MAIN" "$P_LANDING"
+        exit 0
+      }
+      if ! git -C "$P_LANDING" cat-file -e "$reviewed^{commit}" 2>/dev/null \
+        || ! git -C "$P_LANDING" merge-base --is-ancestor "$reviewed" "$main"; then
+        printf 'project=%s refused=main in %s does not contain the reviewed line %s: join it first\n' "$name" "$P_LANDING" "$(short "$reviewed")"
+        exit 0
+      fi
+      printf 'project=%s landing=%s copy=%s main=%s marker=%s line=%s head=%s\n' \
+        "$name" "$P_LANDING" "$P_COPY" "$P_MAIN" "$P_MARKER" "$reviewed" "$main"
+    ) || exit 1
+    printf '%s\n' "$out"
+  done
+}
+
 cmd_init() {
   local name=${1:-} at='' target
   [ -n "$name" ] || { usage >&2; exit 2; }
@@ -853,7 +889,7 @@ cmd_project() {
 
 case "${1:-}" in
   -h|--help) usage; exit 0 ;;
-  status|init|check|land|push|project) ;;
+  status|pending|init|check|land|push|project) ;;
   land-run) set -- land_run "${@:2}" ;;
   *) usage >&2; exit 2 ;;
 esac
