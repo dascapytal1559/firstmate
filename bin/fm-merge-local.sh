@@ -395,3 +395,10 @@ fm_t3_origin_landed_record "$STATE" "$ID"
 echo "merged $BRANCH into local $DEFAULT ($before -> $after) in $PROJ"
 [ "$later" = 0 ] \
   || echo "landed the reported commit $MERGE_HEAD; $BRANCH has $later later commit(s) that no ready report names, left on the branch"
+# Landing is not going live: name the next step for a project that declares one
+# (bin/fm-go-live.sh owns it, and cleanup waits for it).
+project_name=${PROJ##*/}
+if [ "$("$SCRIPT_DIR/fm-project-mode.sh" --go-live "$project_name" 2>/dev/null || echo refused)" != none ] \
+  || [ "$("$SCRIPT_DIR/fm-project-mode.sh" --copy "$project_name" 2>/dev/null || echo refused)" != none ]; then
+  echo "next: bin/fm-go-live.sh run $project_name"
+fi

@@ -984,6 +984,39 @@ test_local_only_merged_to_local_main_allows() {
   pass "local-only worktree with work merged into local main is torn down (no regression)"
 }
 
+# A landed task whose project declares a go-live is not cleaned up until that
+# commit is live (or not live for a stated reason): the cleanup names the
+# go-live command, and passes once bin/fm-go-live.sh records the commit.
+test_landed_but_not_live_waits_for_go_live() {
+  local case_dir rc wt_head
+  case_dir=$(make_case not-live)
+  write_meta "$case_dir" local-only ship
+  wt_commit "$case_dir" "landed work"
+  wt_head=$(git -C "$case_dir/wt" rev-parse HEAD)
+  git -C "$case_dir/project" update-ref refs/heads/main "$wt_head"
+  printf '# Going live\n' > "$case_dir/runbook.md"
+  printf -- '- project [local-only +yolo go-live=%s] - a runbook project (added 2026-01-01)\n' \
+    "$case_dir/runbook.md" > "$case_dir/data/projects.md"
+
+  set +e
+  run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 1 "$rc" "not-live: cleanup must wait while the landed commit is not live"
+  assert_grep "is not live at ${wt_head:0:12}" "$case_dir/stderr" "not-live: the refusal names the commit"
+  assert_grep "bin/fm-go-live.sh run project" "$case_dir/stderr" "not-live: the refusal names the go-live command"
+  assert_present "$case_dir/state/task-x1.meta" "not-live: the refusal keeps the task record"
+
+  FM_DATA_OVERRIDE="$case_dir/data" FM_PROJECTS_OVERRIDE="$case_dir" \
+    "$ROOT/bin/fm-go-live.sh" live project "$wt_head" >/dev/null
+  set +e
+  run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 0 "$rc" "not-live: cleanup proceeds once the commit is recorded live"
+  pass "a landed task whose project is not live at its commit waits for the go-live, then cleans up"
+}
+
 # A local-only task that recorded a base branch is judged landed against that
 # local branch - the one bin/fm-merge-local.sh fast-forwarded - never against
 # the default branch the clone's origin/HEAD record names, and a recorded base
@@ -7434,6 +7467,7 @@ test_teardown_closes_a_gitlab_task_with_its_merge_request_url_as_a_note
 test_teardown_manual_backend_leaves_the_backlog_to_the_operator
 test_local_only_truly_unpushed_refuses
 test_local_only_merged_to_local_main_allows
+test_landed_but_not_live_waits_for_go_live
 test_local_only_landed_check_uses_recorded_base_branch
 test_teardown_leaves_the_merge_cleanup_request_to_its_cleanup
 test_landed_on_other_origin_branch_with_stale_refs_allows

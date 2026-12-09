@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+# tests/fm-go-live.test.sh - behavior tests for bin/fm-go-live.sh: the one step
+# after a landing. It fast-forwards the captain's declared copy (stopping,
+# changing nothing, when the copy is off its branch, dirty where the
+# fast-forward would touch, or diverged), runs the declared go-live command or
+# hands back a runbook, records which commit is live, and answers cleanup's
+# question of whether a landed commit is live or not live for a stated reason.
+set -u
+
+# shellcheck source=tests/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+GO_LIVE="$ROOT/bin/fm-go-live.sh"
+TMP_ROOT=$(fm_test_tmproot fm-go-live-tests)
+H="$TMP_ROOT/home"
+U="$TMP_ROOT/user"
+mkdir -p "$H/data" "$H/state" "$H/projects" "$H/golive" "$U/Projects"
+fm_git_identity
+
+go_live() {
+  HOME="$U" FM_HOME="$H" "$GO_LIVE" "$@"
+}
+
+# A landing clone and, optionally, the captain's copy cloned from it.
+make_project() {  # <name> [copy]
+  fm_git_init_commit "$H/projects/$1"
+  [ "${2:-}" != copy ] || git clone --quiet "$H/projects/$1" "$U/Projects/$1"
+}
+
+land() {  # <name> <file> [<content>] - commit on the clone's main, as a landing does
+  printf '%s\n' "${3:-$2}" > "$H/projects/$1/$2"
+  git -C "$H/projects/$1" add "$2"
+  git -C "$H/projects/$1" commit -qm "land $2"
+  git -C "$H/projects/$1" rev-parse HEAD
+}
+
+cat > "$H/golive/site.sh" <<'SH'
+#!/bin/sh
+printf '%s %s %s %s\n' "$FM_GO_LIVE_PROJECT" "$FM_GO_LIVE_COMMIT" "$FM_GO_LIVE_COPY" "$(pwd -P)" >> "$GO_LIVE_TRACE"
+SH
+printf '#!/bin/sh\nexit 7\n' > "$H/golive/fails.sh"
+chmod +x "$H/golive/site.sh" "$H/golive/fails.sh"
+printf '# App\n\n## Going live\n\nRestart the app.\n' > "$H/golive/app.md"
+export GO_LIVE_TRACE="$TMP_ROOT/trace"
+: > "$GO_LIVE_TRACE"
+
+cat > "$H/data/projects.md" <<'EOF'
+- site [local-only +yolo go-live=golive/site.sh copy=~/Projects/site] - a command and a copy (added 2026-01-01)
+- app [local-only +yolo copy=~/Projects/app go-live=golive/app.md] - a runbook and a copy (added 2026-01-01)
+- plain [local-only copy=~/Projects/plain] - a copy only (added 2026-01-01)
+- bare [local-only] - nothing to make live (added 2026-01-01)
+- fails [local-only go-live=golive/fails.sh] - a command that fails (added 2026-01-01)
+- broken [local-only copy=~/Projects/missing] - a copy that names nothing (added 2026-01-01)
+EOF
+for p in site app plain; do make_project "$p" copy; done
+for p in bare fails broken; do make_project "$p"; done
+
+# Nothing declared: landing is the end.
+out=$(go_live run bare); rc=$?
+expect_code 0 "$rc" "a project that declares nothing"
+assert_contains "$out" "nothing to do" "a project that declares nothing says so"
+landed=$(git -C "$H/projects/bare" rev-parse HEAD)
+go_live check bare "$landed" || fail "cleanup must pass a project that declares nothing"
+assert_absent "$H/data/go-live.log" "nothing is recorded for a project with nothing to make live"
+pass "fm-go-live: a project with no go-live and no copy has nothing to do"
+
+# A command and a copy: the copy is fast-forwarded, the command runs from the
+# clone with the landed commit, and the commit is recorded live.
+landed=$(land site page.html)
+out=$(go_live check site "$landed" 2>&1); rc=$?
+expect_code 1 "$rc" "cleanup refuses a landed commit that is not live"
+assert_contains "$out" "bin/fm-go-live.sh run site" "the refusal names the command to run"
+out=$(go_live run site); rc=$?
+expect_code 0 "$rc" "go-live of a command project"
+assert_contains "$out" "fast-forwarded site's copy" "the copy's fast-forward is reported"
+assert_equals "$landed" "$(git -C "$U/Projects/site" rev-parse HEAD)" "the captain's copy holds the landed commit"
+assert_equals "site $landed $U/Projects/site $(cd "$H/projects/site" && pwd -P)" "$(cat "$GO_LIVE_TRACE")" \
+  "the command runs once, from the clone, with the project, commit, and copy"
+assert_grep "event=live	project=site	commit=$landed	how=command" "$H/data/go-live.log" "the live commit is recorded"
+go_live check site "$landed" || fail "cleanup must pass a commit that is live"
+out=$(go_live run site); rc=$?
+expect_code 0 "$rc" "a second go-live of the same commit"
+assert_contains "$out" "already live" "a live commit is not made live again"
+assert_equals 1 "$(wc -l < "$GO_LIVE_TRACE" | tr -d ' ')" "the command is not run again for a live commit"
+pass "fm-go-live: a command project fast-forwards the copy, runs its command once, and records the live commit"
+
+# The copy needs the captain: off its branch, dirty where the fast-forward
+# would touch, or diverged. Each stops with exit 4 and changes nothing.
+landed=$(land site style.css)
+git -C "$U/Projects/site" checkout -q -b his-experiment
+before=$(git -C "$U/Projects/site" rev-parse HEAD)
+out=$(go_live run site 2>&1); rc=$?
+expect_code 4 "$rc" "a copy off its branch"
+assert_contains "$out" "is on his-experiment, not main" "the stop names the branch the copy is on"
+git -C "$U/Projects/site" checkout -q main
+printf 'his edit\n' > "$U/Projects/site/style.css"
+out=$(go_live run site 2>&1); rc=$?
+expect_code 4 "$rc" "a copy dirty where the fast-forward would touch"
+assert_contains "$out" "style.css" "the stop names the path in the way"
+assert_equals "$before" "$(git -C "$U/Projects/site" rev-parse HEAD)" "a stopped go-live leaves the copy where it was"
+assert_equals 1 "$(wc -l < "$GO_LIVE_TRACE" | tr -d ' ')" "a stopped go-live runs no command"
+go_live check site "$landed" 2>/dev/null && fail "a stopped go-live records nothing live"
+rm "$U/Projects/site/style.css"
+printf 'notes\n' > "$U/Projects/site/notes.txt"
+out=$(go_live run site); rc=$?
+expect_code 0 "$rc" "a copy dirty only where the fast-forward does not touch"
+assert_present "$U/Projects/site/notes.txt" "his unrelated local file is kept"
+rm "$U/Projects/site/notes.txt"
+landed=$(land site diverge.txt)
+git -C "$U/Projects/site" commit -q --allow-empty -m "his own commit"
+before=$(git -C "$U/Projects/site" rev-parse HEAD)
+out=$(go_live run site 2>&1); rc=$?
+expect_code 4 "$rc" "a diverged copy"
+assert_contains "$out" "has diverged" "the stop says the copy diverged"
+assert_equals "$before" "$(git -C "$U/Projects/site" rev-parse HEAD)" "a diverged copy is left as it was"
+git -C "$U/Projects/site" reset -q --hard HEAD~1
+pass "fm-go-live: a copy off its branch, dirty in the way, or diverged stops the go-live and changes nothing"
+
+# A copy ahead of the landing already holds it and is left alone.
+landed=$(land plain a.txt)
+git -C "$U/Projects/plain" pull -q --ff-only
+git -C "$U/Projects/plain" commit -q --allow-empty -m "his newer commit"
+ahead=$(git -C "$U/Projects/plain" rev-parse HEAD)
+out=$(go_live run plain); rc=$?
+expect_code 0 "$rc" "a copy ahead of the landing"
+assert_contains "$out" "already holds" "a copy ahead says so"
+assert_equals "$ahead" "$(git -C "$U/Projects/plain" rev-parse HEAD)" "a copy ahead is left alone"
+assert_grep "event=live	project=plain	commit=$landed	how=copy" "$H/data/go-live.log" "a copy-only project is live once its copy holds the commit"
+git -C "$U/Projects/plain" reset -q --hard HEAD~1
+pass "fm-go-live: a copy-only project is live once the copy holds the landed commit"
+
+# A runbook: the copy moves, the runbook's steps are handed back, and the
+# commit is live only once `live` records it.
+landed=$(land app app.js)
+out=$(go_live run app); rc=$?
+expect_code 5 "$rc" "a runbook project's go-live"
+assert_contains "$out" "$H/golive/app.md" "the runbook is named"
+assert_contains "$out" "bin/fm-go-live.sh live app $landed" "the exact live command is printed"
+assert_equals "$landed" "$(git -C "$U/Projects/app" rev-parse HEAD)" "the copy moves before the runbook steps"
+go_live check app "$landed" 2>/dev/null && fail "a runbook's commit is not live before it is recorded"
+out=$(go_live live site "$landed" 2>&1); rc=$?
+expect_code 1 "$rc" "live on a command project"
+assert_contains "$out" "goes live by its command" "live on a command project names run"
+go_live live app "$landed" >/dev/null || fail "live records a runbook's live commit"
+go_live check app "$landed" || fail "cleanup passes a runbook commit recorded live"
+pass "fm-go-live: a runbook hands back its steps and is live only once it is recorded live"
+
+# A stated reason: not live, accepted by cleanup, and still shown by status.
+landed=$(land app later.js)
+go_live not-live app "$landed" "batched into the next build" >/dev/null || fail "not-live records a stated reason"
+go_live check app "$landed" || fail "cleanup accepts a stated reason"
+out=$(go_live status app site plain bare)
+assert_contains "$out" "app: landed ${landed:0:12}, not live" "status keeps a held commit as not live"
+assert_contains "$out" "stated reason: batched into the next build" "status shows the stated reason"
+assert_contains "$out" "site: landed" "status shows a landed commit not yet live"
+assert_contains "$out" "his copy is 1 commit(s) behind" "status shows where the captain's copy stands"
+assert_contains "$out" "plain: live at" "status shows a live project"
+assert_not_contains "$out" "bare" "status leaves out a project with nothing to make live"
+assert_contains "$out" "landed but not live: 2" "status counts the projects landed but not live"
+out=$(go_live not-live app "$landed" 2>&1); rc=$?
+expect_code 2 "$rc" "not-live without a reason"
+pass "fm-go-live: not-live records a stated reason that cleanup accepts and status keeps showing"
+
+# A squash or rebase landing: the task's own commit is not on the branch, but
+# its change is, so a live record covers it.
+git -C "$H/projects/plain" checkout -q -b task
+printf 'b\n' > "$H/projects/plain/b.txt"
+git -C "$H/projects/plain" add b.txt
+git -C "$H/projects/plain" commit -qm "task work"
+task=$(git -C "$H/projects/plain" rev-parse HEAD)
+git -C "$H/projects/plain" checkout -q main
+git -C "$H/projects/plain" merge -q --squash task >/dev/null
+git -C "$H/projects/plain" commit -qm "squashed task work"
+go_live check plain "$task" 2>/dev/null && fail "a squashed commit is not live before its go-live"
+go_live run plain >/dev/null || fail "go-live of the squashed landing"
+go_live check plain "$task" || fail "a live record covers the squashed task's change"
+pass "fm-go-live: a live record covers a squashed task's change"
+
+# A failing command records nothing; a broken registry token refuses.
+landed=$(land fails x)
+out=$(go_live run fails 2>&1); rc=$?
+expect_code 1 "$rc" "a failing go-live command"
+assert_contains "$out" "exited 7" "the failure names the command's exit"
+go_live check fails "$landed" 2>/dev/null && fail "a failed go-live is not live"
+out=$(go_live run broken 2>&1); rc=$?
+expect_code 3 "$rc" "a copy token that names nothing"
+out=$(go_live check broken "$(git -C "$H/projects/broken" rev-parse HEAD)" 2>&1); rc=$?
+expect_code 1 "$rc" "cleanup refuses a project whose registry token is broken"
+assert_contains "$out" "cannot be read from the registry" "the refusal says why"
+pass "fm-go-live: a failing command records nothing and a broken registry token refuses"
+
+# check reads the clone the task's record names.
+mkdir -p "$TMP_ROOT/elsewhere"
+git clone --quiet "$H/projects/site" "$TMP_ROOT/elsewhere/site"
+other=$(git -C "$H/projects/site" rev-parse HEAD)
+go_live check site "$other" "$TMP_ROOT/elsewhere/site" 2>/dev/null && fail "check must refuse the unlive commit in the named clone"
+first_live=$(sed -n 's/.*project=site	commit=\([0-9a-f]*\).*/\1/p' "$H/data/go-live.log" | head -1)
+go_live check site "$first_live" "$TMP_ROOT/elsewhere/site" \
+  || fail "check passes a live commit read from the named clone"
+pass "fm-go-live: check reads the clone the task's record names"
+
+echo "# fm-go-live.test.sh: all assertions passed"

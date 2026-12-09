@@ -49,6 +49,8 @@ The watcher owns teardown of a merged lane whose merge poll is armed, including 
 A lane parked on review (`bin/fm-park.sh`) has no agent and relaunches itself on review activity; `bin/fm-park.sh park <id>` parks one clean lane on request and `bin/fm-park.sh resume <id> --trigger <text>` relaunches one by hand.
 
 Tear down any other ship task only after landing is confirmed.
+Every landing, a merged PR once its clone is refreshed and a reviewed-line landing included, is followed by `bin/fm-go-live.sh run <project>` ([its header](../../../bin/fm-go-live.sh) owns the steps and exit codes); `bin/fm-go-live.sh status` lists what is landed but not live.
+A cleanup refusal because the project is not live at the task's commit is a wait for that go-live, or for `bin/fm-go-live.sh not-live` with a reason the captain or the project's rules give, never an obstacle to bypass.
 A teardown refusal for uncommitted or unlanded work is a stop-and-investigate result, never an obstacle to bypass.
 A teardown that defers because the worker is still working (exit 5) is a wait instead: the worker is finishing a step, so retry at the next wake for that task ([`bin/fm-teardown.sh`](../../../bin/fm-teardown.sh) owns the rule).
 A teardown held by processes the worker left running (exit 7) stopped nothing and names each one: wait while any is still doing work, and only once they are established as leftovers run the `--stop-leftovers <token>` command the refusal printed.

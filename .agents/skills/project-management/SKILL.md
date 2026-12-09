@@ -60,8 +60,9 @@ A forge composes with `no-mistakes`, `direct-PR`, and `no-mistakes-prod-only` (`
 `yolo` is inactive on a `forge=gerrit` project, so never propose `+yolo` alongside it.
 `forge=external` marks a project whose review tool uploads its own snapshot, so workers never push a task branch to its shared origin: it is never detected, so register it only on the captain's confirmation, as `[direct-PR forge=external]` with no `+yolo`, and only once the home has `config/external-review.md` (`docs/configuration.md` "External review tool").
 `bin/fm-project-mode.sh`'s header owns the binding and `bin/fm-dod-lib.sh` owns what it changes for a worker.
-The optional `go-live=<path>` token is where a project declares how its landed work goes live: a command firstmate runs after every landing, or a runbook whose go-live steps it follows; `bin/fm-project-mode.sh`'s header owns the format.
+The optional `go-live=<path>` token is where a project declares how its landed work goes live: a command, or a runbook whose go-live steps firstmate follows; `bin/fm-project-mode.sh`'s header owns the format and `bin/fm-go-live.sh` runs it after every landing.
 Add one only on the captain's word that firstmate may make that project live after each landing, and none for a project whose landing is the end.
+The optional `copy=<path>` token names the captain's own working copy of the project, which the same go-live step fast-forwards; register it whenever he keeps one, and never infer it from the clone's origin or a folder name.
 The optional `pr=manual` token marks a `no-mistakes` project whose PR title and body a person writes, so the pipeline's `pr` step must not rewrite them; register it only on the captain's confirmation, with no `forge=` token (`docs/configuration.md` "PR text selection").
 
 ## Add or clone an existing project

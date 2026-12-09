@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="260" viewBox="0 0 880 260" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="14">
+  <rect width="880" height="260" fill="#ffffff"/>
+  <defs>
+    <marker id="a" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#555"/></marker>
+  </defs>
+  <text x="20" y="30" font-size="16" font-weight="600" fill="#222">After a landing: one step, and cleanup waits for it</text>
+  <g>
+    <rect x="20" y="60" width="120" height="56" rx="8" fill="#eef2f7" stroke="#8aa0b8"/>
+    <text x="80" y="84" text-anchor="middle" fill="#222">Landing</text>
+    <text x="80" y="102" text-anchor="middle" fill="#555" font-size="12">names the next step</text>
+  </g>
+  <line x1="140" y1="88" x2="186" y2="88" stroke="#555" stroke-width="1.5" marker-end="url(#a)"/>
+  <g>
+    <rect x="190" y="50" width="520" height="76" rx="8" fill="#f3f8ef" stroke="#7fa36b"/>
+    <text x="450" y="70" text-anchor="middle" font-weight="600" fill="#222">bin/fm-go-live.sh run &lt;project&gt;</text>
+    <text x="280" y="98" text-anchor="middle" fill="#222">1. his copy</text>
+    <text x="280" y="114" text-anchor="middle" fill="#555" font-size="12">fast-forward, or stop</text>
+    <text x="450" y="98" text-anchor="middle" fill="#222">2. declared go-live</text>
+    <text x="450" y="114" text-anchor="middle" fill="#555" font-size="12">command, or runbook</text>
+    <text x="620" y="98" text-anchor="middle" fill="#222">3. record live</text>
+    <text x="620" y="114" text-anchor="middle" fill="#555" font-size="12">data/go-live.log</text>
+  </g>
+  <line x1="710" y1="88" x2="756" y2="88" stroke="#555" stroke-width="1.5" marker-end="url(#a)"/>
+  <g>
+    <rect x="760" y="60" width="100" height="56" rx="8" fill="#eef2f7" stroke="#8aa0b8"/>
+    <text x="810" y="84" text-anchor="middle" fill="#222">Cleanup</text>
+    <text x="810" y="102" text-anchor="middle" fill="#555" font-size="12">passes</text>
+  </g>
+  <path d="M810,116 L810,190 L450,190" fill="none" stroke="#b0573f" stroke-width="1.5" stroke-dasharray="5,4" marker-end="url(#a)"/>
+  <text x="630" y="182" text-anchor="middle" fill="#b0573f" font-size="12">not live at that commit: refused, names the step</text>
+  <rect x="230" y="200" width="440" height="40" rx="8" fill="#fbf1ec" stroke="#c98a72"/>
+  <text x="450" y="225" text-anchor="middle" fill="#222" font-size="13">or: not-live &lt;commit&gt; &lt;reason&gt; - accepted, and status keeps showing it</text>
+</svg>

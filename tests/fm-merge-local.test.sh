@@ -1018,6 +1018,25 @@ test_recorded_base_shadowed_by_a_tag_lands_on_the_branch() {
   pass 'a same-named tag does not displace the recorded base branch it lands on'
 }
 
+# A landing is not a go-live: for a project that declares one, the landing
+# names the go-live step, and it runs nothing itself.
+test_a_landing_names_the_go_live_step() {
+  make_case names-go-live
+  report
+  assert_landed "$X" 'no go-live'
+  assert_not_contains "$LANDING" 'fm-go-live.sh' 'a project with nothing to make live was given a go-live step'
+  printf '#!/bin/sh\ntouch "%s/ran"\n' "$CASE" > "$CASE/send.sh"
+  chmod +x "$CASE/send.sh"
+  printf -- '- project [local-only +yolo go-live=%s] - a command project (added 2026-01-01)\n' "$CASE/send.sh" \
+    > "$HOME_DIR/data/projects.md"
+  commit stage-2 >/dev/null
+  report
+  assert_landed "$(git -C "$WT" rev-parse HEAD)" 'declared go-live'
+  assert_contains "$LANDING" 'next: bin/fm-go-live.sh run project' 'the landing did not name the go-live step'
+  assert_absent "$CASE/ran" 'the landing ran the go-live itself'
+  pass 'a landing names the go-live step of a project that declares one, and runs nothing'
+}
+
 fm_test_run test_two_tasks_cannot_undo_a_same_tree_landing \
   test_unreported_commits_after_a_landing_do_not_land \
   test_a_caller_built_done_line_cannot_attach_unreported_commits \
@@ -1041,4 +1060,5 @@ fm_test_run test_two_tasks_cannot_undo_a_same_tree_landing \
   test_switch_on_declarations_that_are_not_ready \
   test_recorded_base_lands_the_reported_commit_on_that_branch \
   test_recorded_base_shadowed_by_a_tag_lands_on_the_branch \
-  test_a_landing_on_the_recorded_base_reads_landed
+  test_a_landing_on_the_recorded_base_reads_landed \
+  test_a_landing_names_the_go_live_step

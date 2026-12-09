@@ -140,6 +140,9 @@
 # branch, or into the task's recorded base branch when it has one (firstmate
 # performs that merge after configured approval), as a fallback for the common
 # case where there is no remote at all.
+# Landed work whose project declares a go-live or a captain's copy also
+# REFUSES until it is live, or recorded not live with a stated reason
+# (exit 1); bin/fm-go-live.sh `check` owns that test and names the command.
 # Safety is proved again after task processes are reaped, before backlog-close
 # publication, branch deletion, or worktree return.
 # Scout tasks (kind=scout in meta) carve out of that check: their worktree is
@@ -2470,6 +2473,8 @@ validate_worktree_teardown_safety() {
       return 1
     fi
   fi
+  # Landed work is also live, or not live for a stated reason (bin/fm-go-live.sh check).
+  "$SCRIPT_DIR/fm-go-live.sh" check "${PROJ##*/}" "$(git -C "$WT" rev-parse HEAD)" "$PROJ" || return 1
 }
 
 # Fix 1 (see script header): does the active-or-most-recent no-mistakes run in

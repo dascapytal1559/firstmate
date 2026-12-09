@@ -129,6 +129,7 @@ data/                personal fleet records; LOCAL, gitignored as a whole
   pr-follows.json    the captain's explicit PR follow requests and each one's last forge observation, kept across restarts and present only after a follow is added; bin/fm-pr-follow.sh owns the format
   security/log.md    one row per security event (advisories, malware, first-look red flags, MCP changes, reviews, tripwires); appended by the supply-chain checks, read weekly; bin/fm-security-log-lib.sh owns the format
   reviewed-line.log  one line per move or push of a project's reviewed line; appended only by bin/fm-reviewed-line.sh, which owns the format
+  go-live.log        one line per commit made live, or recorded not live with a stated reason, after a landing; appended only by bin/fm-go-live.sh, which owns the format and cleanup's live test
   security/mcp/<name>.json  a remote MCP server's tool list as last reviewed, compared nightly with the live one; bin/fm-mcp-tools.sh owns it
   docs/              documents written with the captain in a co-working page, made by bin/fm-doc.sh open --new (doc-cowork skill)
   doc-cowork/<id>/   one co-working document's record (its file and private page key), its waiting worker changes, and its history copies; bin/fm-doc-server.mjs owns the format

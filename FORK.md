@@ -560,6 +560,18 @@ An outside contributor's open upstream PR proves a rebase identical by comparing
 Approved by the captain on 2026-11-19.
 Details: [`fm-merge-local.sh`](bin/fm-merge-local.sh) and the ready-report contract in [`fm-dod-lib.sh`](bin/fm-dod-lib.sh).
 
+### Going live is one step
+
+After every landing FirstMate runs one command for the project, [`fm-go-live.sh`](bin/fm-go-live.sh), and cleanup waits for it.
+The step fast-forwards the captain's own copy, runs the project's declared go-live command or hands back its runbook, and records which commit is live; the registry entry declares both (`go-live=` and `copy=`, read only by [`fm-project-mode.sh`](bin/fm-project-mode.sh)).
+Before, each of those was a step FirstMate ran from memory after a landing: about 28 hand fast-forwards of the captain's copies a day, and six recorded corrections by 22 November on the rule that T3 Code installs after a landing are automatic.
+Nothing runs on a landing by itself, because the captain declined a landing hook on 2026-11-29; instead the local landing names the step, a cleanup of landed work refuses until the project is live at that commit or recorded not live with a stated reason, and `status` lists what is landed but not live.
+Upstream has no go-live after a landing, so it has no step to keep.
+Approved by the captain on 2026-11-29 ("We should make each projects go live into a command") and started on 2026-12-10.
+Details: [`fm-go-live.sh`](bin/fm-go-live.sh).
+
+Upstream: none.
+
 ### Phone screen check
 
 A change to a project's phone screens lands only once its screen check has pictured the screens before and after, found no new layout fault, and every changed picture is marked as meant, and each night the day's landings are pictured together.
@@ -735,8 +747,8 @@ Everything else in those rules stands, the limits on force, discarding work, des
 - **Routine steps** ([AGENTS.md](AGENTS.md) section 9): FirstMate does the routine steps of work already asked for without asking, and tells the captain; upstream also needs no approval but keeps such steps out of sight, because it reports outcomes, not mechanics.
 - **Account limits** (the `stuck-crewmate-recovery` and `quota-array-dispatch` skills): work a limit has stopped moves at once to another subscription with room, and other running workers stay where they started; upstream keeps the account chosen at the start and reports a tight choice rather than moving on.
 - **New projects** (the `project-management` skill): a new project is registered to land its own finished, green work unless the captain says otherwise; upstream leaves that off until the captain turns it on, because autonomy "exists only as an explicit grant, never as a default".
-- **Going live** ([AGENTS.md](AGENTS.md) sections 1 and 7): after landing, FirstMate runs the go-live the project's registry entry declares (`go-live=`, a command or a runbook; `bin/fm-project-mode.sh` owns the format), and only those steps, and reports say whether work is landed or also live; upstream lets FirstMate run a project operation only when the captain approves that one in the moment, with no standing authority, because the first mate stays free to command by never doing the work itself.
-- **The captain's own copy** ([AGENTS.md](AGENTS.md) sections 1 and 8): after every landing FirstMate also fast-forwards the captain's own copy of the project, and stops and says so if that copy is off its default branch, dirty in the way, or diverged; upstream refreshes only FirstMate's clone, because FirstMate reads projects and never changes them.
+- **Going live** ([AGENTS.md](AGENTS.md) sections 1 and 7): after landing, FirstMate runs the go-live the project's registry entry declares through [`fm-go-live.sh`](bin/fm-go-live.sh) (`go-live=`, a command or a runbook), and only those steps, and reports say whether work is landed or also live; upstream lets FirstMate run a project operation only when the captain approves that one in the moment, with no standing authority, because the first mate stays free to command by never doing the work itself.
+- **The captain's own copy** ([AGENTS.md](AGENTS.md) sections 1 and 7): the same go-live step also fast-forwards the captain's own copy of the project (`copy=` in its registry entry), and stops and says so if that copy is off its default branch, dirty in the way, or diverged; upstream refreshes only FirstMate's clone, because FirstMate reads projects and never changes them.
 - **Signed-in sites** ([AGENTS.md](AGENTS.md) section 9): a worker drives the captain's signed-in browsers on whitelisted sites with no approval per sign-in, and only the password vault and checks only the captain can pass reach them; upstream sends every credential or login to the captain.
 - **Tools upstream prescribes** (the `session-start-recovery` and `bootstrap-diagnostics` skills): a missing tool FirstMate's or T3 Code's upstream prescribes is installed without asking; upstream installs nothing until the captain approves it in the session, because bootstrap never assumes consent.
 

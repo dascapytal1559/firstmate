@@ -3755,3 +3755,33 @@ The choices made:
 - Work with an open question or blocker, a rule change that needs his word, or a project that asks before landing still waits for his return.
 
 The evidence: the landing suite lands a ready piece in such a project from the main session under an away record and refuses the same landing from the overnight session; the away entry suite names the piece on its new line and a project that asks before landing on the waiting one.
+
+## 134. Going live is one step after every landing, and cleanup waits for it (10 December 2026)
+
+![After a landing: the landing names the step; fm-go-live.sh fast-forwards his copy, runs the declared go-live, and records it live; cleanup passes only then, or with a stated reason](media/go-live-one-step.svg)
+
+His direction on 29 November, answering how projects should go live:
+
+> We should make each projects go live into a command ... Go Live can either be a run book or a command. I don't mind that. 1st mate handles it.
+
+And on 10 December, starting the rules-to-scripts plan's first wave: "Yep ok go".
+
+Before, everything after a landing was a step FirstMate remembered: fast-forward his own copy of the project (about 28 times a day by hand), then build, install, restart or deploy as that project's rules said.
+Nothing brought those steps up, so they were missed: while this was being built, the night's T3 Code landing had sat for hours with his copy 247 commits behind and no build.
+
+What was built:
+
+- `bin/fm-go-live.sh run <project>` is the one step after a landing. It fast-forwards his copy and stops, changing nothing, when the copy is off its branch, has his edits where the landing changes files, or has diverged; then it runs the project's declared go-live command, or hands back its runbook with the exact command that records it; then it records which commit is live.
+- A project's registry line now also names his copy (`copy=`), declared rather than guessed from a folder name; `bin/fm-project-mode.sh` stays the one reader of the registry.
+- Cleanup of landed work refuses while the project is not live at that commit, naming the step to run, unless FirstMate records it not live with a reason (a build batched with the next landing, say).
+- `bin/fm-go-live.sh status` lists every project landed but not live, with where his copy stands.
+- The local landing prints the go-live step for a project that has one, and runs nothing itself: he declined a landing hook on 29 November, so the tie is cleanup, not the landing.
+- Caffeine curve is the first project on a command: its declared `send.sh` runs through the new step.
+
+The choices made:
+
+- His copy is declared per project, not inferred, so a folder that only looks like his copy is never fast-forwarded.
+- A runbook project's go-live counts as live only once FirstMate records it live after following the runbook, so a fast-forward alone never reads as live for T3 Code or the life archive.
+- The rule text moved into the command: the contract's fast-forward line is gone and its go-live lines are one pointer; his words for both sit in the command's header.
+
+The evidence: a replay of the 10 December T3 landing on a throwaway clone of his copy, where cleanup refused, the step fast-forwarded the copy by 247 commits and handed back the T3 runbook, and cleanup passed once the runbook was recorded followed; a replay of caffeine curve's real `send.sh` through the step, with only the upload stood in, which read the live site back; and the new suite's cases for each way his copy can stop the step.
