@@ -29,10 +29,12 @@
 #            both show the agent as the reason the command did not run.
 #            --standin always refuses this way.
 # A command that does not mention kill (after quotes and backslashes are
-# removed) is allowed without starting Node. One that does is refused, with a
-# message saying the check could not read it, when the payload cannot be read,
-# Node or the policy is missing, the policy fails, or the shell tokenizer
-# cannot read it: this guard stands between an agent mistake and every process
+# removed) is allowed without starting Node; a payload is decoded with jq before
+# that test, and one jq cannot decode is tested as raw JSON, where an escaped
+# line break is removed first and any \u escape counts as a mention. One that
+# does mention kill is refused, with a message saying the check could not read
+# it, when the payload cannot be read, Node or the policy is missing, the
+# policy fails, or the shell tokenizer cannot read it: this guard stands between an agent mistake and every process
 # on a shared Mac, so a kill it cannot read does not run.
 set -u
 
@@ -95,15 +97,29 @@ mentions_kill() {
   return 1
 }
 
+# payload_mentions_kill <json>: mentions_kill for JSON text jq could not
+# decode.
+payload_mentions_kill() {
+  local text=$1
+  case "$text" in
+    *'\u'*) return 0 ;;
+  esac
+  text=${text//\\n/}
+  text=${text//\\r/}
+  text=${text//\\t/}
+  mentions_kill "$text"
+}
+
 if [ "$CMD_SET" -eq 0 ]; then
   PAYLOAD=$(cat 2>/dev/null || true)
   [ -n "$PAYLOAD" ] || exit 0
-  mentions_kill "$PAYLOAD" || exit 0
-  if command -v jq >/dev/null 2>&1; then
-    CMD=$(printf '%s' "$PAYLOAD" | jq -r '.tool_input.command // empty' 2>/dev/null) ||
-      refuse "this check could not read the command, and it mentions kill"
-  else
+  if ! command -v jq >/dev/null 2>&1; then
+    payload_mentions_kill "$PAYLOAD" || exit 0
     refuse "this check could not read the command (jq is missing), and it mentions kill"
+  fi
+  if ! CMD=$(printf '%s' "$PAYLOAD" | jq -r '.tool_input.command // empty' 2>/dev/null); then
+    payload_mentions_kill "$PAYLOAD" || exit 0
+    refuse "this check could not read the command, and it mentions kill"
   fi
 fi
 

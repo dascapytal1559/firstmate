@@ -495,6 +495,17 @@ Approved by the captain on 2026-12-04; the picture-first order of each round on 
 
 Upstream: none.
 
+### Review boards in one tab group
+
+The captain's open review boards stay in one Chrome tab group titled "Boards", which Chrome saves and syncs, so they are a tap away on his phone too.
+A small feed on the Mac lists the boards open in this home, from the same records that arm and retire a board, and pushes the list whenever it changes; [`fm-boards-feed.sh`](bin/fm-boards-feed.sh) runs it as a launch agent.
+An extension loaded into his own Chrome profile, [`chrome-extension/boards/`](chrome-extension/boards/), keeps the group in step: it opens each new board as a background tab and closes a board's page in that group once the board has ended.
+It asks for tabs and tab groups only, never focuses a window or brings a tab forward itself, and leaves his other tabs and groups alone; only closing an ended board he is looking at lets Chrome show its neighbour.
+Asked for by the captain on 2026-12-09.
+Details: [Review boards in a Chrome tab group](docs/configuration.md#review-boards-in-a-chrome-tab-group-binfm-boards-feedsh-chrome-extensionboards).
+
+Upstream: none.
+
 ### Local midnight
 
 A decision put off to a date comes back in Captain's Call at the start of that date where the captain is, not at UTC's midnight.
@@ -628,6 +639,7 @@ Every ranking at a worker's start compares the weekly score: the share of the we
 That covers the Claude account pick in [sized worker starts](#sized-worker-starts), the typed dispatch resolver, and the choice among profiles and declared accounts in the `quota-array-dispatch` skill, which reads the score from `bin/fm-quota.sh weekly`.
 The 5-hour window stays a yes/no check on whether a job fits now: it caps a short burst, while the week is the scarce allowance.
 A fresh, untouched week is measured like any other, about 1.
+When T3 cannot read an account again at the moment of a decision, its saved figures are kept as last known for up to a week, ranked below every account with fresh figures, and flagged with their age wherever they are shown.
 The last day's weight never piles more work on an account than it holds, because a job still starts only where it fits on the real figures, counting what the account's running workers still need and a reserve.
 Upstream ranks by quota-axi's `spendPriority`, which subtracts the allowance already burnt at the current pace and averages every bounding window of a scope, 5-hour windows included.
 The fork leaves the 5-hour window out, drops the past-burn term, adds the reset weight, and takes a scope's tightest window rather than the average; quota-axi itself is unchanged.
@@ -657,6 +669,23 @@ The dependency scan and the MCP watch are steps of [`fm-nightly-checks.sh`](bin/
 The first look and the dependency scan use free public sources (the npm registry, PyPI, deps.dev, pypistats.org and OSV) and send them only package names and versions; the MCP watch speaks only to the servers that were reviewed, with the bearer token the review named.
 No row in the security log holds a secret: a server appears by its scheme and host, never a url path or query that could carry a key.
 Approved by the captain on 2026-12-01.
+
+Upstream: none.
+
+### Worker kill guard
+
+A worker can stop only the processes it started, by the exact process number it recorded, never processes chosen by name, pattern or broadcast.
+On 9 December a worker's `pkill -f <name> -P 1` matched nearly every process on the Mac, because macOS `pkill` reads options after the pattern as more patterns, and T3 Code, Chrome, other workers and local services went down; the written rule against it had already failed twice.
+Every ship and scout in every project now carries two guards:
+
+- **A check before the command.** On Claude, [`fm-kill-pretool-check.sh`](bin/fm-kill-pretool-check.sh) refuses `pkill` and `killall` in any form, `kill` of a command substitution or of what `xargs` or `find -exec` feeds it, a broadcast or process-group target, and a pid found by name in the same command, wherever the command runs it.
+- **Stand-ins on the path.** `pkill` and `killall` stand-ins come first on the worker's PATH, kept first in zsh login shells by a small per-launch startup folder, so a script or a worker without hooks (Codex) gets the same refusal.
+
+`kill` of a recorded pid, `kill $(jobs -p)` and a pid file the worker wrote still work, and a command the check cannot read but which mentions kill is refused.
+The main session, secondmates and the review pipeline's own agents are not covered.
+Upstream gives workers no such guard.
+Asked for by the captain on 2026-12-09 ("Yeah, we definitely need to stop this for good.").
+Details: [Worker kill guard](docs/kill-guard.md).
 
 Upstream: none.
 

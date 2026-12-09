@@ -52,10 +52,13 @@ FM_QUOTA_ROW_JQ='
 #               (fm_quota_max_age, default 600).
 #   last-known  older, up to FM_QUOTA_LAST_KNOWN_SECONDS (a week): T3 could
 #               not read it again, so its figures, any window whose reset
-#               has passed counted as a fresh window, are still used for
-#               ranking and fit, ranked below every measured account, and
-#               flagged in the decision's record.
-#   unknown     no reading, or an older one: left out of the snapshot.
+#               passed at most FM_QUOTA_MAX_AGE seconds ago counted as a
+#               fresh window, are still used for ranking and fit, ranked
+#               below every measured account, and flagged in the decision's
+#               record.
+#   unknown     no reading, an older one, or one with a window whose reset
+#               passed longer ago than FM_QUOTA_MAX_AGE: left out of the
+#               snapshot.
 FM_QUOTA_LAST_KNOWN_SECONDS=604800
 
 # fm_quota_max_age: prints FM_QUOTA_MAX_AGE (default 600); 1 when it is not a
@@ -124,8 +127,12 @@ fm_quota_max_age() {
 #     piles more work on an account than its last day holds.
 #   - The tightest window, not the average: averaging let a Fable allowance
 #     with an hour to go outscore an all-models week already at 0%.
-# An untouched week (100% left) is measured like any other (about 1 x w);
-# a window with under 0.01% of its cycle left (quota-axi's
+# An untouched week (100% left) is measured like any other (about 1 x w).
+# A week that has not started (100% left and no pace, as T3 saves a window
+# with no reset yet) is a full allowance for a full week: it bounds the score
+# no lower than the scope's other weeks, and a scope whose every week has not
+# started scores 1 (with a planned reset's extra week, 2). Any other window
+# with under 0.01% of its cycle left (quota-axi's
 # SELECTION_MIN_TIME_REMAINING_PERCENT, below which the score runs away), no
 # cycle length or no remaining figure, and a disclosed boundConflict, make the
 # scope unknown.
@@ -187,12 +194,14 @@ FM_QUOTA_WEEKLY_JQ='
     [($entry.boundedBy // [])[] as $id |
       (([$row.windows[]? | select(type == "object" and .id == $id)] | first) // {id: $id})
       | select(.kind != "session")] as $weekly |
-    ([$weekly[] | select((left == null) or (paced | not))] | first) as $blocked |
+    [$weekly[] | select(left != 100 or paced)] as $started |
+    ([$started[] | select((left == null) or (paced | not))] | first) as $blocked |
     if $entry.boundConflict != null then {value: null, windows: [$weekly[].id], why: "bound conflict", inflated: false}
     elif ($weekly | length) == 0 then {value: null, windows: [], why: "no weekly bound", inflated: false}
     elif $blocked != null then {value: null, windows: [$weekly[].id], why: "\($blocked.id) unmeasurable", inflated: false}
     else
-      ([$weekly[] | ((left + $extra) / .pace.timeRemainingPercent) * weight] | min) as $v |
+      (if ($started | length) == 0 then (100 + $extra) / 100
+       else [$started[] | ((left + $extra) / .pace.timeRemainingPercent) * weight] | min end) as $v |
       {value: ($v * 10000 | round / 10000), windows: [$weekly[].id], why: null, inflated: ($mark != null)}
     end;
   def quota_weekly($row; $entry): quota_weekly($row; $entry; null);

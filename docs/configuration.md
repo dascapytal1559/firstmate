@@ -138,7 +138,7 @@ Untracked files and directories whose names begin with `scratchpad` are also git
 
 - `bin/fm-spawn.sh` owns the base task-metadata fields it emits, while the runtime-backend section below owns backend-specific fields and selector interpretation.
 
-- [`bin/fm-contributions.sh`](../bin/fm-contributions.sh) owns durable published-contribution records under each task, poll scheduling state in `state/contributions-poll.json`, observation bounds, equivalent triage-label configuration, the [review-bot](#contribution-review-bots-configcontribution-review-bots) and [issue-reply](#issue-replies-configcontribution-issue-replies) settings above, the opt-in `FM_CONTRIBUTIONS_REPLY_AGE` setting (seconds, unset by default) that turns on re-raising unanswered review threads after that age, the opt-in `FM_CONTRIBUTIONS_RERAISE_INTERVAL` / `config/contribution-reraise-interval` setting that re-raises unanswered pull request contributions after that interval (independent of `FM_CONTRIBUTIONS_REPLY_AGE`), and the authenticated contribution check.
+- [`bin/fm-contributions.sh`](../bin/fm-contributions.sh) owns durable published-contribution records under each task, poll scheduling state in `state/contributions-poll.json`, observation bounds, equivalent triage-label configuration, the [review-bot](#contribution-review-bots-configcontribution-review-bots) and [issue-reply](#issue-replies-configcontribution-issue-replies) settings above, the opt-in `FM_CONTRIBUTIONS_REPLY_AGE` setting (seconds, unset by default) that turns on re-raising unanswered review threads after that age, the opt-in `FM_CONTRIBUTIONS_RERAISE_INTERVAL` / `config/contribution-reraise-interval` setting (whole seconds as digits only, `0` or `off` disables, and only poll and arm read it, refusing any other value) that re-raises unanswered pull request contributions after that interval (independent of `FM_CONTRIBUTIONS_REPLY_AGE`), and the authenticated contribution check.
 
 - The producing PR and Relay helpers own the fields they append, [`bin/fm-classify-lib.sh`](../bin/fm-classify-lib.sh) owns status-event vocabulary, optional emission-time syntax, and legacy unknown-time handling, and `bin/fm-crew-state.sh` owns current-state reconciliation.
 
@@ -1182,6 +1182,7 @@ A run that waits only on its own open pull request, with CI ready and the pull r
 While the captain is away, the supervision branch may run that landing for a review whose worker reported done with no question or blocker still open after it; other lines after the report, such as suite results, do not hold it.
 A finished run with no marked task, such as a review that ran before its project's line was set up, lands with `bin/fm-reviewed-line.sh land-run <project> <run-id> --expected-head <commit>`: the same checks, by main only.
 A run on a marked nightly review's branch is refused there and lands only through `land <task-id>`, which checks its switch-ons.
+Files never read after their last change, and commits made after the last review pass (every commit a merge brought in, the tool's own document and lint steps from another run included), pass only on the captain's own words with `--captain-accepts`, and only together with `--expected-head` naming the commit he approved.
 `bin/fm-reviewed-line.sh status` shows, per project, whether the line is published and how much of main is still waiting for review, so a missed push shows as the line being ahead of the cloud.
 The file is a per-machine choice and is not inherited by secondmate homes.
 
@@ -1582,7 +1583,8 @@ A line starting with `!` removes the files it matches, as in `.gitignore`, for e
 A home without the skill is never gated, and the script header owns the mechanics.
 Unlike the skill gate, which counts a skill read in the same command as the step it guards (`cat <skill> && bin/fm-spawn.sh ...` passes), this gate refuses a rule-file write in the same command that reads the runbook: the runbook must be loaded in an earlier call.
 A load lets rule-file writes through for an hour and then must be renewed, because nothing resets a worker's load when its session is compacted.
-After each shell command, a second check reports any rule file the command created, removed or changed while the runbook was not loaded, which catches the writes the gate's shell parser cannot see; a worker's check watches only its own checkout's rule files.
+After each shell command, whether it succeeded or failed, a second check reports any rule file the command created, removed or changed while the runbook was not loaded, which catches the writes the gate's shell parser cannot see; a worker's check watches only its own checkout's rule files.
+A change made by a landing (`bin/fm-reviewed-line.sh` or `bin/fm-merge-local.sh`) is reviewed work, so that report asks for the runbook's intake on it and never for an undo.
 [FORK.md](../FORK.md#rule-changes-checked-on-the-way-in) says why this fork departs from upstream.
 
 ## Operational learnings (data/learnings.md)
@@ -1633,7 +1635,7 @@ Use `bin/fm-startup-memory-budget.sh read` to validate and print the effective v
 The preference files count but change only through the rules intake, so `/stow` curates the data files alone.
 The stable local estimate is `ceil(UTF-8 bytes / 3)` per file, a conservative portable approximation rather than a provider-exact tokenizer.
 
-An inherited `data/captain-shared.md` counts in a secondmate's total but remains primary-owned and read-only there.
+An inherited `data/captain-shared.md` and the shared preference files count in a secondmate's total but remain primary-owned and read-only there.
 The internal [`/stow` skill](../.agents/skills/stow/SKILL.md) owns curation and its automatic secondmate cascade, which accounts every home against this same per-home allowance separately rather than against a fleet total.
 
 The helper's header owns exact parsing, publication, and report output mechanics.
@@ -1656,8 +1658,8 @@ Use `bin/fm-startup-growth-check.sh disarm` to remove the check and its local re
 
 The check evaluates at most once per day and stays silent when nothing meaningful changed.
 A due evaluation uses file metadata and byte sizes before any content inspection: it asks `bin/fm-startup-memory-budget.sh report` for the budget verdict over the files above, watches each of them for growth, watches the `data/projects.md` and `data/secondmates.md` that session start also prints in full for growth without entering that budget total, and separately watches the tracked startup/instruction owner files described by the script header.
-`bin/fm-startup-memory-budget.sh` remains the sole owner of the budget total and its verdict, so the check never re-derives either: when that owner annotates an overrun caused by the primary-owned `data/captain-shared.md` alone, a secondmate home is not woken about an overrun it cannot act on.
-A secondmate home is likewise not notified about per-file growth of that same primary-owned `data/captain-shared.md`, which it receives read-only; the growth is still observed and recorded, and a primary home reports it normally.
+`bin/fm-startup-memory-budget.sh` remains the sole owner of the budget total and its verdict, so the check never re-derives either: when that owner annotates an overrun caused by the primary-owned `data/captain-shared.md` and shared preference files alone, a secondmate home is not woken about an overrun it cannot act on.
+A secondmate home is likewise not notified about per-file growth of those same primary-owned files, which it receives read-only; the growth is still observed and recorded, and a primary home reports it normally.
 Those tracked bytes are code and instruction-surface size, not prompt-memory cost.
 The check does not run session-start, bootstrap, network checks, model calls, repository refreshes, `/stow`, or full preference/learnings rereads.
 
@@ -2092,14 +2094,16 @@ Which readings count:
 
 Each reading keeps its real age, shown in quota-axi's output as `reused` and `last refreshed <time>`.
 When a reading it needs is missing or older than `FM_QUOTA_MAX_AGE` seconds (default 600, two missed T3 refreshes), `bin/fm-quota.sh` first asks T3 to read those accounts again, through the T3 Code fork's on-demand read, which works while the screen is locked; a fresh reading asks nothing.
-The ask waits at most `FM_QUOTA_REFRESH_SECONDS` (default 17), inside worker sizing's 20-second read.
+A read limited to some providers with `--provider` asks only about those providers' accounts.
+The ask waits at most 3 seconds, so even the shortest caller's whole read (lane capacity's 5 seconds) has room for its answer; a read T3 finishes later is saved for the next call.
 Every reading then has one of three trust levels, which [`bin/fm-quota-axi-lib.sh`](../bin/fm-quota-axi-lib.sh) "Freshness" owns:
 
 - **Measured**: taken within the limit.
 - **Last known**: still older after the ask, because T3 is not running, FirstMate is not signed in to it, or its read failed, up to a week old. Its figures are kept and used for ranking and fit, but every picker ranks it below every measured account, and a `fm-quota: ... used as last known` line on standard error gives its age and why T3 did not read it again.
 - **Unknown**: no reading, or one over a week old. quota-axi reports that account unavailable (`not_in_snapshot`), never as a figure, and a `fm-quota: <reason>; reported unknown` line says why.
 
-A window whose reset has passed since T3 read it counts as a fresh window (none of it used, its reset moved on by whole window lengths), and a line says so.
+A window whose reset passed at most `FM_QUOTA_MAX_AGE` seconds ago counts as a fresh window (none of it used, its reset moved on by whole window lengths), and a line says so.
+A window whose reset passed longer ago makes its reading unknown, since what was used after that reset is not known.
 A reading T3 marked unavailable for any reason but a failed read, one whose windows cannot be named, and one with a window whose reset passed with no length to roll it by, or whose reset cannot be read, are left out, each on its own, so the provider's other accounts still answer.
 There is no fallback to a live vendor read: T3 is the only reader, and each reader handles an unknown account as it handles any account it cannot measure.
 quota-axi computes pace at its own clock, so the pace of a kept reading is as far behind as its age.
@@ -2312,6 +2316,7 @@ The start goes to the fitting account with the highest weekly score on its limit
 The weekly score is the share of the week's allowance left over the share of the week left, times a weight that grows toward the reset: 1 at a fresh week, 2 with a day to go, and 10 inside the last 24 hours.
 It is taken over the week alone; the 5-hour window only decides whether the job fits now, never which account ranks first.
 A fresh, untouched week is measured (about 1), and an account whose weekly score is unknown (an unmeasurable week) ranks after every measured one; a tie goes to the account whose week resets soonest.
+A week that has not started (no reset yet, such as a Fable week before any Fable use) is a full allowance and leaves the score to the account's other weeks.
 An account on [last-known](#quota-readings-from-t3) figures is sized and ranked the same way but only after every account with measured figures, and its line, the decision and the record (`last_known`) say so.
 The last day's weight never piles more work on an account than it holds: a job starts only where it fits on the real figures, counting what the account's running workers still need and the reserve.
 A [planned reset](#planned-resets-configclaude-planned-resets) inflates an account's score on purpose.
@@ -2427,15 +2432,17 @@ The address selects the existing shared server; it does not authorize starting o
 The captain's open review boards can be kept in one Chrome tab group titled "Boards", which Chrome saves and syncs to his other devices when his profile syncs saved tab groups.
 Two parts do it, and neither changes how boards are made or served.
 
-- **The feed**, `bin/fm-boards-feed.sh serve` (launch agent `local.firstmate.boards-feed`, installed with `bin/fm-boards-feed.sh install`), serves this home's open boards on `ws://127.0.0.1:4391/boards`.
-  A board is open while its Lavish process-event source is registered and its Lavish session is not ended; its address is the one Lavish saved for that session.
+- **The feed**, `bin/fm-boards-feed.sh serve` (launch agent `local.firstmate.boards-feed`, installed with `bin/fm-boards-feed.sh install`), serves this home's open boards on `ws://127.0.0.1:4391/boards`, the only address the extension connects to.
+  A board is open while its Lavish process-event source is registered and its Lavish session is not ended; its address is the one Lavish saved for that session in `~/.lavish-axi/state.json`.
   The feed watches those records with kqueue and pushes the list only when it changed; it never polls and never writes to either record.
   It accepts only browser-extension origins, so an ordinary web page cannot read the list.
-  The script header owns the commands, the launch agent and its log; `bin/fm-boards-feed.py` owns the wire format.
+  When a folder it watches is missing or its watch fails, the feed exits and the launch agent starts it again, so it never keeps serving a list it can no longer update.
+  The script header owns the commands, the launch agent and its log (`state/boards-feed.log`); `bin/fm-boards-feed.py` owns the wire format.
 - **The extension**, `chrome-extension/boards/` (permissions `tabs` and `tabGroups`, host access to the feed's address only), is loaded unpacked in the captain's Chrome profile.
   It adopts the open group titled exactly "Boards", or makes one in the last focused window when none is open and a board exists.
-  It opens each open board there as a background tab and closes a board page in that group once its board is no longer open.
-  It never focuses or raises a window, never changes the active tab, and never touches another tab or group.
+  It opens each open board there as a background tab and closes a board page (a `/session/<16 hex>` page) in that group once its board is no longer open.
+  It never focuses or raises a window, never makes a tab active itself, and never touches another tab or group.
+  Closing a retired board page that is the window's active tab lets Chrome show the tab beside it, as closing any active tab does.
   Its header comment owns that behavior.
 
 Limits: the group shows only the boards of the home the feed serves, and only when Chrome is running with the extension loaded.
@@ -3261,6 +3268,7 @@ Arm the check once per home with `bin/fm-tool-update-check.sh arm`.
 Every run names the home's own exception list, the optional local, gitignored `config/osv-scanner.toml`, so a project's own `osv-scanner.toml` can never silence a finding.
 The list is in osv-scanner's own format and applies to every project; when it is absent, every project is scanned with no exceptions.
 Each entry's `reason` records the captain's word and the date he gave it; an entry with no reason, or an empty one, stops the whole scan and reports it as failed.
+Every exception is its own `[[IgnoredVulns]]` or `[[PackageOverrides]]` entry; the inline form (`IgnoredVulns = [...]` or `PackageOverrides = [...]`) also stops the scan, because it has no entry of its own to hold the reason.
 `FM_CONFIG_OVERRIDE` overrides where the file is read, and the script's header owns the format.
 
 ## Local Claude usage warner (config/usage-warner)

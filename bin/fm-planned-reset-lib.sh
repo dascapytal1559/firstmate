@@ -5,7 +5,8 @@
 # "Planned resets"), and of when such a mark has ended. bin/fm-planned-reset.sh
 # owns writing the file; quota_weekly and quota_planned_reset in
 # bin/fm-quota-axi-lib.sh own what a standing mark does to the score.
-# Usage: . bin/fm-planned-reset-lib.sh (sources bin/fm-claude-login-lib.sh)
+# Usage: . bin/fm-planned-reset-lib.sh (sources bin/fm-claude-login-lib.sh and
+# bin/fm-quota-axi-lib.sh, whose quota_epoch reads every time)
 #
 # File format: `#` lines are the file's note and are ignored; every other line
 # is one mark,
@@ -62,13 +63,14 @@ FM_PLANNED_RESET_FILE=claude-planned-resets
 
 # shellcheck source=bin/fm-claude-login-lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-claude-login-lib.sh"
+# shellcheck source=bin/fm-quota-axi-lib.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-quota-axi-lib.sh"
 
 fm_planned_reset_now() { printf '%s' "${FM_PLANNED_RESET_NOW:-$(date +%s)}"; }
 
 # fm_planned_reset_epoch <iso>: epoch seconds, or nothing.
 fm_planned_reset_epoch() {
-  jq -rn --arg t "$1" '$t | sub("\\.[0-9]+"; "") | sub("(?<h>[+-][0-9]{2}):?(?<m>[0-9]{2})$"; "\(.h)\(.m)")
-    | if test("Z$") then fromdateiso8601 else strptime("%Y-%m-%dT%H:%M:%S%z") | mktime end' 2>/dev/null
+  jq -rn --arg t "$1" "$FM_QUOTA_WEEKLY_JQ"'$t | quota_epoch // empty' 2>/dev/null
 }
 
 fm_planned_reset_lines() {  # <config-dir>

@@ -54,7 +54,7 @@ reading() {
 
 run_tool() {
   env -i HOME="$CASE/user-home" PATH="$PATH" FM_HOME="$HOME_DIR" FM_PLANNED_RESET_NOW="${AT:-$NOW}" FM_QUOTA_NOW="$NOW" \
-    "$TOOL" "$@" --t3-home "$T3"
+    ${TZ+TZ="$TZ"} "$TOOL" "$@" --t3-home "$T3"
 }
 run_clear() {
   env -i HOME="$CASE/user-home" PATH="$PATH" FM_HOME="$HOME_DIR" FM_PLANNED_RESET_NOW="$NOW" "$TOOL" clear "$@"
@@ -184,6 +184,20 @@ test_a_mark_ends_by_itself() {
   pass "a mark ends by itself at the banked reset's expiry, when the reset is applied, or when the week moves on, read or not"
 }
 
+test_a_zoned_time_is_the_same_instant_on_any_host() {
+  local out
+  new_case zoned
+  instance claudeAgent
+  reading claudeAgent "$RESET_A" 0
+  # A host eleven hours ahead of UTC must read +00:00 as UTC, so an hour
+  # after the expiry the mark has ended there too.
+  TZ=Australia/Melbourne run_tool set claudeAgent --words x --expires 2026-12-10T22:00:00+00:00 >/dev/null 2>&1
+  out=$(TZ=Australia/Melbourne AT=$(jq -nr '"2026-12-10T23:00:00Z" | fromdateiso8601') run_tool list)
+  assert_contains "$out" "claudeAgent state=ended" "an hour past a +00:00 expiry the mark has ended"
+  assert_contains "$out" "why=its banked reset expired at 2026-12-10T22:00:00+00:00" "because its banked reset expired, read at its own offset"
+  pass "a time with a UTC offset is read as that instant whatever the host's time zone"
+}
+
 test_a_malformed_file_is_refused_by_the_command() {
   local out rc
   new_case malformed
@@ -226,6 +240,7 @@ test_the_score_counts_an_extra_week_while_a_mark_stands() {
 test_set_list_digest_and_clear
 test_set_refuses_without_an_instance_a_reset_or_an_expiry
 test_a_mark_ends_by_itself
+test_a_zoned_time_is_the_same_instant_on_any_host
 test_a_malformed_file_is_refused_by_the_command
 test_the_score_counts_an_extra_week_while_a_mark_stands
 

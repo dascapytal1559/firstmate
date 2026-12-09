@@ -2110,16 +2110,23 @@ printf 'signal: fixture.status\n'
 printf 'supervision-host: branch-outcome: fixture\n'
 SH
         ;;
-      outcome-ended-fleet|boundary-ended-fleet)
+      outcome-ended-fleet|relay-ended-fleet|lookup-ended-fleet|boundary-ended-fleet)
         cat <<'SH'
 printf 'pending:downtime:fixture-generation\n' > "$FM_HOME/state/.watcher-down"
 rm -f "$FM_HOME/state/task.meta"
 SH
-        if [ "$kind" = outcome-ended-fleet ]; then
-          printf "printf 'supervision-host: branch-outcome: fixture\\\\n'\\n"
-        else
-          printf "printf 'supervision-host: cycle boundary - fixture\\\\n'\\n"
-        fi
+        case "$kind" in
+          outcome-ended-fleet)
+            printf "printf 'supervision-host: branch-outcome: fixture\\\\n'\\n" ;;
+          relay-ended-fleet)
+            printf "printf 'supervision-host: the captain returned while the away session was handling this wake, which it finished after the return brief was rendered; relay its visible outcomes (store rows 7) to the captain\\\\n'\\n"
+            printf "printf 'supervision-host: outcome 7 for demo [done]: fixture\\\\n'\\n" ;;
+          lookup-ended-fleet)
+            printf "printf 'supervision-host: the captain returned while the away session was handling this wake, but the recorded outcomes could not be verified; main must review them\\\\n'\\n"
+            printf "printf 'supervision-host: outcome lookup failed for turn receipt rows 7; visible outcomes may require manual review\\\\n'\\n" ;;
+          *)
+            printf "printf 'supervision-host: cycle boundary - fixture\\\\n'\\n" ;;
+        esac
         ;;
       handed-back-many)
         cat <<'SH'
@@ -2280,13 +2287,14 @@ test_host_stand_down_is_silent() {
   pass "auto-arm: a host that stood down closes silently without a retry"
 }
 
-# The handled turn that recorded a captain outcome is often the one that cleaned
-# up the last task, so the host's branch-outcome hand-back still rewakes main
-# after the need vanished, through a paced StopFailure wait too. Any other host
-# close whose need vanished still closes quietly.
+# The turn that recorded outcomes is often the one that cleaned up the last
+# task, so a host hand-back carrying outcomes (a branch-outcome line, or the
+# outcomes or lookup failure of a captain return during an away turn) still
+# rewakes main after the need vanished, through a paced StopFailure wait too.
+# Any other host close whose need vanished still closes quietly.
 test_host_branch_outcome_rewakes_after_the_need_vanished() {
   local case_name dir out status payload kind
-  for case_name in stop stopfailure boundary; do
+  for case_name in stop stopfailure relay lookup boundary; do
     dir=$(make_primary_dir "$TMP_ROOT/host-ended-fleet-$case_name")
     rm -f "$dir/config/supervision-host-off"
     : > "$dir/state/task.meta"
@@ -2297,6 +2305,8 @@ test_host_branch_outcome_rewakes_after_the_need_vanished() {
         payload='{"session_id":"sess-autoarm","hook_event_name":"StopFailure","error":"connection_failed","transcript_path":"/tmp/sess.jsonl"}'
         : > "$dir/state/.claude-autoarm-stopfailure-rewake"
         ;;
+      relay) kind='relay-ended-fleet' ;;
+      lookup) kind='lookup-ended-fleet' ;;
       boundary) kind='boundary-ended-fleet' ;;
     esac
     write_host_fixture "$dir" "$kind"
@@ -2308,11 +2318,15 @@ test_host_branch_outcome_rewakes_after_the_need_vanished() {
       [ "$(epoch_outcome "$dir")" = clean ] || fail "a host boundary after the need vanished must record outcome=clean, got: $(epoch_outcome "$dir")"
       continue
     fi
-    expect_code 2 "$status" "$case_name: a branch-outcome hand-back must rewake main after the need vanished"
-    assert_contains "$out" "supervision-host: branch-outcome: fixture" "$case_name: the rewake must carry the hand-back"
+    expect_code 2 "$status" "$case_name: an outcome hand-back must rewake main after the need vanished"
+    case "$case_name" in
+      relay) assert_contains "$out" "supervision-host: outcome 7 for demo [done]: fixture" "$case_name: the rewake must carry the outcome to relay" ;;
+      lookup) assert_contains "$out" "supervision-host: outcome lookup failed for turn receipt rows 7" "$case_name: the rewake must carry the lookup failure" ;;
+      *) assert_contains "$out" "supervision-host: branch-outcome: fixture" "$case_name: the rewake must carry the hand-back" ;;
+    esac
     [ "$(epoch_outcome "$dir")" = rewake ] || fail "$case_name: the hand-back must record outcome=rewake, got: $(epoch_outcome "$dir")"
   done
-  pass "auto-arm: a branch-outcome hand-back rewakes main after its turn ended the need, and nothing else does"
+  pass "auto-arm: an outcome hand-back rewakes main after its turn ended the need, and nothing else does"
 }
 
 # Main already drained and acknowledged the wake, so the rewake is refused on a

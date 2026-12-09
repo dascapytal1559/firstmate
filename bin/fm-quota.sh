@@ -38,10 +38,11 @@
 #   FM_QUOTA_MAX_AGE seconds (default 600, two missed T3 refreshes), one
 #   `bin/fm-t3-mcp.mjs usage-refresh --max-age <that> --instance <id>...`
 #   (the T3 fork's t3_usage_limits_refresh, which reads even while the Mac
-#   is locked) names every such instance, bounded by
-#   FM_QUOTA_REFRESH_SECONDS (default 17: T3 waits up to 15 s for a slow
-#   read to land, and sizing bounds the whole read at 20),
-#   and the readings are then read again. A fresh reading asks nothing.
+#   is locked) names every such instance of the providers asked about (a
+#   run's --provider, else every provider), bounded by REFRESH_SECONDS (3,
+#   so the shortest caller's whole read, lane capacity's 5 s, still has room
+#   for its answer; a slower read T3 saves for the next call), and the
+#   readings are then read again. A fresh reading asks nothing.
 #   Last known: a reading still older than that limit after the ask, up to
 #   a week old, stays in the snapshot with its real refreshedAt (state
 #   fresh, as quota-axi would otherwise call every figure unknown), and one
@@ -51,20 +52,26 @@
 #   waiting with its next try, or unavailable). A failed T3
 #   read keeps its last figures (unavailable probeFailed with windows), so
 #   it is aged like any reading.
-#   Rolled forward: a window whose reset has passed since T3 read it counts
-#   as a fresh window (0% used, its reset moved on by whole window lengths),
-#   with one `fm-quota: ... counted as a fresh window` line.
+#   Rolled forward: a window whose reset passed at most FM_QUOTA_MAX_AGE
+#   seconds ago counts as a fresh window (0% used, its reset moved on by
+#   whole window lengths), with one `fm-quota: ... counted as a fresh window`
+#   line; what was used since is then no more unknown than in a measured
+#   reading.
 #   Left out of the snapshot: a reading over a week old, one T3 marks
 #   unavailable for any other reason or with no windows, one with no
 #   windows, one from the future, one whose windows this script cannot map,
-#   and one with a window whose reset passed with no length to roll it by
-#   (or whose reset cannot be read). quota-axi refuses a whole provider's
+#   one with a window whose reset passed longer ago than FM_QUOTA_MAX_AGE
+#   (what was used since is unknown), and one with a window whose reset
+#   passed with no length to roll it by (or whose reset cannot be read).
+#   quota-axi refuses a whole provider's
 #   snapshot when any one of its readings holds such a window, so leaving
 #   out that reading alone keeps the provider's other accounts answering.
 #   An account with no other usable reading is then reported by quota-axi as
 #   `unavailable` with `not_in_snapshot` (an unknown, never a fresh figure),
 #   and one `fm-quota: <why>; reported unknown` line per reading on stderr
-#   says why. There is no fallback to a live vendor read: T3 is the only
+#   says why. Every note ends in `; reported unknown`, `; used as last known`
+#   or `; counted as a fresh window`, so a reader takes the one it needs by
+#   that ending. There is no fallback to a live vendor read: T3 is the only
 #   reader. quota-axi computes pace at its own clock, so a kept reading's
 #   figures are as far behind as its age; the attention line shows how far.
 #
@@ -105,7 +112,9 @@
 #
 # Running quota-axi: the arguments pass through unchanged, except that with
 # no --provider the providers T3 reads are named, so the many providers T3
-# does not read are not each reported as missing. `auth` (credential state,
+# does not read are not each reported as missing. With --provider (as
+# `--provider <p>[,<p>...]` or `--provider=<p>`), only those providers' readings
+# are read, noted, and asked for again. `auth` (credential state,
 # not limits) and --profile-only are refused: run quota-axi itself for those.
 # QUOTA_AXI_CLAUDE_PROFILES, QUOTA_AXI_CODEX_HOMES, QUOTA_AXI_CLAUDE_SWAP,
 # CLAUDE_CONFIG_DIR and CODEX_HOME are removed from quota-axi's environment,
@@ -153,18 +162,17 @@ usage() {
 }
 
 MAX_AGE=$(fm_quota_max_age) || die "FM_QUOTA_MAX_AGE must be a whole number of seconds above 0, up to a week"
-REFRESH_SECONDS=${FM_QUOTA_REFRESH_SECONDS:-17}
-case "$REFRESH_SECONDS" in ''|*[!0-9]*|0) die "FM_QUOTA_REFRESH_SECONDS must be a whole number of seconds above 0" ;; esac
+REFRESH_SECONDS=3
 NOW=${FM_QUOTA_NOW:-$(date +%s)}
 
 # The snapshot builder. Input: one object per reading, {instanceId, driver,
 # usageDriver, enabled, email, authStatus, usageLimits}. Arguments: $now, $maxAge,
 # $standing ({provider: instance}), $select (null, {instance}, or
-# {provider, instances}). Output: {snapshot, notes}.
+# {provider, instances}), $only (null, or the providers asked about). Output:
+# {snapshot, notes, refresh, providers}. Prepend FM_QUOTA_WEEKLY_JQ, whose
+# quota_epoch reads every time.
 # shellcheck disable=SC2016  # jq program text: its $names are jq variables.
 JQ_BUILD='
-  def ep: try (sub("\\.[0-9]+"; "") | sub("(?<z>[+-][0-9]{2}):(?<m>[0-9]{2})$"; "\(.z)\(.m)")
-    | if test("Z$") then fromdateiso8601 else strptime("%Y-%m-%dT%H:%M:%S%z") | mktime end) catch null;
   def age($s): if $s < 120 then "\($s)s" elif $s < 7200 then "\($s / 60 | floor)m"
     elif $s < 172800 then "\($s / 3600 | floor)h" else "\($s / 86400 | floor)d" end;
   def providerOf: {claudeAgent: "claude", codex: "codex", antigravity: "agy", grok: "grok"}[.usageDriver // .driver // ""];
@@ -219,12 +227,15 @@ JQ_BUILD='
       .out += [if $n == 0 then $w else $w + {id: "\($w.id)_\($n + 1)"} end]) | .out;
 
   # A window whose reset has passed has refilled since T3 read it: counted as
-  # a fresh window (none used, its reset rolled on by whole lengths), or, with
-  # no length to roll by, marked passed; an unreadable reset is marked too.
+  # a fresh window (none used, its reset rolled on by whole lengths) when the
+  # reset is at most $maxAge ago, else marked stale (what was used since is
+  # unknown), or, with no length to roll by, marked passed; an unreadable
+  # reset is marked too.
   def roll:
-    if .resetsAt == null then . else (.resetsAt | ep) as $t |
+    if .resetsAt == null then . else (.resetsAt | quota_epoch) as $t |
       if $t == null then . + {unreadable: true}
       elif $t > $now then .
+      elif $now - $t > $maxAge then . + {stale: ($now - $t)}
       elif (.windowSeconds | type) == "number" and .windowSeconds > 0 then
         (((($now - $t) / .windowSeconds) | floor) + 1) as $k |
         . + {percentUsed: 0, percentRemaining: 100, resetsAt: ($t + $k * .windowSeconds | todate), rolled: true}
@@ -240,16 +251,17 @@ JQ_BUILD='
     end;
 
   [ .[] | . as $r | ($r | providerOf) as $p | select($p != null and $r.enabled != false)
-    | ($r.usageLimits.checkedAt // "" | ep) as $at
+    | ($r.usageLimits.checkedAt | quota_epoch) as $at
     | ($r.usageLimits.windows // []) as $raw
     | ($r.usageLimits.unavailable // null) as $gone
     | (if $p == "codex" then ($raw | mapWindows($p) | if any(. == null) then null else numberRepeats end)
        else ($raw | mapWindows($p) | map(select(. != null))) end | if . == null then null else map(roll) end) as $windows
     | ([($windows // [])[] | select(.unreadable)] | first) as $unreadable
+    | ([($windows // [])[] | select(.stale)] | first) as $stale
     | ([($windows // [])[] | select(.passed)] | first) as $passed
     | {instance: $r.instanceId, provider: $p, account: "\($p)\t\($r.email // ("instance:" + $r.instanceId))",
        at: $at, checkedAt: $r.usageLimits.checkedAt,
-       windows: (if $windows == null then null else [$windows[] | del(.rolled, .unreadable, .passed)] end),
+       windows: (if $windows == null then null else [$windows[] | del(.rolled, .unreadable, .stale, .passed)] end),
        rolled: [($windows // [])[] | select(.rolled) | .id],
        lastKnown: ($at != null and $now - $at > $maxAge),
        age: (if $at == null then null else $now - $at end),
@@ -271,12 +283,14 @@ JQ_BUILD='
              elif $windows == null then "T3 reading has a \($p) window quota-axi has no name for"
              elif ($windows | length) == 0 then "T3 reading has no \($p) window quota-axi reads"
              elif $unreadable != null then "T3 reading has an unreadable \($unreadable.id) reset time (\($unreadable.resetsAt))"
+             elif $stale != null then "T3 reading predates its \($stale.id) reset at \($stale.resetsAt), \(age($stale.stale)) ago, over the \(age($maxAge)) limit, so what was used since is unknown"
              elif $passed != null then "T3 reading predates its \($passed.id) reset at \($passed.resetsAt), and that window has no length to count a fresh one by"
              else null end)} ] as $all |
 
   ( if $select == null then $all
     elif $select.instance then [$all[] | select(.instance == $select.instance)]
-    else [$all[] | select(.provider == $select.provider and (.instance | IN($select.instances[])))] end ) as $chosen |
+    else [$all[] | select(.provider == $select.provider and (.instance | IN($select.instances[])))] end
+    | if $only == null then . else map(select(.provider | IN($only[]))) end ) as $chosen |
 
   # The freshest usable reading answers an account, so a measured one always
   # wins over a last-known one.
@@ -323,7 +337,7 @@ t3_home_checked() {
   [ -n "$token_env" ] || return 0
   home_env=$(tr -d '[:space:]' < "$1/userdata/environment-id" 2>/dev/null) || home_env=
   [ "$home_env" = "$token_env" ] && return 0
-  printf 'fm-quota: T3 data at %s belongs to %s T3 environment, not the signed-in server %s; no readings used\n' \
+  printf 'fm-quota: T3 data at %s belongs to %s T3 environment, not the signed-in server %s, so no reading is used; reported unknown\n' \
     "$1" "${home_env:-an unknown}" "$token_env" >&2
   return 1
 }
@@ -350,6 +364,7 @@ login_instances() {  # <t3-home> <provider> <root>
 
 # build <t3-home> <select-json> <refresh-json>: prints the builder result
 # JSON; <refresh-json> is refresh_readings' answer, or null before any ask.
+# ONLY is the providers asked about, or null.
 build() {
   local t3_home=$1 select=$2 refresh=$3 standing p line harness instance files=()
   standing='{}'
@@ -379,7 +394,8 @@ build() {
     [ "${#files[@]}" -eq 0 ] || jq -c '{instanceId, driver, usageDriver, enabled, email: .auth.email, authStatus: .auth.status, usageLimits}
       | select(.instanceId | type == "string")' "${files[@]}" 2>/dev/null
   } | jq -cs --argjson now "$NOW" --argjson maxAge "$MAX_AGE" --argjson lastKnownMax "$FM_QUOTA_LAST_KNOWN_SECONDS" \
-      --argjson standing "$standing" --argjson select "$select" --argjson refresh "$refresh" "$JQ_BUILD"
+      --argjson standing "$standing" --argjson select "$select" --argjson refresh "$refresh" --argjson only "$ONLY" \
+      "$FM_QUOTA_WEEKLY_JQ$JQ_BUILD"
 }
 
 # refresh_readings <instance>...: asks T3 once, bounded by REFRESH_SECONDS,
@@ -433,6 +449,17 @@ while [ "$#" -gt 0 ]; do
 done
 [ -z "$INSTANCE" ] || [ -z "$LOGIN" ] || die "--instance and --login select one account each; give one"
 case "$INSTANCE" in *[!A-Za-z0-9_-]*) die "--instance takes a T3 instance id" ;; esac
+
+ONLY=null
+if [ "$MODE" = run ]; then
+  only='' prev=''
+  for arg in "$@"; do
+    [ "$prev" != --provider ] || only="$only,$arg"
+    case "$arg" in --provider=*) only="$only,${arg#--provider=}" ;; esac
+    prev=$arg
+  done
+  [ -z "$only" ] || ONLY=$(jq -cn --arg p "$only" '$p | split(",") | map(select(. != ""))')
+fi
 
 T3_HOME=$(fm_claude_login_default_t3_home "$T3_HOME_SETTING" "$CONFIG")
 SELECT=null

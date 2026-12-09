@@ -290,6 +290,47 @@ printf '%s\n' \"\${FM_HOME-unset}\"") \
   pass "ship, scout, and secondmate launches export FM_HOME into the pane and launch environment, overriding any inherited value"
 }
 
+# The kill guard's zsh startup folder is for workers only (docs/kill-guard.md):
+# under an enabled allowlist a ship keeps the ZDOTDIR its pane export set, and
+# a secondmate's cleared launch environment must not revive the pane's own.
+test_kill_guard_zdotdir_floor_is_for_workers_only() {
+  local kind rec id sm out status seen want preamble launch user_zdotdir="$TMP_ROOT/user-zdotdir"
+  for kind in ship secondmate; do
+    id="zdot-$kind-a1"
+    rec=$(make_case "zdot-$kind" codex "$id")
+    read_case "$rec"
+    : > "$HOME_DIR/config/launch-env-allowlist"
+    case "$kind" in
+    ship)
+      want="/tmp/fm-$id/zdotdir"
+      out=$(run_case_spawn "$id" "$PROJ_DIR" --mode no-mistakes --yolo off)
+      ;;
+    secondmate)
+      want=unset
+      sm="$CASE_DIR/secondmate-home"
+      mkdir -p "$sm/bin" "$sm/data"
+      printf '# Firstmate\n' > "$sm/AGENTS.md"
+      printf '%s\n' "$id" > "$sm/.fm-secondmate-home"
+      printf 'charter for %s\n' "$id" > "$sm/data/charter.md"
+      printf '%s\n' 'projects/' 'state/' 'data/' 'config/' '.no-mistakes/' > "$sm/.gitignore"
+      git -C "$sm" init -q -b main
+      out=$(run_case_spawn "$id" "$sm" --secondmate)
+      ;;
+    esac
+    status=$?
+    expect_code 0 "$status" "$kind spawn under an allowlist should succeed: $out"
+    install_env_probe "$FAKEBIN_DIR" codex ZDOTDIR
+    preamble=$(grep '^export ' "$PANE_LOG")
+    launch=$(cat "$LAUNCH_LOG")
+    seen=$(env -i HOME="$TMP_ROOT/pane-home" PATH="$FAKEBIN_DIR:$PATH" TERM=xterm \
+      TMUX=synthetic-pane ZDOTDIR="$user_zdotdir" \
+      /bin/sh -c "$preamble
+$launch") || fail "$kind: the emitted launch failed to run"
+    assert_equals "$want" "$seen" "a $kind agent under an enabled allowlist must start with ZDOTDIR $want"
+  done
+  pass "only a ship or scout launch carries ZDOTDIR through the cleared allowlist environment"
+}
+
 # --- relaunch ---------------------------------------------------------------
 #
 # bin/fm-control.sh relaunch stops the agent and rebuilds the launch through
@@ -495,5 +536,6 @@ test_launch_command_carries_the_switch_without_the_pane_export
 test_secondmate_launch
 test_launch_exports_task_inbox
 test_launch_exports_active_home
+test_kill_guard_zdotdir_floor_is_for_workers_only
 test_relaunch_rebuilds_the_switch
 test_raw_compound_launch_command_carries_the_switch

@@ -642,6 +642,7 @@ jq -e --slurpfile rules "$RULES" '
 # ---- quota evidence: one fm-quota.sh --full --json snapshot, skipped entirely under the
 # ---- shared-quota opt-out (a stub keeps the slurpfile contract intact) ---------
 SQ=false
+QUOTA_NOW=$(date +%s)
 SHARED_QUOTA=$(jq -r '.shared_quota // false' "$RULES" 2>/dev/null) || SHARED_QUOTA=false
 if [ "$SHARED_QUOTA" = true ]; then
   printf '{"providers":[]}\n' > "$QUOTA"
@@ -657,7 +658,7 @@ MARKS='[]'
 [ "$SQ" = true ] || MARKS=$(fm_planned_resets_json "$CONFIG") || :
 QUOTA_MAX_AGE=$(fm_quota_max_age) || QUOTA_MAX_AGE=600
 RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg none_criterion "$DEFAULT_WHEN" --argjson pmap "$PMAP" --argjson sq "$SQ" \
-  --argjson now "$(date +%s)" --argjson maxAge "$QUOTA_MAX_AGE" \
+  --argjson now "$QUOTA_NOW" --argjson maxAge "$QUOTA_MAX_AGE" \
   --argjson marks "${MARKS:-[]}" --slurpfile resp "$RESP_FILE" --slurpfile rules "$RULES" --slurpfile quota "$QUOTA" "$FM_QUOTA_ROW_JQ$FM_QUOTA_WEEKLY_JQ"'
   ($resp[0]) as $r | ($rules[0]) as $cfg | ($quota[0]) as $q | ($r.answers.rule) as $a |
   def profiles($v): if ($v | type) == "array" then $v elif ($v | type) == "object" then [$v] else [] end;

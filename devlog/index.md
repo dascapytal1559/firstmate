@@ -3343,7 +3343,7 @@ A Chrome extension, loaded by hand into his own profile, keeps the group titled 
 The choices made:
 
 - The extension asks for tabs and tab groups only, plus access to the feed's own local address; it cannot read pages, and only another extension, never a web page, can read the feed.
-- It opens every board in the background and never focuses a window or changes the tab he is on.
+- It opens every board in the background and never focuses a window or brings a tab to the front itself; only closing an ended board he is looking at lets Chrome show its neighbour.
 - It adopts the group he titles "Boards", or makes one when none is open, and closes a board's page in that group only once the board has ended; his other tabs and groups are never touched.
 - The feed is woken by the records changing, not on a timer, and says nothing when nothing changed; a short keep-alive message every 20 seconds is what lets Chrome keep the extension listening.
 
@@ -3368,16 +3368,16 @@ This is the first stage, the fix for that night's fault, built on both sides at 
 
 What changed in FirstMate:
 
-- Every quota read checks its saved figures first, and when any it needs are older than ten minutes, asks T3 once to read those accounts again, waiting at most 17 seconds, inside sizing's 20-second read.
+- Every quota read checks its saved figures first, and when any it needs are older than ten minutes, asks T3 once to read those accounts again, for the providers it was asked about only, waiting at most 3 seconds so the shortest caller's limit still has room for its answer.
 - A figure T3 still cannot refresh is no longer thrown away: up to a week old it is kept as "last known", used for ranking and for the fit check, ranked below every account with fresh figures, and flagged with its age and the reason in the sizing line, the decision and the sizing record.
-- A window whose reset has passed since T3 last read it now counts as a fresh window instead of making the whole reading unusable.
+- A window whose reset passed at most ten minutes ago now counts as a fresh window instead of making the whole reading unusable; one that reset longer ago is unknown, since what was used since cannot be told.
 - The review-run launcher's separate pass on week-old figures is gone, since every read now does what it did.
 - Dispatch intake and the per-account quota rows also rank last-known figures below fresh ones and say so.
 
 The choices made:
 
 - The trust level is worked out from the reading's own time, which quota-axi passes through unchanged, so every picker reads it the same way from one shared definition rather than from the quota script's notes.
-- A fresh reading whose window reset a few minutes ago is now rolled forward too, not dropped, so a reset never makes an account unknown.
+- A fresh reading whose window reset a few minutes ago is now rolled forward too, not dropped, so a recent reset never makes an account unknown.
 - A figure over a week old is still unknown, as he chose.
 
 The evidence: the quota script's suite covers an old reading asking T3 once, a fresh one asking nothing, T3 unreachable or without the tool leaving a last-known figure with its age, a reading past its reset rolled forward, and nothing over a week old used; the sizing suite replays the 7 December start on 11-minute-old figures and now picks the account with the highest weekly score, with a measured account ranked above last-known ones; the T3 client, intake and per-account quota suites cover the new call and the flag.

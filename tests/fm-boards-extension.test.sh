@@ -29,7 +29,7 @@ run_scenario() {  # <name> <json>
 test_makes_group_in_background() {
   local out
   out=$(run_scenario make "{\"tabs\":[{\"url\":\"https://mine.test/\",\"active\":true}],
-    \"steps\":[{\"boards\":[\"$A\",\"$B\"],\"origins\":[\"$O\"]}]}")
+    \"steps\":[{\"boards\":[\"$A\",\"$B\"],\"origin\":\"$O\"}]}")
   [ "$out" = "{\"tabs\":[\"*-:https://mine.test/\",\"Boards:$O/session/$A\",\"Boards:$O/session/$B\"],\"focused\":false,\"creates\":[\"create active=false\",\"create active=false\"]}" ] \
     || fail "unexpected result: $out"
   pass "with no Boards group it makes one and opens each board in the background"
@@ -42,20 +42,21 @@ test_adopts_his_group_and_closes_only_retired_boards() {
       {\"url\":\"https://his-own.test/\",\"group\":\"Boards\"},
       {\"url\":\"$O/session/$B\",\"group\":\"Boards\"},
       {\"url\":\"https://elsewhere.test/session/$B\",\"group\":\"Boards\"},
+      {\"url\":\"$O/session/$B?view=1\",\"group\":\"Boards\"},
       {\"url\":\"$O/session/$B\",\"group\":\"Other\"},
       {\"url\":\"$O/session/$B\"}],
-    \"steps\":[{\"boards\":[\"$A\"],\"origins\":[\"$O\"]},{\"boards\":[\"$A\"],\"origins\":[\"$O\"]}]}")
-  expected="{\"tabs\":[\"*-:https://mine.test/\",\"Boards:https://his-own.test/\",\"Boards:https://elsewhere.test/session/$B\",\"Boards:$O/session/$A\",\"Other:$O/session/$B\",\"-:$O/session/$B\"],\"focused\":false,\"creates\":[\"create active=false\"]}"
+    \"steps\":[{\"boards\":[\"$A\"],\"origin\":\"$O\"},{\"boards\":[\"$A\"],\"origin\":\"$O\"}]}")
+  expected="{\"tabs\":[\"*-:https://mine.test/\",\"Boards:https://his-own.test/\",\"Boards:$O/session/$B?view=1\",\"Boards:$O/session/$A\",\"Other:$O/session/$B\",\"-:$O/session/$B\"],\"focused\":false,\"creates\":[\"create active=false\"]}"
   [ "$(sed -n 1p <<<"$out")" = "$expected" ] || fail "first push: $(sed -n 1p <<<"$out")
 expected: $expected"
   [ "$(sed -n 2p <<<"$out")" = "${expected%\"creates\"*}\"creates\":[]}" ] || fail "a repeated push changed something: $(sed -n 2p <<<"$out")"
-  pass "it adopts his Boards group, closes only retired board pages in it, and repeats nothing"
+  pass "it adopts his Boards group, closes only retired board pages in it (on any board server), and repeats nothing"
 }
 
 test_waits_for_a_board_then_adopts_a_group_he_titles() {
   local out
   out=$(run_scenario titled "{\"tabs\":[{\"url\":\"https://mine.test/\",\"active\":true},{\"url\":\"https://his-own.test/\"}],
-    \"steps\":[{\"boards\":[],\"origins\":[\"$O\"]},{\"userGroup\":\"Boards\",\"url\":\"https://his-own.test/\"},{\"boards\":[\"$C\"],\"origins\":[\"$O\"]}]}")
+    \"steps\":[{\"boards\":[],\"origin\":\"$O\"},{\"userGroup\":\"Boards\",\"url\":\"https://his-own.test/\"},{\"boards\":[\"$C\"],\"origin\":\"$O\"}]}")
   [ "$(sed -n 1p <<<"$out")" = '{"tabs":["*-:https://mine.test/","-:https://his-own.test/"],"focused":false,"creates":[]}' ] \
     || fail "an empty list made a group: $(sed -n 1p <<<"$out")"
   [ "$(sed -n 3p <<<"$out")" = "{\"tabs\":[\"*-:https://mine.test/\",\"Boards:https://his-own.test/\",\"Boards:$O/session/$C\"],\"focused\":false,\"creates\":[\"create active=false\"]}" ] \

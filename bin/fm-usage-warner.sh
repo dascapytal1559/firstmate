@@ -200,7 +200,7 @@ usage_warner_read() {
   }
   json=$(fm_run_timed "$READ_TIMEOUT_SECS" "$SCRIPT_DIR/fm-quota.sh" --provider "$PROVIDER" --json --full 2>"$note")
   rc=$?
-  note=$(sed -n 's/^fm-quota: //p' "$note" | head -1; rm -f "$note")
+  note=$(sed -n 's/^fm-quota: \(.*reported unknown\)$/\1/p' "$note" | head -1; rm -f "$note")
   if [ "$rc" -eq 124 ]; then
     printf 'quota-axi read did not finish within the %ss budget\n' "$READ_TIMEOUT_SECS"
     return 1

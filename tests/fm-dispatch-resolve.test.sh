@@ -1755,7 +1755,8 @@ mkdir -p "$HOME_DIR/config"
 printf 'claude=claudeX\n' > "$HOME_DIR/config/t3code-instances"
 printf 'claudeX reset=2026-12-09T02:00:00Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-07T04:00:00Z words=use it before the reset\n' > "$HOME_DIR/config/claude-planned-resets"
 write_response "$RESPONSE" default 0.88
-TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$PLANNED" run code out err "$BRIEF"
+# The mark is read on 8 Dec, inside the week it was set for.
+FM_PLANNED_RESET_NOW=$(jq -nr '"2026-12-08T00:00:00Z" | fromdateiso8601') TYPESAFE_API_KEY=$KEY QUOTA_AXI_FIXTURE="$PLANNED" run code out err "$BRIEF"
 rm -f "$HOME_DIR/config/t3code-instances" "$HOME_DIR/config/claude-planned-resets"
 assert_contains "$out" 'candidate: claude:opus  provider=claude  scope=all_models  remaining=79%  weeklyScore=5.6683  runway=projected_exhaustion  inflated=planned-reset  -> eligible' "the marked account counts an extra week (179 / 50 x 1.58), its remaining figure real"
 assert_contains "$out" 'candidate: cursor:cursor-grok-4.6-high  provider=cursor  scope=all_models  remaining=91%  weeklyScore=1.755  runway=through_reset  -> eligible' "another provider is never inflated"

@@ -25,10 +25,10 @@
 # plus the agent instruction files, not every script and library the startup
 # path reaches; those bytes are code/instruction size, not LLM prompt cost.
 #
-# A secondmate home is never notified about the primary-owned
-# data/captain-shared.md it cannot edit: the owner suppresses the budget overrun
-# it causes alone, and this check suppresses its per-file growth there while
-# still recording the observation.
+# A secondmate home is never notified about the primary-owned files it cannot
+# edit, data/captain-shared.md and the shared preference files: the owner
+# suppresses the budget overrun they cause alone, and this check suppresses
+# their per-file growth there while still recording the observation.
 #
 # Growth is measured against a retained per-file baseline rather than only
 # against the previous evaluation, so accumulation that stays under one day's
@@ -98,7 +98,11 @@ ORPHAN_GRACE=3600
 ORPHAN_SWEEP_LIMIT=64
 PRIMARY_OWNED_MEMORY=
 if [ -e "$FM_HOME/.fm-secondmate-home" ] || [ -L "$FM_HOME/.fm-secondmate-home" ]; then
-  PRIMARY_OWNED_MEMORY=data/captain-shared.md
+  PRIMARY_OWNED_MEMORY=" data/captain-shared.md"
+  for preference in $FM_STARTUP_MEMORY_PREFERENCES; do
+    PRIMARY_OWNED_MEMORY="$PRIMARY_OWNED_MEMORY preferences/$preference.md"
+  done
+  PRIMARY_OWNED_MEMORY="$PRIMARY_OWNED_MEMORY "
 fi
 
 file_size() {
@@ -184,8 +188,10 @@ stat_surface() {  # <kind> <display-path> <absolute-path> <absence-ok>
         tokens=$(fm_startup_memory_estimated_tokens_for_bytes "$delta") || tokens=0
         if [ "$tokens" -ge "$TOKEN_THRESHOLD" ]; then
           baseline=$bytes
-          [ "$display" = "$PRIMARY_OWNED_MEMORY" ] \
-            || append_finding "$kind growth $display +${tokens} estimated_tokens (+${delta} bytes, total ${bytes} bytes)"
+          case "$PRIMARY_OWNED_MEMORY" in
+            *" $display "*) ;;
+            *) append_finding "$kind growth $display +${tokens} estimated_tokens (+${delta} bytes, total ${bytes} bytes)" ;;
+          esac
         fi
         ;;
       tracked)
@@ -259,7 +265,7 @@ evaluate_budget() {
     *) valid=no ;;
   esac
   case "$exception" in
-    ''|primary-owned-shared-file-alone-exceeds-budget) ;;
+    ''|primary-owned-shared-files-alone-exceed-budget) ;;
     *) valid=no ;;
   esac
   if [ "$valid" = no ]; then

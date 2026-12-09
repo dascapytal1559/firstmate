@@ -2673,6 +2673,25 @@ test_codex_local_only_done_reads_done() {
   pass "a proven Codex local-only done reads done and records nothing"
 }
 
+# A landed Codex local-only lane reads done and landed, the same as any other
+# harness's landed ready report.
+test_codex_landed_local_only_done_says_it_landed() {
+  reset_fakes
+  local d sha out
+  d=$(codex_local_only_case codex-landed codexlanded codex 'done [switch-ons=none]: ready in branch fm/codexlanded at __HEAD__')
+  sha=$(git -C "$d/wt" rev-parse HEAD)
+  out=$(run_crew_state "$d" codexlanded)
+  assert_contains "$out" "state: done" "a proven Codex local-only done must read done"
+  assert_not_contains "$out" "landed: waiting for cleanup" "an unlanded Codex ready report must not read landed"
+  printf 'landed_head=%s\n' "$sha" >> "$d/state/codexlanded.meta"
+  out=$(run_crew_state "$d" codexlanded)
+  assert_contains "$out" "state: done" "a landed Codex ready report must read done"
+  assert_contains "$out" "harness state unavailable (unknown codex-unverified)" \
+    "the Codex pane must still be named unverified"
+  assert_contains "$out" "landed: waiting for cleanup" "a landed Codex ready report must say it landed"
+  pass "a landed Codex local-only ready report reads done and landed"
+}
+
 # Switch off (the default): a proven Codex done keeps the unknown pane reading
 # and latches nothing, exactly as before the opt-in existed.
 test_codex_done_without_switch_stays_unknown() {
@@ -7175,6 +7194,7 @@ test_coarse_run_does_not_probe_other_branch_ci_log_for_ready_status
 test_other_branch_run_ignored
 test_unpushed_ship_done_is_blocked
 test_codex_local_only_done_reads_done
+test_codex_landed_local_only_done_says_it_landed
 test_codex_done_without_switch_stays_unknown
 test_codex_unfinished_records_no_head
 test_codex_unproven_done_stays_unknown

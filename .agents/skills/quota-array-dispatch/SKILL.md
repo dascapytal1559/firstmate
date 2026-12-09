@@ -169,6 +169,7 @@ A higher known scalar is better: it grows with the allowance left for the time l
 Rank only from comparable known scalars.
 Never treat an absent, `unknown`, or unmeasurable weekly score as zero or as healthy; `0` means nothing is left, a different claim from unknown.
 An untouched week is measured, about 1.
+A week that has not started yet (no reset) is a full allowance and leaves the score to the scope's other weeks.
 An unknown weekly score keeps the candidate eligible with disclosed uncertainty.
 Prefer known viable evidence when otherwise comparable.
 After the permitted TOON-to-JSON fallback, escalate to Firstmate instead of routing if no candidate can be ranked or runway uncertainty prevents proving the feasibility floor for any candidate that could be selected.

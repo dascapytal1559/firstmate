@@ -11,9 +11,11 @@
 // byte of the command.
 //
 // Refused, wherever the command runs it (top level, a subshell, a brace group,
-// a command substitution, a `bash -c` / `sh -c` / `zsh -c` payload, an eval or
-// trap action, a command given to ssh, or behind env, exec, command, builtin, sudo, nohup, timeout,
-// nice, caffeinate, time, stdbuf, setsid, xargs, or find -exec):
+// a command substitution, a `bash -c` / `sh -c` / `zsh -c` payload, a shell's
+// here-document or here-string, an eval or trap action, a command given to
+// ssh, flock, script or watch, or behind env, exec, command, builtin, sudo,
+// nohup, timeout, nice, caffeinate, time, stdbuf, setsid, coproc, arch,
+// ionice, taskpolicy, xargs, or find -exec):
 //   by-name       pkill or killall in any form, path-qualified included
 //   piped         kill run by xargs, parallel or find -exec: its targets come
 //                 from a pipe or a search
@@ -29,9 +31,13 @@
 //   unreadable    a kill target that is neither a number, a job spec, nor one
 //                 plain variable ($pid, "${pid}", $!, $$, ${pids[@]}): another
 //                 expansion, or a word such as the `{}` xargs fills in
+//   stdin         a shell that reads its program from a pipe, a file or the
+//                 terminal, which this check cannot see, in a command that
+//                 mentions kill
 // Allowed: kill [-SIGNAL | -s SIGNAL | -n NUMBER] <pid>... with literal pids
 // of 2 or more, job specs (%1), plain variables, $(jobs -p) and
-// $(cat <file>); kill -l and kill -L; kill with no target (a usage error).
+// $(cat <file>) (the file a literal path or one plain variable); kill -l and
+// kill -L; kill with no target (a usage error).
 //
 // Usage: node fm-kill-command-policy.mjs --command '<cmd>'
 // Prints `allow`, or `deny<TAB><code><TAB><what>` for the first refusal, where
@@ -55,7 +61,20 @@ const RUNNERS = {
   setsid: new Set([]),
   doas: new Set(["u", "C"]),
   builtin: new Set([]),
+  coproc: new Set([]),
+  arch: new Set(["e", "d", "-arch"]),
+  ionice: new Set(["c", "n", "p", "P", "u"]),
+  taskpolicy: new Set(["c", "d", "g", "t", "l", "p"]),
 };
+// Runners that run a command after one operand of their own (flock's lock
+// file, script's typescript file), or run the string given to their -c.
+const OPERAND_RUNNERS = {
+  flock: new Set(["w", "E"]),
+  script: new Set(["F", "t", "T", "I", "O", "B", "E", "m"]),
+};
+// Shell options that take a separate argument: every o or O in a cluster
+// (-euo pipefail, +O extglob) and these long ones.
+const SHELL_ARGUMENT_OPTIONS = new Set(["--rcfile", "--init-file"]);
 // Runners whose command receives operands from a pipe or a search.
 const FEEDERS = {
   xargs: new Set(["E", "I", "J", "L", "n", "P", "R", "S", "s", "a", "d", "e", "i", "l"]),
@@ -76,6 +95,7 @@ const DESCRIPTIONS = {
   broadcast: (target) => `kill ${target} signals a whole process group, every process, or launchd, not one process`,
   found: (finder) => `this command searches for processes (${finder}) and kills a pid held in a variable`,
   unreadable: (target) => `kill's target ${target} is not a pid, a job, or one variable holding a recorded pid`,
+  stdin: (shell) => `${shell} reads its commands from a pipe, a file or the terminal, which this check cannot read`,
 };
 
 function basename(value) {
@@ -102,9 +122,9 @@ function afterOptions(words, start, takesArgument) {
       continue;
     }
     const last = value[value.length - 1];
-    // A long-option-like word or a cluster ending in an argument-taking letter
-    // with no attached value consumes the next word.
-    index += value.length === 2 && takesArgument.has(last) ? 2 : 1;
+    // A listed whole option, or a cluster ending in an argument-taking letter
+    // with no attached value, consumes the next word.
+    index += takesArgument.has(value) || (value.length === 2 && takesArgument.has(last)) ? 2 : 1;
   }
   return -1;
 }
@@ -123,6 +143,50 @@ function queriesCommand(words, from, to) {
     else if (!word.value.startsWith("-")) afterCommand = false;
   }
   return query;
+}
+
+// How a shell gets its program: the word after -c ({ payload }), or standard
+// input ({ stdin: true }) when -s is given or no script operand follows its
+// options; otherwise it runs a script file ({}).
+function shellProgram(args) {
+  let command = false;
+  let stdin = false;
+  let at = 0;
+  for (; at < args.length; at += 1) {
+    const value = args[at].value;
+    if (value === "--" || value === "-") {
+      at += 1;
+      break;
+    }
+    if (SHELL_ARGUMENT_OPTIONS.has(value)) {
+      at += 1;
+      continue;
+    }
+    if (value.startsWith("--")) continue;
+    if (!/^[-+]./.test(value)) break;
+    const letters = value.slice(1);
+    if (value[0] === "-" && letters.includes("c")) command = true;
+    if (value[0] === "-" && letters.includes("s")) stdin = true;
+    at += [...letters].filter((letter) => letter === "o" || letter === "O").length;
+  }
+  if (command) return at < args.length ? { payload: args[at].value } : {};
+  return stdin || at >= args.length ? { stdin: true } : {};
+}
+
+// The program a node's standard input carries when the command text holds it
+// (the last input redirection is a here-document or a literal here-string), or
+// null when it comes from a pipe, a file or the terminal.
+function stdinProgram(tokens) {
+  let program = null;
+  tokens.forEach((token, at) => {
+    if (token.type !== "redir" || token.fd !== 0) return;
+    if (typeof token.heredoc === "string") program = token.heredoc;
+    else if (token.value === "<<<") {
+      const word = tokens[at + 1];
+      program = word?.type === "word" && word.literal && word.subs.length === 0 ? word.value : null;
+    } else program = null;
+  });
+  return program;
 }
 
 // The command a node finally runs: its name, its argument words, the feeders
@@ -145,6 +209,33 @@ function resolveRun(tokens) {
     if (Object.hasOwn(RUNNERS, name)) {
       index = afterOptions(words, index + 1, RUNNERS[name]);
       continue;
+    }
+    if (Object.hasOwn(OPERAND_RUNNERS, name)) {
+      const isCommandOption = (word) => Boolean(word) && (/^-[A-Za-z]*c$/.test(word.value) || word.value === "--command");
+      let at = index + 1;
+      while (at < words.length && words[at].value.startsWith("-") && words[at].value !== "-" && !isCommandOption(words[at])) {
+        if (words[at].value === "--") {
+          at += 1;
+          break;
+        }
+        const value = words[at].value;
+        at += value.length === 2 && OPERAND_RUNNERS[name].has(value[1]) ? 2 : 1;
+      }
+      const option = isCommandOption(words[at]) ? at : isCommandOption(words[at + 1]) ? at + 1 : -1;
+      if (option !== -1) {
+        if (words[option + 1]) payloads.push(words[option + 1].value);
+        index = -1;
+        break;
+      }
+      index = at + 1;
+      continue;
+    }
+    if (name === "watch") {
+      // watch hands its operands, joined, to sh -c.
+      const at = afterOptions(words, index + 1, new Set(["n"]));
+      if (at !== -1) payloads.push(words.slice(at).map((word) => word.value).join(" "));
+      index = -1;
+      break;
     }
     if (Object.hasOwn(FEEDERS, name)) {
       feeders.push(name);
@@ -174,12 +265,14 @@ function resolveRun(tokens) {
   if (index < 0 || index >= words.length) return { name: "", args: [], feeders, payloads };
   const name = basename(words[index].value);
   const args = words.slice(index + 1);
+  let stdin = false;
   if (SHELLS.has(name)) {
-    for (let at = 0; at < args.length && args[at].value.startsWith("-"); at += 1) {
-      if (/^-[A-Za-z]*c[A-Za-z]*$/.test(args[at].value)) {
-        if (args[at + 1]) payloads.push(args[at + 1].value);
-        break;
-      }
+    const program = shellProgram(args);
+    if (program.payload !== undefined) payloads.push(program.payload);
+    else if (program.stdin) {
+      const source = stdinProgram(tokens);
+      if (source === null) stdin = true;
+      else payloads.push(source);
     }
   }
   if (name === "ssh") {
@@ -191,7 +284,7 @@ function resolveRun(tokens) {
     const operands = name === "trap" ? args.slice(args[0].value === "--" ? 1 : 0, (args[0].value === "--" ? 1 : 0) + 1) : args;
     payloads.push(operands.map((word) => word.value).join(" "));
   }
-  return { name, args, feeders, payloads };
+  return { name, args, feeders, payloads, stdin };
 }
 
 function finderIn(run) {
@@ -213,8 +306,10 @@ function recordedSubstitution(content) {
   const { nodes } = splitProgram(lexed.tokens);
   if (nodes.length !== 1) return false;
   const words = nodes[0];
-  return words.length === 2 && words.every((token) => token.type === "word" && token.literal && token.subs.length === 0)
-    && basename(words[0].value) === "cat" && !words[1].value.startsWith("-");
+  const [program, file] = words;
+  return words.length === 2 && words.every((token) => token.type === "word" && token.subs.length === 0)
+    && program.literal && basename(program.value) === "cat"
+    && (file.literal ? !file.value.startsWith("-") : PLAIN_VARIABLE.test(file.value));
 }
 
 // The kill targets: the words after its signal and options. kill -l and -L
@@ -306,6 +401,7 @@ export function decide(command) {
   const context = { finder: runs.map(finderIn).find(Boolean) || "" };
   for (const run of runs) {
     if (NAME_KILLERS.has(run.name)) return { decision: "deny", code: "by-name", what: DESCRIPTIONS["by-name"](run.name) };
+    if (run.stdin) return { decision: "deny", code: "stdin", what: DESCRIPTIONS.stdin(run.name) };
     if (run.name === "kill") {
       const verdict = judgeKill(run, context);
       if (verdict) return { decision: "deny", code: verdict[0], what: verdict[1] };

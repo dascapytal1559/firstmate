@@ -40,6 +40,16 @@ by-name	eval 'pkill x'
 by-name	f() { pkill x; }
 by-name	xargs -n1 pkill
 by-name	ssh -p 22 nas 'pkill -f x'
+by-name	bash -o pipefail -c 'pkill x'
+by-name	bash -c -- 'pkill x'
+by-name	zsh +o nomatch -c 'pkill x'
+by-name	flock -w 5 /tmp/l -c 'pkill x'
+by-name	flock /tmp/l killall -c Chrome
+by-name	script -q /dev/null pkill x
+by-name	script -qc 'pkill x' /dev/null
+by-name	arch -arm64 pkill x
+by-name	arch -arch x86_64 pkill x
+by-name	taskpolicy -b pkill x
 substitution	kill $(pgrep -f foo)
 substitution	kill `pgrep foo`
 substitution	kill -9 $(lsof -ti :3000)
@@ -63,12 +73,23 @@ broadcast	builtin kill 0
 broadcast	command kill -9 0
 broadcast	nohup kill 0
 broadcast	trap 'kill 0' EXIT
+broadcast	bash -euo pipefail -c "kill -1"
+broadcast	bash --rcfile x -c 'kill 0'
+broadcast	flock /tmp/l kill -1
+broadcast	watch -n 1 'kill 0'
+broadcast	coproc kill 0
+broadcast	ionice -c3 kill 0
+broadcast	bash <<< 'kill 0'
 found	pid=$(pgrep x); kill "$pid"
 found	for p in $(pgrep x); do kill $p; done
 found	pgrep x | while read p; do kill "$p"; done
 found	ps aux | grep server; kill "$pid"
 unreadable	kill ${pid:-0}
 unreadable	kill node
+unreadable	bash -c 'kill "$1"' _ 1234
+stdin	echo 'kill -1' | sh
+stdin	bash < kill-servers.sh
+stdin	bash -s < kill-servers.sh
 allow	kill 1234
 allow	kill -9 1234 5678
 allow	kill -s TERM 1234
@@ -84,6 +105,10 @@ allow	kill -l
 allow	kill -l 9
 allow	kill $(jobs -p)
 allow	kill "$(cat /tmp/server.pid)"
+allow	kill "$(cat "$PIDFILE")"
+allow	bash -euo pipefail -c 'kill "$pid"'
+allow	flock /tmp/l kill 1234
+allow	bash <<< 'kill 1234'
 allow	ps -p "$pid" -o command= && kill "$pid"
 allow	kill -0 "$pid"
 allow	pgrep -fl chrome
@@ -132,6 +157,13 @@ test_payload_transport() {
   [ -z "$out" ] || fail "an allowed payload must print nothing: $out"
   out=$(printf '' | "$CHECK" 2>&1); rc=$?
   expect_code 0 "$rc" "an empty payload has nothing to check"
+  out=$(jq -cn --arg c $'ki\\\nll -9 -1' '{tool_name:"Bash",tool_input:{command:$c}}' | "$CHECK" 2>&1); rc=$?
+  expect_code 2 "$rc" "a line continuation inside kill, escaped in the JSON, must not hide it"
+  out=$(jq -cn --arg c $'bash <<\'EOF\'\nkill -1\nEOF' '{tool_input:{command:$c}}' | "$CHECK" 2>&1); rc=$?
+  expect_code 2 "$rc" "a here-document a shell runs must be read"
+  assert_contains "$out" "kill -1 signals a whole process group" "the refusal must name the broadcast in the here-document"
+  out=$(jq -cn --arg c $'bash <<\'EOF\'\nkill 1234\nEOF' '{tool_input:{command:$c}}' | "$CHECK" 2>&1); rc=$?
+  expect_code 0 "$rc" "an exact pid in a here-document must be allowed: $out"
   pass "kill guard: reads the Claude and Codex PreToolUse payload"
 }
 
@@ -158,6 +190,10 @@ test_unreadable_command_mentioning_kill_is_refused() {
   expect_code 2 "$rc" "without jq a payload mentioning kill must be refused"
   out=$(printf '%s' '{"tool_input":{"command":"ls"}}' | PATH="$nojq" "$CHECK" 2>&1); rc=$?
   expect_code 0 "$rc" "without jq a payload not mentioning kill is allowed"
+  out=$(printf '%s' '{"tool_input":{"command":"ki\\\nll -9 -1"}}' | PATH="$nojq" "$CHECK" 2>&1); rc=$?
+  expect_code 2 "$rc" "without jq an escaped line continuation must not hide kill"
+  out=$(printf '%s' '{"tool_input":{"command":"\u006bill -1"}}' | PATH="$nojq" "$CHECK" 2>&1); rc=$?
+  expect_code 2 "$rc" "without jq a unicode escape must not hide kill"
   pass "kill guard: a kill command it cannot read or check does not run; anything else passes"
 }
 
@@ -227,6 +263,24 @@ test_zsh_startup_folder_keeps_standins_first() {
   pass "kill guard: the zsh startup folder reads the user's files and keeps the stand-ins first in login and interactive shells"
 }
 
+# A user whose ~/.zshenv moves the rest of their zsh setup to ~/.config/zsh,
+# with no ZDOTDIR in the environment spawn ran in.
+test_zsh_startup_folder_follows_the_users_own_zdotdir() {
+  command -v zsh >/dev/null 2>&1 || { pass "zsh is not installed (skipped)"; return; }
+  local home="$TMP_ROOT/moved-home" dir="$TMP_ROOT/moved-zdotdir" bin="$ROOT/bin/fm-kill-guard" path out
+  make_user_zdotdir "$home/.config/zsh"
+  printf 'export ZDOTDIR=$HOME/.config/zsh\nexport FM_TEST_READ_zshenv=1\n' > "$home/.zshenv"
+  rm "$home/.config/zsh/.zshenv"
+  bash -c '. "$1"; fm_kill_guard_write_zdotdir "$2" "$3" "$4"' _ "$ROOT/bin/fm-kill-guard-lib.sh" "$dir" "$bin" "$home" \
+    || fail "writing the zsh startup folder failed"
+  path=$(bash -c '. "$1"; fm_kill_guard_path "$2" "$3"' _ "$ROOT/bin/fm-kill-guard-lib.sh" "$bin" "$PATH")
+  out=$(env -u FM_TEST_READ_zshenv HOME="$home" PATH="$path" ZDOTDIR="$dir" zsh -lic 'command -v pkill; echo "read=$FM_TEST_READ_zshenv$FM_TEST_READ_zprofile$FM_TEST_READ_zshrc$FM_TEST_READ_zlogin zdotdir=$ZDOTDIR"' 2>/dev/null)
+  assert_contains "$out" "$bin/pkill" "the stand-in must stay first"
+  assert_contains "$out" "read=1111 " "the user's .zshenv and the .zprofile, .zshrc and .zlogin of the folder it names must all be read"
+  assert_contains "$out" "zdotdir=$dir" "child shells must still start from the startup folder"
+  pass "kill guard: a ZDOTDIR the user's own .zshenv sets is where the rest of their startup files are read"
+}
+
 test_scripts_are_lint_clean() {
   local out
   command -v shellcheck >/dev/null 2>&1 || { pass "shellcheck not installed, skipping"; return; }
@@ -244,4 +298,5 @@ test_quoting_cannot_hide_kill
 test_standins_refuse
 test_path_value
 test_zsh_startup_folder_keeps_standins_first
+test_zsh_startup_folder_follows_the_users_own_zdotdir
 test_scripts_are_lint_clean

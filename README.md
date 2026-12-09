@@ -41,6 +41,7 @@ Outside T3 Code:
 - [No CI by default](FORK.md#no-ci-by-default): no-mistakes runs here do not wait for CI, and clones inherit that.
 - [Live review boards](FORK.md#live-review-boards): a worker's review board passes on each message the captain sends at once, and the worker says "got it" right away.
 - [Designed review boards](FORK.md#designed-review-boards): a worker's review board is designed for its own subject, in day and night and at phone width, from one short guide.
+- [Review boards in one tab group](FORK.md#review-boards-in-one-tab-group): the captain's open review boards stay in one Chrome tab group that syncs to his phone, opened in the background and closed once they end.
 - [Local midnight](FORK.md#local-midnight): a decision put off to a date returns at the start of that day where the captain is.
 - [Quick report list](FORK.md#quick-report-list): Bearings lists past reports in one pass, a fraction of a second instead of seconds on a home with a thousand reports.
 - [Reported landings](FORK.md#reported-landings): a `local-only` ready report names its commit and exactly that commit lands, stage after stage, with no stored record to go stale.
@@ -50,8 +51,9 @@ Outside T3 Code:
 - [Codex efforts](FORK.md#codex-efforts): a Codex model's efforts come from Codex's own catalog, not a model name.
 - [Fable quota floor](FORK.md#fable-quota-floor): a Fable worker never starts on a Claude account nearly out of its allowance.
 - [Sized worker starts](FORK.md#sized-worker-starts): each Claude worker is sized against every account's quota and starts where it fits, or waits for the soonest reset.
-- [Ranking by the week](FORK.md#ranking-by-the-week): accounts and models are ranked by how much of their weekly allowance is on track to go unused, never by an untouched 5-hour window.
+- [Ranking by the week](FORK.md#ranking-by-the-week): accounts and models are ranked by how much of their weekly allowance is on track to go unused, never by an untouched 5-hour window, with figures T3 could not read again ranked last.
 - [Supply-chain checks](FORK.md#supply-chain-checks): a new library gets a first look, dependencies are scanned nightly for advisories and malware, remote MCP servers are watched for changes, and every finding goes in one security log.
+- [Worker kill guard](FORK.md#worker-kill-guard): a worker stops only the processes it started, by their recorded pid, never by name, pattern or broadcast.
 - [Shared preferences](FORK.md#shared-preferences): the captain's way of working travels with the fork, read by FirstMate and every worker.
 - [Rules changed from upstream](FORK.md#rules-changed-from-upstream): seven of upstream's standing rules read differently here.
 - [Overnight starts](FORK.md#overnight-starts): the away worker limit counts only working workers and is a fixed number per home, a start it refuses runs by itself once a worker stops, and nightly upstream merges land overnight; a start dropped at its deadline is named, with why.

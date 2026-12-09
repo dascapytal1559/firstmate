@@ -5,25 +5,27 @@ A board is open while its Lavish process-event source is registered in
 state/procevent (one `lavish-<key>.source` record per board, written when the
 board is armed and removed when it retires) and its Lavish session is not
 ended. The board's address is the `url` Lavish saved for that session key in
-its own session store. Nothing here changes either record; it only reads them.
+its own session store, ~/.lavish-axi/state.json. Nothing here changes either
+record; it only reads them.
 
 The feed is event-driven end to end. A kqueue watch on the source folder and
 on Lavish's state folder wakes it when a board is armed, retired, or its
 session changes; it then recomputes the list and pushes it only when the list
 changed. Clients connect over a WebSocket on 127.0.0.1 and receive:
 
-  {"type": "boards", "boards": [{"key", "url"}, ...], "origins": [...]}
+  {"type": "boards", "boards": [{"key", "url"}, ...]}
       once on connect and again after every change, boards sorted by key.
-      `origins` lists every board server origin in Lavish's store, so the
-      extension can recognise a retired board's tab after it restarts.
   {"type": "ping"}
       every PING_SECONDS while connected. A Chrome extension service worker
       stays alive only while it exchanges WebSocket messages at least every
       30 seconds, so this ping is what keeps the extension listening.
 
 Only an Origin of chrome-extension://... may connect, so an ordinary web page
-in the captain's browser cannot read the list. `--once` prints the current
-list as JSON and exits, for checks.
+in the captain's browser cannot read the list.
+
+Both watched folders must exist when it starts, and a watch that fails later
+ends the whole process, non-zero, so the launch agent starts it again rather
+than leaving a feed that never pushes.
 
 The launch wrapper bin/fm-boards-feed.sh owns starting, installing and naming
 this process; docs/configuration.md "Review boards in a Chrome tab group" owns
@@ -48,7 +50,7 @@ SETTLE_SECONDS = 0.2
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 SOURCE_RE = re.compile(r"\Alavish-([0-9a-f]{16})\.source\Z")
 URL_RE = re.compile(r"\Ahttps?://[A-Za-z0-9.\-\[\]:]+/session/[0-9a-f]{16}\Z")
-ORIGIN_RE = re.compile(r"\A(https?://[A-Za-z0-9.\-\[\]:]+)/session/[0-9a-f]{16}\Z")
+LAVISH_STATE = os.path.expanduser("~/.lavish-axi/state.json")
 
 
 def log(msg):
@@ -57,7 +59,7 @@ def log(msg):
 
 
 def read_boards(source_dir, lavish_state):
-    """Return (open boards as a sorted list of dicts, sorted board server origins)."""
+    """Return the open boards as a list of dicts sorted by key."""
     try:
         names = os.listdir(source_dir)
     except FileNotFoundError:
@@ -66,11 +68,13 @@ def read_boards(source_dir, lavish_state):
     sessions = {}
     try:
         with open(lavish_state, encoding="utf-8") as fh:
-            sessions = json.load(fh).get("sessions") or {}
+            store = json.load(fh)
+        sessions = store.get("sessions") if isinstance(store, dict) else None
+        if not isinstance(sessions, dict):
+            log("cannot read Lavish session store: it holds no sessions object")
+            sessions = {}
     except (OSError, ValueError) as err:
         log(f"cannot read Lavish session store: {err}")
-    origins = sorted({m.group(1) for m in (ORIGIN_RE.match(s.get("url") or "")
-                                           for s in sessions.values() if isinstance(s, dict)) if m})
     boards = []
     for key in keys:
         sess = sessions.get(key)
@@ -80,7 +84,7 @@ def read_boards(source_dir, lavish_state):
         if not URL_RE.match(url):
             continue
         boards.append({"key": key, "url": url})
-    return boards, origins
+    return boards
 
 
 class Feed:
@@ -89,17 +93,17 @@ class Feed:
         self.lavish_state = lavish_state
         self.lock = threading.Lock()
         self.clients = set()
-        self.boards, self.origins = read_boards(source_dir, lavish_state)
+        self.boards = read_boards(source_dir, lavish_state)
 
     def message(self):
-        return json.dumps({"type": "boards", "boards": self.boards, "origins": self.origins})
+        return json.dumps({"type": "boards", "boards": self.boards})
 
     def refresh(self):
-        boards, origins = read_boards(self.source_dir, self.lavish_state)
+        boards = read_boards(self.source_dir, self.lavish_state)
         with self.lock:
-            if (boards, origins) == (self.boards, self.origins):
+            if boards == self.boards:
                 return
-            self.boards, self.origins = boards, origins
+            self.boards = boards
             msg = self.message()
             clients = list(self.clients)
         log(f"boards changed: {len(boards)} open; pushing to {len(clients)} client(s)")
@@ -228,18 +232,29 @@ def pinger(feed):
             c.send_text(ping)
 
 
-def watcher(feed, dirs):
-    """Recompute on every change in the watched folders (kqueue, no polling)."""
+def watch_folders(dirs):
+    """Return a kqueue watching each folder, or end the process when one cannot be watched."""
     kq = select.kqueue()
-    fds = []
     for d in dirs:
         try:
             fd = os.open(d, os.O_RDONLY)
         except OSError as err:
             sys.exit(f"cannot watch {d}: {err}")
-        fds.append(fd)
         kq.control([select.kevent(fd, select.KQ_FILTER_VNODE, select.KQ_EV_ADD | select.KQ_EV_CLEAR,
                                   select.KQ_NOTE_WRITE | select.KQ_NOTE_EXTEND | select.KQ_NOTE_ATTRIB)], 0)
+    return kq
+
+
+def watcher(feed, kq):
+    """Recompute on every change in the watched folders (kqueue, no polling)."""
+    try:
+        watch_changes(feed, kq)
+    except Exception as err:
+        log(f"the watch failed, so the feed stops for the launch agent to restart it: {err!r}")
+        os._exit(1)
+
+
+def watch_changes(feed, kq):
     # Lavish rewrites its store in place as well as by rename, so watch the
     # file itself too and re-open that watch whenever it is replaced.
     file_fd = None
@@ -271,23 +286,16 @@ def main():
     ap = argparse.ArgumentParser(description="Push this home's open Lavish boards to the Boards Chrome extension.")
     ap.add_argument("--state", required=True, help="state folder of the firstmate home whose boards to serve")
     ap.add_argument("--port", type=int, default=4391)
-    ap.add_argument("--lavish-state", default=os.path.join(
-        os.environ.get("LAVISH_AXI_STATE_DIR") or os.path.expanduser("~/.lavish-axi"), "state.json"))
-    ap.add_argument("--once", action="store_true", help="print the open boards as JSON and exit")
     args = ap.parse_args()
     source_dir = os.path.join(args.state, "procevent")
-    if args.once:
-        boards, origins = read_boards(source_dir, args.lavish_state)
-        print(json.dumps({"boards": boards, "origins": origins}, indent=2))
-        return
-    feed = Feed(source_dir, args.lavish_state)
+    kq = watch_folders([source_dir, os.path.dirname(LAVISH_STATE)])
+    feed = Feed(source_dir, LAVISH_STATE)
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind(("127.0.0.1", args.port))
     srv.listen(8)
     log(f"serving {len(feed.boards)} open board(s) on ws://127.0.0.1:{args.port}/boards")
-    threading.Thread(target=watcher, args=(feed, [source_dir, os.path.dirname(args.lavish_state)]),
-                     daemon=True).start()
+    threading.Thread(target=watcher, args=(feed, kq), daemon=True).start()
     threading.Thread(target=pinger, args=(feed,), daemon=True).start()
     while True:
         sock, _ = srv.accept()

@@ -62,7 +62,7 @@
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-planned-reset-lib.sh"
 
 fm_account_quota_report() {
-  local harness=$1 config=$2 model=$3 file listed work entry root error rc=0
+  local harness=$1 config=$2 model=$3 file listed work entry root error rc=0 read_at
   local quota note seconds=${FM_ACCOUNT_QUOTA_SECONDS:-60} marks='[]'
   quota="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-quota.sh"
   file=$(fm_worker_account_list_file "$harness") || {
@@ -88,29 +88,31 @@ fm_account_quota_report() {
 
   # Claude accounts the captain plans to reset read inflated (quota_weekly).
   [ "$harness" != claude ] || marks=$(fm_planned_resets_json "$config") || :
-  # Every entry becomes {account, root, snapshot} or {account, root, error}.
+  # Every entry becomes {account, root, now, snapshot} or {account, root,
+  # error}; now is when its read began, the clock bin/fm-quota.sh aged it by.
   : > "$work/accounts.jsonl"
   while IFS= read -r entry; do
     root=$entry
     [ "$entry" != ordinary ] || root="${HOME:?HOME is required to measure the ordinary account}/.$harness"
     error=
-      : > "$work/note"
+    : > "$work/note"
+    read_at=$(date +%s)
     if fm_run_timed "$seconds" "$quota" --login "$harness:$root" --provider "$harness" --full --json \
         > "$work/snapshot.json" 2> "$work/note" </dev/null; then
       fm_quota_json_valid < "$work/snapshot.json" || error="quota-axi returned an invalid snapshot"
     elif ! fm_quota_json_valid < "$work/snapshot.json"; then
       error="quota-axi could not read this account"
     fi
-    # fm-quota.sh's own reason (no T3 instance reads this login, or its
-    # reading is over a week old) explains an unmeasured account best; its
-    # other notes (a last-known or rolled-forward reading) leave the row
-    # measured.
+    # fm-quota.sh's own reason (no T3 instance reads this login, its reading
+    # is over a week old, or the T3 data belongs to another server) explains
+    # an unmeasured account best; its other notes (a last-known or
+    # rolled-forward reading) leave the row measured.
     note=$(sed -n 's/^fm-quota: \(.*reported unknown\)$/\1/p' "$work/note" | head -1)
     [ -z "$note" ] || error=$note
     if [ -n "$error" ]; then
       jq -cn --arg account "$entry" --arg root "$root" --arg error "$error" '{account: $account, root: $root, error: $error}'
     else
-      jq -c --arg account "$entry" --arg root "$root" '{account: $account, root: $root, snapshot: .}' "$work/snapshot.json"
+      jq -c --arg account "$entry" --arg root "$root" --argjson now "$read_at" '{account: $account, root: $root, now: $now, snapshot: .}' "$work/snapshot.json"
     fi >> "$work/accounts.jsonl" || {
       printf 'error: cannot record the quota reading for %s\n' "$entry" >&2
       rm -rf "$work"
@@ -119,7 +121,7 @@ fm_account_quota_report() {
   done <<< "$listed"
 
   jq -rs --arg model "$model" --arg provider "$harness" --argjson marks "${marks:-[]}" --arg home "${HOME:-}" \
-    --argjson now "$(date +%s)" --argjson maxAge "$(fm_quota_max_age || printf 600)" "$FM_QUOTA_WEEKLY_JQ"'
+    --argjson maxAge "$(fm_quota_max_age || printf 600)" "$FM_QUOTA_WEEKLY_JQ"'
     def flat: tostring | gsub("[\t\r\n]"; " ");
     def show($value): ($value // "-") | flat;
     def bare($m): ($m | split("/") | last);
@@ -139,7 +141,7 @@ fm_account_quota_report() {
           applicable($row) as $rows |
           (.root | rtrimstr("/") | if . == "\($home)/.\($provider)" then "" else . end) as $root |
           quota_planned_reset($marks; $row; [.account, "root:" + $root]) as $mark |
-          quota_trust($row; $now; $maxAge) as $t |
+          quota_trust($row; .now; $maxAge) as $t |
           (if (["known", "partial"] | index($row.quotaSemantics.status)) == null then
             "\($head)  uncertainty: quota \(show($row.quotaSemantics.status))\(if $row.state.status then " (\($row.state.status | flat): \(show($row.state.error)))" else "" end)"
            else empty end),

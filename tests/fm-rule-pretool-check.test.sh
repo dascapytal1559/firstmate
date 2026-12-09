@@ -565,6 +565,84 @@ test_after_command_in_a_worker_watches_its_own_checkout() {
   pass "a worker's after-command check watches only the rule files in its own checkout"
 }
 
+test_after_command_follows_a_failed_command_and_never_undoes_a_landing() {
+  local home="$TMP_ROOT/rules-after-failure" project="$TMP_ROOT/rules-after-project" cmd out stale fresh
+  make_rules_home "$home"
+
+  # Claude sends a failed shell command to PostToolUseFailure, not PostToolUse.
+  mkdir -p "$project/bin"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*"\n' > "$project/bin/fm-rule-pretool-check.sh"
+  chmod +x "$project/bin/fm-rule-pretool-check.sh"
+  out=''
+  while IFS= read -r cmd; do
+    out="$out$(env -u GROK_AGENT -u GROK_HOOK_EVENT CLAUDE_PROJECT_DIR="$project" bash -c "$cmd" </dev/null)"$'\n'
+  done < <(jq -r '.hooks.PostToolUseFailure[]? | select(.matcher == "Bash") | .hooks[].command' "$ROOT/.claude/settings.json")
+  assert_contains "$out" '--claude --post' "a failed shell command must reach the after-command check"
+
+  home_call "$home" "$(call_payload s1 f1 "$home" 'ls data | xargs touch; false')"
+  printf -- '- changed by a failing command\n' >> "$home/data/captain.md"
+  home_call "$home" "$(call_payload s1 f1 "$home" 'ls data | xargs touch; false' | jq -c '.hook_event_name = "PostToolUseFailure"')" --post
+  expect_code 0 "$RC" "the after-command check never fails the hook"
+  assert_equals 'PostToolUseFailure' "$(printf '%s' "$STDOUT" | jq -r '.hookSpecificOutput.hookEventName')" "a failed command's report must be in the PostToolUseFailure shape"
+  assert_contains "$(printf '%s' "$STDOUT" | jq -r '.hookSpecificOutput.additionalContext')" 'data/captain.md changed while this command ran' "a failed command's report must name the changed file"
+
+  # A landing brings reviewed work in: run the intake on it, never undo it.
+  home_call "$home" '{"session_id":"s1","tool_name":"Skill","tool_input":{"skill":"ship-landing"}}'
+  home_call "$home" "$(call_payload s1 l1 "$home" 'bin/fm-merge-local.sh ship-1 --yes')"
+  printf -- '- landed by a reviewed ship\n' >> "$home/preferences/crew.md"
+  home_call "$home" "$(call_payload s1 l1 "$home" 'bin/fm-merge-local.sh ship-1 --yes')" --post
+  out=$(printf '%s' "$STDOUT" | jq -r '.reason')
+  assert_contains "$out" 'preferences/crew.md' "a landing's change must be reported"
+  assert_contains "$out" 'run its intake on it now' "a landing's change must be sent to the intake"
+  assert_not_contains "$out" 'undo' "a landing's change must never be offered for undoing"
+  home_call "$home" "$(call_payload s1 l2 "$home" 'bin/fm-reviewed-line.sh land nightly --expected-head abc')"
+  printf -- '- landed by a nightly review\n' >> "$home/preferences/crew.md"
+  home_call "$home" "$(call_payload s1 l2 "$home" 'bin/fm-reviewed-line.sh land nightly --expected-head abc')" --post
+  out=$(printf '%s' "$STDOUT" | jq -r '.reason')
+  assert_contains "$out" 'run its intake on it now' "a reviewed-line landing's change must be sent to the intake"
+  assert_not_contains "$out" 'undo' "a reviewed-line landing's change must never be offered for undoing"
+
+  # A record whose after-command check never came is swept once it is stale.
+  mkdir -p "$home/state/.skill-gate/old-session"
+  stale="$home/state/.skill-gate/old-session/.before-refused"
+  fresh="$home/state/.skill-gate/old-session/.before-running"
+  : > "$stale"; : > "$fresh"
+  touch -t 202001010000 "$stale"
+  home_call "$home" "$(call_payload s1 n1 "$home" 'true')"
+  assert_absent "$stale" "a record over an hour old must be swept"
+  [ -e "$fresh" ] || fail "a record of a command still running must be kept"
+  pass "the after-command check follows a failed command too, asks only for the intake after a landing, and sweeps stale records"
+}
+
+test_after_command_reads_gnu_stat() {
+  local home="$TMP_ROOT/rules-after-gnu" fake="$TMP_ROOT/gnu-stat" real
+  make_rules_home "$home"
+  real=$(command -v stat)
+  mkdir -p "$fake"
+  cat > "$fake/stat" <<STUB
+#!/usr/bin/env bash
+case "\$1" in
+  -f) printf '  File: "%s"\n    ID: 0 Namelen: 255 Free: %s\n' "\$3" "\$RANDOM\$RANDOM"; exit 1 ;;
+  -c)
+    fmt=\$2; shift 2
+    if "$real" -c '%i' / >/dev/null 2>&1; then exec "$real" -c "\$fmt" "\$@"; fi
+    fmt=\${fmt//%s/%z}; fmt=\${fmt//%.9Y/%Fm}; fmt=\${fmt//%n/%N}
+    exec "$real" -f "\$fmt" "\$@"
+    ;;
+esac
+exec "$real" "\$@"
+STUB
+  chmod +x "$fake/stat"
+  PATH="$fake:$PATH" home_call "$home" "$(call_payload s1 g1 "$home" 'true')"
+  PATH="$fake:$PATH" home_call "$home" "$(call_payload s1 g1 "$home" 'true')" --post
+  assert_equals '' "$STDOUT" "with GNU stat a command that changed no rule file must be silent"
+  PATH="$fake:$PATH" home_call "$home" "$(call_payload s1 g2 "$home" 'true')"
+  printf -- '- changed\n' >> "$home/data/captain.md"
+  PATH="$fake:$PATH" home_call "$home" "$(call_payload s1 g2 "$home" 'true')" --post
+  assert_contains "$STDOUT" 'data/captain.md changed while this command ran' "with GNU stat a changed rule file must still be reported"
+  pass "the after-command check fingerprints rule files with GNU stat as with BSD stat"
+}
+
 fm_test_run \
   test_gated_step_is_refused_once_until_its_skill_loads \
   test_gate_matches_what_runs_not_what_is_named \
@@ -586,4 +664,6 @@ fm_test_run \
   test_worker_runs_only_the_rule_file_gate \
   test_runbook_load_expires_after_an_hour \
   test_after_command_reports_a_rule_file_the_gate_missed \
-  test_after_command_in_a_worker_watches_its_own_checkout
+  test_after_command_in_a_worker_watches_its_own_checkout \
+  test_after_command_follows_a_failed_command_and_never_undoes_a_landing \
+  test_after_command_reads_gnu_stat

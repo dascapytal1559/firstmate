@@ -238,15 +238,34 @@ test_a_planned_reset_reads_inflated() {
   done
   printf '%s\n%s\n' "$CASE/a" "$CASE/b" > "$HOME_DIR/config/claude-accounts"
   printf 'a reset=2026-12-09T01:59:59.771Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-07T04:00:00Z words=use a before its reset\n' > "$HOME_DIR/config/claude-planned-resets"
+  # Marks are read on 8 Dec, inside the week they were set for.
+  RUN_ENV="FM_PLANNED_RESET_NOW=$(jq -nr '"2026-12-08T00:00:00Z" | fromdateiso8601')"
   out=$(run_tool)
   assert_contains "$out" "row: $CASE/a  root=$CASE/a  scope=all_models  status=known  remaining=70%  weeklyScore=1.2  inflated=planned-reset  runway=through_reset" \
     "the marked account's score counts an extra week and says so, its remaining figure real"
   assert_contains "$out" "row: $CASE/b  root=$CASE/b  scope=all_models  status=known  remaining=60%  weeklyScore=0.5  runway=through_reset" "an unmarked account is unchanged"
-  # The reset moved (applied, or the week rolled over): the mark ends by itself.
-  printf 'a reset=2026-12-02T02:00:00Z expires=2099-01-01T00:00:00Z credits=- set=2026-11-30T04:00:00Z words=use a before its reset\n' > "$HOME_DIR/config/claude-planned-resets"
+  # The account's reset is now over an hour from the one the mark was set
+  # against (the banked reset was applied and a fresh week started): the mark
+  # matches nothing.
+  printf 'a reset=2026-12-09T03:00:01Z expires=2099-01-01T00:00:00Z credits=- set=2026-12-07T04:00:00Z words=use a before its reset\n' > "$HOME_DIR/config/claude-planned-resets"
   out=$(run_tool)
-  assert_contains "$out" "row: $CASE/a  root=$CASE/a  scope=all_models  status=known  remaining=70%  weeklyScore=0.2  runway=through_reset" "an expired mark inflates nothing"
+  RUN_ENV=
+  assert_contains "$out" "row: $CASE/a  root=$CASE/a  scope=all_models  status=known  remaining=70%  weeklyScore=0.2  runway=through_reset" "a mark whose reset moved over an hour inflates nothing"
   pass "a planned-reset account reads inflated, named as such, until its weekly reset moves"
+}
+
+test_another_t3_environment_names_why() {
+  local out
+  new_case other-env
+  account "$CASE/a" 70 0.2
+  printf '%s\n' "$CASE/a" > "$HOME_DIR/config/claude-accounts"
+  # FirstMate is signed in to env-1, but the only T3 data folder is env-other's.
+  printf '{"environment_id":"env-1"}\n' > "$HOME_DIR/config/t3code-token"
+  printf 'env-other\n' > "$CASE/user-home/.t3/userdata/environment-id"
+  out=$(run_tool)
+  assert_contains "$out" "row: $CASE/a  root=$CASE/a  uncertainty: T3 data at $CASE/user-home/.t3 belongs to env-other T3 environment, not the signed-in server env-1, so no reading is used; reported unknown" \
+    "an account whose T3 data is another server's is unmeasured with that reason"
+  pass "an account read from another T3 server's data names why it is unmeasured"
 }
 
 test_absent_or_malformed_lists_refuse() {
@@ -271,6 +290,7 @@ test_the_read_timeout_is_honored
 test_projected_runway_prints_its_seconds
 test_a_rate_limited_account_names_the_vendor_reason
 test_ordinary_is_measured_from_the_default_root
+test_another_t3_environment_names_why
 test_absent_or_malformed_lists_refuse
 test_a_planned_reset_reads_inflated
 

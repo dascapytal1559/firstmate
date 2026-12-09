@@ -54,7 +54,8 @@
 #          is a done report, and no question or blocker is open after it
 #          (other lines after it, such as suite results, do not hold it). --captain-accepts
 #          passes files the record shows were never read and commits made
-#          after the last review round (below), only for main, only with the
+#          after the last review round (below), only for main, only with
+#          --expected-head naming the commit he approved, only with the
 #          captain's own words, which the record keeps beside the count of
 #          files and the id of every commit they passed. The worker's
 #          newest ready report must declare its switch-ons, each one applied
@@ -85,10 +86,12 @@
 #     earlier round and unchanged since counts, as the tool's own repair does);
 #   - commits after the last reviewed head are only the tool's document and
 #     lint steps (subject `no-mistakes(document): ...` or `no-mistakes(lint):
-#     ...`, never a merge), which the tool makes by design after its last pass.
-#     Any other commit there, a review, test or CI fix or a merge included,
-#     holds the line, named: no review round read it. Only the captain's word
-#     (--captain-accepts) passes it. The record counts the files every commit
+#     ...`, never a merge, and on the branch's own first-parent history),
+#     which the tool makes by design after its last pass. Any other commit
+#     there, a review, test or CI fix, a merge, or any commit a merge brought
+#     in (another run's document step included) holds the line, named: no
+#     review round read it. Only the captain's word (--captain-accepts, with
+#     --expected-head naming the run's final commit) passes it. The record counts the files every commit
 #     after the last reviewed head changed;
 #   - the run's approved head, when recorded, is that last reviewed head.
 # The record is the tool's own database (<NM_HOME or ~/.no-mistakes>/
@@ -377,6 +380,8 @@ post_review_commits() {  # <final>
     echo "the run ended on $(short "$final"), which does not descend from its last reviewed head $(short "$LAST_HEAD")" >&2
     return 1
   fi
+  vgit "$P_COPY" rev-list --first-parent "$LAST_HEAD..$final" > "$WORK/first-parent" \
+    || { echo "the commits after the last review could not be listed" >&2; return 1; }
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     commit=${line%% *} line=${line#* }
@@ -388,6 +393,11 @@ post_review_commits() {  # <final>
         continue
         ;;
     esac
+    if ! grep -qx "$commit" "$WORK/first-parent"; then
+      echo "commit $(short "$commit") (\"$subject\") came after the last review through a merge; no review round read it" >&2
+      printf '%s %s\n' "$commit" "$subject" >> "$LATE_FILE"
+      continue
+    fi
     case "$subject" in
       'no-mistakes(document): '*|'no-mistakes(lint): '*) ;;
       *)
@@ -639,6 +649,8 @@ cmd_land() {
   elif [ "$(meta_value yolo)" != on ]; then
     die "task $id lands on the captain's approval of one commit; pass --expected-head $final, the commit the run ended on"
   fi
+  [ -z "$words" ] || [ -n "$expected" ] \
+    || die "the captain's word passes only the commit he approved; pass --expected-head $final, the commit the run ended on, with --captain-accepts"
   # A local-only ready report, when there is one, must name the run's commit.
   line=$(fm_dod_local_newest_ready "$status_file" || true)
   case "$line" in
@@ -693,7 +705,7 @@ land_final() {  # <task-id or -> <final commit> <captain's words or empty>
       ways=''
       [ ! -s "$GAP_FILE" ] || ways="run the review tool's repair at the gate or review these files"
       [ ! -s "$LATE_FILE" ] || ways="${ways:+$ways; }have a review round read the commit(s) made after the last review"
-      die "refused; nothing moved. To land, $ways, or pass them only on the captain's word (--captain-accepts <his words>)"
+      die "refused; nothing moved. To land, $ways, or pass them only on the captain's word (--captain-accepts <his words> --expected-head $final)"
     fi
     if [ -s "$GAP_FILE" ]; then
       accepted=$(wc -l < "$GAP_FILE" | tr -d ' ')

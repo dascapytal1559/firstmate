@@ -10,7 +10,11 @@
 # data/captain.md, data/captain-shared.md, data/learnings.md, and the code
 # root's shared preferences/crew.md and preferences/firstmate.md
 # (FM_STARTUP_MEMORY_PREFERENCES), which every session start prints too,
-# together; a preference file is labelled preferences/<name>.md.
+# together; a preference file is labelled preferences/<name>.md. In a
+# secondmate home, where data/captain-shared.md and those preference files are
+# primary-owned and read-only, it adds
+# exception=primary-owned-shared-files-alone-exceed-budget when they alone
+# exceed the budget.
 # Bootstrap owns default materialization; this command never creates or repairs
 # configuration, so an absent, malformed, symlinked, hardlinked, or otherwise
 # unsafe value is a concrete error rather than an inferred default.
@@ -100,7 +104,7 @@ report() {
     tokens=$FM_STARTUP_MEMORY_MEASURE_TOKENS
     presence=$FM_STARTUP_MEMORY_MEASURE_PRESENCE
     total=$((total + tokens))
-    [ "$file" != captain-shared.md ] || shared_tokens=$tokens
+    [ "$file" != captain-shared.md ] || shared_tokens=$((shared_tokens + tokens))
     printf 'file=data/%s bytes=%s estimated_tokens=%s status=%s\n' \
       "$file" "$bytes" "$tokens" "$presence"
   done
@@ -110,6 +114,7 @@ report() {
       return 2
     fi
     total=$((total + FM_STARTUP_MEMORY_MEASURE_TOKENS))
+    shared_tokens=$((shared_tokens + FM_STARTUP_MEMORY_MEASURE_TOKENS))
     printf 'file=preferences/%s.md bytes=%s estimated_tokens=%s status=%s\n' \
       "$file" "$FM_STARTUP_MEMORY_MEASURE_BYTES" "$FM_STARTUP_MEMORY_MEASURE_TOKENS" "$FM_STARTUP_MEMORY_MEASURE_PRESENCE"
   done
@@ -121,7 +126,7 @@ report() {
   fi
   if [ "$role" = secondmate ] \
     && ! fm_startup_memory_decimal_le "$shared_tokens" "$budget"; then
-    printf 'exception=primary-owned-shared-file-alone-exceeds-budget\n'
+    printf 'exception=primary-owned-shared-files-alone-exceed-budget\n'
   fi
 }
 

@@ -443,13 +443,16 @@ github_required_unreported() {  # <graphql-json>
   head=$(printf '%s' "$raw" | jq -r '.data.repository.pullRequest.headRefOid')
   rollup=$(printf '%s' "$raw" | jq -c '{statusCheckRollup: (.data.repository.pullRequest.commits.nodes[0].commit.statusCheckRollup.contexts.nodes // [])}') || return 1
   secs=$(step_secs "$READ_SECS") || return 1
+  # The rollup goes on stdin, never argv: a large check set outgrows Linux's
+  # 128 KB limit on one command-line argument.
   # shellcheck disable=SC2016
-  missing=$(fm_run_timed "$secs" bash -c '
+  missing=$(printf '%s' "$rollup" | fm_run_timed "$secs" bash -c '
     . "$1/fm-pr-lib.sh"
     PR_OWNER=$2 PR_REPO=$3
+    rollup=$(cat) || exit 1
     github_read_required_contexts "$4" && github_read_required_producers "$5" \
-      && github_required_checks_missing "$6" "$FM_PR_GITHUB_REQUIRED" "$FM_PR_GITHUB_PRODUCERS"' \
-    _ "$SCRIPT_DIR" "$FM_PR_OWNER" "$FM_PR_REPO" "$base" "$head" "$rollup" 2>/dev/null) || return 1
+      && github_required_checks_missing "$rollup" "$FM_PR_GITHUB_REQUIRED" "$FM_PR_GITHUB_PRODUCERS"' \
+    _ "$SCRIPT_DIR" "$FM_PR_OWNER" "$FM_PR_REPO" "$base" "$head" 2>/dev/null) || return 1
   printf '%s' "$missing" | jq -Rsc 'split("\n") | map(select(length > 0))'
 }
 

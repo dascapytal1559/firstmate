@@ -49,11 +49,9 @@ case "$*" in
   'pr view '*state*) printf 'OPEN\n' ;;
   'api repos/o/r/pulls/8'|'api repos/o/r/pulls/9'|'api repos/o/r/pulls/10')
     jq -n --arg head "$(cat "$FORGE/head")" \
-          --arg state "$(cat "$FORGE/state" 2>/dev/null || printf open)" \
-          --arg pushed "$(cat "$FORGE/pushed_at" 2>/dev/null || printf '')" '
+          --arg state "$(cat "$FORGE/state" 2>/dev/null || printf open)" '
       {state:(if $state == "open" then "open" else "closed" end),user:{login:"author"},head:{sha:$head},draft:false,
        mergeable:(if $state == "open" then true else null end),
-       pushed_at:(if $pushed != "" then $pushed else null end),
        merged_at:(if $state == "merged" then "2026-09-16T07:00:00Z" else null end)}' ;;
   'api repos/o/r/issues/9')
     jq -n --slurpfile labels "$FORGE/labels.json" '{state:"open",user:{login:"author"},labels:$labels[0]}' ;;
@@ -251,7 +249,7 @@ test_clear_on_our_push() {
     || fail "unanswered wake missing before push: $out"
   # Push a new commit at 12:30:00Z (head sha changes to HEAD_B).
   printf '%s\n' "$HEAD_B" > "$home/forge/head"
-  printf '2026-09-16T12:30:00Z\n' > "$home/forge/pushed_at"
+  printf '2026-09-16T12:30:00Z\n' > "$home/forge/committed_at"
   # Poll at 13:00:00Z: head sha changed, so unanswered condition clears!
   out=$(with_home "$home" env FM_CONTRIBUTIONS_NOW=2026-09-16T13:00:00Z "$ROOT/bin/fm-contributions.sh" poll) \
     || fail 'poll after push failed'
@@ -369,7 +367,7 @@ test_push_does_not_clear_subsequent_comment() {
   home=$(new_home push-subsequent)
   # Author pushed HEAD_B at 12:00:00Z.
   printf '%s\n' "$HEAD_B" > "$home/forge/head"
-  printf '2026-09-16T12:00:00Z\n' > "$home/forge/pushed_at"
+  printf '2026-09-16T12:00:00Z\n' > "$home/forge/committed_at"
   # Maintainer commented at 12:30:00Z (AFTER author's push!).
   jq -n '[{id:301,user:{login:"maintainer"},author_association:"OWNER",
     body:"Tests are failing on HEAD_B",html_url:"https://github.com/o/r/pull/8#issuecomment-301",
@@ -385,8 +383,8 @@ test_push_does_not_clear_subsequent_comment() {
   jq -e '.records[0].unanswered != null and .records[0].unanswered.at == "2026-09-16T12:30:00Z"' \
     "$home/data/delivery/contributions.json" >/dev/null \
     || fail 'unanswered condition was wrongly cleared by preceding push'
-  # Also test unknown push time: when pushed_at is unknown, comment remains unanswered.
-  rm -f "$home/forge/pushed_at"
+  # Also test unknown push time: when the new head's commit time is unknown, comment remains unanswered.
+  rm -f "$home/forge/committed_at"
   printf 'cccccccccccccccccccccccccccccccccccccccc\n' > "$home/forge/head"
   out=$(with_home "$home" env FM_CONTRIBUTIONS_NOW=2026-09-16T14:00:00Z "$ROOT/bin/fm-contributions.sh" poll) \
     || fail 'poll with unknown push time failed'
@@ -483,9 +481,7 @@ test_push_after_comment_clears_via_forge_commit_time() {
   printf '%s\n' "$out" | grep -Eq 'unanswered' || fail "unanswered wake missing before push: $out"
 
   # Author pushes HEAD_B committed at 12:30:00Z (after the comment at 08:00:00Z).
-  # Notice: we do NOT set forge/pushed_at (simulating GitHub REST PR endpoint lacking pushed_at).
-  # Instead, forge/committed_at is read via pr view --json headRefOid,reviewDecision,commits.
-  rm -f "$home/forge/pushed_at"
+  # The push time comes from pr view --json headRefOid,reviewDecision,commits, as on the real forge.
   printf '%s\n' "$HEAD_B" > "$home/forge/head"
   printf '2026-09-16T12:30:00Z\n' > "$home/forge/committed_at"
 
@@ -668,9 +664,28 @@ test_disabling_interval_withdraws_pending_pr_reminder() {
   pass 'disabling the re-raise interval withdraws an already pending PR reminder'
 }
 
+# A malformed interval refuses only the poll and arm that read it; reading the
+# fleet's contributions (owned, pending) keeps working.
+test_malformed_interval_refuses_only_poll_and_arm() {
+  local home out status
+  home=$(new_home malformed-interval)
+  printf '4h\n' > "$home/config/contribution-reraise-interval"
+  out=$(with_home "$home" "$ROOT/bin/fm-contributions.sh" owned) || fail "owned failed on a malformed interval: $out"
+  printf '%s' "$out" | jq -e 'any(.[]; .url == "https://github.com/o/r/pull/8")' >/dev/null \
+    || fail "owned lost the contribution on a malformed interval: $out"
+  with_home "$home" "$ROOT/bin/fm-contributions.sh" pending >/dev/null || fail 'pending failed on a malformed interval'
+  out=$(with_home "$home" "$ROOT/bin/fm-contributions.sh" poll 2>&1); status=$?
+  [ "$status" -ne 0 ] || fail 'poll accepted a malformed interval'
+  case "$out" in *'invalid reraise interval'*) ;; *) fail "poll refused without naming the interval: $out" ;; esac
+  out=$(with_home "$home" "$ROOT/bin/fm-contributions.sh" arm 2>&1); status=$?
+  [ "$status" -ne 0 ] || fail 'arm accepted a malformed interval'
+  [ ! -e "$home/state/contributions.check.sh" ] || fail 'arm wrote a check for a malformed interval'
+  pass 'a malformed re-raise interval refuses poll and arm and leaves reads working'
+}
+
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   failures=0
-  for test_name in test_disabling_interval_withdraws_pending_pr_reminder test_reraise_after_ack test_clear_on_our_reply test_clear_on_no_action_verdict test_no_reraise_when_we_spoke_last test_clear_on_our_push test_ack_restarts_snooze test_reraise_is_opt_in test_reraise_interval_configurable test_reminder_waits_full_interval_not_every_poll test_push_does_not_clear_subsequent_comment test_ack_matches_exact_thread_key test_excluded_bot_does_not_cause_unanswered_wake test_push_after_comment_clears_via_forge_commit_time test_ack_of_source_comment_records_ack test_old_pr_reminder_ack_does_not_snooze_newer_comment test_thread_reminders_do_not_delay_pr_reminder test_due_thread_reminder_does_not_suppress_pr_reminder test_tracked_review_pr_reminder_uses_own_interval test_review_bot_pr_reminder_keeps_review_bot_flag; do
+  for test_name in test_malformed_interval_refuses_only_poll_and_arm test_disabling_interval_withdraws_pending_pr_reminder test_reraise_after_ack test_clear_on_our_reply test_clear_on_no_action_verdict test_no_reraise_when_we_spoke_last test_clear_on_our_push test_ack_restarts_snooze test_reraise_is_opt_in test_reraise_interval_configurable test_reminder_waits_full_interval_not_every_poll test_push_does_not_clear_subsequent_comment test_ack_matches_exact_thread_key test_excluded_bot_does_not_cause_unanswered_wake test_push_after_comment_clears_via_forge_commit_time test_ack_of_source_comment_records_ack test_old_pr_reminder_ack_does_not_snooze_newer_comment test_thread_reminders_do_not_delay_pr_reminder test_due_thread_reminder_does_not_suppress_pr_reminder test_tracked_review_pr_reminder_uses_own_interval test_review_bot_pr_reminder_keeps_review_bot_flag; do
     ( "$test_name" ) || failures=$((failures + 1))
   done
   [ "$failures" -eq 0 ] || exit 1

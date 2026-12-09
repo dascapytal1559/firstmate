@@ -214,27 +214,35 @@ test_established_baseline_survives_disappearance_and_restoration() {
 }
 
 test_secondmate_is_not_notified_about_primary_owned_shared_growth() {
-  local rec root home result out
-  rec=$(make_world shared-growth)
-  root=${rec%%|*}
-  home=${rec#*|}
-  : > "$home/.fm-secondmate-home"
-  run_check "$root" "$home" 1000 >/dev/null
-  add_bytes "$home/data/captain-shared.md" 900
-  result=$(run_check "$root" "$home" 87401)
-  [ "$(status_part "$result")" = 0 ] || fail "secondmate shared-growth check failed: $(output_part "$result")"
-  out=$(output_part "$result")
-  [ -z "$out" ] || fail "a secondmate was notified about growth of the read-only primary-owned shared file: $out"
+  local rec root home result out file
+  for file in data/captain-shared.md preferences/crew.md preferences/firstmate.md; do
+    rec=$(make_world "shared-growth-${file//\//-}")
+    root=${rec%%|*}
+    home=${rec#*|}
+    mkdir -p "$root/preferences"
+    printf 'crew\n' > "$root/preferences/crew.md"
+    printf 'firstmate\n' > "$root/preferences/firstmate.md"
+    : > "$home/.fm-secondmate-home"
+    run_check "$root" "$home" 1000 >/dev/null
+    case "$file" in data/*) add_bytes "$home/$file" 900 ;; *) add_bytes "$root/$file" 900 ;; esac
+    result=$(run_check "$root" "$home" 87401)
+    [ "$(status_part "$result")" = 0 ] || fail "secondmate $file growth check failed: $(output_part "$result")"
+    out=$(output_part "$result")
+    [ -z "$out" ] || fail "a secondmate was notified about growth of the read-only primary-owned $file: $out"
 
-  rec=$(make_world shared-growth-primary)
-  root=${rec%%|*}
-  home=${rec#*|}
-  run_check "$root" "$home" 1000 >/dev/null
-  add_bytes "$home/data/captain-shared.md" 900
-  result=$(run_check "$root" "$home" 87401)
-  [ "$(status_part "$result")" = 0 ] || fail "primary shared-growth check failed: $(output_part "$result")"
-  out=$(output_part "$result")
-  assert_contains "$out" 'memory growth data/captain-shared.md +300 estimated_tokens (+900 bytes' "a primary home did not report growth of its own shared file"
+    rec=$(make_world "shared-growth-primary-${file//\//-}")
+    root=${rec%%|*}
+    home=${rec#*|}
+    mkdir -p "$root/preferences"
+    printf 'crew\n' > "$root/preferences/crew.md"
+    printf 'firstmate\n' > "$root/preferences/firstmate.md"
+    run_check "$root" "$home" 1000 >/dev/null
+    case "$file" in data/*) add_bytes "$home/$file" 900 ;; *) add_bytes "$root/$file" 900 ;; esac
+    result=$(run_check "$root" "$home" 87401)
+    [ "$(status_part "$result")" = 0 ] || fail "primary $file growth check failed: $(output_part "$result")"
+    out=$(output_part "$result")
+    assert_contains "$out" "memory growth $file +300 estimated_tokens (+900 bytes" "a primary home did not report growth of its own $file"
+  done
 }
 
 test_budget_overrun_reports_and_separates_prompt_cost() {
@@ -258,23 +266,26 @@ test_budget_overrun_reports_and_separates_prompt_cost() {
 }
 
 test_secondmate_is_not_woken_about_the_primary_owned_shared_overrun() {
-  local rec root home result out
-  rec=$(make_world secondmate)
-  root=${rec%%|*}
-  home=${rec#*|}
-  printf '10\n' > "$home/config/startup-memory-budget"
-  add_bytes "$home/data/captain-shared.md" 900
-  : > "$home/.fm-secondmate-home"
-  result=$(run_check "$root" "$home" 1000)
-  [ "$(status_part "$result")" = 0 ] || fail "secondmate overrun check failed: $(output_part "$result")"
-  out=$(output_part "$result")
-  assert_not_contains "$out" 'startup memory budget overrun' "a secondmate was woken about the primary-owned shared overrun it cannot act on"
+  local rec root home result out file
+  for file in data/captain-shared.md preferences/firstmate.md; do
+    rec=$(make_world "secondmate-${file//\//-}")
+    root=${rec%%|*}
+    home=${rec#*|}
+    printf '10\n' > "$home/config/startup-memory-budget"
+    mkdir -p "$root/preferences"
+    case "$file" in data/*) add_bytes "$home/$file" 900 ;; *) add_bytes "$root/$file" 900 ;; esac
+    : > "$home/.fm-secondmate-home"
+    result=$(run_check "$root" "$home" 1000)
+    [ "$(status_part "$result")" = 0 ] || fail "secondmate $file overrun check failed: $(output_part "$result")"
+    out=$(output_part "$result")
+    assert_not_contains "$out" 'startup memory budget overrun' "a secondmate was woken about the primary-owned $file overrun it cannot act on"
 
-  rm -f "$home/.fm-secondmate-home"
-  result=$(run_check "$root" "$home" 87401)
-  [ "$(status_part "$result")" = 0 ] || fail "primary overrun check failed: $(output_part "$result")"
-  out=$(output_part "$result")
-  assert_contains "$out" 'startup memory budget overrun total_estimated_tokens=' "the same overrun was not reported in a primary home"
+    rm -f "$home/.fm-secondmate-home"
+    result=$(run_check "$root" "$home" 87401)
+    [ "$(status_part "$result")" = 0 ] || fail "primary $file overrun check failed: $(output_part "$result")"
+    out=$(output_part "$result")
+    assert_contains "$out" 'startup memory budget overrun total_estimated_tokens=' "the same $file overrun was not reported in a primary home"
+  done
 }
 
 test_metadata_read_failure_keeps_the_retained_baseline() {

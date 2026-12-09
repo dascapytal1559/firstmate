@@ -231,7 +231,9 @@ test_an_unread_file_holds_the_line_until_the_captain_passes_it() {
   expect_refused 'a coverage gap'
   assert_contains "$OUT" 'b.txt' 'the refusal did not name the unread file'
   assert_contains "$OUT" 'never read after their last change' 'the refusal did not say why'
-  out=$(rl land "$TASK" --captain-accepts 'publish it, I read b myself' 2>&1) || fail "the captain's word did not pass the gap: $out"
+  expect_refused 'the captain'"'"'s word with no approved commit' --captain-accepts 'publish it, I read b myself'
+  assert_contains "$OUT" "--expected-head $f" 'the refusal did not name the commit his word must be pinned to'
+  out=$(rl land "$TASK" --expected-head "$f" --captain-accepts 'publish it, I read b myself' 2>&1) || fail "the captain's word did not pass the gap: $out"
   [ "$(marker)" = "$f" ] || fail 'the line did not move on the captain'"'"'s word'
   assert_grep 'unread_accepted=1' "$HOME_DIR/data/reviewed-line.log"
   assert_grep 'words=publish it, I read b myself' "$HOME_DIR/data/reviewed-line.log"
@@ -300,12 +302,14 @@ test_a_commit_after_the_last_review_lands_only_on_the_captains_word() {
   expect_refused 'commits after the last review, without his word'
   assert_contains "$OUT" "$(short_sha "$t1")" 'the refusal did not name the first late commit'
   assert_contains "$OUT" "$(short_sha "$t2")" 'the refusal did not name every late commit'
-  assert_not_contains "$OUT" "$(short_sha "$f")" "the refusal named the tool's own document commit"
+  assert_not_contains "$OUT" "commit $(short_sha "$f") (" "the refusal named the tool's own document commit"
   assert_contains "$OUT" '--captain-accepts' "the refusal did not name the captain's word as the way past it"
   rc=0; OUT=$(FM_SUPERVISION_ACTOR=branch rl land "$TASK" --captain-accepts 'fine' 2>&1) || rc=$?
   expect_code 6 "$rc" 'the supervision branch passing a late commit'
   assert_nothing_moved 'the supervision branch passing a late commit'
-  out=$(rl land "$TASK" --captain-accepts 'Yes, fine.' 2>&1) || fail "the captain's word did not pass the late commits: $out"
+  expect_refused 'the captain'"'"'s word on late commits with no approved commit' --captain-accepts 'Yes, fine.'
+  assert_contains "$OUT" "--expected-head $f" 'the refusal did not name the commit his word must be pinned to'
+  out=$(rl land "$TASK" --expected-head "$f" --captain-accepts 'Yes, fine.' 2>&1) || fail "the captain's word did not pass the late commits: $out"
   [ "$(marker)" = "$f" ] || fail 'the line did not move to the run'"'"'s final commit on the captain'"'"'s word'
   [ "$(cloud)" = "$f" ] || fail 'the accepted landing did not publish'
   assert_contains "$out" "passed on the captain's word" 'the outcome did not say commits were passed on his word'
@@ -330,6 +334,22 @@ test_a_commit_after_the_last_review_lands_only_on_the_captains_word() {
   rm -f "$META"
   out=$(rl land-run proj "$RUN" --expected-head "$f" --captain-accepts 'merge is fine' 2>&1) || fail "the captain's word did not pass a late merge through land-run: $out"
   [ "$(marker)" = "$f" ] || fail 'land-run did not move the line on the captain'"'"'s word'
+  assert_grep "commits_accepted=$t1,$f" "$HOME_DIR/data/reviewed-line.log"
+  # Another run's document step brought in by a merge is no step of this run.
+  make_case late-merge-tool
+  h=$(work a.txt 'one, reviewed')
+  git -C "$WT" checkout -q -b other "$h"
+  t1=$(work c.txt 'another run'"'"'s docs' 'no-mistakes(document): sync docs')
+  git -C "$WT" checkout -q fm/nightly
+  work b.txt 'two, on the branch' 'no-mistakes(lint): fix lint' >/dev/null
+  git -C "$WT" merge -q --no-ff -m 'merge other' other
+  f=$(git -C "$WT" rev-parse HEAD)
+  nm_run completed "$BASE" "$f" "$h" "$h|a.txt"
+  expect_refused 'a merged-in document commit, without his word'
+  assert_contains "$OUT" "$(short_sha "$t1")" 'the refusal did not name the document commit the merge brought in'
+  assert_contains "$OUT" 'through a merge' 'the refusal did not say the merge brought it in'
+  rm -f "$META"
+  out=$(rl land-run proj "$RUN" --expected-head "$f" --captain-accepts 'merge is fine' 2>&1) || fail "the captain's word did not pass a merged-in document commit: $out"
   assert_grep "commits_accepted=$t1,$f" "$HOME_DIR/data/reviewed-line.log"
   pass "a commit made after the last review holds the line, named, until main passes it on the captain's own words, which the record keeps beside each commit id"
 }

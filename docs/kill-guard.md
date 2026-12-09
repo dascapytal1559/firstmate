@@ -20,21 +20,22 @@ It does not cover the main firstmate session, secondmates, or the no-mistakes pi
 ## What is refused
 
 Each refusal says what was refused, why, and what to do instead.
-The policy reads every place a command runs: the top level, subshells, brace groups, function bodies, command substitutions, `bash -c` / `sh -c` / `zsh -c` payloads, `eval` and `trap` actions, a command given to `ssh`, and commands behind `env`, `exec`, `command`, `builtin`, `sudo`, `nohup`, `timeout`, `nice`, `caffeinate`, `time`, `stdbuf`, `setsid`, `xargs`, `parallel` and `find -exec`.
+The policy reads every place a command runs: the top level, subshells, brace groups, function bodies, command substitutions, `bash -c` / `sh -c` / `zsh -c` payloads (past any shell options, such as `bash -euo pipefail -c`), a here-document or here-string a shell reads as its program, `eval` and `trap` actions, a command given to `ssh`, `flock`, `script` or `watch`, and commands behind `env`, `exec`, `command`, `builtin`, `sudo`, `nohup`, `timeout`, `nice`, `caffeinate`, `time`, `stdbuf`, `setsid`, `coproc`, `arch`, `ionice`, `taskpolicy`, `xargs`, `parallel` and `find -exec`.
 
 - **By name.** `pkill` and `killall` in any form, by full path included.
 - **From a pipe or search.** `kill` run by `xargs`, `parallel` or `find -exec`, whose targets come from their input.
 - **From a command substitution.** `kill $(pgrep ...)`, backticks, or arithmetic such as `$((pid + 1))`.
 - **Broadcast and groups.** A target of `0`, `1`, or any negative number, and a lone `kill -N`.
 - **Found by a search.** A target held in a variable when the same command also runs `pgrep`, `pidof`, `fuser`, or `ps` or `lsof` without `-p`, which is how a pid found by name reaches a variable (`pid=$(pgrep x); kill "$pid"`, a `for` loop over `$(pgrep x)`, `pgrep x | while read p`).
-- **Unreadable.** A target that is neither a number, a job spec, nor one plain variable: another expansion such as `${pid:-0}`, or a word such as the `{}` that `xargs` fills in.
+- **Unreadable.** A target that is neither a number, a job spec, nor one plain variable: another expansion such as `${pid:-0}`, a positional parameter such as the `$1` of `bash -c 'kill "$1"' _ 1234`, or a word such as the `{}` that `xargs` fills in.
+- **A shell program it cannot see.** A shell that reads its program from a pipe, a file or the terminal (`echo 'kill -1' | sh`, `bash < script.sh`) in a command that mentions kill.
 
 ## What is allowed
 
 - `kill [-SIGNAL | -s SIGNAL | -n NUMBER] <pid>...` with literal process numbers of 2 or more, and `kill -- <pid>`.
 - Job specs of the worker's own shell, such as `kill %1`.
 - One plain variable per target: `$pid`, `"${pid}"`, `$!`, `$$`, or an array such as `"${pids[@]}"`.
-- `$(jobs -p)`, the shell's own background jobs, and `$(cat <file>)`, a pid file the worker wrote.
+- `$(jobs -p)`, the shell's own background jobs, and `$(cat <file>)`, a pid file the worker wrote, named by a literal path or one plain variable (`kill "$(cat "$PIDFILE")"`).
 - `kill -l`, `kill -L`, `kill -0 "$pid"`, and `ps -p "$pid"` to check a recorded pid.
 - Any command that only mentions these names, such as `grep pkill notes.txt` or `man pkill`.
 
@@ -52,7 +53,7 @@ The policy reads every place a command runs: the top level, subshells, brace gro
 **The command check** reads the command text before it runs.
 `bin/fm-spawn.sh` registers `bin/fm-kill-pretool-check.sh` as a Claude `PreToolUse` hook on the `Bash` and `Monitor` tools in the firstmate-written, git-excluded `.claude/settings.local.json` of each ship and scout worktree, beside the busy-state hooks.
 That file is launch wiring firstmate writes into every task worktree in every project, never a project's own tracked settings.
-A command that does not mention `kill` once quotes and backslashes are removed passes without starting Node.
+A command that does not mention `kill` once quotes and backslashes are removed passes without starting Node; the check decodes the payload with `jq` before that test, so a JSON escape cannot hide the word.
 A command that does mention it is refused when the payload, Node, the policy or the shell tokenizer cannot read it, because this check stands between an agent mistake and every process on the Mac.
 
 **The stand-in programs** catch what the command check cannot see: a script, a Makefile, a tool that runs `pkill` itself, and every runtime without hooks.
@@ -75,6 +76,7 @@ Both values ride the launch's environment channel: the T3 thread environment, or
 - A script that calls `/usr/bin/pkill` or `/usr/bin/killall` by full path bypasses the stand-ins; the command check still refuses that path when it is typed into a Claude command.
 - `kill` is a shell builtin, so a script's own `kill 0` or `kill -- -<pgid>` is outside both layers; only a Claude command that contains it is refused.
 - A `bash -l` login shell runs `path_helper` from `/etc/profile` and has no startup file the environment can point at, so the stand-ins come after `/usr/bin` there; zsh login shells, which Codex uses, are covered.
+- The shell tokenizer cannot read a `case ... esac` statement, so a command holding one that mentions kill is refused as unreadable; run the case outside the command that kills.
 - The guard reads command text; it is a guard against agent mistakes, not a sandbox against a deliberate bypass.
 
 ## Verification
