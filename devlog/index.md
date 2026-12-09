@@ -3442,3 +3442,35 @@ The choices made:
 
 The evidence: on a made-up board in Lavish 0.1.100, with annotation on, picks at desktop width in night colours and at phone width in day colours were queued, sent, captured by the board's listener for a stand-in worker and read back by the worker's reader as choices naming each call and option.
 A new test runs the script in a real headless Chrome and checks that a tap picks without queuing, that Queue answer queues one choice naming the call and the option's words, that a changed pick replaces the queued one, that a board opened outside Lavish says nothing was queued, and that the worker reads each answer while Bearings' decision intake ignores it.
+
+## 125. Board pictures shown whole (9 December 2026)
+
+![A made-up review board at a laptop board's width: two whole phone screens side by side, with no frame and no scrollbar, and the desktop page below shown as crops](media/board-pictures-whole-desktop.png)
+
+> I want to do the deepest rework that the investigation suggests. If you believe it's not sufficiently deep or addresses the root problem, starting another investigation. We want the deepest fix possible here.
+
+An investigation into why Radar's board mockups kept looking broken found that the board design guide itself asked for part of it.
+It said a tall picture scrolls inside a frame with a maximum height, and workers set that frame to 760 px.
+A phone screenshot is 844 px tall, so every phone picture scrolled, and on a Mac set to always show scrollbars each one carried a bar that also squeezed the picture.
+A worker's test browser draws no scrollbars at all, so no worker could ever see it.
+
+What was built:
+
+- **The guide shows every picture whole,** at its own shape: it fits the column's width, a phone picture is no wider than its phone, and nothing sets its height or puts it in a frame that scrolls or clips it.
+  The Full size view fits the picture in the window and never scrolls either.
+- **A page longer than one screen is shown as crops,** one picture per part the round is about, each taken at the device's screen size and captioned with the part it shows, the same crops for each variant so Before and After sit side by side.
+- **A shared check, `board-pictures-check.js`,** sits beside the guide, and the guide's last check before a board goes up runs it at both widths.
+  It reads the page's structure rather than its pixels, so it finds what a test browser cannot draw: a picture in a box that scrolls or cuts it, one squeezed off its own shape, one longer than a screen, one that did not load, and a page wider than the window.
+
+The choices made:
+
+- "Longer than one screen" means taller than 2.2 times its width (a phone screen is about 2.17) or drawn taller than 1000 px, so a whole phone screen passes and a whole desktop page does not.
+- Pictures behind a switch or an earlier round are counted and not checked, so the check is run again with each switch.
+- Radar's own way of making proposals is a separate piece of work and is not changed here.
+
+![The same board at phone width: the board's heading, then the phone screen whole at the full width of the page](media/board-pictures-whole-phone.png)
+
+The evidence: a made-up board in the old rule and the new one, run through the check in a test browser at 1080, 1440 and 390 px wide, in day and night.
+The old rule's board was reported at every size: the phone picture in a frame that scrolls (758 px box, 840 px inside), and the whole desktop page scrolling in its frame and longer than one screen.
+The new rule's board passed at every size, with four pictures checked and the closed Full size view counted as hidden.
+A new test runs the check in a real headless Chrome on boards built to pass and to fail each way.

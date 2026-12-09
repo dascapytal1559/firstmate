@@ -488,11 +488,12 @@ Each board takes its own typefaces, its own colours in day and night, and one ma
 Each round opens on its current mockup, screenshot or draft within about three lines of the top, then lists its open calls and variations briefly in an "Open for you" list, with no changelog of what changed since the last round.
 He answers an open call by tapping one of its options and pressing Queue answer, even while annotating, and the worker reads that pick as his answer to the call; one shared script beside the board does this, so every board behaves the same.
 It reads on a phone, keeps desktop and phone or day and night pictures behind switches, and opens a picture with a Full size button.
+Every picture is shown whole at its own shape, never in a frame that scrolls, and a page longer than one screen is shown as crops; a shared check beside the guide finds a picture that scrolls, is squeezed or is too long, which a test browser cannot show because it draws no scrollbars.
 One short guide, [`review-board-design`](.agents/skills/review-board-design/SKILL.md), holds the rules in words any worker runtime can follow, and every scout brief that offers a board points the worker at it.
 Boards built from a fixed template, Bearings and `/lavish-url` snapshots, keep their own look.
 Upstream leaves a board's look to Lavish's own order: the look the user asked for, else the project's design system, else Tailwind with DaisyUI.
 The fork departs because the captain judged the designed boards better in a trial on four live boards; the guide is the look he asked for, the first step of Lavish's own order, so Lavish itself is untouched.
-Approved by the captain on 2026-12-04; the picture-first order of each round on 2026-12-08, after he tried it on a live board; tap-to-answer calls on 2026-12-09, when he missed them after the guide had dropped them.
+Approved by the captain on 2026-12-04; the picture-first order of each round on 2026-12-08, after he tried it on a live board; tap-to-answer calls on 2026-12-09, when he missed them after the guide had dropped them; pictures shown whole on 2026-12-09, after an investigation found the scrolling picture frame put a scrollbar on every phone picture on his Mac.
 
 Upstream: none.
 

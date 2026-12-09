@@ -89,14 +89,26 @@ He picks an open call's option directly and queues that answer, so every open ca
 - When pictures come in variants, show one variant at a time behind switches: Desktop and Phone, Day and Night, and Both, Before and After for a change.
   Start on Phone on a narrow screen and on the viewer's own day or night; a switch that applies to every picture appears once, in the sticky bar.
 - In annotate mode a click on a picture annotates it, so a tap never opens a picture.
-  Give each picture a native "Full size" button beside its caption that opens one overlay marked `data-lavish-action`, so Lavish does not annotate it, closed by its Close button, a click or Escape:
+  Give each picture a native "Full size" button beside its caption that opens one overlay marked `data-lavish-action`, so Lavish does not annotate it, closed by its Close button, a click or Escape; the overlay fits the picture whole in the window and never scrolls:
 
   ```html
   <figure id="fix-v1-after"><figcaption>After <button class="full" type="button">Full size</button></figcaption><img alt="..."><!-- the img's relative picture path --></figure>
   <div class="zoom" id="zoom" hidden data-lavish-action><button type="button">Close</button><img alt=""></div>
   ```
 
-- A tall picture scrolls inside a frame with a `max-height` rather than shrinking.
+  ```css
+  figure img { display: block; width: 100%; height: auto }
+  figure.phone img { max-width: 390px }
+  .zoom { position: fixed; inset: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); place-items: center }
+  .zoom[hidden] { display: none }
+  .zoom img { max-width: 100%; max-height: 100% }
+  ```
+
+- Show every picture whole, at its own shape: the CSS above fits it to the column's width, and a phone picture to no wider than its phone.
+  Never put a picture in a frame that scrolls or clips it, and never set its `height`, `max-height`, `aspect-ratio` or `object-fit`.
+  A scrolling frame gives a tall picture a scrollbar on a Mac set to always show them, which also squeezes the picture, and a test browser never draws that bar.
+- Show a page longer than one screen as crops, never as one picture: one picture per part the round is about, each no taller than one screen of the device it shows (a 390 x 844 phone, a laptop window), taken at that screen's size scrolled to the part, and captioned with the part it shows.
+  Take the same crops of each variant, so the Before and After of one part sit side by side.
 - Every picture has alt text and a caption naming the view it shows.
 
 ## Ids, files and the sandbox
@@ -119,5 +131,6 @@ He picks an open call's option directly and queues that answer, so every open ca
 ## Check once
 
 Before arming, open the board once in a headless browser at about 1440 px and about 400 px wide, in day and night: the newest round's snapshot is in view with no more than about three lines of text above it at both widths, every picture loads, nothing runs wider than the screen, and the switches, Full size buttons and each call's pick and Queue answer work.
+At both widths and with each picture switch, run [`assets/board-pictures-check.js`](assets/board-pictures-check.js) on the board, as its header says, until it reports no problem: it is the only check that sees a picture that scrolls, is squeezed or is too long, because a headless browser draws no scrollbars.
 On a board with more than one round, the newest round's panel is short to read at about 400 px wide, with earlier rounds behind their switches.
 Fix what that shows, then arm.
