@@ -326,6 +326,10 @@ WATCH_HOME_EXISTED=0
 # and wake emission (secondmate_liveness_tick below).
 # shellcheck source=/dev/null # Analyzed separately as a canonical lint root.
 . "$SCRIPT_DIR/fm-secondmate-liveness-lib.sh"
+# The one rule of what waits on the captain now, which the open-decision
+# reminder reads (open_decision_reminder_tick below); functions only.
+# shellcheck source=bin/fm-hold-count-lib.sh
+. "$SCRIPT_DIR/fm-hold-count-lib.sh"
 
 WATCH_LOCK="$STATE/.watch.lock"
 WATCH_PATH="$SCRIPT_DIR/fm-watch.sh"
@@ -3053,8 +3057,6 @@ pause_state_class() {  # <window> <task>
 # before this bound and admits only status-declared waits: a backlog-only hold
 # whose mate still says `working:` or `done:` does not reach this read. Reaching
 # it would put backlog reads into windows deliberately skipped on ordinary polls.
-# The opt-in open-decision reminder tick also reads it for overdue keys whose
-# per-key backoff has elapsed, independently of pane classification.
 STALE_WAIT_DECLARATION=
 
 CAPTAIN_CALL_IDENTITY=
@@ -3102,7 +3104,16 @@ open_decision_hold_deferred() {  # <until-column> <now-epoch>
 # view keeps that time across an unchanged republish of a still-open key, so
 # the republish keeps its backoff, while a resolution and reopen or a changed
 # verb or note starts a new episode. Resolution removes a row on the next poll;
-# pauses and captain calls suppress reminders without resetting it.
+# pauses and quiet backlog holds suppress reminders without resetting it.
+# Whether a hold quiets a key is bin/fm-hold-count-lib.sh's
+# fm_hold_reminder_quiet, over the same holds the wake drain's WAITING FOR
+# CAPTAIN reads (bin/fm-hold-count.sh --holds): a parked call, one put off to a
+# date that has not come, one planned for later or behind unfinished work, and
+# an undated call in the captain's hands stay quiet, while a call put off to a
+# date that has come reminds again. The holds are read once per tick, only when
+# a key is otherwise due, bounded by OPEN_DECISION_HOLD_READ_TIMEOUT_SECS; a
+# read that fails or times out quiets nothing, so a wait this watcher cannot
+# prove is not a wait.
 # A `captain-hold-` key is a child home's captain hold relayed on its parent
 # channel (bin/fm-captain-hold.sh), already in the captain's hands, so it is
 # exempt by that key prefix alone. Its optional structured [until=YYYY-MM-DD]
@@ -3114,12 +3125,15 @@ open_decision_hold_deferred() {  # <until-column> <now-epoch>
 # Both settings must be canonical positive integers of at most nine digits,
 # and the cap must be at least the threshold. Invalid enabled settings fail
 # the tick rather than creating an unbounded reminder loop.
+OPEN_DECISION_HOLD_READ_TIMEOUT_SECS=${OPEN_DECISION_HOLD_READ_TIMEOUT_SECS:-20}
+
 open_decision_reminder_tick() {  # [now-epoch], for deterministic clock callers
   local now=${1:-} threshold=${FM_OPEN_DECISION_OVERDUE_SECS:-1800}
   local cap=${FM_OPEN_DECISION_BACKOFF_MAX_SECS:-14400} value
   local f task open key verb opened until exclude ledger rows='' old=''
   local old_task old_key old_opened old_last old_delay last delay
   local due_task='' due_key='' due_opened='' due_delay='' tmp reason
+  local holds='' holds_read=false
   OPEN_DECISION_REMINDER=
   [ -e "$CONFIG/open-decision-reminders" ] || return 0
   for value in "$threshold" "$cap"; do
@@ -3162,7 +3176,12 @@ EOF
         captain-hold-*) open_decision_hold_deferred "$until" "$now" && continue ;;
       esac
       status_is_paused_or_captain_held "$(status_declared_wait_line "$f")" && continue
-      task_captain_call_open "$task" && continue
+      if [ "$holds_read" = false ]; then
+        holds_read=true
+        holds=$(fm_run_timed "$OPEN_DECISION_HOLD_READ_TIMEOUT_SECS" env FM_HOME="$FM_HOME" \
+          "$SCRIPT_DIR/fm-hold-count.sh" --holds 2>/dev/null </dev/null) || holds=
+      fi
+      printf '%s\n' "$holds" | fm_hold_reminder_quiet "$task" "$key" && continue
       if [ -z "$due_opened" ] || [ "$opened" -lt "$due_opened" ]; then
         due_task=$task; due_key=$key; due_opened=$opened; due_delay=$delay
         if [ "$last" -ne 0 ]; then

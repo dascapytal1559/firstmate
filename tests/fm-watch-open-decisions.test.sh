@@ -126,15 +126,60 @@ test_wait_exemptions() {
   touch "$CONFIG/open-decision-reminders"
   printf 'needs-decision [at=1000] [key=api]: choose\npaused [at=1050]: validation in flight\n' > "$STATE/paused.status"
   printf 'needs-decision [at=1000] [key=api]: choose\ncaptain-held [at=1050] [key=api]: transferred\n' > "$STATE/transferred.status"
-  printf 'needs-decision [at=1000] [key=api]: choose\n' > "$STATE/backlog-held.status"
-  # The watcher already delegates backlog ownership to this predicate.
-  task_captain_call_open() { [ "$1" = backlog-held ]; }
   open_decision_reminder_tick 1200
   [ "$(count_wakes)" = 0 ] || fail "a declared wait or captain hold queued a reminder"
   printf 'working [at=1201]: resumed\n' >> "$STATE/paused.status"
   open_decision_reminder_tick 1201
   [ "$(count_wakes)" = 1 ] || fail "ending a pause hid the still-open key"
-  pass "paused waits, verified transfers, and backlog captain holds are exempt"
+  pass "paused waits and verified transfers are exempt"
+}
+
+in_home() {  # <command...>
+  (cd "$TMP_ROOT" && "$@")
+}
+
+# The backlog's holds decide by the one rule the wake drain's WAITING FOR
+# CAPTAIN reads: a key whose call the captain parked, put off to a date still
+# ahead, or that firstmate planned for later gets no reminder, nor does an
+# undated call already in his hands; a call put off to a date that has come
+# waits on him again and is reminded about, as is a key nobody holds.
+test_backlog_holds_quiet_only_calls_not_waiting_now() {
+  local now later today
+  command -v tasks-axi >/dev/null 2>&1 || { pass "skipped: tasks-axi not found"; return; }
+  reset_case
+  touch "$CONFIG/open-decision-reminders"
+  seed_hold_backlog
+  fm_epoch_seconds_to now
+  today=$(date +%Y-%m-%d)
+  later=$(date -v+14d +%Y-%m-%d 2>/dev/null || date -d '+14 days' +%Y-%m-%d)
+  for task in parked-w later-w due-w held-w plan-w plain-w; do
+    in_home tasks-axi add "$task" "Task $task" --repo s >/dev/null || fail "seeding $task failed"
+    printf 'needs-decision [at=%s] [key=board-review]: review the board\n' "$((now - 1000))" > "$STATE/$task.status"
+  done
+  # As the life archive board was: its call held on a separate row, then parked.
+  in_home "$ROOT/bin/fm-captain-hold.sh" hold parked-call --title "Board calls" --reason "which take" \
+    --origin parked-w >/dev/null || fail "holding parked-call failed"
+  in_home "$ROOT/bin/fm-parked-pile.sh" park parked-call --words "Snoozed in T3" >/dev/null || fail "parking parked-call failed"
+  in_home "$ROOT/bin/fm-captain-hold.sh" hold later-w --reason "review later" --until "$later" >/dev/null \
+    || fail "putting later-w off failed"
+  # A date that has come is refused when written, so it is put off from a
+  # clock set back to before it.
+  in_home env FM_CAPTAIN_HOLD_NOW=2000-01-01T00:00:00Z "$ROOT/bin/fm-captain-hold.sh" hold due-w \
+    --reason "review today" --until "$today" >/dev/null || fail "putting due-w off to today failed"
+  in_home "$ROOT/bin/fm-captain-hold.sh" hold held-w --reason "review it" >/dev/null || fail "holding held-w failed"
+  in_home tasks-axi hold plan-w --kind future --reason "after the release" >/dev/null || fail "planning plan-w failed"
+  for _ in 1 2 3 4 5 6; do open_decision_reminder_tick "$now"; done
+  for task in parked-w later-w held-w plan-w; do
+    grep -F "overdue: $task key=" "$FM_WAKE_QUEUE" >/dev/null \
+      && fail "$task's decision, not waiting on the captain now, was reminded about: $(cat "$FM_WAKE_QUEUE")"
+  done
+  grep -F 'overdue: due-w key=board-review' "$FM_WAKE_QUEUE" >/dev/null \
+    || fail "a call put off to a date that has come was not reminded about: $(cat "$FM_WAKE_QUEUE" 2>/dev/null)"
+  grep -F 'overdue: plain-w key=board-review' "$FM_WAKE_QUEUE" >/dev/null \
+    || fail "a decision nobody holds was not reminded about: $(cat "$FM_WAKE_QUEUE" 2>/dev/null)"
+  [ "$(count_wakes)" = 2 ] || fail "expected exactly the due and unheld decisions to remind: $(cat "$FM_WAKE_QUEUE")"
+  rm -rf -- "$TMP_ROOT/data" "$TMP_ROOT/.tasks.toml"
+  pass "parked, not-yet-due, planned and undated held calls stay quiet; a due put-off call and an unheld key remind"
 }
 
 # A child home's captain hold relayed on its parent channel is already in the
@@ -480,7 +525,7 @@ test_captain_hold_hung_read_is_bounded() {
 
 fm_test_run test_disabled test_oldest_and_backoff test_numeric_keys_are_distinct \
   test_numeric_tasks_are_distinct test_resolution_and_reopen \
-  test_wait_exemptions test_relayed_captain_hold_is_exempt_by_key \
+  test_wait_exemptions test_backlog_holds_quiet_only_calls_not_waiting_now test_relayed_captain_hold_is_exempt_by_key \
   test_relayed_captain_hold_until_rearms test_relayed_captain_hold_until_counts_local_midnight \
   test_unchanged_republish_keeps_backoff \
   test_resolved_same_text_reopen_starts_fresh test_republish_updates_until_date \

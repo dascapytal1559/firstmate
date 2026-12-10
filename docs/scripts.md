@@ -116,8 +116,8 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-t3-approve.sh`       | Allow or deny a recorded T3 worker's pending permission approval                     |
 | `fm-t3-restart.sh`       | After a T3 server restart, steer only the T3 workers whose turn T3 shows as cut off |
 | `fm-t3-restart-request.sh` | Before restarting T3, request the restart through its registry and wait until every turn has finished; cancel on a timeout or stop |
-| `fm-hold-count-lib.sh`   | Single owner of what counts for a task when deciding whose move it is - a due captain call, a park, a call put off to a date, a schedule, an open review board, or a landing that needs the captain's word - shared by the T3 crew cards and the wake drain |
-| `fm-hold-count.sh`       | Print those counts for this home, for the wake drain's WAITING FOR CAPTAIN section and its parked and put-off marks |
+| `fm-hold-count-lib.sh`   | Single owner of what counts for a task when deciding whose move it is - a due captain call, a park, a call put off to a date, a schedule, an open review board, or a landing that needs the captain's word - shared by the T3 crew cards, the wake drain, and the watcher's open-decision reminder |
+| `fm-hold-count.sh`       | Print those counts for this home, for the wake drain's WAITING FOR CAPTAIN section and its parked and put-off marks, and (with `--holds`, backlog holds only) for the open-decision reminder |
 | `fm-t3-crew-status.sh` | Keep each live T3 worker's card status label ("Waiting for captain", "Testing", "Failed", "Waiting", "Parked", "Scheduled", "Queued") in line with whose move it is |
 | `fm-t3-bridge.sh`        | Keep T3's Bridge in line with the objectives file and the model routing table |
 | `fm-t3-worker-reply.sh`  | Name the task behind a captain message T3 forwarded from a worker's thread, and the snooze or un-snooze it carries |
