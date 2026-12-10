@@ -374,8 +374,9 @@ Upstream: none.
 FirstMate's own session cannot read the T3 Code password file, so that credential never lands in a transcript.
 `config/t3code-token` is a full-access credential, and a T3 Code thread keeps whatever its agent reads.
 So in a home signed in to T3 Code, FirstMate's own session is refused any read of that file, a search over `config/`, and a shell command that would print the file or a glob over `config/`.
+A search that only lists file names or counts matches passes, since it cannot print the file, and so does a bracket after a named file, such as a Python subscript.
 This guards against a mistake, not a determined reader, and only Claude runs the check.
-Details: [`fm-t3-main-pretool-check.sh`](bin/fm-t3-main-pretool-check.sh).
+Details: [`fm-t3-main-pretool-check.sh`](bin/fm-t3-main-pretool-check.sh) and [`fm-t3-token-command-policy.mjs`](bin/fm-t3-token-command-policy.mjs).
 
 Upstream: none.
 

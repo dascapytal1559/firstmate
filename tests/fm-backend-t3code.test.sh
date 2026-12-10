@@ -3946,7 +3946,7 @@ t3_main_home() {
   local home="$TMP_ROOT/main-$1"
   mkdir -p "$home/bin" "$home/state" "$home/config"
   printf '# Firstmate\n' > "$home/AGENTS.md"
-  cp "$ROOT/bin/fm-t3-main-pretool-check.sh" "$home/bin/"
+  cp "$ROOT/bin/fm-t3-main-pretool-check.sh" "$ROOT/bin/fm-t3-token-command-policy.mjs" "$ROOT/bin/fm-arm-command-policy.mjs" "$home/bin/"
   git init -q "$home"
   printf '{"origin":"http://127.0.0.1:9","access_token":"tok-secret-value"}\n' > "$home/config/t3code-token"
   chmod 600 "$home/config/t3code-token"
@@ -4005,6 +4005,38 @@ test_t3_main_guard_keeps_the_token_out_of_the_transcript() {
   t3_guard "$home" "$(t3_bash_payload 'cat config/*')"
   expect_code 0 "$GUARD_RC" "a home not signed in to T3 is untouched"
   pass "t3code main guard: commands that would print config/t3code-token are denied, ordinary reads pass"
+}
+
+# A search that only lists file names or counts matches cannot print the
+# credential, nor can a bracket after a named file such as a Python subscript,
+# so both pass; every form that could print it, including listed names handed
+# to a reader, is still refused, and without the policy the refusal stands.
+test_t3_main_guard_lets_list_only_searches_through() {
+  local home cmd
+  home=$(t3_main_home list-only)
+  for cmd in 'grep -rl x config' 'grep -rln x config 2>/dev/null | head -5' 'grep -c x config/*' 'grep -L x config/*' \
+    'grep -rq x config && echo found' 'grep -rl --exclude=t3code-token x data config' 'grep -rl x config/t3code-token' \
+    'grep -ril x config/ data | grep -v t3code-token; ls config/' 'rg -l x config' 'rg --count x config' 'rg --files config' \
+    'echo "hits: $(grep -rlF x config | wc -l)"' "grep -rIl 'x' \"$home/config\" | sort | uniq" \
+    "python3 -c \"import json;d=json.load(open('config/crew-dispatch.json'));print(json.dumps(d)[:1500])\"" \
+    "python3 -c \"import json;d=json.load(open('$home/config/crew-dispatch.json'));print(d['rules'][2])\""; do
+    t3_guard "$home" "$(t3_bash_payload "$cmd")"
+    expect_code 0 "$GUARD_RC" "a search that only lists or counts, or a bracket after a named file, passes: $cmd ($GUARD_ERR)"
+  done
+  for cmd in 'grep -rn x config' 'grep -r x config | head' 'grep -rl x config | xargs cat' 'grep -rl x config | sort | xargs head' \
+    'grep -rl x config | while read f; do cat "$f"; done' 'cat $(grep -rl x config)' 'for f in $(grep -rl x config); do cat "$f"; done' \
+    'f=$(grep -rl x config); cat "$f"' "bash -c 'grep -rn x config'" 'grep -e -l x config/*' 'grep -l x config/*; cat config/*' \
+    'rg --pre cat -l x config' 'rg -L x config' 'grep -l x config/t3code-token; cat config/t3code-token' \
+    "python3 -c \"import glob;[print(open(f).read()) for f in glob.glob('config/*')]\"" "cat 'config/'*" \
+    "$(printf "python3 - <<'EOF'\nimport glob\nfor f in glob.glob('config/*'): print(open(f).read())\nEOF\ngrep -rl x config")"; do
+    t3_guard "$home" "$(t3_bash_payload "$cmd")"
+    expect_code 2 "$GUARD_RC" "a command that could print the credential is still denied: $cmd"
+    assert_contains "$GUARD_ERR" "t3-token" "the denial names the credential: $cmd"
+  done
+  rm -f "$home/bin/fm-t3-token-command-policy.mjs"
+  t3_guard "$home" "$(t3_bash_payload 'grep -rl x config')"
+  expect_code 2 "$GUARD_RC" "without the list-only policy the refusal stands"
+  pass "t3code main guard: searches that only list or count, and brackets after a named file, pass; reads of the credential stay refused"
 }
 
 # A main the restart ended reopens with its lock naming the process that is
@@ -4134,6 +4166,7 @@ test_fractional_poll_event_wait
 test_housekeeping_removes_the_iterated_stale_marker
 test_t3_restart_inert_without_t3
 test_t3_main_guard_keeps_the_token_out_of_the_transcript
+test_t3_main_guard_lets_list_only_searches_through
 test_t3_main_guard_lets_a_reopened_main_work
 test_t3_restart_recovery
 test_t3_restart_rings_only_cut_turns
