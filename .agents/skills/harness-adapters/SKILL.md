@@ -24,7 +24,7 @@ Operational paths keep the context named by their owner: `config/` and active-ho
 
 These three lines moved word for word from `AGENTS.md` section 4; the last refers to the effort fallback in `references/common/model-and-effort.md`.
 
-- The verified harnesses are `claude`, `codex`, `opencode`, `pi`, `pi-signed`, `grok`, `kimi`, `cursor`, `omp`, and `agy`, plus `muse`, `gemini`, `rovo`, `devin`, `commandcode` (Command Code), `polytoken`, `cortex`, `kiro`, and `hermes` for crewmates and scouts only; never dispatch on an unverified adapter.
+- The verified harnesses are `claude`, `codex`, `opencode`, `pi`, `pi-signed`, `grok`, `kimi`, `cursor`, `omp`, and `agy`, plus `muse`, `gemini`, `rovo`, `devin`, `commandcode` (Command Code), `polytoken`, `cortex`, `kiro`, `hermes`, and `abacusai` (Abacus AI CLI) for crewmates and scouts only; never dispatch on an unverified adapter.
 - If static `config/crew-harness` or `config/secondmate-harness` names an unverified adapter, report it and fall back only to a verified adapter rather than launching it.
 
 Do not add model-specific versions of that policy.
@@ -40,7 +40,7 @@ For recovery and control, use the exact `harness=` in `state/<id>.meta`; never i
 Deliver lifecycle actions only through `../../../bin/fm-control.sh <task-id> interrupt|exit|relaunch`.
 Never type an interrupt key or exit command through `fm-send`, where routing-marked lifecycle text becomes chat.
 Trust handling is complete only when inspection proves the target started processing its instructions; delivery success alone is not proof.
-Muse, Gemini, Devin, Command Code, Polytoken, Cortex, Kiro, and Hermes are verified only for crewmate and scout work, never a secondmate or primary.
+Muse, Gemini, Devin, Command Code, Polytoken, Cortex, Kiro, Hermes, and the Abacus AI CLI are verified only for crewmate and scout work, never a secondmate or primary.
 
 ## Detection
 
@@ -105,6 +105,7 @@ A new tool remains undispatchable until the `verify` plan, its harness entry, ev
     "commandcode": "references/harness/commandcode.md",
     "polytoken": "references/harness/polytoken.md",
     "cortex": "references/harness/cortex.md",
+    "abacusai": "references/harness/abacusai.md",
     "kiro": "references/harness/kiro.md",
     "hermes": "references/harness/hermes.md"
   }

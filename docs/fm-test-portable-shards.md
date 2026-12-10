@@ -35,6 +35,9 @@ The worker-event scenarios the fork added to `tests/fm-procevent-when.test.sh` (
 
 Upstream's own `tests/fm-ask-freshness.test.sh` has no CI sample yet either, so its serial hint is provisionally 1000 ms, above the slowest of five successful local macOS arm64 `bin/fm-test-run.sh` samples (613-635 ms) on 2026-11-13, until the next CI refresh replaces it with an Ubuntu timing-artifact median.
 Upstream's `tests/fm-contributions-reraise.test.sh`, `tests/fm-progress-sweep.test.sh` and `tests/fm-spawn-shell-history-ignorespace.test.sh` have no CI sample or upstream hint yet, so their hints are provisionally 105000 ms, 420000 ms and 25000 ms, just above one direct `bash` sample each (100007 ms, 416887 ms and 22010 ms) on that same busy host on 2026-12-09, until the next CI refresh replaces them.
+The 2026-12-02 `tests/fm-abacusai-harness.test.sh` serial hint of 15000 ms is provisional pending a Linux CI measurement, lowered so the suite packs into the existing 19 serial shards; local runs took about 35000 ms on Linux arm64 and up to 46979 ms on macOS arm64.
+The 2026-11-30 `tests/fm-abacusai-signals-live-e2e.test.sh` hint of 345 ms is the slowest of three skipped opt-in runs (328-345 ms) on a macOS arm64 host.
+Replace both with Ubuntu timing-artifact maxima at the next CI refresh; this is not whole-shard CI timing evidence.
 
 ## Parallel lanes
 
