@@ -43,9 +43,9 @@ make_board() {  # <dir> <lavish> <steps-js>
 <body>
 <form id="call-direction" data-board-call="call-direction">
   <h3>Which way should the map go?</h3>
-  <label id="d-a"><input type="radio" name="pick" value="a"> <span data-words>Paper map</span> <em>my pick</em></label>
+  <label id="d-a"><input type="radio" name="pick" value="a"> <span data-words>Paper map</span></label>
   <label id="d-b"><input type="radio" name="pick" value="b"> <span data-words>Night   city</span></label>
-  <label id="d-c"><input type="radio" name="pick" value="c"> Plain grid </label>
+  <label id="d-c"><input type="radio" name="pick" value="c"> Plain grid <em data-pick>my pick</em></label>
   <button type="submit">Queue answer</button>
 </form>
 <form id="call-labels" data-board-call="call-labels">
@@ -151,6 +151,13 @@ test_a_changed_pick_replaces_the_queued_answer() {
   pass "a changed pick shows as unsent and re-queues under the same call"
 }
 
+test_the_workers_pick_marker_stays_out_of_the_answer() {
+  step_json queue-c | jq -e '(.queued | length) == 1 and .queued[0].text == "call-direction: c - Plain grid"
+      and .queued[0].data.words == "Plain grid"' >/dev/null \
+    || fail "the worker's pick marker reached the queued answer: $(step_json queue-c)"
+  pass "an option with no data-words answers with its label's words, less the worker's pick marker"
+}
+
 test_a_pick_already_shown_at_load_reads_as_picked() {
   printf '%s' "$LIVE" | jq -e '.loaded == {state: "picked", status: "Picked, not queued yet."}' >/dev/null \
     || fail "a pick checked at load did not read as picked: $LIVE"
@@ -211,6 +218,7 @@ fm_test_run \
   test_a_tapped_option_is_picked_but_not_queued \
   test_queue_answer_queues_one_choice_naming_the_call_and_the_words \
   test_a_changed_pick_replaces_the_queued_answer \
+  test_the_workers_pick_marker_stays_out_of_the_answer \
   test_a_pick_already_shown_at_load_reads_as_picked \
   test_without_lavish_nothing_is_queued_and_the_page_says_so \
   test_the_worker_reads_each_queued_answer_as_a_choice \

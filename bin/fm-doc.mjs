@@ -38,7 +38,8 @@
 // writing  Show "Worker is writing · <where>" on the page until the next
 //          proposal, --done, or ten minutes.
 // close    Save, stop editing, and rewrite the page as a read-only last copy.
-//          Prints waiting; a change still waiting stays in the file as it is.
+//          Prints waiting; a change still waiting stays in the file as it is,
+//          settled, so a later open shows nothing waiting.
 // list     Every registered document: id, open or closed, file.
 // stop     Stop this home's document server (it also stops by itself when
 //          idle).
@@ -408,6 +409,7 @@ async function cmdClose(argv) {
   out("closed", record.id);
   // With no server running, the count comes from what the last one saved.
   if (waiting === undefined) waiting = await pendingCount(record);
+  fs.rmSync(path.join(DOCS_DIR, record.id, "pending.json"), { force: true });
   out("waiting", waiting);
 }
 

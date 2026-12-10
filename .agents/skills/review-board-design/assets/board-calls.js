@@ -5,7 +5,7 @@
  *
  *   <form id="call-direction" data-board-call="call-direction">
  *     <h3>Which way should the map go?</h3>
- *     <label><input type="radio" name="pick" value="a"> <span data-words>Paper map</span> <em>my pick</em></label>
+ *     <label><input type="radio" name="pick" value="a"> <span data-words>Paper map</span> <em data-pick>my pick</em></label>
  *     <label><input type="radio" name="pick" value="b"> <span data-words>Night city</span></label>
  *     <button type="submit">Queue answer</button>
  *     <span data-call-status role="status" aria-live="polite"></span>
@@ -13,7 +13,8 @@
  *
  * The call's id is data-board-call; its question is the form's first heading
  * or legend; each option is a radio whose value is its short id and whose
- * words are the label's [data-words] text, else the whole label's text.
+ * words are the label's [data-words] text, else the whole label's text less
+ * its [data-pick] marker, the worker's own pick named beside the option.
  * Picking only changes the page. "Queue answer" queues exactly one answer per
  * call through window.lavish.queuePrompt, tagged `choice`, whose text names the
  * call id and the option's words, which is what the worker reads back.
@@ -39,7 +40,13 @@
     var label = input.closest("label");
     if (!label) return clean(input.value);
     var marked = label.querySelector("[data-words]");
-    return clean((marked || label).textContent) || clean(input.value);
+    if (!marked) {
+      marked = label.cloneNode(true);
+      Array.prototype.forEach.call(marked.querySelectorAll("[data-pick]"), function (pick) {
+        pick.remove();
+      });
+    }
+    return clean(marked.textContent) || clean(input.value);
   }
 
   function statusOf(form) {

@@ -21,11 +21,15 @@
 //   data/doc-cowork/<id>/record.json   {id, path, key, open}; written by
 //                                       fm-doc.mjs, and by this server on close
 //   data/doc-cowork/<id>/pending.json  {text, accepted} while worker changes
-//                                       wait, so they survive a restart
+//                                       wait, so they survive a restart; a
+//                                       close settles them (fm-doc.mjs)
 //   data/doc-cowork/<id>/history/      copies taken before each worker
 //                                       proposal and every ten minutes of typing
 //   state/doc-cowork/server.json       {pid, port, hosts, run} while running
-//   state/doc-cowork/server.lock       the single-server lock (holder's pid)
+//   state/doc-cowork/server.lock       the single-server lock (holder's pid);
+//                                       held while its holder starts (30 s)
+//                                       or answers /health for this home,
+//                                       otherwise taken over
 //   state/doc-cowork/port              the last port, reused on restart
 //
 // HTTP routes (JSON; document routes are /d/<id>/... with ?key=):
@@ -79,6 +83,7 @@ const WRITING_TTL_MS = 10 * 60 * 1000;
 const MAX_TEXT = 5 * 1024 * 1024;
 const MAX_BODY = 12 * 1024 * 1024;
 const FIRST_PORT = 4396;
+const LOCK_START_MS = 30 * 1000;
 const RUN = crypto.randomBytes(6).toString("hex");
 const HOME_HASH = crypto.createHash("sha256").update(HOME).digest("hex").slice(0, 16);
 
@@ -752,7 +757,28 @@ async function listenAll(hosts, port) {
   }
 }
 
-function takeLock() {
+async function lockHeld(lock, holder) {
+  if (!holder) return false;
+  try {
+    process.kill(holder, 0);
+  } catch {
+    return false;
+  }
+  const taken = fs.statSync(lock, { throwIfNoEntry: false });
+  if (!taken) return false;
+  if (Date.now() - taken.mtimeMs < LOCK_START_MS) return true;
+  const running = readJson(path.join(STATE_DIR, "server.json"));
+  if (!running || running.pid !== holder) return false;
+  try {
+    const r = await fetch(`http://127.0.0.1:${running.port}/health`, { signal: AbortSignal.timeout(1500) });
+    const j = await r.json();
+    return j.ok === true && j.pid === holder && j.home === HOME_HASH;
+  } catch {
+    return false;
+  }
+}
+
+async function takeLock() {
   fs.mkdirSync(STATE_DIR, { recursive: true });
   const lock = path.join(STATE_DIR, "server.lock");
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -762,14 +788,7 @@ function takeLock() {
     } catch (err) {
       if (err.code !== "EEXIST") throw err;
       const holder = Number(fs.readFileSync(lock, "utf8"));
-      let alive = false;
-      try {
-        if (holder) {
-          process.kill(holder, 0);
-          alive = true;
-        }
-      } catch {}
-      if (alive) {
+      if (await lockHeld(lock, holder)) {
         log(`another document server (pid ${holder}) already serves this home`);
         process.exit(3);
       }
@@ -800,7 +819,7 @@ function shutdown(reason) {
 }
 
 async function main() {
-  takeLock();
+  await takeLock();
   const hosts = await listenHosts();
   const portFile = path.join(STATE_DIR, "port");
   const wanted = Number(argValue("--port")) || Number(readJson(portFile)) || FIRST_PORT;

@@ -395,6 +395,37 @@ test_close_and_gone_file_stop_editing() {
   pass "closing and a deleted file both stop editing"
 }
 
+test_a_close_settles_waiting_changes() {
+  new_home close-settles
+  open_doc settles $'Keep me.\nChange me.\n'
+  worker_edit 's/Change me/Changed by worker/'
+  fmdoc close "$ID"
+  expect_code 0 "$RC" "close should succeed: $ERR"
+  assert_equals 1 "$(line_value "$OUT" waiting)" "close counts the change still waiting"
+  fmdoc open "$FILE"
+  expect_code 0 "$RC" "the closed document opens again: $ERR"
+  client "$ID" snapshot
+  assert_equals 0 "$(field "$CLIENT_OUT" pending.length)" "a reopened document shows no waiting change from the last session"
+  assert_contains "$(field "$CLIENT_OUT" text)" "Changed by worker" "the change stays in the file as it is"
+  pass "a close settles waiting changes, so the next open starts with none"
+}
+
+test_a_lock_left_by_a_crash_is_taken_over() {
+  new_home stale-lock
+  # A server killed without cleanup left its pid in the lock and server.json;
+  # that pid now belongs to an unrelated process that answers no /health.
+  sleep 120 >/dev/null 2>&1 &
+  local other=$!
+  printf '%s' "$other" > "$H/state/doc-cowork/server.lock"
+  touch -t 202001010000 "$H/state/doc-cowork/server.lock"
+  printf '{"pid":%s,"port":%s}\n' "$other" "$(free_port)" > "$H/state/doc-cowork/server.json"
+  open_doc stale $'Still opens.\n'
+  kill "$other" 2>/dev/null
+  wait "$other" 2>/dev/null
+  assert_equals "$(field "$(cat "$H/state/doc-cowork/server.json")" pid)" "$(cat "$H/state/doc-cowork/server.lock")" "the new server holds the lock"
+  pass "a lock whose pid now belongs to another process is taken over"
+}
+
 test_history_restore() {
   new_home history
   open_doc history $'Version one.\n'
@@ -452,6 +483,8 @@ fm_test_run \
   test_where_places_a_note_and_writing_shows_on_the_page \
   test_pages_wait_through_a_stop_but_not_a_close \
   test_close_and_gone_file_stop_editing \
+  test_a_close_settles_waiting_changes \
+  test_a_lock_left_by_a_crash_is_taken_over \
   test_history_restore \
   test_two_pages_typing_in_one_sentence_converge \
   test_server_stops_when_idle

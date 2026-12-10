@@ -77,7 +77,7 @@ He picks an open call's option directly and queues that answer, so every open ca
 
 - Copy [`assets/board-calls.js`](assets/board-calls.js) beside the board and load it with a plain `script` element at the end of the body; its header owns the markup it wires.
 - Write each open call in the form that header shows, with its `data-board-call` set to the call's own id on every copy, while a later round's copy of the form takes the round suffix on its `id` as below.
-- Mark the worker's pick with a word beside the option, never by checking it, so nothing is queued that he did not pick.
+- Mark the worker's pick with a word beside the option in an element carrying `data-pick`, as the header shows, never by checking it, so nothing is queued that he did not pick and the marker stays out of his answer.
 - Make every option row at least 44 px tall and tint the radios with `accent-color: var(--accent)`, and style the form's `data-state` so a picked call and a queued one look different.
 - Native radios, labels and buttons stay usable while Lavish annotates, so add no `data-lavish-action` to them and no other question controls; he still annotates or writes in the conversation when he wants to say more.
 - A queued pick arrives in your round as a `choice` item whose text is `<call id>: <option> - <words>`: that is his answer to that call.
