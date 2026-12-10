@@ -3814,3 +3814,29 @@ The choices made:
 - Upper-case letters count as letters: the slip is a missing letter, not its case.
 
 The evidence: the 21, 22 and 23 November reports replayed through the check, which names every slip the weekly review counted (five "(recommended)" labels, the "Approve" title and the unlettered list, and the 23 November repeats), plus the other recommend wording in those calls; the 22 November report with its slips fixed by hand passes; and a run through the real turn-end hook in a throwaway home, which holds the turn on the slipped report and lets it end once fixed.
+
+## 136. Calls go back to upstream's layout, and the rules about rules move into the rules skill (10 December 2026)
+
+![Before: FirstMate's preferences carried its own call layout and three rules about rules, with a check on three layout slips; after: upstream's section 9 alone shapes calls, and the rules about rules sit in the rules skill](media/no-call-layout.svg)
+
+After seeing real replies written under a topic-first layout and with no layout line at all, he chose no layout:
+
+> Okay, we're going with no layout for decision presentation. My reasoning is that I don't see a clear improvement in in short of a clear improvement I prefer minimum deviation.
+
+Asked whether every rule about rules should live in the rules skill, he answered:
+
+> yep ok do it
+
+What changed:
+
+- The call layout line in `preferences/firstmate.md` "How calls are made" is gone; the section's other lines stay, and upstream's `AGENTS.md` section 9 alone shapes how a call reaches him.
+- `bin/fm-call-layout-check.sh` and its suite, landed earlier the same day (entry 135) to police three slips of that layout in the overnight report, are removed with it, along with their line in `docs/configuration.md`.
+- The "Rules about rules" section leaves `preferences/firstmate.md`: what a rule is, proposing one only after a repeat miss, and asking permanent, narrower or one-off when he overrides a rule just cited now live in the home's rules skill, which is loaded at those moments.
+
+The choices made:
+
+- No layout replaces the old one, as his minimum-deviation reasoning asks; the check had nothing left to police.
+- The rule definition no longer leans on the removed layout: it names "make it a standing rule" as one option of an ordinary question.
+- The rules skill's own text and the home's preference header move through the home's rules intake when this lands, since they live outside the tracked repository.
+
+The evidence: the always-loaded set measured on a copy of the home before and after the move, and the call-layout suite removed with the script it tested.

@@ -1741,8 +1741,6 @@ The file is per home and is not inherited.
 Remove it to turn the check off.
 The script header owns the check's contract, the bounds, the state file, and the block message.
 
-`bin/fm-call-layout-check.sh` is one check a home can run from it over a report it writes for the captain, such as the overnight report: it refuses while a call in the report's "Decisions" section carries "recommend" wording in place of bold, a title starting "Approve", or an option without a letter, and names each line; its header owns what counts as each slip.
-
 ## Switch-on check (config/switch-on-check)
 
 Every ship ready report names its switch-ons (this fork): the changes to rule files outside the worker's copy that its work needs, each proposed as one file under `data/<task>/private/`, or `none`.

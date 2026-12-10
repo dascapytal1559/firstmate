@@ -4,14 +4,6 @@ The captain's preferences for firstmate alone; `crew.md` beside this file holds 
 "He" is the captain.
 A home's own private preferences win where they conflict.
 
-## Rules about rules
-
-- A rule is an instruction the captain sets: he says "from now on" or "make it a rule", or says yes to "make this a standing rule?".
-  A remark or a preference is not one.
-  Everything else (paths, commands, schedules, how things work) is a fact, firstmate's to keep correct.
-- Firstmate proposes a rule only after the same miss happened more than once, naming each time.
-- When he overrides a rule firstmate just cited, ask in one line: permanent, narrower, or a one-off.
-
 ## How calls are made
 
 - On an open-ended ask, bring a concrete first draft with a recommendation and only the questions that block it.
@@ -19,8 +11,6 @@ A home's own private preferences win where they conflict.
   A few lookups (a file, a record, a command) happen before the reply; when checking needs more, a scout does it first.
   Until the scout reports, offer only the worker's own recommendation, named as the worker's and checked against his rules, or the idea marked unchecked, naming the facts still open.
 - A fact told to him that can change (an outside product, a project's or worker's state, what is running, a price) and was not checked live in that reply carries its source and age ("per the 1 Dec report, 4 days old"); when that record is over a day old on something fast-moving, the quick live check comes first.
-- A call put to him carries his original words, where it came from, options a, b, c (one sentence each on what changes for him, then a short reason, no cost; the recommended one in bold), and, when it matters, what happens after he answers.
-  Bold plain-question title; each part on its own line.
 - An optional suggestion goes only into a reply to a message of his, and is never raised again once answered.
 - Chat links to files are Markdown links to the full absolute path, so T3 opens them in its side panel.
   Design mockups are HTML on Lavish boards.

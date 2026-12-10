@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="250" viewBox="0 0 760 250" font-family="Helvetica, Arial, sans-serif" font-size="14">
+  <rect width="760" height="250" fill="#ffffff"/>
+  <text x="20" y="30" font-size="16" font-weight="bold">Before</text>
+  <rect x="20" y="42" width="340" height="190" rx="8" fill="#fdf1f0" stroke="#c0392b"/>
+  <text x="34" y="68" font-weight="bold">preferences/firstmate.md</text>
+  <text x="34" y="92">How calls are made: own call layout</text>
+  <text x="34" y="112">(words, source, options a b c, bold pick,</text>
+  <text x="34" y="132">plain-question title)</text>
+  <text x="34" y="156">Rules about rules: three lines</text>
+  <text x="34" y="184" font-weight="bold">bin/fm-call-layout-check.sh</text>
+  <text x="34" y="206">three layout slips held at turn end</text>
+  <text x="400" y="30" font-size="16" font-weight="bold">After</text>
+  <rect x="400" y="42" width="340" height="190" rx="8" fill="#eef7ef" stroke="#27864a"/>
+  <text x="414" y="68" font-weight="bold">Upstream AGENTS.md section 9</text>
+  <text x="414" y="92">alone shapes how a call is laid out</text>
+  <text x="414" y="132" font-weight="bold">The rules skill (home)</text>
+  <text x="414" y="156">holds every rule about rules, loaded</text>
+  <text x="414" y="176">before proposing a rule and when he</text>
+  <text x="414" y="196">overrides a rule just cited</text>
+  <text x="414" y="220" fill="#555">no layout check</text>
+</svg>
