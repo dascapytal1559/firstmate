@@ -515,7 +515,7 @@ task_round_blocks_listening_locked() {  # <source-id>
   done < <(source_pending "$1")
   return 1
 }
-runner_file()  { printf '%s/%s.runner\n' "$REG" "$1"; }
+runner_file()  { fm_procevent_runner_path "$STATE" "$1"; }
 staging_file() { printf '%s/.%s.%s.output\n' "$REG" "$1" "$2"; }
 stranded_file() { printf '%s/.%s.stranded\n' "$REG" "$1"; }
 launch_failed_file() { printf '%s/.%s.launch-failed\n' "$REG" "$1"; }

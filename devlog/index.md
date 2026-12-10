@@ -3840,3 +3840,31 @@ The choices made:
 - The rules skill's own text and the home's preference header move through the home's rules intake when this lands, since they live outside the tracked repository.
 
 The evidence: the always-loaded set measured on a copy of the home before and after the move, and the call-layout suite removed with the script it tested.
+
+## 137. A long turn that keeps working is not stuck, and a board's preview does not keep the fleet busy (10 December 2026)
+
+On 3 December monitoring raised ten "possibly stuck" alerts on one T3 Code worker that was working the whole time, and a review board's preview server kept the "install when quiet" watch from ever seeing a quiet fleet.
+FirstMate told him so at the time and offered one fix for both; the 10 December backlog sort put it in the first wave, ahead of switching the stuck-work warning on.
+
+What the 3 December records showed:
+
+- The worker's turn started at 07:02Z after its board ended, and the first "possible wedge" alert came at 08:09Z, then one about every four minutes until 09:11Z.
+  A T3 thread's transcript does not change during a long tool call, so the watcher asks T3 whether the turn is still running before it raises an alert, and that check was capped at one hour from the turn's start.
+  A worker does its whole task in one turn, so once the turn passed an hour, every quiet stretch of four minutes became an alert, however much work it did in between.
+- The quiet check named the board worker's own restart script as "work still running": the script had started the preview server and stayed up beside it for 27 hours.
+  His private quiet check only left out the board's listener, by name, and nothing left out the preview.
+
+What was built:
+
+- The one-hour cap now runs from the thread's latest progress: the turn's start or end, or the agent's own latest step in the running turn (a thought, a tool call, a message), which T3 records with a time.
+  A prompt queued into the thread does not count as progress, so a doorbell cannot hide a turn that really has hung.
+- `bin/fm-fleet-idle.sh` leaves out a board's listener and its preview server when the worker holds a board.
+  The listener is the process group its recorded runner leads; a preview server is a process listening on a port, a launcher whose children all serve, and anything under them.
+
+The choices made:
+
+- A turn with no agent activity at all for an hour still raises the alert: a single command hung that long is what the alert is for.
+- The preview rule applies only to a worker holding a board, so a board holder's test run still counts, and so does a server left up by a worker with no board.
+- With no way to read listening ports (no `lsof` or `ss`), a server counts as work, as before.
+
+The evidence: on the code before the change, the new cases reproduce both faults (a running turn past the hour with fresh tool activity raised an alert; the board's launcher script was named as running work), and both pass after it, beside the existing T3 watcher and fleet-idle cases.

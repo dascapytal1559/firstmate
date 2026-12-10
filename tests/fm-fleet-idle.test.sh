@@ -399,6 +399,60 @@ kill "$OWN_PID" 2>/dev/null; wait "$OWN_PID" 2>/dev/null
 FM_HOME="$H" bash "$ROOT/bin/fm-job.sh" reap w1 || fail "the detached job fixture could not be reaped"
 pass "a detached job does not hold its worker active, a runner still in a caller's tree does"
 
+# A worker that holds a board waits on the captain: neither the board's
+# listener (the process group its recorded runner leads) nor the board's
+# preview server (a process listening on a port, with the script that started
+# it) is running work. 3 Dec: a held board's preview server, started by a
+# restart script that stayed up beside it, kept the fleet busy for 27 hours. A
+# board holder's other work, and a server of a worker that holds no board,
+# still count.
+listening() {  # <pid>: the process listens on a TCP port, as fm-fleet-idle reads it
+  if command -v lsof >/dev/null 2>&1; then
+    lsof -nP -w -a -p "$1" -iTCP -sTCP:LISTEN -Fp 2>/dev/null | grep -qx "p$1"
+  else
+    ss -Hltnp 2>/dev/null | grep -q "pid=$1,"
+  fi
+}
+if ! command -v python3 >/dev/null 2>&1 || { ! command -v lsof >/dev/null 2>&1 && ! command -v ss >/dev/null 2>&1; }; then
+  pass "a board's listener and preview server do not hold its worker active (skipped: needs python3 and lsof or ss)"
+else
+  H=$(new_home board)
+  WT7=$(mkdir -p "$TMP_ROOT/wt7/sub" && cd -P "$TMP_ROOT/wt7" && pwd)
+  add_task "$H" w1 ship "worktree=$WT7"; busy "$H" w1 idle
+  # The preview: a launcher script that stays up beside the server it started.
+  PREVIEW_PID=$(in_group "$WT7" bash -c 'python3 -c "import socket, time
+s = socket.socket(); s.bind((\"127.0.0.1\", 0)); s.listen(); time.sleep(60)" & wait')
+  SERVER_PID=''
+  for _ in $(seq 1 50); do
+    SERVER_PID=$(pgrep -P "$PREVIEW_PID" | head -1)
+    [ -n "$SERVER_PID" ] && listening "$SERVER_PID" && break
+    sleep 0.1
+  done
+  listening "$SERVER_PID" || fail "the preview server fixture never listened"
+  listening "$PREVIEW_PID" && fail "the launcher fixture must not listen itself, or the launcher case is vacuous"
+  # The board's listener: a runner leading its own group, with a child in it.
+  RUNNER_PID=$(in_group "$WT7" bash -c 'sleep 60 & wait')
+  wait_cwd "$RUNNER_PID" "$WT7" || fail "the board listener fixture never started"
+  idle_rc "$H"; rc=$?
+  assert_rc "$rc" 1 "with no board registered, a server and a listener-shaped group are running work"
+  mkdir -p "$H/state/procevent"
+  printf 'adapter=lavish\nkind=task-owned\nowner_task=w1\nargc=1\nargv:\n/bin/true\n' > "$H/state/procevent/lavish-fixture.source"
+  printf '%s\n' "$RUNNER_PID" > "$H/state/procevent/lavish-fixture.runner"
+  idle_rc "$H"; rc=$?
+  assert_rc "$rc" 0 "a board holder's listener group and preview server are not running work"
+  JOB_PID=$(in_group "$WT7/sub" sleep 60)
+  wait_cwd "$JOB_PID" "$WT7/sub" || fail "the board holder's background job fixture never started"
+  idle_rc "$H"; rc=$?
+  assert_rc "$rc" 1 "a board holder's own background job still counts"
+  assert_contains "$OUT" "active: w1 - its own work is still running (pid $JOB_PID " "the job, not the board, is named"
+  kill "$JOB_PID" 2>/dev/null; wait "$JOB_PID" 2>/dev/null
+  rm -f "$H/state/procevent/lavish-fixture.source" "$H/state/procevent/lavish-fixture.runner"
+  idle_rc "$H"; rc=$?
+  assert_rc "$rc" 1 "once the board is gone, its leftover server counts again"
+  for p in "$PREVIEW_PID" "$RUNNER_PID"; do fm_test_kill_children "$p"; kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; done
+  pass "a board's listener and preview server do not hold its worker active; its other work and a boardless server do"
+fi
+
 OUT=$(FM_HOME="$TMP_ROOT/missing-home" bash "$IDLE" 2>&1); rc=$?
 assert_rc "$rc" 2 "an unavailable state directory is an error, not idle"
 pass "an unavailable state directory exits 2"
