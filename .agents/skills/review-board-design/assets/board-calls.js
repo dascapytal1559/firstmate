@@ -19,8 +19,10 @@
  * call through window.lavish.queuePrompt, tagged `choice`, whose text names the
  * call id and the option's words, which is what the worker reads back.
  * Queuing the same call again replaces its unsent answer (queueKey).
- * The form's data-state is "picked" or "queued", so the page can style the
- * difference between what is picked and what will be sent.
+ * The form's data-state is "queued" once the current pick is queued and
+ * "picked" after any change, so the page can style the difference; a pick
+ * changed after queuing leaves the earlier answer queued until it is queued
+ * again, and the status line says so.
  * The Context data schema is fm-board-call.v1, which the keyed-answer intake
  * for Bearings deliberately does not read.
  */
