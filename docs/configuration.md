@@ -2375,7 +2375,7 @@ Whatever applies a reset, by hand or by a watch, asks it first.
 
 While an entry stands, the account's weekly score counts a full extra week as remaining (percent left + 100), so every ranking that compares the weekly score puts it first.
 In [worker sizing](#worker-sizing-configworker-sizingjson) a `takes-every-job` account that can still apply a reset takes every Claude job and review without the fit check, since a reset is due when it runs out.
-An account whose 5-hour window or week is spent right now is passed over for that start, because a stopped worker helps no one, and a reset that failed to apply must not send every new start to an empty account.
+An account whose 5-hour window, week, or (for a Fable job) Fable allowance is spent right now is passed over for that start, because a stopped worker helps no one, and a reset that failed to apply must not send every new start to an empty account.
 Every other carved-out account, a `first-in-line-must-fit` one or a `takes-every-job` one with no reset it can apply now, ranks ahead of every account without a carve-out, but its fit decides as for any account, and the decision names it when it is passed over.
 The decision line, the record and the spawn's `sizing="<why>"` name the carve-out that decided the pick first, with its treatment and his words, so the reason survives a read of the last line alone.
 An explicit `--t3-instance` or `--account` still wins.

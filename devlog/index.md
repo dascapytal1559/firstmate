@@ -3589,3 +3589,27 @@ The choices made:
 The evidence: the sizing suite passes a marked account over when its week is spent and names it; with a mark holding no banked reset, sends a job that does not fit elsewhere and says why, still ranks that account first when the job fits, and takes every job again once T3 shows a banked reset; and checks the spawn line ends with the recorded reason.
 The planned-reset suite checks the line for standing, no-banked, mixed and all-ended marks.
 The quota suite checks the claudesecond name, that a mark on the standing account still matches its row, and that a row no instance answered stays `default`; the startup suite checks the summary prints the line once, inside its first 2,000 characters.
+
+## 129. Reset carve-outs replace planned-reset marks (9 December 2026)
+
+Entries 127 and 128 describe planned-reset marks, which tied one account to its current weekly reset.
+They are replaced by reset carve-outs, which record, from the captain's words, how an account he means to use banked resets on is treated until a stop point he sets.
+The planned-reset command, its marks file and its suite are gone; `config/reset-carve-outs` and `bin/fm-reset-carve-out.sh` take their place.
+
+What changed:
+
+- A carve-out names one Claude or Codex account and says how many of its banked resets to use, how the account is used meanwhile, and when the entry stops.
+- There are two treatments. `takes-every-job` starts every job there, fit or not, while T3 shows a banked reset it may still use. `first-in-line-must-fit` ranks the account ahead of every other, but a job starts there only when it fits.
+- An entry ends by itself at its stop point, a banked-reset count or a time, read from T3's figures, with no one touching the file. `list` shows each entry as standing, ended (with why) or unread.
+- Every figure a carve-out raises says so: `bin/fm-quota.sh weekly`, the account quota tools and dispatch resolution print `inflated=carve-out`, and the sizing lines say the score is inflated by its carve-out.
+- The session-start digest and the Claude startup summary print one `RESET CARVE-OUTS` line naming each standing entry, how its account is treated, when it stops, and his words with their time, plus any ended entries to remove.
+- The pick's reason, in the decision line, the sizing record and the spawn's `sizing="..."`, names the carve-out that decided it first, with its treatment and his words.
+
+The choices made:
+
+- The guards from entry 128 carry over. A `takes-every-job` account whose 5-hour window or week is spent right now is passed over for that start, and so is one whose Fable allowance is spent when the job is a Fable job. One with no banked reset it may use only goes first in line and must fit.
+- Codex has no sizing step, so a Codex entry changes only its account's ranking.
+- `bin/fm-reset-carve-out.sh allows <account>` answers whether a banked reset may be applied now, so whatever applies one asks first.
+- T3 Code's own usage page is unchanged and keeps showing the real figures.
+
+The evidence: the carve-out suite covers adding, changing, ending and listing entries, both stop points, and the startup line; the sizing suite covers both treatments, each guard, an unmeasured carved-out account, an explicit choice, and an entry ending at its stop point; the quota, dispatch and account quota suites check that the inflated figure is marked, and that a carve-out raises only its own account's figure, never another provider's.

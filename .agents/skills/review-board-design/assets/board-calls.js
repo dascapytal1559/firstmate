@@ -66,6 +66,7 @@
     if (!id) return;
     form.setAttribute("data-lavish-question", id);
     var status = statusOf(form);
+    var queued = false;
     /* A reload can restore a pick the browser remembered; it is not queued. */
     if (form.querySelector('input[type="radio"]:checked')) {
       form.setAttribute("data-state", "picked");
@@ -74,9 +75,8 @@
 
     form.addEventListener("change", function (event) {
       if (!event.target || event.target.type !== "radio") return;
-      var wasQueued = form.getAttribute("data-state") === "queued";
       form.setAttribute("data-state", "picked");
-      status.textContent = wasQueued
+      status.textContent = queued
         ? "Changed. Queue it again to replace the queued answer."
         : "Picked, not queued yet.";
     });
@@ -106,6 +106,7 @@
           data: { schema: "fm-board-call.v1", call: id, option: option, words: said }
         }
       );
+      queued = true;
       form.setAttribute("data-state", "queued");
       status.textContent = "Queued. Press Send to Agent to send it.";
     });
