@@ -714,7 +714,7 @@ Every ship and scout in every project now carries two guards:
 - **A check before the command.** On Claude, [`fm-kill-pretool-check.sh`](bin/fm-kill-pretool-check.sh) refuses `pkill` and `killall` in any form, `kill` of a command substitution or of what `xargs` or `find -exec` feeds it, a broadcast or process-group target, and a pid found by name in the same command, wherever the command runs it.
 - **Stand-ins on the path.** `pkill` and `killall` stand-ins come first on the worker's PATH, kept first in zsh login shells by a small per-launch startup folder, so a script or a worker without hooks (Codex) gets the same refusal.
 
-`kill` of a recorded pid, `kill $(jobs -p)` and a pid file the worker wrote still work, and a command the check cannot read but which mentions kill is refused.
+`kill` of a recorded pid, `kill $(jobs -p)`, a pid file the worker wrote and any `kill -0` still work, and a command the check cannot read is refused when kill, pkill or killall appears in it as a whole word.
 The main session, secondmates and the review pipeline's own agents are not covered.
 Upstream gives workers no such guard.
 Asked for by the captain on 2026-12-09 ("Yeah, we definitely need to stop this for good.").

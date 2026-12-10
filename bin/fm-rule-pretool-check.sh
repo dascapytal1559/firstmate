@@ -662,7 +662,7 @@ while IFS="$TAB" read -r kind first second; do
       ;;
     guarded-pipe)
       [ "$WORKER" -eq 0 ] || continue
-      deny guarded-pipe "$first is piped onward and then chained with && or ||, so the chain would take the last pipe stage's exit status and run on after a refusal. Run $first on its own, or put set -o pipefail first."
+      deny guarded-pipe "Start the command with set -o pipefail; (this check accepts that), or run $first on its own. As written, $first is piped onward and then chained with && or ||, so the chain takes the last pipe stage's exit status and runs on even after $first refuses."
       ;;
     invoked)
       [ "$WORKER" -eq 0 ] || continue

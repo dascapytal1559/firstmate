@@ -111,6 +111,7 @@ test_command_habits_are_refused_every_time() {
   call "$state" "$(bash_payload s1 'bin/fm-merge-local.sh t | tail -1 && git branch -d fm/t')"
   expect_code 2 "$RC" "a guarded step piped before && must be refused"
   assert_contains "$OUT" 'guarded-pipe' "the pipe refusal must carry its code"
+  assert_contains "$OUT" 'Start the command with set -o pipefail;' "the pipe refusal must lead with the form it accepts"
   for cmd in 'set -o pipefail; bin/fm-merge-local.sh t | tail -1 && git branch -d fm/t' \
     'bin/fm-merge-local.sh t && git branch -d fm/t' 'bin/fm-teardown.sh t | tail -3' \
     'bin/fm-merge-local.sh t >| /tmp/merge.log && git branch -d fm/t'; do

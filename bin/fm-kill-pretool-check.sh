@@ -34,8 +34,10 @@
 # line break is removed first and any \u escape counts as a mention. One that
 # does mention kill is refused, with a message saying the check could not read
 # it, when the payload cannot be read, Node or the policy is missing, the
-# policy fails, or the shell tokenizer cannot read it: this guard stands between an agent mistake and every process
-# on a shared Mac, so a kill it cannot read does not run.
+# policy fails, or the policy reports it unreadable (the shell tokenizer cannot
+# read it and kill, pkill or killall appears in it as a whole word): this guard
+# stands between an agent mistake and every process on a shared Mac, so a kill
+# it cannot read does not run.
 set -u
 
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P) || SCRIPT_DIR=
@@ -46,7 +48,7 @@ refuse() {  # <what was refused>
     printf 'Refused before it ran: %s.\n' "$1"
     printf '%s\n' 'Workers never stop processes chosen by name, pattern or broadcast (pkill, killall, kill of a process group, or of pids found by a search): one such command once told nearly every app on this shared Mac to quit.'
     # shellcheck disable=SC2016 # The $! and "$pid" are text for the agent to read.
-    printf '%s\n' 'Stop only processes you started, by the exact pid you recorded when you started them: start it with `<command> & pid=$!` (or write that pid to a file), then `kill "$pid"` or `kill <number>`; `kill -0 "$pid"` tells you whether it is still running.'
+    printf '%s\n' 'Stop only processes you started, by the exact pid you recorded when you started them: start it with `<command> & pid=$!` (or `echo $! > "$DIR/name.pid"`), then `kill "$pid"`, `kill "$(cat "$DIR/name.pid")"` or `kill <number>`; `kill -0 "$pid"` tells you whether it is still running.'
     [ -z "$DOC" ] || printf 'Contract: %s\n' "$DOC"
   } >&2
   exit 2

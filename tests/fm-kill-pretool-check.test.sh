@@ -58,6 +58,12 @@ substitution	kill $(pgrep -f foo)
 substitution	kill `pgrep foo`
 substitution	kill -9 $(lsof -ti :3000)
 substitution	kill $((pid + 1))
+substitution	kill $(cat $D/server.pid | tr -cd 0-9)
+substitution	kill $(cat /tmp/*.pid)
+substitution	kill $(cat "$D"/*.pid)
+substitution	kill $(cat ${D:-/tmp}/x.pid)
+substitution	kill $(cat $(ls -t *.pid | head -1))
+substitution	kill -9 $(cat -- $D/x.pid)
 piped	pgrep -f foo | xargs kill
 piped	lsof -t -i:3000 | xargs kill -9
 piped	pgrep foo | xargs -I {} kill {}
@@ -95,6 +101,8 @@ broadcast	nice --adjustment 5 kill -1
 broadcast	stdbuf --output=L kill 0
 broadcast	watch --interval=1 kill 0
 broadcast	ionice --class 3 kill 0
+broadcast	kill -0
+broadcast	kill -9 -- -1 2>/dev/null; kill -0 1234
 found	pid=$(pgrep x); kill "$pid"
 found	for p in $(pgrep x); do kill $p; done
 found	pgrep x | while read p; do kill "$p"; done
@@ -105,6 +113,7 @@ found	pgrep -f vite > "$f"; kill "$(cat "$f")"
 found	pid=$(ps -eopid,comm | grep node | awk '{print $1}'); kill "$pid"
 found	ps -eopid,comm | grep node | awk '{print $1}' > p; kill $(cat p)
 found	ps -o pid= -U me; kill "$pid"
+found	pgrep -f vite > $D/v.pid; kill $(cat $D/v.pid)
 unreadable	kill ${pid:-0}
 unreadable	kill node
 unreadable	bash -c 'kill "$1"' _ 1234
@@ -138,6 +147,14 @@ allow	ps -fp "$pid" && kill "$pid"
 allow	lsof -p "$pid"; kill "$(cat /tmp/server.pid)"
 allow	lsof -tp 1234 && kill $(jobs -p)
 allow	kill -0 "$pid"
+allow	kill $(cat $DIR/name.pid)
+allow	kill "$(cat "$DIR/name.pid")"
+allow	kill -INT $(cat ${W}/run.pid) $(cat $W/b.$$.pid)
+allow	until ! kill -0 $(cat $E/a.pid) 2>/dev/null; do sleep 2; done
+allow	kill -0 -- -1
+allow	kill -s 0 $(pgrep -f vite)
+allow	kill -n 0 0
+by-name	kill -0 $(pkill x)
 allow	pgrep -fl chrome
 allow	pgrep -f x; kill 4567
 allow	echo pkill is refused
@@ -168,6 +185,7 @@ test_decision_matrix() {
       expect_code 2 "$rc" "the check must refuse: $command"
       assert_contains "$out" "Refused before it ran:" "the refusal must say the command did not run: $command"
       assert_contains "$out" 'by the exact pid you recorded' "the refusal must say what to do instead: $command"
+      assert_contains "$out" 'kill "$(cat "$DIR/name.pid")"' "the refusal must name the pid-file form it allows: $command"
     fi
   done <<<"$DECISIONS"
   pass "kill guard: every refused shape is refused with its reason and every exact-pid form is allowed"
@@ -227,12 +245,47 @@ path_without() {
 }
 
 test_unreadable_command_mentioning_kill_is_refused() {
-  local nonode nojq out rc
+  local out rc
   out=$("$CHECK" --command "kill 'unterminated" 2>&1); rc=$?
   expect_code 2 "$rc" "a kill command the tokenizer cannot read must be refused"
   assert_contains "$out" "could not read the command" "the refusal must say the check could not read it"
   out=$("$CHECK" --command "echo 'unterminated" 2>&1); rc=$?
   expect_code 0 "$rc" "an unreadable command that never mentions kill is allowed"
+  pass "kill guard: refuses a kill it cannot read"
+}
+
+# The shell tokenizer cannot read a case statement or a here-document inside a
+# parenthesized group; such a command is still allowed when kill appears in it
+# only as data, and refused when it may still run kill, pkill or killall.
+test_unreadable_command_with_kill_only_as_data() {
+  local command out rc
+  for command in \
+    'for f in a bin/fm-kill-pretool-check.sh; do case $f in /*) p=$f;; *) p=x/$f;; esac; done' \
+    $'( cd /x && python3 - <<\'EOF\'\nprint("before launchd would kill the launcher (")\nchild.kill("SIGTERM")\nEOF\ngrep -n a b )' \
+    $'while IFS=$\'\\t\' read -r a b; do case "$a" in x) : ;; esac; done < kills.tsv'; do
+    out=$("$CHECK" --command "$command" 2>&1); rc=$?
+    expect_code 0 "$rc" "kill only as data in an unreadable command must be allowed: $command"$'\n'"$out"
+  done
+  for command in \
+    'case $a in x) kill -1 ;; esac' \
+    'case $a in x) /usr/bin/pkill node ;; esac' \
+    'case $a in x) k"il"l 0 ;; esac' \
+    $'case $a in x) $\'\\x6bill\' -1 ;; esac' \
+    $'case $a in x) $\'\\153ill\' -1 ;; esac' \
+    $'case $a in x) echo $\'kill ;; esac' \
+    $'( bash <<\'EOF\'\nkill -1 (\nEOF\n)' \
+    $'( python3 - <<EOF\n$(kill -1) (\nEOF\n)' \
+    $'( python3 - <<\'EOF\'\nprint("(")\nkill -1\n)' \
+    $'echo "<<\'X\'" (\nkill -1\nX'; do
+    out=$("$CHECK" --command "$command" 2>&1); rc=$?
+    expect_code 2 "$rc" "an unreadable command that may run kill must be refused: $command"
+    assert_contains "$out" "could not read the command" "the refusal must say the check could not read it: $command"
+  done
+  pass "kill guard: an unreadable command runs only when kill appears in it as data alone"
+}
+
+test_unreadable_check_inputs_are_refused() {
+  local nonode nojq out rc
   nonode=$(path_without node)
   out=$(PATH="$nonode" "$CHECK" --command 'kill 1234' 2>&1); rc=$?
   expect_code 2 "$rc" "without Node a command mentioning kill must be refused"
@@ -349,6 +402,8 @@ test_decision_matrix
 test_payload_transport
 test_unquoted_heredoc_substitutions_are_read
 test_unreadable_command_mentioning_kill_is_refused
+test_unreadable_command_with_kill_only_as_data
+test_unreadable_check_inputs_are_refused
 test_quoting_cannot_hide_kill
 test_standins_refuse
 test_path_value
