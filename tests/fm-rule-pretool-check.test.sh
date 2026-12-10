@@ -124,22 +124,6 @@ test_command_habits_are_refused_every_time() {
   pass "a filtered drain and a guarded step piped into a chain are refused every time"
 }
 
-test_page_reader_on_x_names_the_fxtwitter_command() {
-  local state="$TMP_ROOT/x"
-  mkdir -p "$state"
-  call "$state" '{"tool_name":"WebFetch","tool_input":{"url":"https://x.com/someone/status/1234567?s=20"}}'
-  expect_code 2 "$RC" "the page reader on an x.com post must be refused"
-  assert_contains "$OUT" 'curl -s https://api.fxtwitter.com/status/1234567' "the refusal must name the command with the post id"
-  call "$state" '{"tool_name":"Agent","tool_input":{"subagent_type":"web-fetch","prompt":"Summarise https://twitter.com/a/article/42"}}'
-  expect_code 2 "$RC" "the web-fetch helper on a twitter.com article must be refused"
-  assert_contains "$OUT" 'fxtwitter.com/status/42' "the refusal must carry the article id"
-  call "$state" '{"tool_name":"WebFetch","tool_input":{"url":"https://example.com/inbox.com"}}'
-  expect_code 0 "$RC" "an address that only ends in x.com letters must pass"
-  call "$state" '{"tool_name":"Agent","tool_input":{"subagent_type":"Explore","prompt":"look at https://x.com/a/status/1"}}'
-  expect_code 0 "$RC" "other helper types are not this check's concern"
-  pass "the page reader is refused on x.com and twitter.com with the fxtwitter command"
-}
-
 test_self_test_passes_and_reports_a_broken_check() {
   local out rc=0 tools tool
   out=$(env -u FM_TASK_ID "$CHECK" --self-test 2>&1) || rc=$?
@@ -435,8 +419,7 @@ test_worker_runs_only_the_rule_file_gate() {
   local home="$TMP_ROOT/rules-worker" wt payload rc out
   make_rules_home "$home"
   # A task worker with an explicit state directory: only the rule-file gate.
-  for payload in "$(bash_payload w1 'bin/fm-spawn.sh x')" "$(bash_payload w1 'bin/fm-wake-drain.sh | grep x')" \
-    '{"session_id":"w1","tool_name":"WebFetch","tool_input":{"url":"https://x.com/a/status/1"}}'; do
+  for payload in "$(bash_payload w1 'bin/fm-spawn.sh x')" "$(bash_payload w1 'bin/fm-wake-drain.sh | grep x')"; do
     rc=0
     printf '%s' "$payload" | FM_TASK_ID=w HOME="$TMP_ROOT/user" FM_HOME="$home" "$CHECK" --claude --state-dir "$home/state" >/dev/null 2>&1 || rc=$?
     expect_code 0 "$rc" "a task worker's call must not meet the main session's checks: $payload"
@@ -679,7 +662,6 @@ fm_test_run \
   test_gate_matches_what_runs_not_what_is_named \
   test_reset_clears_every_mark \
   test_command_habits_are_refused_every_time \
-  test_page_reader_on_x_names_the_fxtwitter_command \
   test_self_test_passes_and_reports_a_broken_check \
   test_acts_only_in_a_primary_home \
   test_rule_file_edit_is_refused_every_time_until_the_runbook_loads \
