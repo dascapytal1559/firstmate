@@ -386,15 +386,18 @@ process.stdout.write(word());
 ' 2>/dev/null || printf 'http-failure'
 }
 
-# fm_backend_t3code_turn_age: whole seconds since the thread's latest run
-# boundary - its completion, or its start while it still runs. Fails when the
-# thread is unreadable or carries no parseable run timestamp, so a caller that
-# bounds a deferral by this age never defers on missing evidence.
-fm_backend_t3code_turn_age() {  # <thread-id>
+# fm_backend_t3code_progress_age: whole seconds since the thread's latest
+# sign of progress - the latest of its run boundary (completion, or start while
+# it still runs) and the agent's own latest activity in the running turn
+# (fm-t3-mcp.mjs state's activityAt). Fails when the thread is unreadable or
+# carries neither timestamp, so a caller that bounds a deferral by this age
+# never defers on missing evidence.
+fm_backend_t3code_progress_age() {  # <thread-id>
   local out
   out=$(fm_backend_t3code_thread_state "$1" 2>/dev/null) || return 1
   printf '%s' "$out" | node -e '
-const at = Date.parse(JSON.parse(require("fs").readFileSync(0, "utf8")).turnAt || "");
+const d = JSON.parse(require("fs").readFileSync(0, "utf8"));
+const at = Math.max(...[d.turnAt, d.activityAt].map((v) => Date.parse(v || "")).filter(Number.isFinite));
 if (!Number.isFinite(at)) process.exit(1);
 process.stdout.write(String(Math.max(0, Math.floor((Date.now() - at) / 1000))));
 ' 2>/dev/null

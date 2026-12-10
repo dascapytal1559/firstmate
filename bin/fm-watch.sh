@@ -118,7 +118,8 @@
 #                          tool process.
 #                          At escalation time a T3 Code thread whose shared
 #                          classification still reads running resets the timer
-#                          while its latest turn boundary is under
+#                          while its latest progress - turn boundary or the
+#                          agent's own activity in the turn - is under
 #                          BUSY_TURN_MAX_SECS old (wedge_defer_t3code_running).
 #   stale: <window> (unread firstmate instruction: ...)
 #   stale: <window> (steering-inbox ladder bookkeeping unwritable: ...)
@@ -2538,21 +2539,25 @@ wedge_timer_check() {  # <window> <since-file> <triage-label> <escalation-count-
 # quiet transcript is reported. Only the adapter's `running` word defers,
 # covering V2's running turn and waiting post-turn drain. Starting, settled,
 # failed, missing, and unreadable threads keep the unchanged escalation.
-# The deferral is itself bounded by BUSY_TURN_MAX_SECS, measured from the latest
-# run boundary T3 records: a turn or post-turn drain that has lasted that long
-# without a newer boundary escalates like any
-# busy pane past the bound, and a missing turn timestamp never defers.
+# The deferral is itself bounded by BUSY_TURN_MAX_SECS, measured from the
+# thread's latest progress: its latest run boundary, or the agent's own latest
+# item in the running turn (a reasoning step, a tool call, a message), so a
+# long turn that keeps working is never reported as a wedge however long it
+# runs, while a turn with no agent activity for that long - one tool call hung
+# past the bound - escalates like any busy pane past the bound. A prompt queued
+# into the thread is not the agent's progress, and missing timestamps never
+# defer.
 # Returns 0 when it has handled the window, 1 to escalate on the unchanged path.
 wedge_defer_t3code_running() {  # <window> <since-file> <triage-label> <idle-age>
-  local win=$1 since_file=$2 label=$3 age=$4 turn_age
+  local win=$1 since_file=$2 label=$3 age=$4 progress_age
   [ "$(window_backend "$win")" = t3code ] || return 1
   fm_backend_source t3code || return 1
   [ "$(fm_backend_t3code_probe "$win")" = running ] || return 1
-  turn_age=$(fm_backend_t3code_turn_age "$win") || return 1
-  [ "$turn_age" -lt "$BUSY_TURN_MAX_SECS" ] || return 1
+  progress_age=$(fm_backend_t3code_progress_age "$win") || return 1
+  [ "$progress_age" -lt "$BUSY_TURN_MAX_SECS" ] || return 1
   clear_write_tracking "$(window_key "$win")"
   date +%s > "$since_file"
-  triage_log "absorbed $label (T3 session still running, turn ${turn_age}s, idle ${age}s), timer reset: $win"
+  triage_log "absorbed $label (T3 session still running, last progress ${progress_age}s ago, idle ${age}s), timer reset: $win"
   return 0
 }
 

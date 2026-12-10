@@ -1069,7 +1069,11 @@ test_housekeeping_preserves_unknown_stale_recheck() {
 # Drive the real watcher with an unchanged transcript and an expired wedge
 # timer. The pipeline fixture binds to a real repository's branch and HEAD,
 # so fm-crew-state.sh performs its ordinary run attribution.
-# [turn] is `hung` to age the latest turn boundary past the busy-turn bound.
+# [turn] is `hung` to age the latest turn boundary past the busy-turn bound;
+# `hung-working` also gives that old turn an agent tool call touched just now
+# (3 Dec: a worker whose one turn outlived the bound while it kept working was
+# reported stuck every few minutes), and `hung-prompted` gives it only a
+# prompt queued just now, which is not the agent's own progress.
 test_t3_stale_watcher() {  # <thread-status> <absorb|surface|dead> [harness] [fresh] [turn]
   local session=$1 expected=$2 harness=${3:-codex} state fb hash out _
   local fresh=${4:-} turn=${5:-} busy_bound=3600 turn_at
@@ -1080,8 +1084,12 @@ test_t3_stale_watcher() {  # <thread-status> <absorb|surface|dead> [harness] [fr
   # The spawn record below is aged past the bound, so only T3's own run
   # boundary can keep a running thread under it.
   turn_at=$(node -e 'process.stdout.write(new Date().toISOString())')
-  [ "$turn" != hung ] || turn_at=2000-01-01T00:00:00.000Z
+  case "$turn" in hung*) turn_at=2000-01-01T00:00:00.000Z ;; esac
   FM_T3_TURN_AT="$turn_at" t3_world_set 'const run = Object.values(w.threads)[0].runs[0]; run.startedAt = process.env.FM_T3_TURN_AT; run.completedAt = Object.values(w.threads)[0].activeRunId ? null : process.env.FM_T3_TURN_AT'
+  case "$turn" in
+    hung-working) t3_world_set 'const t = Object.values(w.threads)[0]; for (const it of t.items) { it.runId = "run-1"; it.updatedAt = "2000-01-01T00:00:00.000Z"; } t.items.push({ type: "dynamic_tool", status: "running", text: "long check", runId: "run-1", updatedAt: new Date().toISOString() })' ;;
+    hung-prompted) t3_world_set 'const t = Object.values(w.threads)[0]; for (const it of t.items) { it.runId = "run-1"; it.updatedAt = "2000-01-01T00:00:00.000Z"; } t.items.push({ type: "user_message", status: "pending", text: "Firstmate instruction waiting", runId: "run-1", updatedAt: new Date().toISOString() })' ;;
+  esac
 
   state="$CASE_DIR/state"; fb="$CASE_DIR/fakebin"; out="$CASE_DIR/watch.out"
   mkdir -p "$state" "$fb" "$CASE_DIR/data"
@@ -4091,6 +4099,8 @@ test_t3_stale_watcher starting surface
 test_t3_stale_watcher completed surface
 test_t3_stale_watcher failed dead
 test_t3_stale_watcher running surface codex '' hung
+test_t3_stale_watcher running absorb codex '' hung-working
+test_t3_stale_watcher running surface codex '' hung-prompted
 test_missing_credential_names_signin
 test_revoked_credential_names_signin
 test_capability_gate_refuses_control
