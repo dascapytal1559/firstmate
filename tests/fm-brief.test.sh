@@ -723,8 +723,7 @@ test_herdr_lab_contract_is_explicit_and_complete() {
     "Herdr lab brief missing the per-call session option contract"
   assert_grep "direct \`herdr server stop\`" "$brief" \
     "Herdr lab brief missing the forbidden server-global command list"
-  # shellcheck disable=SC2016 # literal backticks are matched verbatim
-  assert_grep 'See the `bin/fm-herdr-lab.sh` header for the fleet-state tripwire and `FM_HERDR_LAB_FLEET_SESSION` rule.' "$brief" \
+  assert_grep "See the \`$ROOT/bin/fm-herdr-lab.sh\` header for the fleet-state tripwire and \`FM_HERDR_LAB_FLEET_SESSION\` rule." "$brief" \
     "Herdr lab brief missing the tripwire owner pointer"
   assert_grep "A missing, stopped, or changed fleet session is a hard tripwire failure" "$brief" \
     "Herdr lab brief missing the hard tripwire failure guidance"
@@ -1297,6 +1296,33 @@ test_scout_completion_write_exception_is_task_scoped() {
   pass "fm-brief.sh: scouts may attest only their own empty inventory through the guarded command"
 }
 
+# A ship or scout works in a copy of some other project, where a relative
+# bin/ path names nothing.
+assert_no_relative_script() {  # <brief> <label>
+  local found
+  found=$(grep -nE '(^|[^/])bin/fm-' "$1") \
+    && fail "$2: brief names a script by a relative path: $found"
+  return 0
+}
+
+test_ship_and_scout_briefs_name_scripts_by_full_path() {
+  local home="$TMP_ROOT/full-script-paths/home" id args
+  mkdir -p "$home/data"
+  while IFS='^' read -r id args; do
+    # shellcheck disable=SC2086 # args is a deliberate word list
+    FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" alpha $args >/dev/null 2>&1 \
+      || fail "$id: scaffold failed"
+    assert_no_relative_script "$home/data/$id/brief.md" "$id"
+  done <<'ROWS'
+paths-no-mistakes^--mode no-mistakes
+paths-direct-pr^--mode direct-PR
+paths-local-only^--mode local-only
+paths-ship-lab^--mode local-only --herdr-lab
+paths-scout-lab^--scout --herdr-lab
+ROWS
+  pass "fm-brief.sh: ship and scout briefs name every script by its full path"
+}
+
 # A scout brief offers the Lavish review loop for every compatible board version,
 # including older builds that use the legacy reply path; only a build that posts
 # replies on its own gets the live board's prompt acknowledgement. Every brief
@@ -1305,7 +1331,10 @@ test_scout_lavish_line_follows_presentation_floor() {
   local base label version expect case_dir fakebin brief n=0
   local hosting='use the lavish-axi rule'
   local text_only='deliver your findings as a text report without Lavish'
-  local live='post a short acknowledgement on the board with bin/fm-procevent-lavish.sh reply'
+  local live='post a short acknowledgement on the board with'
+  local arm="'$ROOT/bin/fm-procevent-lavish.sh' arm <artifact.html>"
+  local reply="'$ROOT/bin/fm-procevent-lavish.sh' reply <artifact.html>"
+  local handled="'$ROOT/bin/fm-procevent.sh' handled <source-id> <sequence>"
   local guide="$ROOT/.agents/skills/review-board-design/SKILL.md"
   [ -f "$guide" ] || fail "the review board design guide the scout brief names is missing"
   base=$(fm_test_base_path_sans "${FM_TEST_BASE_PATH:-/usr/bin:/bin:/usr/sbin:/sbin}" lavish-axi)
@@ -1323,12 +1352,17 @@ test_scout_lavish_line_follows_presentation_floor() {
     if [ "$expect" = live ]; then
       assert_grep "$hosting" "$brief" "$label: scout brief did not offer the Lavish review loop"
       assert_grep "$live" "$brief" "$label: scout brief did not ask for a prompt acknowledgement on the board"
+      assert_grep "$arm" "$brief" "$label: scout brief did not name the arm script by its full path"
+      assert_grep "$reply" "$brief" "$label: scout brief did not name the reply script by its full path"
+      assert_grep "$handled" "$brief" "$label: scout brief did not name the acknowledgement script by its full path"
       assert_grep "--through <round>" "$brief" "$label: scout brief did not bound the re-arm to the rounds it answers"
       assert_grep "read and follow \`$guide\`" "$brief" "$label: scout brief did not point the board at the design guide"
       assert_no_grep "$text_only" "$brief" "$label: scout brief withheld Lavish from a compatible build"
     elif [ "$expect" = hosting ]; then
       assert_grep "$hosting" "$brief" "$label: scout brief did not offer the Lavish review loop"
       assert_no_grep "$live" "$brief" "$label: scout brief asked an older Lavish for an interim reply it cannot post"
+      assert_grep "$arm" "$brief" "$label: scout brief did not name the arm script by its full path"
+      assert_grep "$handled" "$brief" "$label: scout brief did not name the acknowledgement script by its full path"
       assert_grep "read and follow \`$guide\`" "$brief" "$label: scout brief did not point the board at the design guide"
       assert_no_grep "$text_only" "$brief" "$label: scout brief withheld Lavish from a compatible build"
     else
@@ -1336,6 +1370,7 @@ test_scout_lavish_line_follows_presentation_floor() {
       assert_no_grep "$hosting" "$brief" "$label: scout brief offered a below-floor Lavish"
       assert_no_grep "$guide" "$brief" "$label: scout brief named the board design guide without a board"
     fi
+    assert_no_relative_script "$brief" "$label"
   done <<'ROWS'
 lavish-axi at the board compatibility floor^0.1.77^hosting
 lavish-axi below the reply feature floor^0.1.79^hosting
@@ -2068,6 +2103,7 @@ test_scout_and_secondmate_load_decision_hold_policy
 test_scout_completion_write_exception_is_task_scoped
 test_scout_and_secondmate_scaffold
 test_scout_lavish_line_follows_presentation_floor
+test_ship_and_scout_briefs_name_scripts_by_full_path
 test_inbox_listing_command_is_safe_on_empty_inbox
 test_workers_wait_without_spending_turns
 test_wait_no_turns_absent_keeps_the_previous_brief

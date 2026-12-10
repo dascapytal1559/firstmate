@@ -125,7 +125,10 @@ wait_file "$(inbox worker-a)/001.msg" || fail "round 1 did not reach the worker'
 note1=$(cat "$(inbox worker-a)/001.msg")
 assert_contains "$note1" "round 1" "the round note did not name its round"
 assert_contains "$note1" "--through 1" "the round note did not give the bounded re-arm"
-assert_contains "$note1" "fm-procevent-lavish.sh reply" "the round note did not ask for a prompt acknowledgement"
+assert_contains "$note1" "FM_HOME=$HOME_DIR $ROOT/bin/fm-procevent-lavish.sh reply" \
+  "the round note did not ask for a prompt acknowledgement by the script's full path"
+assert_contains "$note1" "$ROOT/bin/fm-procevent-lavish.sh read" \
+  "the round note did not name the read script by its full path"
 assert_contains "$note1" "arrives as its own note" "the round note did not say later messages arrive separately"
 wait_polls 2 || fail "the board stopped listening after round 1 instead of waiting for the next Send"
 [ ! -e "$(handled_marker 1)" ] || fail "listening again acknowledged round 1 before the worker did"
@@ -175,6 +178,8 @@ pass "a bounded re-arm posts the reply and acknowledges only the rounds it answe
 send_and_end 3 "give GitHub a nod. So B is good. I like B."
 wait_file "$(inbox worker-a)/003.msg" || fail "the Send & End did not reach the worker"
 assert_contains "$(cat "$(inbox worker-a)/003.msg")" "do not re-arm" "the terminal note did not say to stop"
+assert_contains "$(cat "$(inbox worker-a)/003.msg")" "FM_HOME=$HOME_DIR $ROOT/bin/fm-procevent.sh handled $SRC 3" \
+  "the terminal note did not name the acknowledgement script by its full path"
 sleep 0.3
 [ "$(polls)" = 3 ] || fail "the board kept polling after the session ended ($(polls) polls)"
 board_out=$(pe task-board worker-a) || fail "task-board could not read worker-a's board"

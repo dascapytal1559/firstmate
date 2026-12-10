@@ -308,6 +308,12 @@ fi
 
 adapter_script() { printf '%s/bin/fm-procevent-%s.sh\n' "$FM_ROOT" "$1"; }
 
+# How a message to a source's owning task spells one of this home's scripts: the
+# task works in a copy of some other project, so a relative path would not resolve.
+owner_command() {  # <script-name>
+  printf 'FM_HOME=%q %q' "$FM_HOME" "$FM_ROOT/bin/$1"
+}
+
 extension_lifecycle_lock_acquire() {
   state_root_bind create || return 1
   (umask 077; mkdir -p "$REG") || return 1
@@ -925,7 +931,7 @@ cmd_register_extension() {
 # config/procevent-publish-once, an identical queued wake makes publication a
 # no-op, while an absent row stays eligible for retry.
 publish_result() {  # <result-file>
-  local result=$1 id seq adapter line status=1 owner_task='' message='' record='' key payload
+  local result=$1 id seq adapter line status=1 owner_task='' message='' record='' key payload lavish_cmd procevent_cmd
   local ring_backend ring_target ring_meta inbox_dir handled_dir pre_existing existing new_record typed_in=''
   id=$(fm_procevent_result_source_id "$result")
   seq=$(fm_procevent_result_sequence "$result")
@@ -937,6 +943,8 @@ publish_result() {  # <result-file>
   fm_procevent_source_lock_acquire "$id" || return 1
   if ! fm_procevent_is_handled "$STATE" "$id" "$seq"; then
     if [ -n "$owner_task" ]; then
+      lavish_cmd=$(owner_command fm-procevent-lavish.sh)
+      procevent_cmd=$(owner_command fm-procevent.sh)
       if adapter_result_is_terminal "$adapter" "$result"; then
         # The owner ended the source itself, so its own close is filed as
         # that round's acknowledgement and `start` retires the board, the
@@ -951,7 +959,7 @@ publish_result() {  # <result-file>
               ;;
           esac
         fi
-        message="Lavish review result $id sequence $seq is terminal at $result. Read it with bin/fm-procevent-lavish.sh read $result, stop and conclude the review, and do not re-arm the board. The board stays yours until you acknowledge this round with bin/fm-procevent.sh handled $id $seq, which retires it; acknowledge any earlier round of this board that is still open the same way once you have applied it."
+        message="Lavish review result $id sequence $seq is terminal at $result. Read it with $lavish_cmd read $result, stop and conclude the review, and do not re-arm the board. The board stays yours until you acknowledge this round with $procevent_cmd handled $id $seq, which retires it; acknowledge any earlier round of this board that is still open the same way once you have applied it."
       else
         export FM_PROCEVENT_CAPTURE_SOURCE_LOCK_HELD=1
         if adapter_result_is_silent "$adapter" "$result"; then
@@ -967,7 +975,7 @@ publish_result() {  # <result-file>
         unset FM_PROCEVENT_CAPTURE_SOURCE_LOCK_HELD
         # One fixed text per round: the inbox write deduplicates on it, so it
         # must not vary with anything probed at delivery time.
-        message="Lavish review feedback round $seq is captured for task $owner_task at $result. Read it with bin/fm-procevent-lavish.sh read $result, post a short acknowledgement on the board right away with bin/fm-procevent-lavish.sh reply <artifact.html> --for $owner_task --agent-reply '<one line>' (skip it if that refuses for an older Lavish), apply the round, then re-arm the board with your reply and --through $seq. Anything the captain sends after this round arrives as its own note."
+        message="Lavish review feedback round $seq is captured for task $owner_task at $result. Read it with $lavish_cmd read $result, post a short acknowledgement on the board right away with $lavish_cmd reply <artifact.html> --for $owner_task --agent-reply '<one line>' (skip it if that refuses for an older Lavish), apply the round, then re-arm the board with your reply and --through $seq. Anything the captain sends after this round arrives as its own note."
         # The browser the captain typed the round in rides every doorbell for
         # it, so the work after the note counts to that device. It comes from the
         # capture alone, so the record stays the same for a round.
@@ -2389,7 +2397,7 @@ cmd_retire() {
   if source_retirement_blocked_locked "$id"; then
     round_owner=$(source_owner_task "$id")
     fm_procevent_source_lock_release "$id"
-    die "cannot retire task-owned source $id while a captured round for task $round_owner is unacknowledged; acknowledge it with bin/fm-procevent.sh handled $id <sequence>"
+    die "cannot retire task-owned source $id while a captured round for task $round_owner is unacknowledged; acknowledge it with $(owner_command fm-procevent.sh) handled $id <sequence>"
   fi
   if [ -e "$(source_file "$id")" ] || [ -L "$(source_file "$id")" ]; then
     if [ -z "$condition" ]; then
