@@ -3892,3 +3892,27 @@ The choices made:
 - With no way to read listening ports (no `lsof` or `ss`), a server counts as work, as before.
 
 The evidence: on the code before the change, the new cases reproduce both faults (a running turn past the hour with fresh tool activity raised an alert; the board's launcher script was named as running work), and both pass after it, beside the existing T3 watcher and fleet-idle cases.
+
+## 139. An inbox note can be answered more than once (10 December 2026)
+
+Another agent system on the same Mac sent FirstMate a handover request through the inbox, and FirstMate answered that one release was waiting on him.
+When he approved, FirstMate's second answer to the same note was refused, because the inbox took one reply per note, so the other side kept the old answer until it sent a new note.
+His words, on FirstMate's note that allowing a follow-up reply was a small fix worth making:
+
+> Yeah, I think we should probably do this just so we can have a s smooth communication channel between infinitarian T three's first mate.
+>
+> — 10 December 2026
+
+What was built:
+
+- `bin/fm-inbox.sh reply` records any number of replies against a note, pending or already acknowledged, each with its own place in the one reply sequence.
+- `receipts` lists every reply a note carries, in order, and the reply cursor delivers each one once, so the sender reads a first answer and then each follow-up.
+- `reply --request-id` makes a retry safe: the same request id on the same note returns the original reply instead of recording a second one.
+
+The choices made:
+
+- The rule upstream had protected a retry from recording twice; the request id, the same idea upstream's notes already use, keeps that protection, and a reply without one records a new reply each time, as a note without one does.
+- A request id is scoped to its note, so two notes can use the same one without clashing.
+- Replies recorded before the change are read as they are, and the receipts format is marked as a new version because each note now carries a list of replies instead of one.
+
+The evidence: the inbox suite now records three follow-ups across two notes, one on an acknowledged note, reads them in order past a cursor and one step at a time, and replays a retried reply without recording it twice.

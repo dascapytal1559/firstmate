@@ -790,6 +790,20 @@ Details: [`bin/fm-wake-drain.sh`](bin/fm-wake-drain.sh) and [`bin/fm-inbox.sh`](
 
 Upstream: none.
 
+### Follow-up replies to an inbox note
+
+FirstMate can answer a note in its inbox more than once, so whoever sent the note reads every update, in order, instead of only the first answer.
+On 10 December another agent system on the same Mac sent a handover request as an inbox note, and FirstMate answered that one release was waiting on the captain; once he approved, a second answer to the same note was refused, so the sender's copy stayed out of date until it happened to send a new note.
+Upstream records one reply per note and refuses a second one.
+Read from upstream's [#5103](https://github.com/kunchenguid/firstmate/pull/5103), its code and its tests, that rule protects two things: a reply retried after a lost answer cannot be recorded twice, and each note has one reply file named after it, which receipts show as one `reply` field.
+This fork records each reply as its own record, named by its sequence and read by its headers, and receipts list a note's replies in order beside the one cursor stream they already had.
+Retries keep their protection the way upstream's notes already have it: `reply --request-id` on the same note returns the original reply as a replay, and the request id is written into the reply record itself, so no crash can leave a reply without it.
+That is the smallest departure: upstream's sequence, lock, cursor and record format stay as they are, a reply recorded before this change is read unchanged, and only the per-note refusal and the per-note field change, so the receipts schema moves to `fm-inbox-receipts.v2`.
+Asked for by the captain on 2026-12-10, for a smooth channel between that agent system and FirstMate.
+Details: [`bin/fm-inbox.sh`](bin/fm-inbox.sh).
+
+Upstream: none.
+
 ### The night's journal reaches main
 
 A journal recorded just before bed is read, and its asks planned, before the night starts, and anything that is the main session's own work during the night wakes the main session instead of waiting for the morning.
