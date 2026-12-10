@@ -3785,3 +3785,32 @@ The choices made:
 - The rule text moved into the command: the contract's fast-forward line is gone and its go-live lines are one pointer; his words for both sit in the command's header.
 
 The evidence: a replay of the 10 December T3 landing on a throwaway clone of his copy, where cleanup refused, the step fast-forwarded the copy by 247 commits and handed back the T3 runbook, and cleanup passed once the runbook was recorded followed; a replay of caffeine curve's real `send.sh` through the step, with only the upload stood in, which read the live site back; and the new suite's cases for each way his copy can stop the step.
+
+## 135. The overnight report is checked for three layout slips before it reaches him (10 December 2026)
+
+![The 22 Nov overnight report replayed: each recommended label, the "Approve" title and the unlettered options are named by line, and the turn cannot end until they are fixed](media/call-layout-check.svg)
+
+His correction on 17 November, while the call layout was being set:
+
+> We can remove the recommended wording from it
+
+The weekly rule review asked on 22 November whether the overnight report should be checked for his layout before it reaches him, and he answered on 10 December:
+
+> ur call
+
+FirstMate chose the check.
+The 21, 22 and 23 November reports still carried "(recommended)" labels, a title starting "Approve" and an option list without letters, and between 23 November and 8 December he asked on nine more days for a call to be restated.
+
+What was built:
+
+- `bin/fm-call-layout-check.sh` reads a report's "Decisions" section and names, by line, each of three slips: "recommend" wording in place of bold, a call or sub-call title starting "Approve", and an option without a letter.
+- It is wired into the home's turn-end check, so the turn that writes or presents today's overnight report cannot end while a slip remains; the refusal names each line to fix.
+
+The choices made:
+
+- Only these three slips are checked; the rest of his layout stays with the writer, and the layout's wording is unchanged, on trial until a clean week.
+- Any "recommend" wording in a call counts, as his correction asked, except inside quotes, which hold his own words.
+- A list counts as options when it follows "Options:" or a numbered question, or when any of its items is lettered; a list after plain text is information and is left alone.
+- Upper-case letters count as letters: the slip is a missing letter, not its case.
+
+The evidence: the 21, 22 and 23 November reports replayed through the check, which names every slip the weekly review counted (five "(recommended)" labels, the "Approve" title and the unlettered list, and the 23 November repeats), plus the other recommend wording in those calls; the 22 November report with its slips fixed by hand passes; and a run through the real turn-end hook in a throwaway home, which holds the turn on the slipped report and lets it end once fixed.
