@@ -350,6 +350,16 @@ test_a_carve_out_that_takes_every_job_skips_the_fit() {
   assert_equals "$CASE/a1" "$out" "a carved-out account with a spent week took the job"
   assert_contains "$(cat "$CASE/err")" "carve-out passed over for this start: $CASE/a2, its week spent until $(jq -nr --argjson t "$((NOW + 47 * 3600))" '$t | strftime("%Y-%m-%dT%H:%MZ")')" "the decision names the spent week"
 
+  # Its Fable allowance spent right now: a Fable job is passed over too, while
+  # a job on another model, which draws nothing from it, still goes there.
+  account "$CASE/a2" - 0 30 47 0
+  out=$(run_tool pick --task pr-f1 --kind ship --model claude-fable-5-2 --effort xhigh --backend tmux 2>"$CASE/err"); rc=$?
+  expect_code 0 "$rc" "a Fable job that fits starts: $(cat "$CASE/err")"
+  assert_equals "$CASE/a1" "$out" "a carved-out account with a spent Fable allowance took a Fable job"
+  assert_contains "$(cat "$CASE/err")" "carve-out passed over for this start: $CASE/a2, its Fable allowance spent until $(jq -nr --argjson t "$((NOW + 47 * 3600))" '$t | strftime("%Y-%m-%dT%H:%MZ")')" "the decision names the spent Fable allowance"
+  out=$(run_tool pick --task pr-f2 --kind ship --model claude-opus-5-5 --effort high --backend tmux 2>"$CASE/err")
+  assert_equals "$CASE/a2" "$out" "a spent Fable allowance passed the account over for an Opus job: $(cat "$CASE/err")"
+
   # T3 shows no banked reset left, though the entry stands until its stop
   # time: with no reset to apply it is only first in line, so on its real 2%
   # the job does not fit and a1 gets it.
@@ -390,7 +400,7 @@ test_a_carve_out_that_takes_every_job_skips_the_fit() {
   expect_code 0 "$rc" "a job that fits starts: $(cat "$CASE/err")"
   assert_not_contains "$(cat "$CASE/err")" "carve-out" "an ended carve-out decides nothing"
   assert_equals "$CASE/a1" "$out" "after its stop point the real figures rank again"
-  pass "a carve-out that takes every job and can apply a reset takes the job fit or not, unless its 5-hour window or week is spent; with no reset to apply it is first in line and must fit; it ends at its stop point"
+  pass "a carve-out that takes every job and can apply a reset takes the job fit or not, unless its 5-hour window, week, or a Fable job's allowance is spent; with no reset to apply it is first in line and must fit; it ends at its stop point"
 }
 
 test_a_first_in_line_carve_out_must_fit() {

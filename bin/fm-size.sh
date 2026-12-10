@@ -72,10 +72,11 @@
 #      that takes every job and can still apply a reset (T3's saved reading
 #      shows a banked reset it may use) takes the job whether or not it fits,
 #      as a reset is due when it runs out, in the ranking order below. A
-#      measured one whose 5-hour window or week is spent right now (left at
-#      or below 0 before its reset) is passed over for this start, as a
-#      stopped worker helps no one and a reset that failed to apply must not
-#      send every start to an empty account. Every other carved-out account
+#      measured one whose 5-hour window, week, or (for a Fable job) Fable
+#      allowance is spent right now (left at or below 0 before its reset) is
+#      passed over for this start, as a stopped worker helps no one and a
+#      reset that failed to apply must not send every start to an empty
+#      account. Every other carved-out account
 #      (first in line but must fit, or takes every job with no reset it can
 #      apply now) is first in line: it ranks ahead of every account without
 #      one, and its fit is checked as for any account. The decision names the
@@ -496,8 +497,8 @@ JQ_DECIDE="$JQ_DEFS"'
        | sort_by(if .carve_out == null then 1 else 0 end)) as $unmeasured |
   ($measured + $unmeasured) as $ordered |
   # A carve-out that takes every job and can still apply a reset takes the
-  # job without the fit check, in the order above. One whose 5-hour window or
-  # week is spent right now is passed over, as a stopped worker helps no one
+  # job without the fit check, in the order above. One whose 5-hour window,
+  # week, or (for a Fable job) Fable allowance is spent right now is passed over, as a stopped worker helps no one
   # (and a reset that failed to apply must not send every start to an empty
   # account). Every other carve-out is only first in line: its fit decides as
   # for any other account.
@@ -505,6 +506,7 @@ JQ_DECIDE="$JQ_DEFS"'
   def spent_why($e):
     if spent($e; $e.reading.five) then "its 5-hour window spent until \($e.reading.five.reset | if . == null then "its reset" else iso end)"
     elif spent($e; $e.reading.week) then "its week spent until \($e.reading.week.reset | if . == null then "its reset" else iso end)"
+    elif $req.family == "fable" and spent($e; $e.reading.fable) then "its Fable allowance spent until \($e.reading.fable.reset | if . == null then "its reset" else iso end)"
     else null end;
   ([$ordered[] | select(takes_all(.))]) as $marked |
   ([$marked[] | select(spent_why(.) == null)]) as $open |

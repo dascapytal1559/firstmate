@@ -681,7 +681,7 @@ What an account spent so far says nothing about whether its remaining allowance 
 On 7 Dec a worker went to a Gemini model instead of a Claude account because Gemini's untouched 5-hour window scored a perfect 1.00 against the Claude account's 0.82, and Gemini's score went negative within minutes of that one worker starting.
 The same day the burn term ranked a fresh Claude week above two accounts holding 38% and 60% of their weeks with two and three days to go.
 A [reset carve-out](docs/configuration.md#reset-carve-outs-configreset-carve-outs) records, from the captain's words, how an account he means to use banked resets on is treated until a stop point: it takes every job, fit or not, while it can still apply a reset, or it is first in line but must fit; its weekly score counts a full extra week, every place that shows the figure says it is inflated, the pick's reason names the carve-out first, and the entry ends by itself at its stop point, a banked-reset count or a time, read from T3.
-Approved by the captain on 2026-12-07.
+Approved by the captain on 2026-12-09.
 Details: [`quota_weekly`](bin/fm-quota-axi-lib.sh) and [Worker sizing](docs/configuration.md#worker-sizing-configworker-sizingjson).
 
 Upstream: none.

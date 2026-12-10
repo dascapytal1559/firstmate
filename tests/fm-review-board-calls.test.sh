@@ -7,10 +7,12 @@
 #
 # The page runs in a real headless Chrome with the script copied beside it, as
 # the guide tells a worker to do, and a stand-in window.lavish that records each
-# queuePrompt call. Taps are label and button clicks, so radio activation, the
-# change event and form submission are the browser's own. The worker half feeds
-# those recorded calls, in the result shape lavish-axi 0.1.100 captured on a
-# live board, through bin/fm-procevent-lavish.sh.
+# queuePrompt call and holds the queued answers as Lavish does, an answer
+# queued under a queueKey already held replacing that one. Taps are label and
+# button clicks, so radio activation, the change event and form submission are
+# the browser's own. The worker half feeds the answers still held, in the
+# result shape lavish-axi 0.1.100 captured on a live board, through
+# bin/fm-procevent-lavish.sh.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -31,21 +33,22 @@ fi
 # A board with two open calls, the second carrying a pick the page already
 # showed checked when the script ran (as a reload restores one), and a form
 # that is not a call. <lavish> is `yes` for a stand-in Lavish or `no` for none.
-# Each step runs after load; the probe prints what was queued and shown.
+# Each step runs after load; the probe prints what each step queued and
+# showed, and the answers Lavish holds at the end.
 make_board() {  # <dir> <lavish> <steps-js>
   local dir=$1 stand_in=''
   mkdir -p "$dir"
   cp "$SCRIPT" "$dir/board-calls.js"
-  [ "$2" = no ] || stand_in='<script>window.__queued = []; window.lavish = { queuePrompt: function (prompt, o) { window.__queued.push({ prompt: prompt, tag: o.tag, text: o.text, queueKey: o.queueKey, element: o.element && o.element.id, data: o.data }); } };</script>'
+  [ "$2" = no ] || stand_in='<script>window.__queued = []; window.__held = []; window.lavish = { queuePrompt: function (prompt, o) { var q = { prompt: prompt, tag: o.tag, text: o.text, queueKey: o.queueKey, element: o.element && o.element.id, data: o.data }, i; window.__queued.push(q); for (i = 0; i < window.__held.length && window.__held[i].queueKey !== q.queueKey; i++); window.__held[i] = q; } };</script>'
   cat > "$dir/board.html" <<HTML
 <!doctype html>
 <html><head><meta charset="utf-8"><title>calls</title>$stand_in</head>
 <body>
 <form id="call-direction" data-board-call="call-direction">
   <h3>Which way should the map go?</h3>
-  <label id="d-a"><input type="radio" name="pick" value="a"> <span data-words>Paper map</span> <em>my pick</em></label>
+  <label id="d-a"><input type="radio" name="pick" value="a"> <span data-words>Paper map</span></label>
   <label id="d-b"><input type="radio" name="pick" value="b"> <span data-words>Night   city</span></label>
-  <label id="d-c"><input type="radio" name="pick" value="c"> Plain grid </label>
+  <label id="d-c"><input type="radio" name="pick" value="c"> Plain grid <em data-pick>my pick</em></label>
   <button type="submit">Queue answer</button>
 </form>
 <form id="call-labels" data-board-call="call-labels">
@@ -77,7 +80,7 @@ window.addEventListener("load", function () {
   p.textContent = JSON.stringify({
     question: document.getElementById("call-direction").getAttribute("data-lavish-question"),
     unrelated_wired: document.getElementById("not-a-call").hasAttribute("data-lavish-question"),
-    loaded: loaded, steps: steps, still_here: true
+    loaded: loaded, steps: steps, held: window.__held || [], still_here: true
   });
   document.body.appendChild(p);
 });
@@ -108,6 +111,8 @@ LIVE_STEPS='
   step("queue-b", "call-direction", function () { tap("#call-direction button"); });
   step("change-to-c", "call-direction", function () { tap("#d-c"); });
   step("queue-c", "call-direction", function () { tap("#call-direction button"); });
+  step("change-to-a", "call-direction", function () { tap("#d-a"); });
+  step("change-again-to-b", "call-direction", function () { tap("#d-b"); });
   step("queue-restored-pick", "call-labels", function () { tap("#call-labels button"); });
 '
 LIVE_DIR="$TMP_ROOT/live"
@@ -151,6 +156,25 @@ test_a_changed_pick_replaces_the_queued_answer() {
   pass "a changed pick shows as unsent and re-queues under the same call"
 }
 
+test_every_change_after_queuing_says_an_answer_is_still_queued() {
+  local name
+  for name in change-to-a change-again-to-b; do
+    step_json "$name" | jq -e '.queued == [] and .state == "picked"
+        and .status == "Changed. Queue it again to replace the queued answer."' >/dev/null \
+      || fail "a change after queuing hid the answer still queued: $(step_json "$name")"
+  done
+  printf '%s' "$LIVE" | jq -e '[.held[] | select(.queueKey == "call-direction") | .text] == ["call-direction: c - Plain grid"]' >/dev/null \
+    || fail "Lavish should still hold the call's queued answer: $(printf '%s' "$LIVE" | jq -c .held)"
+  pass "every change after queuing says the queued answer still waits to be replaced"
+}
+
+test_the_workers_pick_marker_stays_out_of_the_answer() {
+  step_json queue-c | jq -e '(.queued | length) == 1 and .queued[0].text == "call-direction: c - Plain grid"
+      and .queued[0].data.words == "Plain grid"' >/dev/null \
+    || fail "the worker's pick marker reached the queued answer: $(step_json queue-c)"
+  pass "an option with no data-words answers with its label's words, less the worker's pick marker"
+}
+
 test_a_pick_already_shown_at_load_reads_as_picked() {
   printf '%s' "$LIVE" | jq -e '.loaded == {state: "picked", status: "Picked, not queued yet."}' >/dev/null \
     || fail "a pick checked at load did not read as picked: $LIVE"
@@ -179,7 +203,7 @@ test_without_lavish_nothing_is_queued_and_the_page_says_so() {
 # selector, and the queued text.
 capture() {  # <result-file>
   printf '%s' "$LIVE" | jq -r '
-    [.steps[] | .queued[]] as $q
+    .held as $q
     | "session:\n  file: /board.html\n  status: feedback\nprompts[\($q | length)]{uid,prompt,selector,tag,text}:",
       ($q | to_entries[] | .value as $v
         | "  \"\(.key + 1)\",\(($v.prompt + "\n\nContext data:\n" + ($v.data | tostring)) | tojson),form#\($v.element),\($v.tag),\($v.text | tojson)")
@@ -191,12 +215,12 @@ test_the_worker_reads_each_queued_answer_as_a_choice() {
   capture "$result"
   out=$("$ADAPTER" read "$result") || fail "the worker could not read the round: $out"
   assert_contains "$out" "complete: yes" "the worker's reading of the round was incomplete"
-  assert_contains "$out" "annotation_count: 3" "the worker did not see every queued answer"
-  assert_contains "$out" $'element_selector: form#call-direction\ntag: choice\ntext:\n| call-direction: b - Night city' \
-    "the worker did not see the first answer as a choice naming its call"
-  assert_contains "$out" "| call-direction: c - Plain grid" "the worker did not see the replaced answer"
+  assert_contains "$out" "annotation_count: 2" "the worker did not see one answer per call"
+  assert_contains "$out" $'element_selector: form#call-direction\ntag: choice\ntext:\n| call-direction: c - Plain grid' \
+    "the worker did not see the call's replacing answer as a choice naming its call"
+  assert_not_contains "$out" "call-direction: b - Night city" "the worker saw the answer its replacement took the place of"
   assert_contains "$out" "| call-labels: b - In a list" "the worker did not see the second call's answer"
-  pass "the worker reads each queued answer as a choice naming its call and words"
+  pass "the worker reads each call's queued answer as a choice naming its call and words"
 }
 
 test_a_board_answer_stays_out_of_the_keyed_answer_intake() {
@@ -211,6 +235,8 @@ fm_test_run \
   test_a_tapped_option_is_picked_but_not_queued \
   test_queue_answer_queues_one_choice_naming_the_call_and_the_words \
   test_a_changed_pick_replaces_the_queued_answer \
+  test_the_workers_pick_marker_stays_out_of_the_answer \
+  test_every_change_after_queuing_says_an_answer_is_still_queued \
   test_a_pick_already_shown_at_load_reads_as_picked \
   test_without_lavish_nothing_is_queued_and_the_page_says_so \
   test_the_worker_reads_each_queued_answer_as_a_choice \

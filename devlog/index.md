@@ -3590,7 +3590,31 @@ The evidence: the sizing suite passes a marked account over when its week is spe
 The planned-reset suite checks the line for standing, no-banked, mixed and all-ended marks.
 The quota suite checks the claudesecond name, that a mark on the standing account still matches its row, and that a row no instance answered stays `default`; the startup suite checks the summary prints the line once, inside its first 2,000 characters.
 
-## 129. Each rule says how it is held, and a rule goes in with one command (10 December 2026)
+## 129. Reset carve-outs replace planned-reset marks (9 December 2026)
+
+Entries 127 and 128 describe planned-reset marks, which tied one account to its current weekly reset.
+They are replaced by reset carve-outs, which record, from the captain's words, how an account he means to use banked resets on is treated until a stop point he sets.
+The planned-reset command, its marks file and its suite are gone; `config/reset-carve-outs` and `bin/fm-reset-carve-out.sh` take their place.
+
+What changed:
+
+- A carve-out names one Claude or Codex account and says how many of its banked resets to use, how the account is used meanwhile, and when the entry stops.
+- There are two treatments. `takes-every-job` starts every job there, fit or not, while T3 shows a banked reset it may still use. `first-in-line-must-fit` ranks the account ahead of every other, but a job starts there only when it fits.
+- An entry ends by itself at its stop point, a banked-reset count or a time, read from T3's figures, with no one touching the file. `list` shows each entry as standing, ended (with why) or unread.
+- Every figure a carve-out raises says so: `bin/fm-quota.sh weekly`, the account quota tools and dispatch resolution print `inflated=carve-out`, and the sizing lines say the score is inflated by its carve-out.
+- The session-start digest and the Claude startup summary print one `RESET CARVE-OUTS` line naming each standing entry, how its account is treated, when it stops, and his words with their time, plus any ended entries to remove.
+- The pick's reason, in the decision line, the sizing record and the spawn's `sizing="..."`, names the carve-out that decided it first, with its treatment and his words.
+
+The choices made:
+
+- The guards from entry 128 carry over. A `takes-every-job` account whose 5-hour window or week is spent right now is passed over for that start, and so is one whose Fable allowance is spent when the job is a Fable job. One with no banked reset it may use only goes first in line and must fit.
+- Codex has no sizing step, so a Codex entry changes only its account's ranking.
+- `bin/fm-reset-carve-out.sh allows <account>` answers whether a banked reset may be applied now, so whatever applies one asks first.
+- T3 Code's own usage page is unchanged and keeps showing the real figures.
+
+The evidence: the carve-out suite covers adding, changing, ending and listing entries, both stop points, and the startup line; the sizing suite covers both treatments, each guard, an unmeasured carved-out account, an explicit choice, and an entry ending at its stop point; the quota, dispatch and account quota suites check that the inflated figure is marked, and that a carve-out raises only its own account's figure, never another provider's.
+
+## 130. Each rule says how it is held, and a rule goes in with one command (10 December 2026)
 
 ![Before: writing a rule took six hand steps (edit the text, copy the old version aside, add the registry row, write the history entry, give the confidence level, run the check), and a missed step was found only by the turn-end check. Now: firstmate writes a card holding his words, each recorded miss, the level and the rung, and one command writes every record, carries a renamed label through the corrections ledger and runs the check. Below, a bar of how the 333 instruction lines are held: built in 16, refused 3, caught 8, delivered 26, remembered 280, of which 73 are judgment, 47 are reference facts and 160 are planned to move up](media/rule-intake-command.svg)
 
@@ -3633,7 +3657,7 @@ Carrying four orphaned labels to their rules' current names cut the misses count
 Replaying the ledger week of 15 November opened five move-up items and left the one marked judgment alone.
 The intake check's suite (28 tests) and the new intake command's suite (21 tests) pass.
 
-## 130. A date that passes wakes Firstmate (10 December 2026)
+## 131. A date that passes wakes Firstmate (10 December 2026)
 
 ![Before: the weekly rule review's date passed on 30 November and nothing woke anyone for ten days. After, replaying the 30 November backlog on 1 December: the overdue check wakes Firstmate once naming nine items past their date, starts the review's mechanical half, and its summary says which reviews to start next](media/overdue-check-replay.svg)
 
@@ -3661,7 +3685,7 @@ The choices made:
 The evidence: replaying the backlog as it stood on 30 November with 1 December as the day, the check named the lapsed review and eight other items already past their date, started the collection, and stayed silent on the second run.
 The check's suite covers which rows count, waking once per date and again after a new date, the started command, a backlog it cannot read, and arming.
 
-## 131. A push that does not go through reaches the morning report (10 December 2026)
+## 132. A push that does not go through reaches the morning report (10 December 2026)
 
 ![Before, a stopped push left only push=failed in the record; now the record keeps the guard's or git's own words, the morning report gets a line under "Pushes after review" at once, and the 05:30 checks raise any line still ahead of GitHub every morning](media/push-stop-morning-report.svg)
 
@@ -3697,7 +3721,7 @@ The choices made:
 The evidence: the reviewed-line suite stops a push with a stand-in guard and finds the reason in the record, in `status` and once in the morning report; stops a push on upstream authors until the upstream branch is fetched; and raises a line moved by hand.
 A replay of the 4 December state of the T3 Code line, in a throwaway copy, names the line as moved and never pushed, puts it in the morning report, and publishes it with `push`.
 
-## 132. Every account order is a field the picker reads (10 December 2026)
+## 133. Every account order is a field the picker reads (10 December 2026)
 
 ![Who picks the account, before and after: a worker's start was already the picker's; a headless trial, a worker stopped by a limit, and a shareable page were each the reader's own pick from the Accounts text, and now each asks the picker](media/account-orders-as-fields.svg)
 
@@ -3730,7 +3754,7 @@ The evidence: a replay of the 9 December morning, his 08:07 words written as a f
 The sizing suite covers a purpose's start (fit or not, a carve-out elsewhere, sizing unable to run), a move that never returns to the stopped account and is never queued, and headless picks with a carve-out, with nothing fitting, and for a purpose.
 The T3 backend suite covers the move with no account named: no settings file, a carve-out reset to apply instead, and a picked move that rebinds and records.
 
-## 133. Finished work lands overnight (10 December 2026)
+## 134. Finished work lands overnight (10 December 2026)
 
 ![Before, a finished piece in a project that lands without asking waited for the first message of the day; now the overnight session hands it to the main session, which lands it and makes it live at once, and anything with a question still waits](media/overnight-handback-landing.svg)
 
@@ -3756,7 +3780,7 @@ The choices made:
 
 The evidence: the landing suite lands a ready piece in such a project from the main session under an away record and refuses the same landing from the overnight session; the away entry suite names the piece on its new line and a project that asks before landing on the waiting one.
 
-## 134. Going live is one step after every landing, and cleanup waits for it (10 December 2026)
+## 135. Going live is one step after every landing, and cleanup waits for it (10 December 2026)
 
 ![After a landing: the landing names the step; fm-go-live.sh fast-forwards his copy, runs the declared go-live, and records it live; cleanup passes only then, or with a stated reason](media/go-live-one-step.svg)
 
@@ -3786,7 +3810,7 @@ The choices made:
 
 The evidence: a replay of the 10 December T3 landing on a throwaway clone of his copy, where cleanup refused, the step fast-forwarded the copy by 247 commits and handed back the T3 runbook, and cleanup passed once the runbook was recorded followed; a replay of caffeine curve's real `send.sh` through the step, with only the upload stood in, which read the live site back; and the new suite's cases for each way his copy can stop the step.
 
-## 135. The overnight report is checked for three layout slips before it reaches him (10 December 2026)
+## 136. The overnight report is checked for three layout slips before it reaches him (10 December 2026)
 
 ![The 22 Nov overnight report replayed: each recommended label, the "Approve" title and the unlettered options are named by line, and the turn cannot end until they are fixed](media/call-layout-check.svg)
 
@@ -3815,7 +3839,7 @@ The choices made:
 
 The evidence: the 21, 22 and 23 November reports replayed through the check, which names every slip the weekly review counted (five "(recommended)" labels, the "Approve" title and the unlettered list, and the 23 November repeats), plus the other recommend wording in those calls; the 22 November report with its slips fixed by hand passes; and a run through the real turn-end hook in a throwaway home, which holds the turn on the slipped report and lets it end once fixed.
 
-## 136. Calls go back to upstream's layout, and the rules about rules move into the rules skill (10 December 2026)
+## 137. Calls go back to upstream's layout, and the rules about rules move into the rules skill (10 December 2026)
 
 ![Before: FirstMate's preferences carried its own call layout and three rules about rules, with a check on three layout slips; after: upstream's section 9 alone shapes calls, and the rules about rules sit in the rules skill](media/no-call-layout.svg)
 
@@ -3830,7 +3854,7 @@ Asked whether every rule about rules should live in the rules skill, he answered
 What changed:
 
 - The call layout line in `preferences/firstmate.md` "How calls are made" is gone; the section's other lines stay, and upstream's `AGENTS.md` section 9 alone shapes how a call reaches him.
-- `bin/fm-call-layout-check.sh` and its suite, landed earlier the same day (entry 135) to police three slips of that layout in the overnight report, are removed with it, along with their line in `docs/configuration.md`.
+- `bin/fm-call-layout-check.sh` and its suite, landed earlier the same day (entry 136) to police three slips of that layout in the overnight report, are removed with it, along with their line in `docs/configuration.md`.
 - The "Rules about rules" section leaves `preferences/firstmate.md`: what a rule is, proposing one only after a repeat miss, and asking permanent, narrower or one-off when he overrides a rule just cited now live in the home's rules skill, which is loaded at those moments.
 
 The choices made:
@@ -3841,7 +3865,7 @@ The choices made:
 
 The evidence: the always-loaded set measured on a copy of the home before and after the move, and the call-layout suite removed with the script it tested.
 
-## 137. A long turn that keeps working is not stuck, and a board's preview does not keep the fleet busy (10 December 2026)
+## 138. A long turn that keeps working is not stuck, and a board's preview does not keep the fleet busy (10 December 2026)
 
 On 3 December monitoring raised ten "possibly stuck" alerts on one T3 Code worker that was working the whole time, and a review board's preview server kept the "install when quiet" watch from ever seeing a quiet fleet.
 FirstMate told him so at the time and offered one fix for both; the 10 December backlog sort put it in the first wave, ahead of switching the stuck-work warning on.

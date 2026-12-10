@@ -32,7 +32,8 @@
 #     row: <entry>  root=<dir>  scope=<scope>  status=..  remaining=..%  weeklyScore=..  [inflated=carve-out]  [trust=last-known age=<n>s]  runway=..  usableRunwaySeconds=..  confidence=..
 #     row: <entry>  root=<dir>  uncertainty: <why this account is not fully measured>
 #   inflated=carve-out: the weekly score counts an extra week for a standing
-#   reset carve-out naming that account (bin/fm-reset-carve-out.sh);
+#   reset carve-out naming one of the T3 instances whose reading answered the
+#   row (its t3Instances, bin/fm-quota.sh; bin/fm-reset-carve-out.sh);
 #   remaining= stays the real figure.
 #   trust=last-known: T3 could not read the account again, so the figures are
 #   that old (bin/fm-quota-axi-lib.sh "Freshness"); rank it below every
@@ -120,7 +121,7 @@ fm_account_quota_report() {
     }
   done <<< "$listed"
 
-  jq -rs --arg model "$model" --arg provider "$harness" --argjson carves "${carves:-[]}" --arg home "${HOME:-}" \
+  jq -rs --arg model "$model" --arg provider "$harness" --argjson carves "${carves:-[]}" \
     --argjson maxAge "$(fm_quota_max_age || printf 600)" "$FM_QUOTA_WEEKLY_JQ"'
     def flat: tostring | gsub("[\t\r\n]"; " ");
     def show($value): ($value // "-") | flat;
@@ -139,8 +140,7 @@ fm_account_quota_report() {
         if $row == null then "\($head)  uncertainty: no \($provider) quota row"
         else
           applicable($row) as $rows |
-          (.root | rtrimstr("/") | if . == "\($home)/.\($provider)" then "" else . end) as $root |
-          quota_carve_out($carves; $row; [.account, "root:" + $root]) as $carve |
+          quota_carve_out($carves; $row; $row.t3Instances // []) as $carve |
           quota_trust($row; .now; $maxAge) as $t |
           (if (["known", "partial"] | index($row.quotaSemantics.status)) == null then
             "\($head)  uncertainty: quota \(show($row.quotaSemantics.status))\(if $row.state.status then " (\($row.state.status | flat): \(show($row.state.error)))" else "" end)"

@@ -21,11 +21,17 @@
 //   data/doc-cowork/<id>/record.json   {id, path, key, open}; written by
 //                                       fm-doc.mjs, and by this server on close
 //   data/doc-cowork/<id>/pending.json  {text, accepted} while worker changes
-//                                       wait, so they survive a restart
+//                                       wait, so they survive a restart; a
+//                                       close settles them (fm-doc.mjs)
 //   data/doc-cowork/<id>/history/      copies taken before each worker
 //                                       proposal and every ten minutes of typing
 //   state/doc-cowork/server.json       {pid, port, hosts, run} while running
-//   state/doc-cowork/server.lock       the single-server lock (holder's pid)
+//   state/doc-cowork/server.lock       the single-server lock (holder's pid);
+//                                       taken over only when its holder is
+//                                       gone, or, past its 30 s start, when
+//                                       server.json names another pid, its
+//                                       port refuses, or something other than
+//                                       the holder answers there
 //   state/doc-cowork/port              the last port, reused on restart
 //
 // HTTP routes (JSON; document routes are /d/<id>/... with ?key=):
@@ -79,6 +85,7 @@ const WRITING_TTL_MS = 10 * 60 * 1000;
 const MAX_TEXT = 5 * 1024 * 1024;
 const MAX_BODY = 12 * 1024 * 1024;
 const FIRST_PORT = 4396;
+const LOCK_START_MS = 30 * 1000;
 const RUN = crypto.randomBytes(6).toString("hex");
 const HOME_HASH = crypto.createHash("sha256").update(HOME).digest("hex").slice(0, 16);
 
@@ -752,7 +759,42 @@ async function listenAll(hosts, port) {
   }
 }
 
-function takeLock() {
+function lockHolder(lock) {
+  try {
+    return Number(fs.readFileSync(lock, "utf8")) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+async function lockHeld(lock, holder) {
+  const taken = fs.statSync(lock, { throwIfNoEntry: false });
+  if (!taken) return false;
+  const starting = Date.now() - taken.mtimeMs < LOCK_START_MS;
+  if (!holder) return starting;
+  try {
+    process.kill(holder, 0);
+  } catch {
+    return false;
+  }
+  if (starting) return true;
+  const running = readJson(path.join(STATE_DIR, "server.json"));
+  if (!running || running.pid !== holder) return false;
+  let r;
+  try {
+    r = await fetch(`http://127.0.0.1:${running.port}/health`, { signal: AbortSignal.timeout(1500) });
+  } catch (err) {
+    return err?.cause?.code !== "ECONNREFUSED";
+  }
+  const j = await r.json().catch(() => null);
+  return j?.ok === true && j.pid === holder && j.home === HOME_HASH;
+}
+
+function releaseLock(lock, holder) {
+  if (lockHolder(lock) === holder) fs.rmSync(lock, { force: true });
+}
+
+async function takeLock() {
   fs.mkdirSync(STATE_DIR, { recursive: true });
   const lock = path.join(STATE_DIR, "server.lock");
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -761,19 +803,12 @@ function takeLock() {
       return lock;
     } catch (err) {
       if (err.code !== "EEXIST") throw err;
-      const holder = Number(fs.readFileSync(lock, "utf8"));
-      let alive = false;
-      try {
-        if (holder) {
-          process.kill(holder, 0);
-          alive = true;
-        }
-      } catch {}
-      if (alive) {
+      const holder = lockHolder(lock);
+      if (await lockHeld(lock, holder)) {
         log(`another document server (pid ${holder}) already serves this home`);
         process.exit(3);
       }
-      fs.rmSync(lock, { force: true });
+      releaseLock(lock, holder);
     }
   }
   throw new Error("could not take the server lock");
@@ -793,14 +828,15 @@ function shutdown(reason) {
       log(`save failed for ${doc.id}: ${err.message}`);
     }
   }
-  fs.rmSync(path.join(STATE_DIR, "server.json"), { force: true });
-  fs.rmSync(path.join(STATE_DIR, "server.lock"), { force: true });
+  const serverFile = path.join(STATE_DIR, "server.json");
+  if (readJson(serverFile)?.pid === process.pid) fs.rmSync(serverFile, { force: true });
+  releaseLock(path.join(STATE_DIR, "server.lock"), process.pid);
   for (const s of servers) s.close();
   setTimeout(() => process.exit(0), 50).unref();
 }
 
 async function main() {
-  takeLock();
+  await takeLock();
   const hosts = await listenHosts();
   const portFile = path.join(STATE_DIR, "port");
   const wanted = Number(argValue("--port")) || Number(readJson(portFile)) || FIRST_PORT;
@@ -830,6 +866,6 @@ process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
 main().catch((err) => {
   log(`failed to start: ${err.stack || err}`);
-  fs.rmSync(path.join(STATE_DIR, "server.lock"), { force: true });
+  releaseLock(path.join(STATE_DIR, "server.lock"), process.pid);
   process.exit(1);
 });

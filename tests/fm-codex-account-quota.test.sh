@@ -131,6 +131,29 @@ test_ordinary_unreadable_and_rate_limited_codex_accounts() {
   pass "ordinary, unreadable, and rate-limited Codex accounts print facts and uncertainty"
 }
 
+test_a_carve_out_inflates_only_its_own_codex_account() {
+  local out
+  new_case carved
+  account "$CASE/user-home/.codex" 50 0.3
+  account "$CASE/work" 70 0.2
+  printf '%s\n' ordinary "$CASE/work" > "$HOME_DIR/config/codex-accounts"
+  # The standing Claude instance reads the ordinary Claude login, the one
+  # whose login folder normalizes to the same empty root as ~/.codex.
+  fm_test_t3_reading "$CASE/user-home/.t3" claudeDefault claudeAgent "" "$CASE/t3-map" "$CASE/claude-default"
+  printf '%s\n%s\n' \
+    'claudeDefault use=0/0 treat=takes-every-job stop=at:2026-12-09T00:00:00Z said=2026-12-07T04:00:00Z words=use the Claude login first' \
+    'work use=0/0 treat=first-in-line-must-fit stop=at:2026-12-09T00:00:00Z said=2026-12-07T04:00:00Z words=use work before its reset' \
+    > "$HOME_DIR/config/reset-carve-outs"
+  out=$(env -i HOME="$CASE/user-home" PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" \
+    QUOTA_AXI_SNAPSHOT="$CASE/shared-fixture.json" CODEX_HOME="$CASE/ambient" \
+    FM_CARVE_OUT_NOW="$(jq -nr '"2026-12-08T00:00:00Z" | fromdateiso8601')" "$TOOL" 2>&1)
+  assert_contains "$out" "row: $CASE/work  root=$CASE/work  scope=all_models  status=known  remaining=70%  weeklyScore=1.2  inflated=carve-out  runway=through_reset" \
+    "the carved-out Codex account's score counts an extra week and says so"
+  assert_contains "$out" "row: ordinary  root=$CASE/user-home/.codex  scope=all_models  status=known  remaining=50%  weeklyScore=0.3  runway=through_reset" \
+    "a carve-out on the ordinary Claude login leaves the ordinary Codex account unchanged"
+  pass "a reset carve-out inflates its own Codex account and never another provider's"
+}
+
 test_absent_or_malformed_codex_lists_refuse() {
   local out rc
   new_case refuse
@@ -148,6 +171,7 @@ test_absent_or_malformed_codex_lists_refuse() {
 
 test_each_codex_home_prints_its_own_rows
 test_ordinary_unreadable_and_rate_limited_codex_accounts
+test_a_carve_out_inflates_only_its_own_codex_account
 test_absent_or_malformed_codex_lists_refuse
 
 echo "# all fm-codex-account-quota tests passed"
