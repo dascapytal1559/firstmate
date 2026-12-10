@@ -108,7 +108,8 @@ unit_enter_records_the_posture_in_one_step_without_a_daemon() {
 
 # An away entry names the night's landings from each live ship's record, so the
 # read-back cannot promise a landing the away rules hold: a nightly review or
-# upstream merge lands on its own, other local-only work waits for the return,
+# upstream merge lands on its own, other local-only work lands through main
+# when its record says yolo=on and otherwise waits for the return,
 # and a pull request merges only when the words call for it. A scout is not
 # named, nor is a ship whose work is already in (a landed local-only report or
 # a merged pull request), and a quiet entry, where the captain is present,
@@ -120,6 +121,7 @@ unit_enter_names_what_lands_while_away() {
   printf 'kind=ship\nmode=local-only\nnightly_review=1\n' > "$st/state/review-night.meta"
   printf 'kind=ship\nmode=local-only\nupstream_sync=1\n' > "$st/state/upstream-night.meta"
   printf 'kind=ship\nmode=local-only\nyolo=on\n' > "$st/state/film-years.meta"
+  printf 'kind=ship\nmode=local-only\nyolo=off\n' > "$st/state/needs-approval.meta"
   printf 'kind=ship\nmode=no-mistakes\n' > "$st/state/pr-work.meta"
   printf 'kind=scout\nmode=local-only\n' > "$st/state/a-scout.meta"
   printf 'kind=ship\nmode=local-only\nlanded_head=0123456789abcdef0123456789abcdef01234567\n' > "$st/state/landed-work.meta"
@@ -129,7 +131,7 @@ unit_enter_names_what_lands_while_away() {
   chmod 600 "$st/state/merged-pr.pr-poll-merge-notified"
   out=$(FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" "$LAUNCH" enter --words 'goodnight' 2>&1)
   rc=$?
-  if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -Fx 'Landing while away: lands on its own once finished with no question for you (nightly review or upstream merge): review-night, upstream-night; waits for your return to land, whatever its project'"'"'s standing landing rule: film-years; pull request merges only if your words call for it: pr-work.' >/dev/null \
+  if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -Fx 'Landing while away: lands on its own once finished with no question for you (nightly review or upstream merge): review-night, upstream-night; lands through the main session, and goes live, once finished with no question for you (a project that lands green work without asking): film-years; waits for your return to land: needs-approval; pull request merges only if your words call for it: pr-work.' >/dev/null \
     && ! printf '%s' "$out" | grep -E 'a-scout|landed-work|merged-pr' >/dev/null; then
     pass "enter: an away entry names what lands while away and what waits for the return, and not work already in"
   else

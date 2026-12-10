@@ -755,7 +755,7 @@ This fork changes four things:
 - **A fixed limit.** The limit is a number set per home in `config/away-worker-limit` (18 on the captain's), not a snapshot of whatever was running at bedtime; a home without the file gets 4, upstream's own floor, so the most workers it lets work at once is never higher than upstream's limit would be.
 - **A recorded start.** A start the limit refuses is recorded with its exact arguments, the overnight supervisor runs it once a worker stops, and one still waiting at its start-by time (07:00 for nightly reviews) is dropped.
   The drop is never silent: half an hour before the start-by a waiting start is named once with what it waits on, its drop is named with the same reason while the captain is away too, and the return brief leads with it, because on 2 December the FirstMate review waited behind an upstream merge that ran past 07:00 and was dropped with no word until the captain asked.
-- **Nightly upstream merges land.** A FirstMate or T3 Code upstream merge started with `--upstream-sync` is landed by the overnight supervisor once its worker reports it ready, as is a nightly review ([The reviewed line](#the-reviewed-line)); every other local-only landing still waits for the captain.
+- **Nightly upstream merges land.** A FirstMate or T3 Code upstream merge started with `--upstream-sync` is landed by the overnight supervisor once its worker reports it ready, as is a nightly review ([The reviewed line](#the-reviewed-line)); it lands no other local-only work, though a finished task in a project where FirstMate lands green work itself goes to the main session to land ([Hand-back](#the-nights-journal-reaches-main)).
   An away entry names, from each live worker's record, which work lands overnight and which waits for his return, so the goodnight reply cannot promise a landing the away rules hold; upstream's entry names neither.
 
 Approved by the captain on 2026-12-01; the warning and the named drop follow his 2 December ask to stop that night's breakdown happening again.
@@ -786,12 +786,15 @@ This fork changes four things:
 - **Hand-back.** The overnight supervisor reports work that belongs to the main session's standing routines (a journal or other inbox note, a recorded start that expired or was dropped) with a third verdict, `main`.
   That records the outcome and queues a check for the main session, the one check the overnight supervisor never takes, and while it waits every wake goes to the main session, which acts under its standing authority and goes back to sleep.
   Upstream's away session takes every wake while the captain is away and can only hold what it may not do for the return.
+  Finished local-only work in a project where FirstMate lands green work itself is handed back too, once it has no open question, and the main session lands it and makes it live as by day; on 9 December ten such pieces waited for the morning, and by then nine needed a rebase.
+  Upstream keeps every local landing for the captain's return because its landing script has no gate of its own that would hold the overnight session to the captain's away record; that reason stands, because the overnight session still lands none of this work and the main session lands it under the authority it has by day.
+  One more kind of hand-back is the smallest departure that reaches the need: letting the overnight session land such work itself would add a landing actor to the script and still need the main session to make it live.
 - **Journal in the away words.** `bin/fm-afk-launch.sh enter --journal-file` records the night's journal transcript, verbatim, after the goodnight words, so the overnight supervisor's mandate covers the journal's asks; upstream records only the words typed with `/afk`.
 - **A home turn-end check.** A home can install `config/turnend-check`, which the Claude Stop hook `bin/fm-turnend-home-check.sh` runs at every turn end of the main session, blocking a turn end it refuses a bounded number of times; the captain's home uses it to keep the bedtime turn open while the journal is still being transcribed or its note is unread.
   Upstream has no home-defined turn-end check.
 - **The goodnight journal gate** that the bedtime routine runs before planning is the captain's own home script, beside the voice-journal pass, so it is not part of the fork.
 
-Approved by the captain on 2026-12-02 ("Yeah, I mostly agree"), answering the prevention proposals of that day's breakdown investigation.
+Approved by the captain on 2026-12-02 ("Yeah, I mostly agree"), answering the prevention proposals of that day's breakdown investigation, and on 2026-12-10 ("Yep ok im convinced") for handing back finished work to land.
 Details: [Postures](docs/pi-supervision-branch.md#while-the-record-exists) and [turn-end home check](docs/configuration.md#turn-end-home-check-configturnend-check).
 
 Upstream: none.

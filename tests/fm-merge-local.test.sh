@@ -816,6 +816,23 @@ test_an_ordinary_landing_still_waits_while_away() {
   pass 'every other local-only landing still refuses the supervision branch while the captain is away'
 }
 
+# The overnight hand-back of a finished yolo=on task rests on this: the record
+# bars the branch from landing it, never main, which lands it while away under
+# the standing authority it has by day.
+test_main_lands_a_yolo_task_while_away() {
+  local out rc
+  make_case main-away on
+  report
+  go_away
+  rc=0
+  out=$(away_land 2>&1) || rc=$?
+  [ "$rc" -eq 6 ] || fail "the branch landed a yolo=on task while away (exit $rc): $out"
+  [ "$(main_head)" = "$BASE" ] || fail 'a refused branch landing moved main'
+  out=$(land 2>&1) || fail "main's away landing of a yolo=on task refused: $out"
+  [ "$(main_head)" = "$X" ] || fail "main's away landing did not land the reported commit: $out"
+  pass 'main lands a yolo=on local-only task while the captain is away, and the branch still may not'
+}
+
 # A nightly review lands only through its project's reviewed line.
 test_a_nightly_review_lands_only_through_its_reviewed_line() {
   make_case nightly-review
@@ -1017,7 +1034,7 @@ fm_test_run test_two_tasks_cannot_undo_a_same_tree_landing \
   test_change_after_hold_check_refuses test_diverged_default_refuses \
   test_change_during_approval_check_refuses \
   test_a_nightly_upstream_merge_lands_while_away test_away_landing_needs_passed_checks \
-  test_an_ordinary_landing_still_waits_while_away \
+  test_an_ordinary_landing_still_waits_while_away test_main_lands_a_yolo_task_while_away \
   test_a_nightly_review_lands_only_through_its_reviewed_line \
   test_a_report_without_switch_ons_is_not_ready test_a_report_of_no_switch_ons_lands \
   test_an_unapplied_switch_on_refuses_naming_it test_an_applied_switch_on_lands \

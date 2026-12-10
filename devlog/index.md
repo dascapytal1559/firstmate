@@ -3729,3 +3729,29 @@ The choices made:
 The evidence: a replay of the 9 December morning, his 08:07 words written as a field and every later step asked from a fresh process, puts both scouts and their headless trials on account two, where the old tool had no answer for the trials at all.
 The sizing suite covers a purpose's start (fit or not, a carve-out elsewhere, sizing unable to run), a move that never returns to the stopped account and is never queued, and headless picks with a carve-out, with nothing fitting, and for a purpose.
 The T3 backend suite covers the move with no account named: no settings file, a carve-out reset to apply instead, and a picked move that rebinds and records.
+
+## 133. Finished work lands overnight (10 December 2026)
+
+![Before, a finished piece in a project that lands without asking waited for the first message of the day; now the overnight session hands it to the main session, which lands it and makes it live at once, and anything with a question still waits](media/overnight-handback-landing.svg)
+
+On the night of 9 December ten finished pieces of work, all in projects where Firstmate lands green work without asking, waited until morning, and by then nine had to be rebased before they could land.
+The away rules said local-only work waits for the captain while he is away, which took away an authority the rest of the rules say away mode never changes.
+His answer, choosing to land such work overnight:
+
+> Yep ok im convinced
+>
+> — 10 December 2026
+
+What changed:
+
+- The overnight session still never lands local work itself.
+  When such a piece reports ready with no open question or blocker, it hands it to the main session, the way it already hands back a dropped start or a journal note.
+- The main session is woken at once and lands it as it does by day: it applies the work's rule changes, lands the reported commit, and runs the project's go-live.
+- The away entry's landing line now names this work separately from what waits for the return.
+
+The choices made:
+
+- No change to who may land: the landing script already lets the main session land while away, and a new test pins that it does while the overnight session still may not.
+- Work with an open question or blocker, a rule change that needs his word, or a project that asks before landing still waits for his return.
+
+The evidence: the landing suite lands a ready piece in such a project from the main session under an away record and refuses the same landing from the overnight session; the away entry suite names the piece on its new line and a project that asks before landing on the waiting one.

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="330" viewBox="0 0 820 330" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="13">
+  <rect width="820" height="330" fill="#ffffff"/>
+  <text x="20" y="30" font-size="17" font-weight="600" fill="#222">Finished work in a project that lands without asking no longer waits for the morning</text>
+  <text x="20" y="64" font-weight="600" fill="#222">Before: the overnight session held it, and the main session read the away rules as "wait"</text>
+  <rect x="20" y="74" width="780" height="54" rx="8" fill="#fbeaea" stroke="#d99"/>
+  <text x="34" y="96" fill="#222">worker ready at 05:50  →  overnight session: "a local-only landing waits for your word"</text>
+  <text x="34" y="116" fill="#222">→  lands at 13:05 after the first message of the day, often after a rebase</text>
+  <text x="20" y="160" font-weight="600" fill="#222">Now: the overnight session hands it to the main session, which lands it as by day</text>
+  <rect x="20" y="170" width="780" height="74" rx="8" fill="#e8f4ec" stroke="#8c9"/>
+  <text x="34" y="192" fill="#222">worker ready, no open question, project lands green work without asking</text>
+  <text x="34" y="212" fill="#222">→  overnight session: hand-back to main (it still lands nothing itself)</text>
+  <text x="34" y="232" fill="#222">→  main session: switch-ons, landing, go-live, at once</text>
+  <text x="20" y="276" font-weight="600" fill="#222">Still waits for the return</text>
+  <text x="34" y="298" fill="#222">an open question or blocker  ·  a switch-on that needs the captain  ·  a project that asks before landing</text>
+</svg>

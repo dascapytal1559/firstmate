@@ -52,7 +52,8 @@
 # Every other gate below still applies, --expected-head included when yolo is off, and the
 # away record's lock is held from that recheck through the ref transaction so
 # a return cannot land between them. Every other local-only task refuses the
-# branch in both postures.
+# branch in both postures. The record never bars main, which lands a yolo=on
+# task the branch hands back while away (bin/fm-branch-prompt.sh "Postures").
 # A landing is recorded on the task as meta landed_head= (the full id landed)
 # and landed_at= (epoch seconds), which bin/fm-dod-lib.sh's
 # fm_dod_local_ready_landed reads.
