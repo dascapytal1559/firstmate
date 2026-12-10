@@ -426,6 +426,31 @@ test_a_lock_left_by_a_crash_is_taken_over() {
   pass "a lock whose pid now belongs to another process is taken over"
 }
 
+test_a_busy_live_holder_keeps_its_lock() {
+  new_home busy-lock
+  # A server up for a while whose event loop is busy: its port takes the
+  # connection but /health does not answer in time.
+  local port ready="$TMP_ROOT/busy-ready" holder rc
+  port=$(free_port)
+  node -e 'const s = require("net").createServer(() => {});
+    s.listen(Number(process.argv[1]), "127.0.0.1", () => require("fs").writeFileSync(process.argv[2], ""));
+    setTimeout(() => {}, 120000);' "$port" "$ready" >/dev/null 2>&1 &
+  holder=$!
+  wait_for 5 test -e "$ready" || fail "the busy holder did not start listening"
+  printf '%s' "$holder" > "$H/state/doc-cowork/server.lock"
+  touch -t 202001010000 "$H/state/doc-cowork/server.lock"
+  printf '{"pid":%s,"port":%s}\n' "$holder" "$port" > "$H/state/doc-cowork/server.json"
+  perl -e 'alarm 20; exec @ARGV or die "exec: $!\n"' -- \
+    env FM_DOC_SERVER_HOSTS=127.0.0.1 node "$ROOT/bin/fm-doc-server.mjs" --home "$H" > "$TMP_ROOT/busy-server.log" 2>&1
+  rc=$?
+  kill "$holder" 2>/dev/null
+  wait "$holder" 2>/dev/null
+  expect_code 3 "$rc" "a new server must leave a busy live holder's lock alone: $(cat "$TMP_ROOT/busy-server.log")"
+  assert_equals "$holder" "$(cat "$H/state/doc-cowork/server.lock")" "the busy holder still holds the lock"
+  assert_equals "$holder" "$(field "$(cat "$H/state/doc-cowork/server.json")" pid)" "server.json still names the busy holder"
+  pass "a live holder whose health check times out keeps its lock"
+}
+
 test_history_restore() {
   new_home history
   open_doc history $'Version one.\n'
@@ -485,6 +510,7 @@ fm_test_run \
   test_close_and_gone_file_stop_editing \
   test_a_close_settles_waiting_changes \
   test_a_lock_left_by_a_crash_is_taken_over \
+  test_a_busy_live_holder_keeps_its_lock \
   test_history_restore \
   test_two_pages_typing_in_one_sentence_converge \
   test_server_stops_when_idle

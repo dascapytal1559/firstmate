@@ -27,9 +27,11 @@
 //                                       proposal and every ten minutes of typing
 //   state/doc-cowork/server.json       {pid, port, hosts, run} while running
 //   state/doc-cowork/server.lock       the single-server lock (holder's pid);
-//                                       held while its holder starts (30 s)
-//                                       or answers /health for this home,
-//                                       otherwise taken over
+//                                       taken over only when its holder is
+//                                       gone, or, past its 30 s start, when
+//                                       server.json names another pid, its
+//                                       port refuses, or something other than
+//                                       the holder answers there
 //   state/doc-cowork/port              the last port, reused on restart
 //
 // HTTP routes (JSON; document routes are /d/<id>/... with ?key=):
@@ -757,25 +759,39 @@ async function listenAll(hosts, port) {
   }
 }
 
+function lockHolder(lock) {
+  try {
+    return Number(fs.readFileSync(lock, "utf8")) || 0;
+  } catch {
+    return 0;
+  }
+}
+
 async function lockHeld(lock, holder) {
-  if (!holder) return false;
+  const taken = fs.statSync(lock, { throwIfNoEntry: false });
+  if (!taken) return false;
+  const starting = Date.now() - taken.mtimeMs < LOCK_START_MS;
+  if (!holder) return starting;
   try {
     process.kill(holder, 0);
   } catch {
     return false;
   }
-  const taken = fs.statSync(lock, { throwIfNoEntry: false });
-  if (!taken) return false;
-  if (Date.now() - taken.mtimeMs < LOCK_START_MS) return true;
+  if (starting) return true;
   const running = readJson(path.join(STATE_DIR, "server.json"));
   if (!running || running.pid !== holder) return false;
+  let r;
   try {
-    const r = await fetch(`http://127.0.0.1:${running.port}/health`, { signal: AbortSignal.timeout(1500) });
-    const j = await r.json();
-    return j.ok === true && j.pid === holder && j.home === HOME_HASH;
-  } catch {
-    return false;
+    r = await fetch(`http://127.0.0.1:${running.port}/health`, { signal: AbortSignal.timeout(1500) });
+  } catch (err) {
+    return err?.cause?.code !== "ECONNREFUSED";
   }
+  const j = await r.json().catch(() => null);
+  return j?.ok === true && j.pid === holder && j.home === HOME_HASH;
+}
+
+function releaseLock(lock, holder) {
+  if (lockHolder(lock) === holder) fs.rmSync(lock, { force: true });
 }
 
 async function takeLock() {
@@ -787,12 +803,12 @@ async function takeLock() {
       return lock;
     } catch (err) {
       if (err.code !== "EEXIST") throw err;
-      const holder = Number(fs.readFileSync(lock, "utf8"));
+      const holder = lockHolder(lock);
       if (await lockHeld(lock, holder)) {
         log(`another document server (pid ${holder}) already serves this home`);
         process.exit(3);
       }
-      fs.rmSync(lock, { force: true });
+      releaseLock(lock, holder);
     }
   }
   throw new Error("could not take the server lock");
@@ -812,8 +828,9 @@ function shutdown(reason) {
       log(`save failed for ${doc.id}: ${err.message}`);
     }
   }
-  fs.rmSync(path.join(STATE_DIR, "server.json"), { force: true });
-  fs.rmSync(path.join(STATE_DIR, "server.lock"), { force: true });
+  const serverFile = path.join(STATE_DIR, "server.json");
+  if (readJson(serverFile)?.pid === process.pid) fs.rmSync(serverFile, { force: true });
+  releaseLock(path.join(STATE_DIR, "server.lock"), process.pid);
   for (const s of servers) s.close();
   setTimeout(() => process.exit(0), 50).unref();
 }
@@ -849,6 +866,6 @@ process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
 main().catch((err) => {
   log(`failed to start: ${err.stack || err}`);
-  fs.rmSync(path.join(STATE_DIR, "server.lock"), { force: true });
+  releaseLock(path.join(STATE_DIR, "server.lock"), process.pid);
   process.exit(1);
 });
