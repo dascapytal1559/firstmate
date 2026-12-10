@@ -452,6 +452,44 @@ test_inherited_launcher_env_is_cleared() (
   pass "tests/lib.sh clears an inherited launcher environment and honors later exports"
 )
 
+# vite-plus finds its Node runtime through HOME and downloads one into a HOME
+# that holds none, so a suite that sandboxes HOME must keep the host's install.
+# Made-up homes drive the library's choice on any host. The host's own shim then
+# runs under a sandbox HOME, with the runtime mirror pointed at a closed port so
+# a regression fails here instead of downloading.
+test_sandboxed_home_keeps_the_host_vite_plus() (
+  local dir="$TMP_ROOT/vite-plus" out
+  mkdir -p "$dir/host/.vite-plus" "$dir/bare" "$dir/sandbox"
+
+  # The VP_HOME a child of a suite sees after the suite moves HOME.
+  vp_home_seen() {  # <starting-home> [env-argument...]
+    local start=$1
+    shift
+    # shellcheck disable=SC2016 # expanded by the child bash
+    env -u VP_HOME HOME="$start" FM_TEST_SKIP_ORPHAN_REAP=1 "$@" bash -c '
+      . "$1/tests/lib.sh"
+      HOME=$2 bash -c "printf %s \"\${VP_HOME-unset}\""
+    ' _ "$ROOT" "$dir/sandbox"
+  }
+  out=$(vp_home_seen "$dir/host")
+  assert_equals "$dir/host/.vite-plus" "$out" "a suite must pin the starting home's vite-plus"
+  out=$(vp_home_seen "$dir/host" VP_HOME="$dir/chosen")
+  assert_equals "$dir/chosen" "$out" "a VP_HOME already set must be kept"
+  out=$(vp_home_seen "$dir/bare")
+  assert_equals unset "$out" "a home without vite-plus must not gain a VP_HOME"
+
+  if [ -d "${VP_HOME:-$HOME/.vite-plus}" ] && command -v node >/dev/null 2>&1; then
+    out=$(HOME="$dir/sandbox" VP_NODE_DIST_MIRROR=http://127.0.0.1:9 node --version 2>&1) \
+      || fail "node must run from the host's install under a sandbox HOME: $out"
+    out=$(find "$dir/sandbox" -mindepth 1)
+    assert_equals '' "$out" "running node must leave no runtime in the sandbox HOME"
+  else
+    echo "skip: no vite-plus on this host, so its shim was not run under a sandbox HOME"
+  fi
+  pass "a suite with a sandbox HOME keeps the host's vite-plus and downloads no runtime"
+)
+
+test_sandboxed_home_keeps_the_host_vite_plus || fail "vite-plus home under a sandbox HOME"
 test_git_config_isolation || fail "Git fixture config isolation"
 test_inherited_launcher_env_is_cleared || fail "launcher environment isolation"
 test_inherited_git_location_isolation || fail "Git fixture location isolation"
