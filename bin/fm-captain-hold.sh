@@ -228,7 +228,9 @@
 # verified durable (docs/captain-hold-lifecycle.md owns the inventory checks),
 # is never the origin itself, and, when `hold --origin` recorded one, was held
 # for this origin; a hold with no recorded origin is accepted on durability
-# alone and named in the output,
+# alone and named in the output; an entry already in the recorded inventory and
+# not listed again that has since moved to another origin is settled once
+# answered or closed there, and named in the output,
 # the inventory is unioned idempotently into the metadata, and every still-open
 # keyed status decision is transferred to its durable owner with a
 # `captain-held [key=...]` status close naming the inventory. Later review
@@ -1394,8 +1396,16 @@ archived_entry() {  # <origin-or-empty> <entry>; prints the archived id
 # answered, which is not the same as an unknown entry and must not be spent
 # as absence. The result carries the attestation evidence and whether an
 # origin was recorded, so completion can disclose the legacy fallback.
-verify_entry_durable() {  # <origin-or-empty> <entry>; prints "<id> <how> <origin-state>"
-  local origin=$1 entry=$2 resolved resolve_status=0 id how stored origin_state=unrecorded origin_id stored_id resolve_err archived archived_status
+# <attested> is 1 for an entry this origin's own recorded inventory already
+# carries and the caller does not list again: a completion that recorded it
+# checked then that the call was held for this origin. When such a call has
+# since been re-held for another origin and is now answered or closed there,
+# it has moved away and is settled, so it no longer blocks this origin
+# (origin-state "moved:<its origin>"); while it is still open there, it refuses
+# naming that origin. A listed entry always needs this origin's own record.
+verify_entry_durable() {  # <origin-or-empty> <entry> [<attested 0|1>]; prints "<id> <how> <origin-state>"
+  local origin=$1 entry=$2 attested=${3:-0} resolved resolve_status=0 id how stored origin_state=unrecorded origin_id stored_id resolve_err archived archived_status
+  local settled=0
   # The origin task is never its own captain-call inventory: it is the work the
   # calls were found in, so accepting it would let a refused hold look recorded.
   if [ -n "$origin" ] && [ "$origin" != "$BINDING_ANY" ] && [ "$entry" = "$origin" ]; then
@@ -1430,6 +1440,12 @@ verify_entry_durable() {  # <origin-or-empty> <entry>; prints "<id> <how> <origi
   verify_hold_durable "$id"
   id=$(show_field_value "$TASK_SHOW_OUTPUT" id)
   validate_slug backend-task-id "$id"
+  # verify_hold_durable proved the row durable, so one that is Done or no
+  # longer held or parked for the captain carries his recorded answer.
+  if [ "$(show_field "$TASK_SHOW_OUTPUT" state)" = "done" ] \
+    || ! captain_or_parked_hold "$(show_field_value "$TASK_SHOW_OUTPUT" hold_kind)"; then
+    settled=1
+  fi
   stored=$(body_hold_origin "$(decode_shown_value "$(show_field "$TASK_SHOW_OUTPUT" body)")")
   origin_id=$origin
   if [ -n "$origin" ] && [ "$origin" != "$BINDING_ANY" ]; then
@@ -1440,6 +1456,11 @@ verify_entry_durable() {  # <origin-or-empty> <entry>; prints "<id> <how> <origi
     if [ -n "$origin" ] && [ "$origin" != "$BINDING_ANY" ]; then
       stored_id=$(task_identity "$stored") || exit $?
       if [ "$stored_id" != "$origin_id" ]; then
+        if [ "$attested" = 1 ]; then
+          [ "$settled" = 0 ] \
+            || { printf '%s %s moved:%s\n' "$id" "$how" "$stored"; return 0; }
+          fail "captain-held task $id in the reviewed inventory of $origin has moved to origin $stored and is still open there; it stops blocking $origin once answered or closed under $stored"
+        fi
         fail "captain-held task $id was held for origin $stored, not $origin; hold a task for $origin or list the right one"
       fi
     fi
@@ -2541,7 +2562,7 @@ reconcile_note() {
 
 command_complete() {
   local origin=${1:-} meta previous='' supplied='' keys='' entry key status_file open has_meta=0 transfer_rc transfers=() resolved
-  local resolved_how attested_by_prefix='' origin_state unrecorded_origin='' tmp
+  local resolved_how attested_by_prefix='' origin_state unrecorded_origin='' moved_origin='' attested tmp
   [ "$#" -ge 2 ] || { usage >&2; exit 2; }
   validate_slug origin-id "$origin"
   shift
@@ -2572,14 +2593,19 @@ command_complete() {
   if [ -n "$keys" ]; then
     while IFS= read -r entry; do
       [ -n "$entry" ] || continue
-      resolved=$(verify_entry_durable "$origin" "$entry") || exit $?
+      attested=0
+      if list_has_key "$previous" "$entry" && ! list_has_key "${supplied// /,}" "$entry"; then
+        attested=1
+      fi
+      resolved=$(verify_entry_durable "$origin" "$entry" "$attested") || exit $?
       origin_state=${resolved##* }
       resolved=${resolved% *}
       resolved_how=${resolved##* }
       resolved=${resolved%% *}
-      if [ "$origin_state" = unrecorded ]; then
-        unrecorded_origin="${unrecorded_origin}${unrecorded_origin:+ }$resolved"
-      fi
+      case "$origin_state" in
+        unrecorded) unrecorded_origin="${unrecorded_origin}${unrecorded_origin:+ }$resolved" ;;
+        moved:*) moved_origin="${moved_origin}${moved_origin:+ }$resolved (${origin_state#moved:})" ;;
+      esac
       if [ "$resolved_how" = migrated-prefix ]; then
         attested_by_prefix="${attested_by_prefix}${attested_by_prefix:+ }$entry=$resolved"
       fi
@@ -2631,9 +2657,10 @@ EOF
       fi
     fi
   fi
-  printf 'complete: %s captain-call inventory reviewed%s%s%s\n' "$origin" "${keys:+ ($keys)}" \
+  printf 'complete: %s captain-call inventory reviewed%s%s%s%s\n' "$origin" "${keys:+ ($keys)}" \
     "${attested_by_prefix:+ [attested through the configured prefix: $attested_by_prefix]}" \
-    "${unrecorded_origin:+ [no recorded origin on: $unrecorded_origin; not checked against $origin]}"
+    "${unrecorded_origin:+ [no recorded origin on: $unrecorded_origin; not checked against $origin]}" \
+    "${moved_origin:+ [settled after moving to another origin: $moved_origin]}"
   print_origin_board_feedback "$origin"
 }
 
@@ -2673,7 +2700,7 @@ command_verify() {
   if [ -n "$keys" ]; then
     while IFS= read -r entry; do
       [ -n "$entry" ] || continue
-      verify_entry_durable "$origin" "$entry" >/dev/null
+      verify_entry_durable "$origin" "$entry" 1 >/dev/null
     done <<EOF
 $(printf '%s\n' "$keys" | tr ',' '\n')
 EOF

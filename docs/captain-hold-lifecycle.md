@@ -163,6 +163,8 @@ An answered entry that markdown Done retention moved into the configured Done ar
 The origin is never its own inventory entry, so a hold that failed cannot be vouched for by the origin row.
 For a historical inventory that names its own origin, hold a separate captain task with `--origin`, replace only the invalid entry in the final `decision_keys=` line of the origin metadata with that task id while preserving all other entries, and re-run `complete`.
 An entry whose recorded origin differs from the one being completed is refused, comparing backend identities rather than alias spellings.
+The one exception is an entry the origin's recorded inventory already carries and the caller does not list again: the completion that recorded it checked that the call was held for this origin, so a later re-hold for another origin moved the call away.
+Once that call is answered or closed there it is settled, no longer blocks this origin, and is named in the output; while it is still open there, `complete` and `verify` refuse naming its current origin.
 An entry with no recorded origin, such as a hold made before origins were recorded or without `--origin`, is accepted on the durability check alone and named in the output.
 
 With a non-empty inventory, `complete` appends a `captain-held [key=<key>]` transfer event for every still-open keyed status decision.
@@ -645,6 +647,7 @@ The suite does not test the accepted merge-to-cleanup re-hold window or asynchro
 - The recorded-answer guard holds: a bare `tasks-axi done` close fails `verify` until `answer` records the captain's word, and an ordinary finished task cannot be dressed up as an answered call.
 - `test_hold_origins_follow_backend_holds` exercises lookup, backend-hold, and origin-write failures for new, active, and released holds, including secondmate publication and retry deduplication.
 - `test_interrupted_origin_move_does_not_inherit_the_previous_answer` exercises failed restoration, TERM interruption, active and expired holds, earlier-answer replay, and normal released-work completion against the [hold failure semantics](#creating-a-hold-hold) and inventory checks above.
+- `test_a_call_moved_to_another_origin_settles_once_answered` re-holds a call from one origin's recorded inventory for another origin: while it is open there `complete --none`, `verify`, and cleanup of the first origin refuse naming the new origin, and once it is answered they pass, while listing it again for the first origin still refuses.
 - An answered call that markdown Done retention moved into the Done archive still passes `verify`, `complete`, and scout teardown, while an archived close carrying no recorded answer still refuses teardown, and an attested call found nowhere is refused by name.
 
 ### Answered-call check

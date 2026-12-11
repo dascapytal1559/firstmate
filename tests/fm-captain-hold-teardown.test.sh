@@ -1825,6 +1825,64 @@ test_complete_refuses_an_entry_held_for_another_origin() {
   pass "complete refuses an entry held for another origin and flags one with none recorded"
 }
 
+# A call recorded in origin A's inventory and later re-held for origin B has
+# moved away from A. While it is open under B it still refuses A, naming B;
+# once answered under B it is settled and no longer blocks A's --none
+# attestation, its verify, or its cleanup. Listing it again for A still needs
+# A's own record.
+test_a_call_moved_to_another_origin_settles_once_answered() {
+  local home a=sample-first-route b=sample-extension-trial call=sample-moved-call o out
+  home=$(make_home moved-call)
+  for o in "$a" "$b"; do
+    mkdir -p "$home/data/$o"
+    tasks_in "$home" add "$o" "Investigate $o" --kind scout --repo sample --start >/dev/null \
+      || fail "could not create the $o fixture"
+    write_origin_meta "$home" "$o"
+    printf 'done: report complete\n' > "$home/state/$o.status"
+    printf '# %s\n' "$o" > "$home/data/$o/report.md"
+  done
+  run_captain "$home" hold "$call" --title "Choose the route" --reason "Choose for A" \
+    --repo sample --origin "$a" >/dev/null || fail "could not hold the call for A"
+  run_captain "$home" complete "$a" "$call" >/dev/null || fail "the call held for A did not complete A"
+  run_captain "$home" hold "$call" --reason "Choose again after B's trial" --origin "$b" >/dev/null \
+    || fail "could not re-hold the call for B"
+  assert_contains "$(tasks_in "$home" show "$call" --full)" "Captain hold origin: $b" \
+    "the re-hold did not move the call to B"
+
+  if run_captain "$home" complete "$a" --none > "$home/open.out" 2> "$home/open.err"; then
+    fail "complete --none passed A while its moved call is still open under B"
+  fi
+  assert_grep "has moved to origin $b and is still open there" "$home/open.err" \
+    "the open moved call was not refused naming its current origin"
+  if run_captain "$home" verify "$a" > "$home/open-verify.out" 2> "$home/open-verify.err"; then
+    fail "verify passed A while its moved call is still open under B"
+  fi
+  assert_grep "has moved to origin $b and is still open there" "$home/open-verify.err" \
+    "verify did not name the moved call's current origin"
+  if run_teardown "$home" "$a" > "$home/open-teardown.out" 2> "$home/open-teardown.err"; then
+    fail "cleanup removed A while its moved call is still open under B"
+  fi
+
+  printf 'Adopt it.\n' > "$home/answer.txt"
+  run_captain "$home" answer "$call" --decision-file "$home/answer.txt" >/dev/null \
+    || fail "could not answer the call under B"
+  out=$(run_captain "$home" complete "$a" --none 2> "$home/settled.err") \
+    || fail "complete --none refused A after its moved call was answered: $(cat "$home/settled.err")"
+  assert_contains "$out" "settled after moving to another origin: $call ($b)" \
+    "the settled moved call was not named in the output"
+  run_captain "$home" verify "$a" >/dev/null 2> "$home/settled-verify.err" \
+    || fail "verify refused A after its moved call was answered: $(cat "$home/settled-verify.err")"
+  if run_captain "$home" complete "$a" "$call" > "$home/relist.out" 2> "$home/relist.err"; then
+    fail "complete accepted the moved call listed again for A"
+  fi
+  assert_grep "was held for origin $b, not $a" "$home/relist.err" \
+    "listing the moved call again for A was not refused on its origin"
+  run_captain "$home" complete "$b" "$call" >/dev/null || fail "the answered call did not complete B"
+  run_teardown "$home" "$a" >/dev/null 2> "$home/teardown.err" \
+    || fail "cleanup refused A after its moved call was answered: $(cat "$home/teardown.err")"
+  pass "a call moved to another origin blocks the first origin while open and settles once answered"
+}
+
 test_hold_origins_follow_backend_holds() {
   local home phase timing failure id shown origin out parent channel occurrence until_args=() until_field
   for phase in new active released; do
@@ -1948,9 +2006,15 @@ SH
         if run_captain "$home" complete origin-b "$id" > "$home/complete.out" 2> "$home/complete.err"; then
           fail "$phase $timing origin $failure failure satisfied completion for B"
         fi
-        printf 'decisions_reviewed=1\ndecision_keys=%s\n' "$id" >> "$home/state/origin-b.meta"
-        if run_captain "$home" verify origin-b > "$home/verify.out" 2> "$home/verify.err"; then
-          fail "$phase $timing origin $failure failure verified an inventory for B"
+        # A hand-written inventory for B that no completion could record, as
+        # the refusal above shows. A released call is already answered under
+        # A, so verify would read it as a call moved from B and settled there;
+        # only a call still open needs this independent check.
+        if [ "$phase" != released ]; then
+          printf 'decisions_reviewed=1\ndecision_keys=%s\n' "$id" >> "$home/state/origin-b.meta"
+          if run_captain "$home" verify origin-b > "$home/verify.out" 2> "$home/verify.err"; then
+            fail "$phase $timing origin $failure failure verified an inventory for B"
+          fi
         fi
         if [ "$phase" != new ]; then
           run_captain "$home" complete origin-a "$id" >/dev/null \
@@ -2074,6 +2138,12 @@ SH
       if run_captain "$home" verify origin-b > "$home/verify.out" 2> "$home/verify.err"; then
         fail "verify accepted the previous call for B"
       fi
+      # The hand-written inventory above is one no completion could record, as
+      # the refused complete shows; once the call is answered under A, verify
+      # would read it as a call that moved from B to A and settled there, so it
+      # goes before the answer transitions below.
+      sed -i.bak '/^decisions_reviewed=1$/d; /^decision_keys=/d' "$home/state/origin-b.meta"
+      rm -f -- "$home/state/origin-b.meta.bak"
       case "$phase" in
         released-*)
           if run_captain "$home" complete origin-a "$id" >/dev/null 2> "$home/incomplete.err"; then
@@ -2382,6 +2452,7 @@ test_historical_self_inventory_has_workable_repair
 test_inventory_compares_backend_identities
 test_origin_is_never_its_own_inventory_entry
 test_complete_refuses_an_entry_held_for_another_origin
+test_a_call_moved_to_another_origin_settles_once_answered
 test_hold_decodes_a_bare_scalar_body_without_the_nonref_default
 test_retained_body_keeps_its_utf8_bytes
 test_teardown_never_closes_a_captain_held_task
