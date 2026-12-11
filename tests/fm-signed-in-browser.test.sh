@@ -4,7 +4,8 @@
 # a stand-in MCP server (tests/fixtures/fm-signed-in-browser-fake-server.mjs),
 # so no case touches Chrome: the token check refuses before any connect, one
 # connect attempt per session, every opened page closed on stop, idle, error
-# and interrupt, a sign-in or code page ends the session, and the token never
+# and interrupt, a page asking for a password, code or "was this you?" ends the
+# session while an OAuth consent page passes, and the token never
 # reaches a command line, a log or output.
 set -u
 
@@ -230,32 +231,50 @@ test_lost_connection_never_reconnects() {
   pass "a lost connection ends the session with no further call, naming the pages it could not close"
 }
 
-test_sign_in_page_stops() {
+test_credential_page_stops() {
   local url name
   for url in \
-    "$(page /login 'App Store Connect')" \
+    "$(page /home 'Welcome' 'textbox "Password"')" \
+    "$(page /signin 'Sign in' 'textbox "Passcode" [ref=e4]')" \
     "$(page /account/check 'Check' 'textbox "Enter verification code"')" \
+    "$(page /account/check 'Check' 'textbox "One-time password"')" \
     "$(page /notice 'Notice' 'heading "Was this you?"')" \
-    "$(page /home 'Sign in to continue')" \
-    "https://accounts.example.test/home"; do
+    "$(page /notice 'Notice' 'text: Verify it'"'"'s you to continue')"; do
     fresh
     start_with_two_pages
     name=stop-$RANDOM
     nav "$name" "$url"
     [ "$(rc_of "$name")" = 3 ] || fail "no stop at $url (exit $(rc_of "$name")): $(cat "$OUT/$name")"
-    grep -q '^STOPPED: sign-in' "$OUT/$name" || fail "the stop was not reported at $url: $(cat "$OUT/$name")"
+    grep -q '^STOPPED: page asking for a password, code' "$OUT/$name" || fail "the stop was not reported at $url: $(cat "$OUT/$name")"
     ! grep '^STOPPED' "$OUT/$name" | grep -q 'title=' || fail "the stop message carried a query string"
     [ "$(open_tabs)" = 0 ] || fail "a stop page left pages open at $url"
     sib type call "$TASK" browser_type '{"ref":"e1","text":"x"}'
     [ "$(rc_of type)" = 4 ] || fail "typing reached a session after the stop at $url"
     [ "$(calls browser_type)" = 0 ] || fail "the server received typing after the stop at $url"
   done
+  pass "a password box, a code box or a was-this-you prompt ends the session, closes its pages and takes no typing"
+}
+
+test_consent_pages_pass() {
+  local url name
   fresh
   start_with_two_pages
-  nav ordinary "$(page /settings/security 'Password and authentication' 'link "Change password"')"
-  [ "$(rc_of ordinary)" = 0 ] || fail "an ordinary signed-in page was taken for a sign-in page: $(cat "$OUT/ordinary")"
+  for url in \
+    "$(page /oauth/authorize 'Authorize the app' 'button "Approve"')" \
+    "$(page /authorize 'Sign in to continue' 'button "Authorize"')" \
+    "$(page /login/device 'Device login' 'textbox "Search"')" \
+    "$(page /settings/security 'Password and authentication' 'link "Change password"')" \
+    "$(page /form 'Billing' 'textbox "Zip code"')" \
+    "https://accounts.example.test/oauth2/approve"; do
+    name=pass-$RANDOM
+    nav "$name" "$url"
+    [ "$(rc_of "$name")" = 0 ] || fail "a page with no credential box was stopped at $url: $(cat "$OUT/$name")"
+  done
+  [ "$(open_tabs)" -gt 0 ] || fail "the session lost its pages on a page that should pass"
+  sib approve call "$TASK" browser_click '{"ref":"e1"}'
+  [ "$(rc_of approve)" = 0 ] || fail "a click on a consent page did not go through: $(cat "$OUT/approve")"
   sib stop stop "$TASK"
-  pass "a sign-in, code or was-this-you page ends the session, closes its pages and takes no typing"
+  pass "an OAuth consent, authorize or redirect page with no credential box passes, whatever its address or title"
 }
 
 test_token_never_in_argv_or_output() {
@@ -304,6 +323,7 @@ fm_test_run \
   test_tool_error_keeps_session_then_idle_closes \
   test_interrupt_closes_every_page \
   test_lost_connection_never_reconnects \
-  test_sign_in_page_stops \
+  test_credential_page_stops \
+  test_consent_pages_pass \
   test_token_never_in_argv_or_output \
   test_no_session

@@ -919,7 +919,7 @@ The Playwright Extension connects with a token instead, and on 11 December a tri
 - **The token is checked first.** A malformed, missing or exposed token file is refused before anything connects, and the token reaches only the server's environment, scrubbed from every log and result.
 - **One connect attempt.** A failed or lost connection ends the session with no retry, so a wrong token costs at most one tab.
 - **Its pages close.** Every page a session opened is closed when it stops, idles or is interrupted; a step that fails leaves the session, and its list of pages, in place.
-- **It stops at a sign-in.** A sign-in, code or "was this you?" page ends the session before anything can be typed into it.
+- **It stops at a credential box.** A page with a password, passcode or one-time/verification code box, or a "was this you?" prompt, ends the session before anything can be typed into it; the page's address and title are not read, so an OAuth approval page of a site he is already signed in to passes.
 - **An opening date.** An optional `config/signed-in-browser-opens` date holds the route closed until then.
 
 Every ship and scout brief's browser rule names it and keeps chrome-devtools-axi's auto-connect off his Chrome; routine signed-in sites keep their own browsers.

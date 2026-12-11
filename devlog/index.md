@@ -3983,3 +3983,31 @@ The evidence, from T3's own usage export for 11 December joined with its thread 
 - Workers in life-archive, melbourne-radar, home-server and the other subject projects counted as Work, and those in firstmate and t3code-fork as Engine.
 - FirstMate's turns that named a worker counted with that worker (a baby-project or home-server turn as Work, a t3code-fork turn as Engine), and its turns that named none stayed shared as Mixed work.
 - The backlog suite starts a scout about another project in the wrong project and sees it refused with nothing started, then starts it in its subject's project and sees it run.
+
+## 142. The signed-in Chrome stops only at a page that asks for a credential (12 December 2026)
+
+Overnight the wrapper ended a worker's session twice at Higgsfield's OAuth approval page while he was already signed in, so the Higgsfield command-line sign-in could not be approved.
+He asked where the check came from:
+
+> What even is this check and where does this check come from? I certainly didn't authorise this check. So for sure we want to loosen it. Um, But let's understand the origin and maybe even delete it. I want to see how much this is getting in the way in terms of other things.
+>
+> — 12 December 2026
+
+Where it came from: the wrapper of 11 December took it from the Chrome trial's report, and his "ok" to FirstMate's recommendation covered "stop on sign-in pages" as one item inside a parenthesis.
+It matched three ways: the address (hosts such as `auth.` or `accounts.`, any path segment such as `oauth`, `authorize`, `session` or `verify`), the title, and the page's text.
+It rests on two standing rules: never type, read or display a password, and a sign-in code or "was this you?" is always his.
+The address and title matching is what caught the approval page, because an approval page of a signed-in site has an `oauth` path and a "sign in" title but asks for nothing.
+
+What changed:
+
+- The session now ends only when the page's own content shows a password, passcode, one-time or verification code box, or a "was this you?" / "verify it's you" prompt.
+- The address and title are no longer read, so an OAuth consent, authorize or redirect page with no such box passes and a worker can click approve.
+- Everything else in the wrapper is as it was: the token checks, one connect, page tracking, the refused raw-code tool, and closing its pages on every way out.
+
+The choices made:
+
+- Not deleted: the credential-box part stays because it is what backs his rule never to type a password; deleting it entirely is his call.
+- A code box counts only when its label says what kind of code (verification, security, one-time, authenticator and the like), so a "Zip code" or "Promo code" box does not stop a session.
+- A plain "Sign in" page with no box now passes, and a worker's own rule against typing credentials is what holds there; the session still ends the moment a password or code box shows.
+
+The evidence is the wrapper's own suite: pages with a password box, a passcode box, a verification code box, a one-time password box, "was this you?" and "verify it's you" still end the session with no typing getting through; consent pages at `/oauth/authorize` and `/authorize` (one titled "Sign in to continue"), a `/login/device` page, an `accounts.` host, a "Zip code" box and a settings page that merely mentions passwords all pass, and a click on the consent page goes through.

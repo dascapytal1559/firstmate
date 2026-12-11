@@ -208,13 +208,22 @@ async function clientCommand(op, task, rest) {
 
 // --- holder ----------------------------------------------------------------
 
-// Addresses, titles and page text that mark a sign-in, code or "was this you?"
-// page. A match ends the session: a false stop costs a report, a missed one
-// could put a worker's typing into a sign-in form.
-const SIGN_IN_HOST = /^(login|signin|sso|auth|idp|idmsa|appleid|accounts)\./i;
-const SIGN_IN_SEGMENT = /^(login|log-in|logon|signin|sign-in|sign_in|session|sessions|authenticate|authorize|auth|oauth|oauth2|sso|saml|2fa|two-factor|two_factor|mfa|otp|verify|verification|challenge|checkpoint|reauth|sudo)$/i;
-const SIGN_IN_TITLE = /\b(sign[ -]?in|log[ -]?in|two-factor|2-step|verification|verify (it'?s )?you)\b/i;
-const SIGN_IN_TEXT = /textbox "[^"\n]*(password|passcode|verification code|security code|one-time)[^"\n]*"|was this you\??|confirm (it'?s|that it'?s) you|verify (it'?s|that it'?s) you|enter the (verification |security )?code|verification code|one-time (pass)?code/i;
+// What ends a session: a page that itself asks for something only the captain
+// can give - a password, passcode or one-time/verification code box, or a "was
+// this you?" / "verify it's you" prompt - read from the page's own content. The
+// page's address and title never count: an OAuth consent, authorize or redirect
+// page of a site he is already signed in to asks for none of these, and a worker
+// can approve it. A missed box could put a worker's typing into a credential
+// field; a false stop costs a report.
+const STOP_TEXT = new RegExp(
+  [
+    // a box labelled as a credential, as the snapshot renders it: textbox "Password"
+    String.raw`textbox "[^"\n]*(password|passcode|(verification|security|authentication|authenticator|confirmation|one-time|login|sign-in) code|one-time|\botp\b)[^"\n]*"`,
+    String.raw`was this you\??`,
+    String.raw`(verify|confirm) (that )?it(?:'|\u2019)?s you`,
+  ].join("|"),
+  "i",
+);
 
 function bareUrl(u) {
   try {
@@ -226,24 +235,11 @@ function bareUrl(u) {
 }
 
 export function stopPageReason(text, readFile) {
-  const urls = [...text.matchAll(/^- Page URL: (\S+)/gm)].map((m) => m[1]);
-  const titles = [...text.matchAll(/^- Page Title: (.*)$/gm)].map((m) => m[1]);
-  const url = urls.at(-1);
-  if (url) {
-    try {
-      const parsed = new URL(url);
-      if (/^https?:$/.test(parsed.protocol)) {
-        if (SIGN_IN_HOST.test(parsed.hostname)) return `sign-in page at ${bareUrl(url)}`;
-        const segment = parsed.pathname.split("/").find((s) => SIGN_IN_SEGMENT.test(s));
-        if (segment) return `sign-in page at ${bareUrl(url)}`;
-      }
-    } catch {}
-  }
-  const title = titles.at(-1);
-  if (url && title && SIGN_IN_TITLE.test(title)) return `sign-in page ("${title}") at ${bareUrl(url)}`;
+  const url = [...text.matchAll(/^- Page URL: (\S+)/gm)].map((m) => m[1]).at(-1);
+  if (!url) return null;
   let body = text;
   for (const m of text.matchAll(/\[Snapshot\]\(([^)]+)\)/g)) body += "\n" + (readFile(m[1]) ?? "");
-  if (url && SIGN_IN_TEXT.test(body)) return `sign-in, code or "was this you?" page at ${bareUrl(url)}`;
+  if (STOP_TEXT.test(body)) return `page asking for a password, code or "was this you?" at ${bareUrl(url)}`;
   return null;
 }
 
@@ -258,7 +254,7 @@ const CONNECTION_LOST = /extension did not connect|Extension not connected|Anoth
 const REFUSED_TOOLS = {
   browser_close: "browser_close only detaches in this mode and leaves the tabs open; use `stop`, which closes them",
   browser_install: "the session drives the captain's own Chrome; there is nothing to install",
-  browser_run_code_unsafe: "raw Playwright code would bypass the sign-in stop and the page tracking; use the other tools",
+  browser_run_code_unsafe: "raw Playwright code would bypass the credential-page stop and the page tracking; use the other tools",
 };
 
 async function holderMain(task) {
@@ -514,7 +510,7 @@ async function holderMain(task) {
       const summary = await end(reason);
       return {
         code: EXIT.ended,
-        text: `${r.text}\nSTOPPED: ${reason}. The session ended and typed nothing; ${summary}. Report the page; never sign in or enter a code yourself.`,
+        text: `${r.text}\nSTOPPED: ${reason}. The session ended and typed nothing; ${summary}. Report the page; never type a password or code yourself.`,
         exitAfter: EXIT.ended,
       };
     }

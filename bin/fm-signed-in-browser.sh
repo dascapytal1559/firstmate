@@ -46,12 +46,15 @@
 #   FM_SIGNED_IN_BROWSER_IDLE_SECS, default 600), on SIGINT, SIGTERM or
 #   SIGHUP, and on an error inside the holder. Only a connection already lost,
 #   or a SIGKILL, leaves them; the session then says so.
-# - A sign-in, code or "was this you?" page ends the session (exit 3) after
-#   closing its pages: nothing can be typed into it. The check reads the page's
-#   address, title and snapshot.
+# - A page that asks for a password, a passcode or a one-time/verification code
+#   box, or shows a "was this you?" / "verify it's you" prompt, ends the
+#   session (exit 3) after closing its pages: nothing can be typed into it. The
+#   check reads only the page's own content (its snapshot), never its address
+#   or title, so an OAuth consent, authorize or redirect page of a site he is
+#   already signed in to passes and a worker can click approve.
 # - browser_close is refused (in this mode it only detaches, leaving the tabs
 #   open): use stop. browser_run_code_unsafe is refused too, because raw
-#   Playwright code would bypass the sign-in stop and the page tracking.
+#   Playwright code would bypass the credential-page stop and the page tracking.
 #
 # Exit codes: 0 done; 1 usage or setup error; 2 the tool reported an error and
 # the session goes on; 3 the session ended (connect failed, connection lost, or
