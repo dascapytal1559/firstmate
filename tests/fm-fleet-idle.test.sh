@@ -402,10 +402,11 @@ pass "a detached job does not hold its worker active, a runner still in a caller
 # A worker that holds a board waits on the captain: neither the board's
 # listener (the process group its recorded runner leads) nor the board's
 # preview server (a process listening on a port, with the script that started
-# it) is running work. 3 Dec: a held board's preview server, started by a
-# restart script that stayed up beside it, kept the fleet busy for 27 hours. A
-# board holder's other work, and a server of a worker that holds no board,
-# still count.
+# it, already running when the listener started) is running work. 3 Dec: a
+# held board's preview server, started by a restart script that stayed up
+# beside it, kept the fleet busy for 27 hours. A board holder's other work, a
+# test run that listens on a port included, and a server of a worker that
+# holds no board, still count.
 listening() {  # <pid>: the process listens on a TCP port, as fm-fleet-idle reads it
   if command -v lsof >/dev/null 2>&1; then
     lsof -nP -w -a -p "$1" -iTCP -sTCP:LISTEN -Fp 2>/dev/null | grep -qx "p$1"
@@ -446,11 +447,31 @@ s = socket.socket(); s.bind((\"127.0.0.1\", 0)); s.listen(); time.sleep(60)" & w
   assert_rc "$rc" 1 "a board holder's own background job still counts"
   assert_contains "$OUT" "active: w1 - its own work is still running (pid $JOB_PID " "the job, not the board, is named"
   kill "$JOB_PID" 2>/dev/null; wait "$JOB_PID" 2>/dev/null
+  # A test run started while the board is open, whose test opens a socket (a
+  # go test with httptest, a node test calling listen(0)): ps reads start
+  # times to the second, so it starts a full second after the listener.
+  sleep 1.1
+  TEST_PID=$(in_group "$WT7/sub" bash -c 'python3 -c "import socket, time
+s = socket.socket(); s.bind((\"127.0.0.1\", 0)); s.listen(); time.sleep(60)" & wait')
+  TEST_SERVER=''
+  for _ in $(seq 1 50); do
+    TEST_SERVER=$(pgrep -P "$TEST_PID" | head -1)
+    [ -n "$TEST_SERVER" ] && listening "$TEST_SERVER" && break
+    sleep 0.1
+  done
+  listening "$TEST_SERVER" || fail "the test run fixture never listened"
+  idle_rc "$H"; rc=$?
+  assert_rc "$rc" 1 "a board holder's test run that listens on a port still counts"
+  assert_contains "$OUT" "active: w1 - its own work is still running" "the test run holds the worker active"
+  fm_test_kill_children "$TEST_PID"; kill "$TEST_PID" 2>/dev/null
+  for _ in $(seq 1 50); do kill -0 "$TEST_PID" 2>/dev/null || break; sleep 0.1; done
+  idle_rc "$H"; rc=$?
+  assert_rc "$rc" 0 "once the test run ends, the board's own preview server still does not count"
   rm -f "$H/state/procevent/lavish-fixture.source" "$H/state/procevent/lavish-fixture.runner"
   idle_rc "$H"; rc=$?
   assert_rc "$rc" 1 "once the board is gone, its leftover server counts again"
   for p in "$PREVIEW_PID" "$RUNNER_PID"; do fm_test_kill_children "$p"; kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; done
-  pass "a board's listener and preview server do not hold its worker active; its other work and a boardless server do"
+  pass "a board's listener and preview server do not hold its worker active; its other work, a listening test run and a boardless server do"
 fi
 
 OUT=$(FM_HOME="$TMP_ROOT/missing-home" bash "$IDLE" 2>&1); rc=$?

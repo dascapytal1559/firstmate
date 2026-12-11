@@ -938,27 +938,36 @@ test_t3_data_folder_is_the_signed_in_servers() {
 }
 
 test_finish_reads_the_account_a_move_put_the_task_on() {
-  local wt dir
+  local wt n
   new_case finish-move
   sizing_config
   account "$CASE/a1" 50 300 50 48
   account "$CASE/a2" - 0 80 24
   pick fm-1 --account "$CASE/a1" >/dev/null
   [ "$(last_record | jq -r '[.event, .account] | join(" ")')" = "start $CASE/a1" ] || fail "the start is on a1: $(last_record)"
-  run_tool pick --task fm-1 --kind ship --model claude-opus-5-5 --effort high --backend tmux --moving-from "$CASE/a1" >/dev/null 2>&1
-  [ "$(last_record | jq -r '[.event, .account] | join(" ")')" = "move $CASE/a2" ] || fail "the move is to a2: $(last_record)"
   wt="$CASE/wt-fm-1"
   mkdir -p "$wt"
   printf 'kind=ship\nworktree=%s\n' "$wt" > "$HOME_DIR/state/fm-1.meta"
-  dir="$CASE/a2/projects/$(printf '%s' "$wt" | sed 's/[^A-Za-z0-9]/-/g')"
-  mkdir -p "$dir"
-  jq -nc --arg ts "$(jq -nr "$((NOW + 60)) | todate")" '{type: "assistant", requestId: "a", timestamp: $ts,
-    message: {model: "claude-opus-5-5", usage: {input_tokens: 0, output_tokens: 100000}}}' > "$dir/s.jsonl"
+  # 0.1M output on a1 weighs 2, 0.2M on a2 weighs 4 (20 per million output).
+  for n in 1 2; do
+    mkdir -p "$CASE/a$n/projects/$(printf '%s' "$wt" | sed 's/[^A-Za-z0-9]/-/g')"
+    jq -nc --arg ts "$(jq -nr "$((NOW + 60)) | todate")" --argjson out "$((n * 100000))" '{type: "assistant", requestId: "a", timestamp: $ts,
+      message: {model: "claude-opus-5-5", usage: {input_tokens: 0, output_tokens: $out}}}' \
+      > "$CASE/a$n/projects/$(printf '%s' "$wt" | sed 's/[^A-Za-z0-9]/-/g')/s.jsonl"
+  done
+  # The move is sized onto a2, then T3 refuses it: nothing moved.
+  printf 'thread=t\ninstance=%s\n' "$CASE/a1" > "$HOME_DIR/state/fm-1.usage-limit"
+  run_tool pick --task fm-1 --kind ship --model claude-opus-5-5 --effort high --backend tmux --moving-from "$CASE/a1" >/dev/null 2>&1
+  [ "$(last_record | jq -r '[.event, .account] | join(" ")')" = "move $CASE/a2" ] || fail "the move is sized onto a2: $(last_record)"
   SIZE_NOW=$((NOW + 1800)) run_tool finish --task fm-1 || fail "finish exits 0"
-  # 0.1M output * 20 = 2.
-  [ "$(last_record | jq -c '[.event, .account, .usage.weight, .duration_minutes]')" = "[\"finish\",\"$CASE/a2\",2,30]" ] ||
-    fail "finish reads the account the move put the task on: $(last_record)"
-  pass "after a move, finish reads the account the task was moved to"
+  [ "$(last_record | jq -c '[.event, .account, .usage.weight, .moved_to]')" = "[\"finish\",\"$CASE/a1\",2,null]" ] ||
+    fail "after a refused move finish must read the account the task stayed on: $(last_record)"
+  # The move goes through: the usage-limit record names the account.
+  printf 'moved_to=%s\n' "$CASE/a2" >> "$HOME_DIR/state/fm-1.usage-limit"
+  SIZE_NOW=$((NOW + 1800)) run_tool finish --task fm-1 || fail "finish exits 0"
+  [ "$(last_record | jq -c '[.event, .account, .usage.weight, .duration_minutes]')" = "[\"finish\",\"$CASE/a2\",4,30]" ] ||
+    fail "after a move finish must read the account the task moved to: $(last_record)"
+  pass "finish reads the account a move put the task on, and a sized move that never happened leaves it where it was"
 }
 
 test_finish_report_and_refit() {

@@ -182,13 +182,16 @@
 # counted, and the sizing step's own time and printed lines; event pipeline:
 # the run, account, launcher, why, fallback true when quota could not be
 # read, last_known as for a start, and the same sizing fields when a pass
-# ran; event move: as start, with moving_from, for a stopped worker's move;
+# ran; event move: as start, with moving_from, for the sizing of a stopped
+# worker's move (the task's usage-limit record's moved_to, not this record,
+# says the move happened);
 # event headless: account, launcher, why, purpose, and the same sizing fields
 # when a pass ran). finish, which
 # bin/fm-teardown.sh runs at cleanup for a task this script sized, appends the
 # actual: duration since the start, the transcripts' tokens, weight and busy
-# minutes and the reading then of the account its last start or move put it
-# on, and whether a usage limit cut the task off
+# minutes and the reading then of the account it runs on (the one a sized
+# move picked once its usage-limit record says the move happened, else the one
+# its start picked), and whether a usage limit cut the task off
 # (state/<id>.usage-limit). due prints one `check:` line per queued start
 # whose time has come and retires its entry, and the retry check once no
 # entry is left. report summarises estimate against actual per class,
@@ -654,13 +657,6 @@ last_start() {  # <task>
   jq -c --arg t "$1" 'select(.event == "start" and .task == $t)' "$RECORDS" 2>/dev/null | tail -1
 }
 
-# The last record that put <task> on an account: a start, or a move that
-# found room; or nothing.
-last_placement() {  # <task>
-  [ -f "$RECORDS" ] || return 0
-  jq -c --arg t "$1" 'select(.task == $t and (.event == "start" or (.event == "move" and .decision != "queue")))' "$RECORDS" 2>/dev/null | tail -1
-}
-
 family_of() {  # <model>
   local m
   m=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
@@ -733,7 +729,7 @@ task_account() {  # <backend> <id> <meta> <accounts-json>
     acct=$(meta_get "$3" account)
   fi
   if [ -z "$acct" ]; then
-    acct=$(last_placement "$2" | jq -r '.account // empty' 2>/dev/null)
+    acct=$(last_start "$2" | jq -r '.account // empty' 2>/dev/null)
   fi
   # A task recorded before any of that: the account whose login folder holds
   # its most recently written transcript.
@@ -1433,11 +1429,14 @@ cmd_finish() {
   start_rec=$(last_start "$task")
   [ -n "$start_rec" ] || return 0
   [ -f "$CONFIG_FILE" ] && load_config || CFG_JSON='{"prices":{"fable":[8,40],"opus":[4,20],"sonnet":[2,10]},"read_seconds":20,"t3_home":""}'
-  local meta="$STATE/$task.meta" started read_at backend account root wt usage reading limited window ended work placed
+  local meta="$STATE/$task.meta" started read_at backend account root wt usage reading limited window ended work moved
   started=$(printf '%s' "$start_rec" | jq -r '.ts')
-  placed=$(last_placement "$task")
-  backend=$(printf '%s' "$placed" | jq -r '.backend')
-  account=$(printf '%s' "$placed" | jq -r '.account // empty')
+  backend=$(printf '%s' "$start_rec" | jq -r '.backend')
+  moved=$(meta_get "$STATE/$task.usage-limit" moved_to)
+  account=$(printf '%s' "$start_rec" | jq -r '.account // empty')
+  if [ -n "$moved" ] && jq -e --arg t "$task" --arg m "$moved" 'select(.event == "move" and .task == $t and .account == $m)' "$RECORDS" >/dev/null 2>&1; then
+    account=$moved
+  fi
   wt=$(meta_get "$meta" worktree)
   ended=$(now)
   root=
@@ -1467,7 +1466,7 @@ cmd_finish() {
   fi
   append_record "$(jq -c -n --argjson ts "$ended" --arg task "$task" --arg account "$account" --argjson started "$started" \
     --argjson usage "$usage" --argjson reading "$reading" --argjson limited "$limited" --arg window "$window" \
-    --arg moved "$(meta_get "$STATE/$task.usage-limit" moved_to)" '
+    --arg moved "$moved" '
     {event: "finish", ts: $ts, task: $task, account: $account, duration_minutes: ((($ts - $started) / 60) | floor),
      usage: $usage, reading: $reading, cut_off: $limited,
      cut_off_window: (if $window == "" or $window == "-" then null else $window end),
@@ -1535,7 +1534,7 @@ cmd_report() {
     "worker sizing since \(if $since == 0 then "the first record" else ($since | iso) end):",
     "  starts \($starts | length) (\($starts | map(select(.decision == "explicit")) | length) explicit, \($starts | map(select(.decision == "purpose")) | length) for a purpose, \($starts | map(select(.warning)) | length) on an unmeasured account), queued \($queues | length), finished \($fin | length)",
     ($r | map(select(.event == "move"))) as $moves |
-    "  moves of a stopped worker \($moves | length) (\($moves | map(select(.decision == "queue")) | length) found no account with room); headless runs \($r | map(select(.event == "headless")) | length)",
+    "  moves of a stopped worker sized \($moves | length) (\($moves | map(select(.decision == "queue")) | length) found no account with room); headless runs \($r | map(select(.event == "headless")) | length)",
     ($r | map(select(.event == "pipeline"))) as $runs |
     "  review runs \($runs | length) picked (\($runs | map(select(.fallback)) | length) fell back, quota unread now)\(if ($runs | length) > 0 then ": " + ($runs | group_by(.account) | map("\(.[0].account) \(length)") | join(", ")) else "" end)",
     ($r | map(select(.sizing_ms != null))) as $sized |

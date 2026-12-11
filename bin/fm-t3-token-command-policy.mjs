@@ -44,7 +44,7 @@ import { fileURLToPath } from "node:url";
 const TOKEN = "t3code-token";
 // The guard's own reader list and its glob test on a config/ path word.
 const READER = /(^|[\s;|&(`])(cat|head|tail|less|more|bat|tac|nl|strings|xxd|od|hexdump|base64|grep|egrep|fgrep|rg|ag|sed|awk|gawk|jq|cut|paste|column|diff|cmp|python3?|node|perl|ruby|tee)(\s|$)/;
-const CONFIG_GLOB = /(^|[\s=(,])(\S*\/)?config\/[\]_A-Za-z0-9.~@%+:/{},*?[-]*[\]*?[]/;
+const CONFIG_GLOB = /(^|[\s=(,])(\S*\/)?config\/[\]_A-Za-z0-9.~@%+:/{},*?[$-]*[\]*?[]/;
 const CONFIG_DIR = /(^|[\s=/])config\/?(\s|$)/;
 const RECURSIVE_SEARCH = /(^|[\s;|&(`])((grep|egrep|fgrep)(\s[^;|&]*)?\s(-[A-Za-z0-9]*[rR][A-Za-z0-9]*|--recursive|--dereference-recursive|--directories=recurse|-d\s*recurse)|rg|ag)(\s|$)/;
 const PRINTERS = new Set(["echo", "printf"]);

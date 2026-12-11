@@ -4037,7 +4037,7 @@ test_t3_main_guard_lets_list_only_searches_through() {
     'grep -rl x config | while read f; do cat "$f"; done' 'cat $(grep -rl x config)' 'for f in $(grep -rl x config); do cat "$f"; done' \
     'f=$(grep -rl x config); cat "$f"' "bash -c 'grep -rn x config'" 'grep -e -l x config/*' 'grep -l x config/*; cat config/*' \
     'rg --pre cat -l x config' 'rg -L x config' 'grep -l x config/t3code-token; cat config/t3code-token' \
-    "python3 -c \"import glob;[print(open(f).read()) for f in glob.glob('config/*')]\"" "cat 'config/'*" \
+    "python3 -c \"import glob;[print(open(f).read()) for f in glob.glob('config/*')]\"" "cat 'config/'*" 'p=t3code; cat config/$p*' 'head config/${x}*' \
     "$(printf "python3 - <<'EOF'\nimport glob\nfor f in glob.glob('config/*'): print(open(f).read())\nEOF\ngrep -rl x config")" \
     'echo $(grep -l . config/*) | xargs cat' 'grep -rl . config > /tmp/l; xargs cat < /tmp/l' 'cat $(echo $(grep -rl . config))' \
     'for f in $(echo $(grep -rl . config)); do cat "$f"; done' 'rg -l --json . config/' "grep -l --format='%O%~' . config/*" \

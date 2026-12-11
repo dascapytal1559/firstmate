@@ -123,7 +123,7 @@ if printf '%s' "$PLAIN" | grep -Eq "$READER_RE"; then
   # A glob character counts only inside the config/ path word itself, so a
   # bracket after it, such as a Python subscript on a named file, is not one;
   # the word may open an argument list, as in glob.glob('config/*').
-  if printf '%s' "$PLAIN" | grep -Eq '(^|[[:space:]=(,])([^[:space:]]*/)?config/[]_[:alnum:].~@%+:/{},*?[-]*[]*?[]'; then
+  if printf '%s' "$PLAIN" | grep -Eq '(^|[[:space:]=(,])([^[:space:]]*/)?config/[]_[:alnum:].~@%+:/{},*?[$-]*[]*?[]'; then
     deny_command
   fi
   if printf '%s' "$PLAIN" | grep -Eq '(^|[[:space:];|&(`])((grep|egrep|fgrep)([[:space:]][^;|&]*)?[[:space:]](-[[:alnum:]]*[rR][[:alnum:]]*|--recursive|--dereference-recursive|--directories=recurse|-d[[:space:]]*recurse)|rg|ag)([[:space:]]|$)'; then

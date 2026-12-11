@@ -195,8 +195,15 @@ git clone --quiet "$H/projects/site" "$TMP_ROOT/elsewhere/site"
 other=$(git -C "$H/projects/site" rev-parse HEAD)
 go_live check site "$other" "$TMP_ROOT/elsewhere/site" 2>/dev/null && fail "check must refuse the unlive commit in the named clone"
 first_live=$(sed -n 's/.*project=site	commit=\([0-9a-f]*\).*/\1/p' "$H/data/go-live.log" | head -1)
-go_live check site "$first_live" "$TMP_ROOT/elsewhere/site" \
-  || fail "check passes a live commit read from the named clone"
+# A commit only the named clone holds, adding nothing to the live one: the
+# live record covers it there, and the registry's own clone cannot read it.
+git -C "$TMP_ROOT/elsewhere/site" checkout -q -b only-here "$first_live"
+git -C "$TMP_ROOT/elsewhere/site" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "only in the named clone"
+only=$(git -C "$TMP_ROOT/elsewhere/site" rev-parse HEAD)
+git -C "$H/projects/site" cat-file -e "$only^{commit}" 2>/dev/null && fail "the fixture commit must be absent from the registry clone"
+go_live check site "$only" "$TMP_ROOT/elsewhere/site" \
+  || fail "check passes a commit the named clone shows the live record covers"
+go_live check site "$only" 2>/dev/null && fail "without the named clone, check cannot read the commit and must refuse"
 pass "fm-go-live: check reads the clone the task's record names"
 
 # The command runs from the clone, so a clone that is not on the landing branch

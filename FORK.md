@@ -715,7 +715,7 @@ Every ship and scout in every project now carries two guards:
 - **A check before the command.** On Claude, [`fm-kill-pretool-check.sh`](bin/fm-kill-pretool-check.sh) refuses `pkill` and `killall` in any form, `kill` of a command substitution or of what `xargs` or `find -exec` feeds it, a broadcast or process-group target, and a pid found by name in the same command, wherever the command runs it.
 - **Stand-ins on the path.** `pkill` and `killall` stand-ins come first on the worker's PATH, kept first in zsh login shells by a small per-launch startup folder, so a script or a worker without hooks (Codex) gets the same refusal.
 
-`kill` of a recorded pid, `kill $(jobs -p)`, a pid file the worker wrote and any `kill -0` still work, and a command the check cannot read is refused when kill, pkill or killall appears in it as a whole word.
+`kill` of a recorded pid, `kill $(jobs -p)`, a pid file the worker wrote and `kill -0` as the only signal still work; a `kill` given more than one signal (`kill -0 -s 9 -1`) is refused, and so is any command the check cannot read that mentions kill anywhere.
 The main session, secondmates and the review pipeline's own agents are not covered.
 Upstream gives workers no such guard.
 Asked for by the captain on 2026-12-09 ("Yeah, we definitely need to stop this for good.").
@@ -898,7 +898,7 @@ Before, "reviewed" was a marker moved by hand and the push was a sentence in the
   At the review gate the worker runs the same check with `--repair`, which first asks the tool for its own coverage pass.
 - **A merge, never a rewrite.** The reviewed commit joins main by a merge, so daytime work landed during the review needs no second worker and the reviewed commit keeps its identity.
 - **Published or visibly not.** The line is pushed behind the copy's privacy guard as part of the move, after fetching a fork's upstream so the guard passes over upstream's own commits, and one record line is kept per move.
-  A push that does not go through is recorded with the guard's or git's own words and reaches the morning report at once, and `status` and the nightly checks show the line as not published until `push` retries it, so a line moved without its push, as on 3 and 4 December, is raised the next morning.
+  A push that does not go through is recorded with the guard's or git's own words and reaches the morning report at once, and `status` and the nightly checks show the line as not published until `push` retries it. `push` publishes only a line a landing, init or push record names, so a line moved outside the script, as on 3 and 4 December, is never pushed: it is raised every morning, naming the last recorded commit to set the line back to.
 - **By itself overnight.** A review started with `fm-spawn --nightly-review` lands only through this script, and while the captain is away the overnight supervisor lands and publishes one whose worker reported done with no question or blocker left open after it, as it already lands the nightly upstream merges.
   A review that opens a pull request starts its own run and lands while the run waits on that pull request, since the landing's push is what merges it.
 
