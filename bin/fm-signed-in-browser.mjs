@@ -208,23 +208,6 @@ async function clientCommand(op, task, rest) {
 
 // --- holder ----------------------------------------------------------------
 
-// What ends a session: a page that itself asks for something only the captain
-// can give - a password, passcode or one-time/verification code box, or a "was
-// this you?" / "verify it's you" prompt - read from the page's own content. The
-// page's address and title never count: an OAuth consent, authorize or redirect
-// page of a site he is already signed in to asks for none of these, and a worker
-// can approve it. A missed box could put a worker's typing into a credential
-// field; a false stop costs a report.
-const STOP_TEXT = new RegExp(
-  [
-    // a box labelled as a credential, as the snapshot renders it: textbox "Password"
-    String.raw`textbox "[^"\n]*(password|passcode|(verification|security|authentication|authenticator|confirmation|one-time|login|sign-in) code|one-time|\botp\b)[^"\n]*"`,
-    String.raw`was this you\??`,
-    String.raw`(verify|confirm) (that )?it(?:'|\u2019)?s you`,
-  ].join("|"),
-  "i",
-);
-
 function bareUrl(u) {
   try {
     const url = new URL(u);
@@ -232,15 +215,6 @@ function bareUrl(u) {
   } catch {
     return u.split(/[?#]/)[0];
   }
-}
-
-export function stopPageReason(text, readFile) {
-  const url = [...text.matchAll(/^- Page URL: (\S+)/gm)].map((m) => m[1]).at(-1);
-  if (!url) return null;
-  let body = text;
-  for (const m of text.matchAll(/\[Snapshot\]\(([^)]+)\)/g)) body += "\n" + (readFile(m[1]) ?? "");
-  if (STOP_TEXT.test(body)) return `page asking for a password, code or "was this you?" at ${bareUrl(url)}`;
-  return null;
 }
 
 // Tab lines as the server renders them: "- 0: (current) [title](url)".
@@ -254,7 +228,7 @@ const CONNECTION_LOST = /extension did not connect|Extension not connected|Anoth
 const REFUSED_TOOLS = {
   browser_close: "browser_close only detaches in this mode and leaves the tabs open; use `stop`, which closes them",
   browser_install: "the session drives the captain's own Chrome; there is nothing to install",
-  browser_run_code_unsafe: "raw Playwright code would bypass the credential-page stop and the page tracking; use the other tools",
+  browser_run_code_unsafe: "raw Playwright code would bypass the page tracking that closes every page; use the other tools",
 };
 
 async function holderMain(task) {
@@ -461,16 +435,6 @@ async function holderMain(task) {
   connected = true;
   lastTabs = parseTabs(first.text);
 
-  const readSnapshot = (rel) => {
-    try {
-      const file = path.resolve(p.dir, rel);
-      if (!file.startsWith(p.dir + path.sep)) return null;
-      return fs.readFileSync(file, "utf8");
-    } catch {
-      return null;
-    }
-  };
-
   const resetIdle = () => {
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => void finish(`idle for ${idleMs / 1000}s`, EXIT.ended), idleMs);
@@ -504,15 +468,6 @@ async function holderMain(task) {
       lost = true;
       const summary = await end("connection lost");
       return { code: EXIT.ended, text: `${r.text}\nSTOPPED: the connection to Chrome was lost; the session ended without reconnecting. ${summary}`, exitAfter: EXIT.ended };
-    }
-    const reason = stopPageReason(r.text, readSnapshot);
-    if (reason) {
-      const summary = await end(reason);
-      return {
-        code: EXIT.ended,
-        text: `${r.text}\nSTOPPED: ${reason}. The session ended and typed nothing; ${summary}. Report the page; never type a password or code yourself.`,
-        exitAfter: EXIT.ended,
-      };
     }
     return { code: r.error ? EXIT.toolError : EXIT.ok, text: r.text };
   };

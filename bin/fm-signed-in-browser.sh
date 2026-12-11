@@ -41,24 +41,17 @@
 #   "Invalid token" tab. A connection lost mid-session also ends it, with no
 #   further call, because the server's next call would open a fresh connect
 #   page.
-# - Every page the session opened is closed before it ends: on stop, on a
-#   stop page (below), on an idle session (no call for
-#   FM_SIGNED_IN_BROWSER_IDLE_SECS, default 600), on SIGINT, SIGTERM or
-#   SIGHUP, and on an error inside the holder. Only a connection already lost,
-#   or a SIGKILL, leaves them; the session then says so.
-# - A page that asks for a password, a passcode or a one-time/verification code
-#   box, or shows a "was this you?" / "verify it's you" prompt, ends the
-#   session (exit 3) after closing its pages: nothing can be typed into it. The
-#   check reads only the page's own content (its snapshot), never its address
-#   or title, so an OAuth consent, authorize or redirect page of a site he is
-#   already signed in to passes and a worker can click approve.
+# - Every page the session opened is closed before it ends: on stop, on an
+#   idle session (no call for FM_SIGNED_IN_BROWSER_IDLE_SECS, default 600), on
+#   SIGINT, SIGTERM or SIGHUP, and on an error inside the holder. Only a
+#   connection already lost, or a SIGKILL, leaves them; the session then says
+#   so.
 # - browser_close is refused (in this mode it only detaches, leaving the tabs
 #   open): use stop. browser_run_code_unsafe is refused too, because raw
-#   Playwright code would bypass the credential-page stop and the page tracking.
+#   Playwright code would bypass the page tracking that closes every page.
 #
 # Exit codes: 0 done; 1 usage or setup error; 2 the tool reported an error and
-# the session goes on; 3 the session ended (connect failed, connection lost, or
-# a stop page); 4 no session is running for that task.
+# the session goes on; 3 the session ended (connect failed or connection lost); 4 no session is running for that task.
 #
 # The package is @playwright/mcp, pinned in bin/signed-in-browser/package.json
 # and package-lock.json and installed at first start with

@@ -12,13 +12,12 @@
 // FAKE_CONNECT  "fail": the first tool call fails as a wrong token does.
 // FAKE_LOSE     a file; once it exists, every tool call fails as a lost
 //               connection does.
-// Pages: a URL holds its own title and snapshot text in its query,
-// ?title=...&text=..., so a test can build any page it needs.
+// Pages: a URL holds its own title in its query, ?title=..., so a test can
+// build any page it needs.
 import fs from "node:fs";
 import path from "node:path";
 
 const argv = process.argv.slice(2);
-const outDir = argv[argv.indexOf("--output-dir") + 1];
 const token = fs.readFileSync(path.join(process.env.FM_HOME, "config", "playwright-extension-token"), "utf8").trim();
 const log = (o) => fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(o) + "\n");
 log({
@@ -33,7 +32,6 @@ process.stderr.write(`fake server up; connect page would carry token=${process.e
 let tabs = [];
 let current = -1;
 let calls = 0;
-let snapshots = 0;
 const save = () => fs.writeFileSync(process.env.FAKE_STATE, JSON.stringify(tabs));
 save();
 
@@ -44,8 +42,6 @@ function navigate(url) {
   const q = new URL(url).searchParams;
   tabs[current] = { url, title: q.get("title") ?? "Page" };
   save();
-  const file = path.join(outDir, `page-${++snapshots}.yml`);
-  fs.writeFileSync(file, `- heading "${q.get("title") ?? "Page"}"\n${q.get("text") ?? ""}\n`);
   return [
     "### Ran Playwright code",
     "```js",
@@ -54,8 +50,6 @@ function navigate(url) {
     "### Page",
     `- Page URL: ${url}`,
     `- Page Title: ${tabs[current].title}`,
-    "### Snapshot",
-    `- [Snapshot](${path.relative(process.cwd(), file)})`,
   ].join("\n");
 }
 
