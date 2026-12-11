@@ -290,17 +290,18 @@ test_a_deferred_now_review_leaves_the_night_its_own() {
 }
 
 # Text a placeholder inserts is never read for placeholders: a landed commit
-# subject naming {night} or {date}, words naming {task} or the scaffold's
-# {FIRSTMATE_SPEC}, and a note naming {marker} all reach the brief as written.
+# subject naming {night} or {date}, words holding an & or naming {task} or the
+# scaffold's {FIRSTMATE_SPEC}, and a note naming {marker} all reach the brief as
+# written.
 test_inserted_text_is_never_filled_again() {
   local out rc=0 brief
   make_world fill-once
   git -C "$PROJ" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'Land {night} and {date} as words'
-  out=$(night '2026-12-10 01:25' start --only proj-review --words 'bed {task} {FIRSTMATE_SPEC}' --note 'proj-review=Mind {marker} literally' 2>&1) || rc=$?
+  out=$(night '2026-12-10 01:25' start --only proj-review --words 'journal done & bed {task} {FIRSTMATE_SPEC}' --note 'proj-review=Mind {marker} literally' 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || fail "a night with braces in inserted text exited $rc: $out"
   brief="$HOME_DIR/data/proj-nightly-20261209/brief.md"
   assert_line '^[0-9a-f]{10} Land \{night\} and \{date\} as words$' "$brief" "the commit subject as landed"
-  assert_grep '"bed {task} {FIRSTMATE_SPEC}" (10 Dec, about 01:25).' "$brief" "the captain's words as said"
+  assert_grep '"journal done & bed {task} {FIRSTMATE_SPEC}" (10 Dec, about 01:25).' "$brief" "the captain's words as said"
   assert_grep 'Mind {marker} literally' "$brief" "the note as written"
   [ "$(grep -c '^Review nightly-reviewed' "$brief")" -eq 1 ] || fail "the spec was inserted more than once: $(cat "$brief")"
   printf '%s\n' "## Captain's intent" 'Words.' '' '## Firstmate spec' 'Use {nonsense}.' > "$HOME_DIR/config/night-briefs/proj-sync.md"
