@@ -68,6 +68,13 @@
 #   as closes= in state/<id>.meta, which a relaunch reuses, and is refused on
 #   scouts, secondmates, relaunches, and any delivery but no-mistakes; without it
 #   nothing changes (bin/fm-dod-lib.sh's fm_closes_valid owns the check).
+#   The backlog item's repo is the task's subject, its one source: a fresh
+#   ship or scout whose item names a project cloned under projects/ must be
+#   spawned in that project, so its folder and, on T3, its thread's project
+#   count its usage to that subject; another <project-dir> is refused, naming
+#   the right one. A repo with no clone there (FirstMate's own work, research
+#   about nothing registered) is not checked, nor is a relaunch, a secondmate,
+#   or a home with no readable backlog item.
 #   Ship/scout launches always put fm-dod-lib.sh's current worker role scope
 #   first in the private launch-brief overlay, including the exact task-owned
 #   steering inbox. This never rewrites a project's instruction files or a
@@ -4889,6 +4896,18 @@ else
   PROJ_ABS="$(cd "$(resolve_project_dir_arg "$PROJ")" && pwd)"
   WT=""
   BRIEF="$DATA/$ID/brief.md"
+fi
+# The subject check (header: "The backlog item's repo"). A fresh ship or scout
+# runs in a worktree of the project its backlog item names, so its folder and,
+# on T3, its thread's project count it to that subject. Read-only, before any
+# admission, endpoint, worktree, or record exists.
+if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] &&
+  SPAWN_SUBJECT=$(fm_backlog_row_repo "$DATA" "$ID") &&
+  case "$SPAWN_SUBJECT" in .|..|*/*) false ;; *) true ;; esac &&
+  [ -d "$PROJECTS/$SPAWN_SUBJECT" ] &&
+  [ "$(cd "$PROJECTS/$SPAWN_SUBJECT" && pwd -P)" != "$(cd "$PROJ_ABS" && pwd -P)" ]; then
+  echo "error: spawn refused: task $ID is about project $SPAWN_SUBJECT (its backlog item's repo), so it runs in that project's worktree; spawn it with projects/$SPAWN_SUBJECT instead of $PROJ_ABS, or change the item's repo (bin/fm-tasks-axi.sh update $ID --repo <project>) if the subject is wrong" >&2
+  exit 1
 fi
 if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] &&
   git -C "$PROJ_ABS" rev-parse --git-dir >/dev/null 2>&1 &&

@@ -820,6 +820,41 @@ test_dispatch_moves_the_item_in_flight_in_the_same_run() {
   pass "dispatch publishes the record and moves the backlog item In flight in one run"
 }
 
+test_dispatch_refuses_a_project_other_than_the_items_subject() {
+  local case_dir id out rc=0
+  id=atomic-dispatch-subject-b1
+  case_dir=$(make_home dispatch-subject "$id")
+  tasks-axi add "$id" "item for $id" --kind scout --repo subj --file "$(backlog_of "$case_dir")" >/dev/null
+  mkdir -p "$(home_of "$case_dir")/projects/subj"
+
+  out=$(run_ship_spawn "$case_dir" "$id") || rc=$?
+  [ "$rc" -ne 0 ] || fail "spawn ran a task about subj in another project: $out"
+  assert_contains "$out" "task $id is about project subj" \
+    "the refusal did not name the item's subject"
+  assert_contains "$out" "projects/subj" "the refusal did not name the project to spawn in"
+  assert_absent "$(home_of "$case_dir")/state/$id.meta" "the refused spawn published a record"
+  [ "$(row_state "$case_dir" "$id")" = queued ] \
+    || fail "the refused spawn moved its item to $(row_state "$case_dir" "$id")"
+
+  # The same item spawned in its subject's project dispatches.
+  rm -rf "$(home_of "$case_dir")/projects/subj"
+  ln -s "$case_dir/project" "$(home_of "$case_dir")/projects/subj"
+  out=$(run_ship_spawn "$case_dir" "$id") || fail "spawn in the subject's project failed: $out"
+  assert_contains "$out" "spawned $id" "spawn in the subject's project did not report success"
+  pass "dispatch runs a task in the project its backlog item names, and refuses another"
+}
+
+test_dispatch_leaves_a_subject_with_no_clone_where_it_is_spawned() {
+  local case_dir id out
+  id=atomic-dispatch-subject-b2
+  case_dir=$(make_home dispatch-subject-unregistered "$id")
+  tasks-axi add "$id" "item for $id" --kind ship --repo firstmate --file "$(backlog_of "$case_dir")" >/dev/null
+
+  out=$(run_ship_spawn "$case_dir" "$id") || fail "spawn of an item about no clone failed: $out"
+  assert_contains "$out" "spawned $id" "spawn of an item about no clone did not report success"
+  pass "dispatch does not check a subject with no clone under projects/"
+}
+
 test_dispatch_omits_the_file_for_a_beads_show() {
   local case_dir home id out
   id=atomic-dispatch-beads-b1
@@ -3284,6 +3319,8 @@ test_backend_resolution_preserves_precedence_and_defaults
 test_backlog_callers_refuse_unreadable_backend_config
 test_captain_hold_preserves_relocated_backlog_on_backend_error
 test_dispatch_moves_the_item_in_flight_in_the_same_run
+test_dispatch_refuses_a_project_other_than_the_items_subject
+test_dispatch_leaves_a_subject_with_no_clone_where_it_is_spawned
 test_dispatch_omits_the_file_for_a_beads_show
 test_a_leftover_markdown_symlink_does_not_brick_a_beads_home
 test_completion_omits_the_file_for_a_beads_done

@@ -3949,3 +3949,37 @@ The choices made:
 
 The evidence is the new suite, run against a stand-in server with no Chrome involved: a malformed, exposed or missing token never starts the server; a failed connect makes exactly one call; stop, idle and each of SIGTERM, SIGINT and SIGHUP leave no page open; a lost connection makes no further call; sign-in, code and "was this you?" pages end the session before any typing reaches it; and the token appears on no command line, in no log and in no output.
 The real pinned package started under the wrapper's exact flags and listed its tools without connecting; the first live run in his Chrome waits until the trial ends.
+
+## 141. A worker runs in the project it is about (11 December 2026)
+
+![Worker threads count to the kind of work of the T3 project they sit in, and FirstMate's turns that name a worker count with that worker](media/usage-subject-placement.svg)
+
+A screenshot of T3's six-month token view split Work 61.7% against Engine 38.3%, and a review found scouts about other projects run in FirstMate's own worktrees counted fully as Engine.
+His direction on the split:
+
+> I would rather solve. The next problem and either find a more concrete split or use proportions.
+>
+> — 10 December 2026
+
+The plan was to open such a scout's T3 thread in its subject's project while it kept running in a FirstMate worktree.
+T3 refuses that: a thread's worktree must be one of its own project's git worktrees, and no tool moves a thread between projects.
+So the subject now decides where the worker runs, not only where it is filed.
+
+What was built:
+
+- The backlog item's `repo:` is the one record of what a task is about.
+- `bin/fm-spawn.sh` refuses to start a ship or scout in another project when that `repo:` names a project cloned under `projects/`, and names the project to use instead.
+- A worker started there sits in that project's T3 project and runs in its folder, so its usage counts to that subject on every runtime, not only on T3.
+- FirstMate's own work, and research about nothing registered, stay on `firstmate`.
+
+The choices made:
+
+- The check reads only clones under `projects/`, so a subject with no clone, or a relaunch, a secondmate, or a home with no backlog item, starts as before.
+- Every queued and in-flight item was checked against the rule before landing; none would be refused.
+- Supervision needed no change: the wake drain already claims each wake turn with the worker thread it is about, and T3 now counts such a turn with that worker's kind of work.
+
+The evidence, from T3's own usage export for 11 December joined with its thread and claim records:
+
+- Workers in life-archive, melbourne-radar, home-server and the other subject projects counted as Work, and those in firstmate and t3code-fork as Engine.
+- FirstMate's turns that named a worker counted with that worker (a baby-project or home-server turn as Work, a t3code-fork turn as Engine), and its turns that named none stayed shared as Mixed work.
+- The backlog suite starts a scout about another project in the wrong project and sees it refused with nothing started, then starts it in its subject's project and sees it run.

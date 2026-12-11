@@ -524,6 +524,34 @@ fm_backlog_row_probe() {  # <data-dir> <id>
   return 0
 }
 
+# Print one row's repo, the project the task is about (its subject), decoded
+# from `tasks-axi show --full`. Returns 1 with no output when the backlog or
+# the row cannot be read or the row names no repo ("-" or empty).
+fm_backlog_row_repo() {  # <data-dir> <id>
+  local data out
+  data=$(fm_backlog_data_absolute "$1") || return 1
+  fm_backlog_source_present "$data" "$1" >/dev/null 2>&1 || return 1
+  out=$(fm_backlog_row_show "$data" "$2" --full 2>/dev/null) || return 1
+  printf '%s\n' "$out" | perl -MJSON::PP -MEncode=decode -e '
+    use strict;
+    use warnings;
+    binmode STDOUT, ":encoding(UTF-8)";
+    my ($task, $repo) = (0, "");
+    while (my $line = <STDIN>) {
+      chomp $line;
+      if ($line !~ /^  /) { $task = $line eq "task:"; next; }
+      next unless $task && $line =~ /^  repo: (.*)\z/;
+      my $raw = $1;
+      $repo = $raw =~ /^"/ ? eval { JSON::PP->new->utf8->allow_nonref->decode($raw) } : decode("UTF-8", $raw);
+      last;
+    }
+    $repo = "" unless defined $repo && !ref $repo;
+    $repo =~ s/^\s+|\s+\z//g;
+    exit 1 if $repo eq "" || $repo eq "-";
+    print $repo;
+  '
+}
+
 # Print one row's title as a display label, such as a T3 crew card's: decoded
 # from `tasks-axi show --full`, whitespace collapsed onto one line, and, given
 # a positive <max-chars>, cut to that many characters ending in an ellipsis.
