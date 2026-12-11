@@ -114,6 +114,15 @@ found	pid=$(ps -eopid,comm | grep node | awk '{print $1}'); kill "$pid"
 found	ps -eopid,comm | grep node | awk '{print $1}' > p; kill $(cat p)
 found	ps -o pid= -U me; kill "$pid"
 found	pgrep -f vite > $D/v.pid; kill $(cat $D/v.pid)
+signals	kill -0 -s KILL -1
+signals	kill -0 -n 9 -1
+signals	kill -s 0 -s 9 -1
+signals	kill -0 -s 9 -1
+signals	kill -0 -sKILL -1
+signals	kill -n 0 -n9 1234
+signals	kill -9 -s 0 1234
+signals	bash -c 'kill -0 -s 9 -1'
+signals	sh -c "kill -0 -n 9 -1"
 unreadable	kill ${pid:-0}
 unreadable	kill node
 unreadable	bash -c 'kill "$1"' _ 1234
@@ -147,6 +156,9 @@ allow	ps -fp "$pid" && kill "$pid"
 allow	lsof -p "$pid"; kill "$(cat /tmp/server.pid)"
 allow	lsof -tp 1234 && kill $(jobs -p)
 allow	kill -0 "$pid"
+allow	kill -0 $pid
+allow	kill -s 0 "$pid"
+allow	kill -0 -9 1234
 allow	kill $(cat $DIR/name.pid)
 allow	kill "$(cat "$DIR/name.pid")"
 allow	kill -INT $(cat ${W}/run.pid) $(cat $W/b.$$.pid)
@@ -255,33 +267,30 @@ test_unreadable_command_mentioning_kill_is_refused() {
 }
 
 # The shell tokenizer cannot read a case statement or a here-document inside a
-# parenthesized group; such a command is still allowed when kill appears in it
-# only as data, and refused when it may still run kill, pkill or killall.
-test_unreadable_command_with_kill_only_as_data() {
+# parenthesized group; such a command is refused whenever it mentions kill,
+# even where kill looks like data, because what runs it can sit anywhere else
+# in the command.
+test_unreadable_command_mentioning_kill_anywhere_is_refused() {
   local command out rc
-  for command in \
-    'for f in a bin/fm-kill-pretool-check.sh; do case $f in /*) p=$f;; *) p=x/$f;; esac; done' \
-    $'( cd /x && python3 - <<\'EOF\'\nprint("before launchd would kill the launcher (")\nchild.kill("SIGTERM")\nEOF\ngrep -n a b )' \
-    $'while IFS=$\'\\t\' read -r a b; do case "$a" in x) : ;; esac; done < kills.tsv'; do
-    out=$("$CHECK" --command "$command" 2>&1); rc=$?
-    expect_code 0 "$rc" "kill only as data in an unreadable command must be allowed: $command"$'\n'"$out"
-  done
   for command in \
     'case $a in x) kill -1 ;; esac' \
     'case $a in x) /usr/bin/pkill node ;; esac' \
     'case $a in x) k"il"l 0 ;; esac' \
     $'case $a in x) $\'\\x6bill\' -1 ;; esac' \
-    $'case $a in x) $\'\\153ill\' -1 ;; esac' \
-    $'case $a in x) echo $\'kill ;; esac' \
     $'( bash <<\'EOF\'\nkill -1 (\nEOF\n)' \
-    $'( python3 - <<EOF\n$(kill -1) (\nEOF\n)' \
-    $'( python3 - <<\'EOF\'\nprint("(")\nkill -1\n)' \
-    $'echo "<<\'X\'" (\nkill -1\nX'; do
+    $'case a in a) :;; esac\n( cat <<\'EOF\'\nkill -9 -1\nEOF\n) | bash' \
+    $'case a in a) :;; esac\ncat <<\'EOF\' |\nkill -9 -1\nEOF\nbash' \
+    $'case a in a) :;; esac\nexec 3<<\'EOF\'\nkill -9 -1\nEOF\nbash <&3' \
+    $'case a in a) :;; esac; env -S\'kill -9 -1\'' \
+    'case a in a) :;; esac; kill$x -9 -1' \
+    'for f in a bin/fm-kill-pretool-check.sh; do case $f in /*) p=$f;; *) p=x/$f;; esac; done'; do
     out=$("$CHECK" --command "$command" 2>&1); rc=$?
-    expect_code 2 "$rc" "an unreadable command that may run kill must be refused: $command"
+    expect_code 2 "$rc" "an unreadable command that mentions kill must be refused: $command"
     assert_contains "$out" "could not read the command" "the refusal must say the check could not read it: $command"
   done
-  pass "kill guard: an unreadable command runs only when kill appears in it as data alone"
+  out=$("$CHECK" --command 'for f in a b; do case $f in /*) p=$f;; esac; done' 2>&1); rc=$?
+  expect_code 0 "$rc" "an unreadable command that never mentions kill is allowed"$'\n'"$out"
+  pass "kill guard: an unreadable command that mentions kill anywhere is refused"
 }
 
 test_unreadable_check_inputs_are_refused() {
@@ -402,7 +411,7 @@ test_decision_matrix
 test_payload_transport
 test_unquoted_heredoc_substitutions_are_read
 test_unreadable_command_mentioning_kill_is_refused
-test_unreadable_command_with_kill_only_as_data
+test_unreadable_command_mentioning_kill_anywhere_is_refused
 test_unreadable_check_inputs_are_refused
 test_quoting_cannot_hide_kill
 test_standins_refuse

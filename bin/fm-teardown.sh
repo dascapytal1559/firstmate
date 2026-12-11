@@ -143,6 +143,9 @@
 # Landed work whose project declares a go-live or a captain's copy also
 # REFUSES until it is live, or recorded not live with a stated reason
 # (exit 1); bin/fm-go-live.sh `check` owns that test and names the command.
+# Work not proved landed (a pull request closed without merging, a branch only
+# pushed) is not held to it, and work landed on a recorded base branch other
+# than the landing branch goes live once it reaches that branch.
 # Safety is proved again after task processes are reaped, before backlog-close
 # publication, branch deletion, or worktree return.
 # Scout tasks (kind=scout in meta) carve out of that check: their worktree is
@@ -2385,7 +2388,7 @@ read_worktree_dirt() {
 }
 
 validate_worktree_teardown_safety() {
-  local dirty unpushed_raw unpushed DEFAULT unmerged_raw unmerged branch
+  local dirty unpushed_raw unpushed DEFAULT unmerged_raw unmerged branch landed=0
   [ -d "$WT" ] || return 0
   [ "$FORCE" != "--force" ] || return 0
   case "$KIND" in
@@ -2449,6 +2452,7 @@ validate_worktree_teardown_safety() {
       echo "Merge the branch into local $DEFAULT first (bin/fm-merge-local.sh after the captain approves), or push to a fork/remote, or get the captain's explicit OK to discard, then --force." >&2
       return 1
     fi
+    landed=1
   elif [ -n "$dirty" ]; then
     echo "REFUSED: worktree $WT has uncommitted changes." >&2
     report_worktree_dirt "$dirty"
@@ -2472,9 +2476,29 @@ validate_worktree_teardown_safety() {
       echo "Push the branch, land its PR, or get the captain's explicit OK to discard, then --force." >&2
       return 1
     fi
+    landed=1
   fi
-  # Landed work is also live, or not live for a stated reason (bin/fm-go-live.sh check).
-  "$SCRIPT_DIR/fm-go-live.sh" check "${PROJ##*/}" "$(git -C "$WT" rev-parse HEAD)" "$PROJ" || return 1
+  validate_landed_work_is_live "$landed"
+}
+
+# Landed work is also live, or not live for a stated reason (bin/fm-go-live.sh
+# check). Work this teardown has not proved landed has nothing to make live:
+# landing is proved only when the go-live test would otherwise refuse, so a
+# project with nothing to do, or a commit already covered, costs no lookup.
+validate_landed_work_is_live() {  # <1 when landing is already proved>
+  local refusal branch
+  refusal=$("$SCRIPT_DIR/fm-go-live.sh" check "${PROJ##*/}" "$(git -C "$WT" rev-parse HEAD)" "$PROJ" ${BASE_BRANCH:+"$BASE_BRANCH"} 2>&1 >/dev/null) && return 0
+  if [ "$1" != 1 ]; then
+    if [ "$MODE" = local-only ]; then
+      branch=${BASE_BRANCH:-$(default_branch 2>/dev/null || true)}
+      [ -n "$branch" ] && git -C "$WT" merge-base --is-ancestor HEAD "refs/heads/$branch" 2>/dev/null || return 0
+    else
+      branch=$(git -C "$WT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo HEAD)
+      work_is_landed "$branch" || return 0
+    fi
+  fi
+  printf '%s\n' "$refusal" >&2
+  return 1
 }
 
 # Fix 1 (see script header): does the active-or-most-recent no-mistakes run in

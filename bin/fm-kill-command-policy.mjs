@@ -31,6 +31,9 @@
 //                 while the same command runs a process finder (pgrep, pidof,
 //                 lsof or ps without -p, fuser), which is how a pid found by
 //                 name reaches a variable or a file
+//   signals       a kill given more than one signal (kill -0 -s 9 -1): bash
+//                 sends the last, zsh and /bin/kill send the first and read
+//                 the rest as targets
 //   unreadable    a kill target that is neither a number, a job spec, nor one
 //                 plain variable ($pid, "${pid}", $!, $$, ${pids[@]}): another
 //                 expansion, or a word such as the `{}` xargs fills in
@@ -39,11 +42,9 @@
 //                 mentions kill
 // Allowed: kill [-SIGNAL | -s SIGNAL | -n NUMBER] <pid>... with literal pids
 // of 2 or more, job specs (%1), plain variables, $(jobs -p) and
-// $(cat <file>); kill -0 (or -s 0, -n 0) with any target, since signal 0 only
-// asks whether a process exists; kill -l and kill -L; kill with no target (a
-// usage error). A command the tokenizer cannot read is allowed only when no
-// word of it, quotes and backslashes removed, is kill, pkill or killall (the
-// word kill only as data: a file name, process.kill(, a here-document line).
+// $(cat <file>); kill -0 (or -s 0, -n 0) as its only signal, with any target,
+// since signal 0 only asks whether a process exists; kill -l and kill -L; kill
+// with no target (a usage error).
 //
 // Usage: node fm-kill-command-policy.mjs --command '<cmd>'
 // Prints `allow`, or `deny<TAB><code><TAB><what>` for the first refusal, where
@@ -101,9 +102,6 @@ const NEGATIVE = /^-[0-9]+$/;
 // no other expansion and no glob, which could select pid files the worker
 // never wrote.
 const PID_FILE = /^(?:[^$*?[\]`\\]|\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\}|\$))+$/;
-// kill, pkill or killall as a whole shell word: a command name, a path's last
-// part, or a word after an operator, never part of a longer word.
-const KILL_WORD = /(?:^|[\s;&|(){}`<>=!/])(?:kill|pkill|killall)(?=$|[\s;&|(){}`<>])/;
 
 const DESCRIPTIONS = {
   "by-name": (name) => `${name} picks processes by name or pattern`,
@@ -111,6 +109,7 @@ const DESCRIPTIONS = {
   substitution: () => "kill takes its targets from a command substitution",
   broadcast: (target) => `kill ${target} signals a whole process group, every process, or launchd, not one process`,
   found: (finder) => `this command searches for processes (${finder}) and kills a pid held in a variable or a file`,
+  signals: () => "kill names more than one signal, which shells read as different signals and targets",
   unreadable: (target) => `kill's target ${target} is not a pid, a job, or one variable holding a recorded pid`,
   stdin: (shell) => `${shell} reads its commands from a pipe, a file or the terminal, which this check cannot read`,
 };
@@ -344,13 +343,14 @@ function recordedSubstitution(content) {
   return pidFile ? "file" : "";
 }
 
-// The kill targets: the words after its signal and options. kill -l and -L
-// list signals and target nothing; signal 0 (-0, -s 0, -n 0) is sent to
-// nothing, so its targets are only asked about.
+// The kill's signals and targets, read as bash reads kill's options: -s SIG
+// and -n NUM, also written -sSIG and -nNUM, may repeat, -SIG counts once, and
+// `--` ends them. kill -l and -L list signals and target nothing.
 function killTargets(args) {
-  if (args.length > 0 && /^-[lL]/.test(args[0].value)) return { list: true, targets: [] };
+  if (args.length > 0 && /^-[lL]/.test(args[0].value)) return { list: true, signals: [], targets: [] };
+  const signals = [];
+  let sawSignal = false;
   let index = 0;
-  let signal = null;
   while (index < args.length) {
     const word = args[index];
     const value = word.value;
@@ -358,27 +358,36 @@ function killTargets(args) {
       index += 1;
       break;
     }
-    if (signal === null && (value === "-s" || value === "-n")) {
-      signal = args[index + 1]?.literal ? args[index + 1].value : "";
+    if (value === "-s" || value === "-n") {
+      signals.push(args[index + 1]?.literal ? args[index + 1].value : "");
       index += 2;
       continue;
     }
-    if (signal === null && index === 0 && value.startsWith("-") && value.length > 1) {
+    if (/^-(?:s[A-Za-z]|n[0-9])/.test(value)) {
+      signals.push(word.literal ? value.slice(2) : "");
+      index += 1;
+      continue;
+    }
+    if (!sawSignal && value.startsWith("-") && value.length > 1) {
       // A lone -N is read as a target below, never as a signal.
       if (NEGATIVE.test(value) && args.length === 1) break;
-      signal = word.literal ? value.slice(1) : "";
+      sawSignal = true;
+      signals.push(word.literal ? value.slice(1) : "");
       index += 1;
       continue;
     }
     break;
   }
-  return { list: false, probe: signal === "0", targets: args.slice(index) };
+  return { list: false, signals, targets: args.slice(index) };
 }
 
 function judgeKill(run, context) {
   if (run.feeders.length > 0) return ["piped", DESCRIPTIONS.piped(run.feeders[0])];
-  const { list, probe, targets } = killTargets(run.args);
-  if (list || probe) return null;
+  const { list, signals, targets } = killTargets(run.args);
+  if (list) return null;
+  if (signals.length > 1) return ["signals", DESCRIPTIONS.signals()];
+  // Signal 0 is sent to nothing, so its targets are only asked about.
+  if (signals[0] === "0") return null;
   for (const target of targets) {
     const value = target.value;
     if (target.subs.length > 0) {
@@ -431,101 +440,10 @@ function collect(command, runs, depth = 0, feeders = []) {
   return { error: "" };
 }
 
-// A here-document opener outside quotes: <<, <<- and the delimiter, quoted
-// ('EOF', "EOF", \EOF: the body is text) or not; never a <<< here-string.
-const HEREDOC_OPENER = /(?<!<)<<(?!<)(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\([A-Za-z0-9_]+)|([A-Za-z0-9_]+))/g;
-// A word on a here-document's opening line that may run its body as shell code.
-const SHELL_WORD = /(?:^|[\s;&|(`/])(?:bash|sh|zsh|dash|ksh|eval|source|sudo|su|ssh|\.)(?=$|[\s;&|)])/;
-const ESCAPES = { n: "\n", t: "\t", r: "\r", a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", v: "\v" };
-
-function outsideQuotes(prefix) {
-  const plain = prefix.replace(/\\./g, "");
-  return (plain.split("'").length - 1) % 2 === 0 && (plain.split('"').length - 1) % 2 === 0;
-}
-
-// The command with the body of every quoted here-document whose opening line
-// names no shell removed: that body is text the receiving program reads as
-// data, such as a script given to python3 or cat. Unchanged when a body has
-// no closing line.
-function withoutDataHeredocs(command) {
-  const kept = [];
-  const pending = [];
-  for (const line of command.split("\n")) {
-    if (pending.length > 0) {
-      const body = pending[0];
-      if ((body.stripTabs ? line.replace(/^\t+/, "") : line) === body.delimiter) {
-        pending.shift();
-        kept.push(line);
-      } else if (!body.data) kept.push(line);
-      continue;
-    }
-    kept.push(line);
-    const runsShell = SHELL_WORD.test(line);
-    for (const match of line.matchAll(HEREDOC_OPENER)) {
-      if (!outsideQuotes(line.slice(0, match.index))) continue;
-      const quoted = match[5] === undefined;
-      pending.push({ delimiter: match[2] ?? match[3] ?? match[4] ?? match[5], stripTabs: match[1] === "-", data: quoted && !runsShell });
-    }
-  }
-  return pending.length > 0 ? command : kept.join("\n");
-}
-
-// The command with each ANSI-C quote ($'...') replaced by the text it
-// decodes to, or null when one is not closed.
-function decodeAnsiC(command) {
-  let out = "";
-  let at = 0;
-  while (at < command.length) {
-    if (!command.startsWith("$'", at)) {
-      out += command[at];
-      at += 1;
-      continue;
-    }
-    at += 2;
-    for (;;) {
-      if (at >= command.length) return null;
-      const char = command[at];
-      if (char === "'") {
-        at += 1;
-        break;
-      }
-      if (char !== "\\" || at + 1 >= command.length) {
-        out += char;
-        at += 1;
-        continue;
-      }
-      const rest = command.slice(at + 1);
-      const code = rest.match(/^x([0-9A-Fa-f]{1,2})|^u([0-9A-Fa-f]{1,4})|^U([0-9A-Fa-f]{1,8})|^([0-7]{1,3})/);
-      if (code) {
-        const value = code[4] !== undefined ? parseInt(code[4], 8) : parseInt(code[1] ?? code[2] ?? code[3], 16);
-        out += value <= 0x10ffff ? String.fromCodePoint(value) : "";
-        at += 1 + code[0].length;
-      } else if (rest[0] === "c" && rest.length > 1) {
-        out += String.fromCharCode(rest.charCodeAt(1) & 31);
-        at += 3;
-      } else {
-        out += ESCAPES[rest[0]] ?? rest[0];
-        at += 2;
-      }
-    }
-  }
-  return out;
-}
-
-// Whether a command the tokenizer cannot read may still run kill, pkill or
-// killall: one of them as a whole word once data here-document bodies are
-// dropped, ANSI-C quotes decoded, and quotes, backslashes and line
-// continuations removed. An ANSI-C quote that is not closed counts as one.
-function mayRunKill(command) {
-  const decoded = decodeAnsiC(withoutDataHeredocs(command));
-  if (decoded === null) return true;
-  return KILL_WORD.test(decoded.replace(/\\\n/g, "").replace(/[\\'"]/g, ""));
-}
-
 export function decide(command) {
   const runs = [];
   const { error } = collect(command, runs);
-  if (error) return mayRunKill(command) ? { decision: "unparsed", reason: error } : { decision: "allow" };
+  if (error) return { decision: "unparsed", reason: error };
   const context = { finder: runs.map(finderIn).find(Boolean) || "" };
   for (const run of runs) {
     if (NAME_KILLERS.has(run.name)) return { decision: "deny", code: "by-name", what: DESCRIPTIONS["by-name"](run.name) };

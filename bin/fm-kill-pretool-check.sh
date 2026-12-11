@@ -34,10 +34,9 @@
 # line break is removed first and any \u escape counts as a mention. One that
 # does mention kill is refused, with a message saying the check could not read
 # it, when the payload cannot be read, Node or the policy is missing, the
-# policy fails, or the policy reports it unreadable (the shell tokenizer cannot
-# read it and kill, pkill or killall appears in it as a whole word): this guard
-# stands between an agent mistake and every process on a shared Mac, so a kill
-# it cannot read does not run.
+# policy fails, or the shell tokenizer cannot read it: this guard stands
+# between an agent mistake and every process on a shared Mac, so a kill it
+# cannot read does not run.
 set -u
 
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P) || SCRIPT_DIR=

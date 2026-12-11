@@ -192,14 +192,15 @@
 //     time answered in UTC, and nothing else, in any key order (the answer
 //     is threadId then at); anything else exits 2. T3 checks the thread
 //     itself when the reference is sent.
-//   fm-t3-mcp.mjs state --thread <id>
+//   fm-t3-mcp.mjs state --thread <id> [--activity]
 //     exists, archived, status, activeRunId, pendingRequestCount,
-//     worktreePath, turnAt (the latest run's completion, else its start or
-//     request time), and activityAt (while a run is active, the latest time
-//     the agent itself touched an item of that run - reasoning, a tool call,
-//     a message - else null; a queued prompt is not the agent's activity, so
-//     a doorbell never refreshes it); a thread the verified server does not
-//     have reads exists:false.
+//     worktreePath, and turnAt (the latest run's completion, else its start or
+//     request time); with --activity also activityAt (while a run is active,
+//     the latest time the agent itself touched an item of that run -
+//     reasoning, a tool call, a message - else null, as it is when the
+//     timeline's tail cannot be read; a queued prompt is not the agent's
+//     activity, so a doorbell never refreshes it), at the cost of a second
+//     read; a thread the verified server does not have reads exists:false.
 //   fm-t3-mcp.mjs read --thread <id> [--limit <n>]
 //     t3_thread_read: the thread record and its latest run, unchanged. T3
 //     caps --limit at 100.
@@ -551,7 +552,7 @@ const EFFORT_OPTION_IDS = ["reasoningEffort", "reasoning_effort", "effort", "tho
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const REPEATABLE = new Set(["option", "thread", "escalated", "instance"]);
 // Flags that take no value: flags[key] is true when given.
-const SWITCHES = new Set(["if-unclaimed", "upkeep", "journal", "incident"]);
+const SWITCHES = new Set(["if-unclaimed", "upkeep", "journal", "incident", "activity"]);
 // The usage labels a launch may carry, at most one each.
 const LAUNCH_LABELS = ["upkeep", "journal", "incident"];
 // Every MCP session this invocation opened, ended when the verb returns.
@@ -1133,7 +1134,7 @@ async function state(flags) {
     pendingRequestCount: t.pendingRequestCount ?? 0,
     worktreePath: t.worktreePath ?? null,
     turnAt: run.completedAt ?? run.startedAt ?? run.requestedAt ?? null,
-    activityAt: t.activeRunId ? await runActivityAt(session, threadId, t.itemCount ?? 0, t.activeRunId) : null,
+    ...(flags.activity === true ? { activityAt: t.activeRunId ? await runActivityAt(session, threadId, t.itemCount ?? 0, t.activeRunId) : null } : {}),
   };
 }
 
@@ -1156,8 +1157,12 @@ export function latestRunActivity(items, runId) {
 }
 
 async function runActivityAt(session, threadId, itemCount, runId) {
-  const { items } = await readTail(session, threadId, itemCount, ACTIVITY_ITEMS);
-  return latestRunActivity(items, runId);
+  try {
+    const { items } = await readTail(session, threadId, itemCount, ACTIVITY_ITEMS);
+    return latestRunActivity(items, runId);
+  } catch {
+    return null;
+  }
 }
 
 function realOrRaw(p) {

@@ -36,9 +36,12 @@
 #          default), `project=<name> landing=<dir> copy=<dir> main=<branch>
 #          marker=<branch> line=<commit> head=<commit>` where line is the
 #          reviewed line as the captain's copy holds it and head is main in
-#          the landing copy, or `project=<name> refused=<why>` when no review
+#          the landing copy, `project=<name> refused=<why>` when no review
 #          can start from it (no line, no main, or main not containing the
-#          line). Read-only; exits 0 when every project printed.
+#          line), or `project=<name> error=<why>` when its entry cannot be
+#          read, and the projects after it are still printed. Read-only;
+#          prints nothing when no project is configured; exits 0 when every
+#          project was read, 1 when any could not be.
 # init     Create a project's reviewed line where it is absent: at the cloud
 #          branch's commit by default, or at --at. Refuses an existing line.
 # check    The review gate's check, for the worker driving a run before it
@@ -86,7 +89,10 @@
 #          review task of this project is refused before anything moves: it
 #          lands only through `land <task-id>`, which checks its switch-ons.
 # push     Publish the reviewed line where it is ahead of the cloud (the retry
-#          after a push that did not go through). Appends a record line.
+#          after a push that did not go through). Refuses unless the newest
+#          land, init or push record of the project names the line's commit,
+#          so a line moved outside this script is never published by it.
+#          Appends a record line.
 # report   The morning report's check, a step of bin/fm-nightly-checks.sh:
 #          one morning line (below) for each project with a cloud whose line
 #          is not published, with what status says of it. Writes nothing when
@@ -632,8 +638,24 @@ morning_note() {
   else
     text=$PUB_TEXT
     case "$text" in "NOT PUBLISHED: reviewed is "*) text="the reviewed line is ${text#NOT PUBLISHED: reviewed is }" ;; esac
-    fm_security_briefing_line "$file" "$MORNING_HEADING" \
-      "- **$P_NAME not published:** $text. Once the cause is settled: bin/fm-reviewed-line.sh push $P_NAME"
+    last_publication
+    if [ -z "$REVIEWED" ]; then
+      text="$text."
+    elif [ "$LAST_TO" = "$REVIEWED" ]; then
+      text="$text. Once the cause is settled: bin/fm-reviewed-line.sh push $P_NAME"
+    else
+      text="$text. Push refuses it. $(recorded_remedy)"
+    fi
+    fm_security_briefing_line "$file" "$MORNING_HEADING" "- **$P_NAME not published:** $text"
+  fi
+}
+
+# What settles a line no record names, from last_publication's LAST_TO.
+recorded_remedy() {
+  if [ -n "$LAST_TO" ]; then
+    printf 'Settle how it moved and set %s back to its last recorded commit %s.' "$P_MARKER" "$(short "$LAST_TO")"
+  else
+    printf 'Settle how it moved; nothing records %s at all, so it is set up again with init.' "$P_MARKER"
   fi
 }
 
@@ -690,11 +712,15 @@ cmd_status() {
 }
 
 cmd_pending() {
-  local name out
-  # shellcheck disable=SC2046 # project names hold no whitespace
-  [ "$#" -gt 0 ] || set -- $(configured_projects)
+  local name out rc=0 err="$WORK/pending.err"
+  if [ "$#" -eq 0 ]; then
+    [ -f "$CONFIG_FILE" ] || return 0
+    # shellcheck disable=SC2046 # project names hold no whitespace
+    set -- $(configured_projects)
+  fi
   for name in "$@"; do
-    out=$(
+    if ! out=$(
+      exec 2>"$err"
       load_project "$name"
       reviewed=$(git -C "$P_COPY" rev-parse --verify --quiet "$(marker_ref)^{commit}") || {
         printf 'project=%s refused=no reviewed line (%s is absent from %s; create it with init)\n' "$name" "$P_MARKER" "$P_COPY"
@@ -711,9 +737,13 @@ cmd_pending() {
       fi
       printf 'project=%s landing=%s copy=%s main=%s marker=%s line=%s head=%s\n' \
         "$name" "$P_LANDING" "$P_COPY" "$P_MAIN" "$P_MARKER" "$reviewed" "$main"
-    ) || exit 1
+    ); then
+      rc=1
+      out="project=$name error=$(sed 's/^fm-reviewed-line: //' "$err" | paste -sd' ' -)"
+    fi
     printf '%s\n' "$out"
   done
+  return "$rc"
 }
 
 cmd_report() {
@@ -1063,6 +1093,9 @@ cmd_push() {
     printf '%s: nothing to publish; %s/%s is at the reviewed line\n' "$P_NAME" "$P_REMOTE" "$P_CLOUD_BRANCH"
     return 0
   fi
+  last_publication
+  [ "$LAST_TO" = "$reviewed" ] \
+    || die "no landing or push of $(short "$reviewed") is recorded, so the line was moved outside this script and no review covers it; nothing pushed. $(recorded_remedy)"
   publish_line || true
   outcome=$PUSH_OUTCOME
   record "event=push" "project=$P_NAME" "to=$reviewed" "cloud=$P_REMOTE/$P_CLOUD_BRANCH" "push=$outcome" "why=$PUSH_WHY" "guard=$P_GUARD" \

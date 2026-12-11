@@ -836,6 +836,8 @@ test_a_headless_run_goes_where_a_worker_would_start() {
   out=$(run_tool headless --for shareable-page 2>"$CASE/err")
   assert_equals "$CASE/launch-a2" "$out" "a purpose's headless run went elsewhere"
   assert_contains "$(cat "$CASE/err")" "sizing: headless $CASE/a2 - for shareable-page: $CASE/a2 $PURPOSE_WORDS" "the line names the purpose and his words"
+  [ "$(last_record | jq -r '[.event, .decision, .purpose, .account, .launcher] | join(" ")')" = "headless purpose shareable-page $CASE/a2 $CASE/launch-a2" ] ||
+    fail "a purpose's headless run is recorded: $(last_record)"
   jq '.accounts |= map(del(.pipeline_launcher))' "$HOME_DIR/config/worker-sizing.json" > "$CASE/c" && mv "$CASE/c" "$HOME_DIR/config/worker-sizing.json"
   out=$(run_tool headless 2>&1); rc=$?
   expect_code 1 "$rc" "with no launcher named there is nothing to run"
@@ -933,6 +935,30 @@ test_t3_data_folder_is_the_signed_in_servers() {
   assert_contains "$out" "sizing: start claudeThird" "the instance is measured"
   assert_grep "$TILDE_THIRD|" "$CASE/reads" "the login folder comes from the folder whose environment id matches the credential"
   pass "without t3_home, T3's data folder is the one whose environment id matches the signed-in server"
+}
+
+test_finish_reads_the_account_a_move_put_the_task_on() {
+  local wt dir
+  new_case finish-move
+  sizing_config
+  account "$CASE/a1" 50 300 50 48
+  account "$CASE/a2" - 0 80 24
+  pick fm-1 --account "$CASE/a1" >/dev/null
+  [ "$(last_record | jq -r '[.event, .account] | join(" ")')" = "start $CASE/a1" ] || fail "the start is on a1: $(last_record)"
+  run_tool pick --task fm-1 --kind ship --model claude-opus-5-5 --effort high --backend tmux --moving-from "$CASE/a1" >/dev/null 2>&1
+  [ "$(last_record | jq -r '[.event, .account] | join(" ")')" = "move $CASE/a2" ] || fail "the move is to a2: $(last_record)"
+  wt="$CASE/wt-fm-1"
+  mkdir -p "$wt"
+  printf 'kind=ship\nworktree=%s\n' "$wt" > "$HOME_DIR/state/fm-1.meta"
+  dir="$CASE/a2/projects/$(printf '%s' "$wt" | sed 's/[^A-Za-z0-9]/-/g')"
+  mkdir -p "$dir"
+  jq -nc --arg ts "$(jq -nr "$((NOW + 60)) | todate")" '{type: "assistant", requestId: "a", timestamp: $ts,
+    message: {model: "claude-opus-5-5", usage: {input_tokens: 0, output_tokens: 100000}}}' > "$dir/s.jsonl"
+  SIZE_NOW=$((NOW + 1800)) run_tool finish --task fm-1 || fail "finish exits 0"
+  # 0.1M output * 20 = 2.
+  [ "$(last_record | jq -c '[.event, .account, .usage.weight, .duration_minutes]')" = "[\"finish\",\"$CASE/a2\",2,30]" ] ||
+    fail "finish reads the account the move put the task on: $(last_record)"
+  pass "after a move, finish reads the account the task was moved to"
 }
 
 test_finish_report_and_refit() {
@@ -1370,6 +1396,7 @@ test_the_account_two_morning_follows_the_field
 test_a_malformed_config_is_an_error
 test_t3_accounts_are_instances_with_their_own_login_folders
 test_t3_data_folder_is_the_signed_in_servers
+test_finish_reads_the_account_a_move_put_the_task_on
 test_finish_report_and_refit
 test_spawn_starts_on_the_pick_or_defers
 test_t3_spawn_instance_rides_the_backend_lookup

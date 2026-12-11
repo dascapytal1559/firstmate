@@ -186,8 +186,9 @@
 # event headless: account, launcher, why, purpose, and the same sizing fields
 # when a pass ran). finish, which
 # bin/fm-teardown.sh runs at cleanup for a task this script sized, appends the
-# actual: duration, the transcripts' tokens, weight and busy minutes, the
-# account's reading then, and whether a usage limit cut the task off
+# actual: duration since the start, the transcripts' tokens, weight and busy
+# minutes and the reading then of the account its last start or move put it
+# on, and whether a usage limit cut the task off
 # (state/<id>.usage-limit). due prints one `check:` line per queued start
 # whose time has come and retires its entry, and the retry check once no
 # entry is left. report summarises estimate against actual per class,
@@ -229,6 +230,7 @@ PIPELINE_LOCK_SECONDS=30
 # How old a review run's pick must be before refit counts the run as finished:
 # a day, against runs that have lasted at most about ten hours.
 PIPELINE_DONE_SECONDS=86400
+SIZE_MS=0
 
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
@@ -652,6 +654,13 @@ last_start() {  # <task>
   jq -c --arg t "$1" 'select(.event == "start" and .task == $t)' "$RECORDS" 2>/dev/null | tail -1
 }
 
+# The last record that put <task> on an account: a start, or a move that
+# found room; or nothing.
+last_placement() {  # <task>
+  [ -f "$RECORDS" ] || return 0
+  jq -c --arg t "$1" 'select(.task == $t and (.event == "start" or (.event == "move" and .decision != "queue")))' "$RECORDS" 2>/dev/null | tail -1
+}
+
 family_of() {  # <model>
   local m
   m=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
@@ -724,7 +733,7 @@ task_account() {  # <backend> <id> <meta> <accounts-json>
     acct=$(meta_get "$3" account)
   fi
   if [ -z "$acct" ]; then
-    acct=$(last_start "$2" | jq -r '.account // empty' 2>/dev/null)
+    acct=$(last_placement "$2" | jq -r '.account // empty' 2>/dev/null)
   fi
   # A task recorded before any of that: the account whose login folder holds
   # its most recently written transcript.
@@ -1424,10 +1433,11 @@ cmd_finish() {
   start_rec=$(last_start "$task")
   [ -n "$start_rec" ] || return 0
   [ -f "$CONFIG_FILE" ] && load_config || CFG_JSON='{"prices":{"fable":[8,40],"opus":[4,20],"sonnet":[2,10]},"read_seconds":20,"t3_home":""}'
-  local meta="$STATE/$task.meta" started read_at backend account root wt usage reading limited window ended work
+  local meta="$STATE/$task.meta" started read_at backend account root wt usage reading limited window ended work placed
   started=$(printf '%s' "$start_rec" | jq -r '.ts')
-  backend=$(printf '%s' "$start_rec" | jq -r '.backend')
-  account=$(printf '%s' "$start_rec" | jq -r '.account // empty')
+  placed=$(last_placement "$task")
+  backend=$(printf '%s' "$placed" | jq -r '.backend')
+  account=$(printf '%s' "$placed" | jq -r '.account // empty')
   wt=$(meta_get "$meta" worktree)
   ended=$(now)
   root=

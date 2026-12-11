@@ -363,6 +363,32 @@ test_send_state_capture_interrupt_archive() {
   pass "fm-t3-mcp thread verbs: idempotent send, state and turn time, bounded capture, interrupt claims, and proven archive"
 }
 
+test_state_reads_activity_only_when_asked() {
+  local thread msg reads
+  fresh_case state-activity
+  thread=$(new_thread)
+  msg="$TMP_ROOT/msg"
+  printf 'hello worker' > "$msg"
+  mcp send --thread "$thread" --message-file "$msg" --client-request-id req-act
+  expect_code 0 "$RC" "send should start the thread: $ERR"
+  FM_T3_THREAD="$thread" t3_fake_set 'const t = w.threads[process.env.FM_T3_THREAD]; t.items.push({ type: "dynamic_tool", status: "running", text: "long check", runId: t.activeRunId, updatedAt: "2030-01-02T03:04:05.000Z" })'
+  reads=$(t3_fake_calls t3_thread_read | wc -l)
+  mcp state --thread "$thread"
+  expect_code 0 "$RC" "state of a running thread: $ERR"
+  assert_equals running "$(field "$OUT" status)" "the thread runs"
+  assert_equals $((reads + 1)) "$(t3_fake_calls t3_thread_read | wc -l)" "a plain state is one read, even while a run is active"
+  assert_equals false "$(node -e 'process.stdout.write(String("activityAt" in JSON.parse(process.argv[1])))' "$OUT")" "a plain state carries no activity time"
+  mcp state --thread "$thread" --activity
+  expect_code 0 "$RC" "state --activity: $ERR"
+  assert_equals 2030-01-02T03:04:05.000Z "$(field "$OUT" activityAt)" "state --activity reads the agent's latest item time"
+  t3_fake_set 'w.failActivityRead = { code: "internal_error", message: "tail unreadable" }'
+  mcp state --thread "$thread" --activity
+  expect_code 0 "$RC" "a tail that cannot be read still answers: $ERR"
+  assert_equals running "$(field "$OUT" status)" "the thread still reads running"
+  assert_equals null "$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).activityAt))' "$OUT")" "an unreadable tail gives no activity time"
+  pass "fm-t3-mcp state: one read unless --activity asks for the agent's latest activity, which is null when the tail cannot be read"
+}
+
 test_thread_for_root() {
   local project captain other
   fresh_case thread-for-root
@@ -2063,6 +2089,7 @@ test_projects_by_real_path
 test_launch_binds_workspace
 test_launch_refusals
 test_send_state_capture_interrupt_archive
+test_state_reads_activity_only_when_asked
 test_thread_for_root
 test_pin_coordinator
 test_crew_status

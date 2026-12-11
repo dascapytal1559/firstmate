@@ -389,12 +389,12 @@ process.stdout.write(word());
 # fm_backend_t3code_progress_age: whole seconds since the thread's latest
 # sign of progress - the latest of its run boundary (completion, or start while
 # it still runs) and the agent's own latest activity in the running turn
-# (fm-t3-mcp.mjs state's activityAt). Fails when the thread is unreadable or
-# carries neither timestamp, so a caller that bounds a deferral by this age
-# never defers on missing evidence.
+# (fm-t3-mcp.mjs state --activity's activityAt). Fails when the thread is
+# unreadable or carries neither timestamp, so a caller that bounds a deferral
+# by this age never defers on missing evidence.
 fm_backend_t3code_progress_age() {  # <thread-id>
   local out
-  out=$(fm_backend_t3code_thread_state "$1" 2>/dev/null) || return 1
+  out=$(fm_backend_t3code_mcp state --thread "$1" --activity 2>/dev/null) || return 1
   printf '%s' "$out" | node -e '
 const d = JSON.parse(require("fs").readFileSync(0, "utf8"));
 const at = Math.max(...[d.turnAt, d.activityAt].map((v) => Date.parse(v || "")).filter(Number.isFinite));

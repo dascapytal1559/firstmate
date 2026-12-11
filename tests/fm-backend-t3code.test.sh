@@ -4018,14 +4018,16 @@ test_t3_main_guard_keeps_the_token_out_of_the_transcript() {
 # A search that only lists file names or counts matches cannot print the
 # credential, nor can a bracket after a named file such as a Python subscript,
 # so both pass; every form that could print it, including listed names handed
-# to a reader, is still refused, and without the policy the refusal stands.
+# to a reader directly, through a file, a printed substitution, a group or a
+# loop, and a search with an option that prints lines, is still refused, and
+# without the policy the refusal stands.
 test_t3_main_guard_lets_list_only_searches_through() {
   local home cmd
   home=$(t3_main_home list-only)
   for cmd in 'grep -rl x config' 'grep -rln x config 2>/dev/null | head -5' 'grep -c x config/*' 'grep -L x config/*' \
     'grep -rq x config && echo found' 'grep -rl --exclude=t3code-token x data config' 'grep -rl x config/t3code-token' \
     'grep -ril x config/ data | grep -v t3code-token; ls config/' 'rg -l x config' 'rg --count x config' 'rg --files config' \
-    'echo "hits: $(grep -rlF x config | wc -l)"' "grep -rIl 'x' \"$home/config\" | sort | uniq" \
+    'echo "hits: $(grep -rlF x config | wc -l)"' "grep -rIl 'x' \"$home/config\" | sort | uniq" 'grep -rl foo config/ | wc -l' \
     "python3 -c \"import json;d=json.load(open('config/crew-dispatch.json'));print(json.dumps(d)[:1500])\"" \
     "python3 -c \"import json;d=json.load(open('$home/config/crew-dispatch.json'));print(d['rules'][2])\""; do
     t3_guard "$home" "$(t3_bash_payload "$cmd")"
@@ -4036,7 +4038,12 @@ test_t3_main_guard_lets_list_only_searches_through() {
     'f=$(grep -rl x config); cat "$f"' "bash -c 'grep -rn x config'" 'grep -e -l x config/*' 'grep -l x config/*; cat config/*' \
     'rg --pre cat -l x config' 'rg -L x config' 'grep -l x config/t3code-token; cat config/t3code-token' \
     "python3 -c \"import glob;[print(open(f).read()) for f in glob.glob('config/*')]\"" "cat 'config/'*" \
-    "$(printf "python3 - <<'EOF'\nimport glob\nfor f in glob.glob('config/*'): print(open(f).read())\nEOF\ngrep -rl x config")"; do
+    "$(printf "python3 - <<'EOF'\nimport glob\nfor f in glob.glob('config/*'): print(open(f).read())\nEOF\ngrep -rl x config")" \
+    'echo $(grep -l . config/*) | xargs cat' 'grep -rl . config > /tmp/l; xargs cat < /tmp/l' 'cat $(echo $(grep -rl . config))' \
+    'for f in $(echo $(grep -rl . config)); do cat "$f"; done' 'rg -l --json . config/' "grep -l --format='%O%~' . config/*" \
+    'grep -rl . config | tee /tmp/l' 'grep -rl x config &> /tmp/l; xargs cat < /tmp/l' 'grep -rl x config | sort -o /tmp/l' \
+    'grep -lZ x config/* | sort --files0-from=-' 'grep -rl x config | grep -rh .' '(cat config/*)' '{ cat config/t3code-token; }' \
+    "$(printf 'while true; do\ngrep -rl x config\ndone | xargs cat')" 'eval "exec >/tmp/l"; grep -rl x config; xargs cat </tmp/l'; do
     t3_guard "$home" "$(t3_bash_payload "$cmd")"
     expect_code 2 "$GUARD_RC" "a command that could print the credential is still denied: $cmd"
     assert_contains "$GUARD_ERR" "t3-token" "the denial names the credential: $cmd"

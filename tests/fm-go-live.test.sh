@@ -199,4 +199,42 @@ go_live check site "$first_live" "$TMP_ROOT/elsewhere/site" \
   || fail "check passes a live commit read from the named clone"
 pass "fm-go-live: check reads the clone the task's record names"
 
+# The command runs from the clone, so a clone that is not on the landing branch
+# at the landed commit, or that has local changes, refuses before any step: the
+# captain's copy does not move, the command does not run, nothing is recorded.
+landed=$(land site go.txt)
+copy_before=$(git -C "$U/Projects/site" rev-parse HEAD)
+runs_before=$(wc -l < "$GO_LIVE_TRACE" | tr -d ' ')
+git -C "$H/projects/site" checkout -q -b elsewhere
+out=$(go_live run site 2>&1); rc=$?
+expect_code 1 "$rc" "a clone off its landing branch"
+assert_contains "$out" "is on elsewhere" "the refusal names the branch the clone is on"
+git -C "$H/projects/site" checkout -q main
+git -C "$H/projects/site" branch -q -D elsewhere
+printf 'half-done\n' >> "$H/projects/site/go.txt"
+out=$(go_live run site 2>&1); rc=$?
+expect_code 1 "$rc" "a clone with a changed tracked file"
+assert_contains "$out" "has local changes" "the refusal says the clone has local changes"
+git -C "$H/projects/site" checkout -q -- go.txt
+printf 'stray\n' > "$H/projects/site/stray.txt"
+out=$(go_live run site 2>&1); rc=$?
+expect_code 1 "$rc" "a clone with an untracked file"
+assert_contains "$out" "has local changes" "an untracked file is a local change"
+rm "$H/projects/site/stray.txt"
+assert_equals "$copy_before" "$(git -C "$U/Projects/site" rev-parse HEAD)" "a refused go-live leaves the captain's copy where it was"
+assert_equals "$runs_before" "$(wc -l < "$GO_LIVE_TRACE" | tr -d ' ')" "a refused go-live runs no command"
+go_live check site "$landed" 2>/dev/null && fail "a refused go-live records nothing live"
+go_live run site >/dev/null || fail "go-live runs once the clone holds the landed commit with a clean tree"
+assert_equals "$((runs_before + 1))" "$(wc -l < "$GO_LIVE_TRACE" | tr -d ' ')" "the command runs once the clone is clean"
+go_live check site "$landed" || fail "the clean go-live records the commit live"
+pass "fm-go-live: a command runs only from a clone on the landing branch at the landed commit with a clean tree"
+
+# check is told the branch the work landed on: a branch other than the landing
+# branch has nothing to make live yet, while the landing branch itself still
+# needs a record.
+landed=$(land site later.txt)
+go_live check site "$landed" "$H/projects/site" release || fail "check passes work landed on a branch that does not go live"
+go_live check site "$landed" "$H/projects/site" main 2>/dev/null && fail "check must refuse unlive work on the landing branch"
+pass "fm-go-live: check holds only work landed on the landing branch"
+
 echo "# fm-go-live.test.sh: all assertions passed"

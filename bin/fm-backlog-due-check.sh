@@ -33,7 +33,9 @@
 #        job (bin/fm-job.sh start --firstmate), whose end arrives as its own
 #        wake, and the line names the job or says why it could not start. A
 #        backlog that cannot be read is reported once per distinct error
-#        (state/.backlog-due-error) and changes nothing else.
+#        (state/.backlog-due-error) and changes nothing else. One check runs
+#        at a time (state/.backlog-due.lock): a check that waits 120 s for
+#        another prints nothing, since the one running reports.
 # list   Read-only: print every overdue item, one per line, tab-separated:
 #        id, date, kind, repo, title.
 # arm    Write state/backlog-due.check.sh and bind its bytes with
@@ -62,6 +64,8 @@ CHECK_ID=backlog-due
 CHECK_SHIM="$STATE/$CHECK_ID.check.sh"
 LEDGER="$STATE/.backlog-due"
 ERROR_RECORD="$STATE/.backlog-due-error"
+LOCK="$STATE/.backlog-due.lock"
+LOCK_WAIT_SECS=120
 READ_TIMEOUT_SECS=${FM_BACKLOG_DUE_READ_TIMEOUT_SECS:-20}
 JOB_TIMEOUT_SECS=${FM_BACKLOG_DUE_JOB_TIMEOUT_SECS:-10800}
 FIELDS='id,state,kind,repo,title,hold_kind,hold_until,blocked'
@@ -194,8 +198,18 @@ start_job() {  # <id> <date> <command>
 }
 
 action_check() {
-  local today=$1 rows rc=0 old='' kept='' fresh='' id due cmd msg='' starts='' err
+  local rc=0
   mkdir -p "$STATE" || return 1
+  # shellcheck source=bin/fm-wake-lib.sh
+  . "$SCRIPT_DIR/fm-wake-lib.sh"
+  fm_lock_acquire_wait_max "$LOCK" "$LOCK_WAIT_SECS" || return 0
+  check_locked "$1" || rc=$?
+  fm_lock_release "$LOCK"
+  return "$rc"
+}
+
+check_locked() {  # <today>
+  local today=$1 rows rc=0 old='' kept='' fresh='' id due cmd msg='' starts='' err
   rows=$(overdue_rows "$today") || rc=$?
   if [ "$rc" -ne 0 ]; then
     err=$rows

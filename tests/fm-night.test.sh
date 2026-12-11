@@ -131,8 +131,8 @@ test_a_second_call_starts_only_what_is_missing() {
 }
 
 # The 30 Nov daytime start: a review outside the window is refused with the
-# rule's reason, while the sync still starts; --now starts it anyway, as
-# started-now, which the night's own start does not count.
+# rule's reason, while the sync still starts; --now starts it anyway, and the
+# night's own start does not count it.
 test_a_review_waits_for_the_night_unless_it_is_now() {
   local out rc=0
   make_world window
@@ -258,6 +258,105 @@ test_queued_bedtime_work_starts_at_bedtime() {
   pass "queued bedtime work starts at bedtime, and an item with no recorded start is held open until firstmate answers it"
 }
 
+# A "now" review the fleet defers is the captain's, not the night's: that
+# evening's bedtime still starts the night's review, and a failed "now" start
+# is retried under its own id.
+test_a_deferred_now_review_leaves_the_night_its_own() {
+  local out rc=0
+  make_world deferred-now
+  out=$(STANDIN_RC=75 night '2026-11-30 15:30' start --now --only proj-review --words 'review and deploy now' 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "a deferred now review exited $rc: $out"
+  assert_contains "$out" "deferred proj-review (proj-nightly-20261130)" "the deferred now review"
+  assert_grep "$(printf 'proj-review\tdeferred-now\tproj-nightly-20261130')" "$HOME_DIR/data/nights/20261130.tsv" "the now record line"
+  rc=0
+  out=$(night '2026-11-30 23:00' check 2>&1) || rc=$?
+  [ "$rc" -eq 3 ] || fail "a deferred now review answered the night's check: $out"
+  assert_contains "$out" "proj-review (not started)" "the night's review still open"
+  rc=0
+  out=$(night '2026-11-30 23:10' start --words 'bed' 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "the bedtime after a deferred now review exited $rc: $out"
+  assert_not_contains "$out" "already proj-review" "the deferred now review counted as the night's"
+  assert_contains "$out" "started proj-review as proj-nightly-20261130b" "the night's own review"
+  rc=0
+  out=$(STANDIN_RC=1 night '2026-11-30 23:20' start --now --only proj-review --words 'now again' 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "a failed now review exited $rc: $out"
+  assert_contains "$out" "FAILED proj-review (proj-nightly-20261130c)" "the failed now review"
+  night '2026-11-30 23:30' check >/dev/null 2>&1 || fail "a failed now review reopened the night's started review"
+  rc=0
+  out=$(night '2026-11-30 23:40' start --now --only proj-review --words 'now again' 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "the now retry exited $rc: $out"
+  assert_contains "$out" "started proj-review now as proj-nightly-20261130c" "the now retry kept its failed start's id"
+  pass "a now review's outcome, deferred or failed, never stands for the night's review"
+}
+
+# Text a placeholder inserts is never read for placeholders: a landed commit
+# subject naming {night} or {date}, words naming {task} or the scaffold's
+# {FIRSTMATE_SPEC}, and a note naming {marker} all reach the brief as written.
+test_inserted_text_is_never_filled_again() {
+  local out rc=0 brief
+  make_world fill-once
+  git -C "$PROJ" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'Land {night} and {date} as words'
+  out=$(night '2026-12-10 01:25' start --only proj-review --words 'bed {task} {FIRSTMATE_SPEC}' --note 'proj-review=Mind {marker} literally' 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "a night with braces in inserted text exited $rc: $out"
+  brief="$HOME_DIR/data/proj-nightly-20261209/brief.md"
+  assert_line '^[0-9a-f]{10} Land \{night\} and \{date\} as words$' "$brief" "the commit subject as landed"
+  assert_grep '"bed {task} {FIRSTMATE_SPEC}" (10 Dec, about 01:25).' "$brief" "the captain's words as said"
+  assert_grep 'Mind {marker} literally' "$brief" "the note as written"
+  [ "$(grep -c '^Review nightly-reviewed' "$brief")" -eq 1 ] || fail "the spec was inserted more than once: $(cat "$brief")"
+  printf '%s\n' "## Captain's intent" 'Words.' '' '## Firstmate spec' 'Use {nonsense}.' > "$HOME_DIR/config/night-briefs/proj-sync.md"
+  rc=0
+  out=$(night '2026-12-10 01:30' start --only proj-sync --words 'bed' 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "a brief file with an unknown placeholder exited $rc: $out"
+  assert_contains "$out" "the placeholder {nonsense} is unknown" "the unknown placeholder"
+  pass "every placeholder is filled in one pass, and only a brief file's own unknown placeholder refuses a job"
+}
+
+# The test plan's window (18:00-07:00) runs past its day end (06:00): a start
+# at 06:30 belongs to the night that is ending, so it never answers the
+# coming night.
+test_a_window_past_the_day_end_keeps_one_night() {
+  local out rc=0
+  make_world window-end
+  out=$(night '2026-12-10 06:30' start --only proj-review --words 'bed' 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "a start at 06:30 exited $rc: $out"
+  assert_contains "$out" "night 20261209" "the night a 06:30 start belongs to"
+  assert_contains "$out" "started proj-review as proj-nightly-20261209" "the 06:30 review"
+  git -C "$PROJ" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'Land a day change'
+  rc=0
+  out=$(night '2026-12-10 23:00' start --only proj-review --words 'bed' 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "that evening's start exited $rc: $out"
+  assert_contains "$out" "night 20261210" "the evening's night"
+  assert_contains "$out" "started proj-review as proj-nightly-20261210" "the evening's own review"
+  out=$(night '2026-12-10 07:00' start --only proj-review --words 'bed' 2>&1) || true
+  assert_contains "$out" "night 20261210" "a start at the window's end opens the next night"
+  pass "every start inside one review window belongs to one night, even past the day end"
+}
+
+# Every configured project is accounted for: one whose entry cannot be read
+# fails by name, the projects after it are still read, and a review job not
+# due tonight does not cover its project.
+test_every_reviewed_project_is_accounted_for_tonight() {
+  local out rc=0
+  make_world coverage
+  printf 'broken landing=%s copy=%s main=main marker=nightly-reviewed cloud=none guard=none\n' "$PROJ" "$PROJ" \
+    >> "$HOME_DIR/config/reviewed-line"
+  printf 'other landing=%s copy=%s main=main marker=nightly-reviewed cloud=none upstream=none guard=none\n' "$PROJ" "$PROJ" \
+    >> "$HOME_DIR/config/reviewed-line"
+  printf '%s\n' 'job other-review kind=review project=other mode=local-only yolo=on nights=sat task=other-nightly-{night}' \
+    >> "$HOME_DIR/config/night-plan"
+  out=$(night '2026-12-10 01:25' start --words 'bed' 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "a night with a project unaccounted for exited $rc: $out"
+  assert_contains "$out" "started proj-review as proj-nightly-20261209" "the readable project's review"
+  assert_contains "$out" "FAILED review:broken: its entry in config/reviewed-line cannot be read: project broken: upstream must be" "the unreadable entry"
+  assert_contains "$out" "WAITING FOR FIRSTMATE review:other: other has a reviewed line (config/reviewed-line) but no review job due tonight" "a project whose review is not due"
+  rc=0
+  out=$(night '2026-12-10 01:30' check 2>&1) || rc=$?
+  [ "$rc" -eq 3 ] || fail "the check passed with projects unaccounted for: $out"
+  assert_contains "$out" "review:broken (failed" "the unreadable entry in the check"
+  assert_contains "$out" "review:other (waiting" "the project with no review due in the check"
+  pass "a project whose entry cannot be read, or whose review is not due tonight, is named, never dropped"
+}
+
 fm_test_run \
   test_a_night_starts_each_due_job_with_its_brief \
   test_a_second_call_starts_only_what_is_missing \
@@ -265,4 +364,8 @@ fm_test_run \
   test_skips_and_gaps_are_stated \
   test_the_check_holds_the_bedtime_turn_until_every_start_is_answered \
   test_the_dry_run_changes_nothing \
-  test_queued_bedtime_work_starts_at_bedtime
+  test_queued_bedtime_work_starts_at_bedtime \
+  test_a_deferred_now_review_leaves_the_night_its_own \
+  test_inserted_text_is_never_filled_again \
+  test_a_window_past_the_day_end_keeps_one_night \
+  test_every_reviewed_project_is_accounted_for_tonight

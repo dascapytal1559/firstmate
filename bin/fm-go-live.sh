@@ -43,7 +43,10 @@
 #            whole go-live.
 #         3. The live commit is recorded.
 #       A project that declares neither has nothing to do. A commit already
-#       live is not made live again.
+#       live is not made live again. The landed commit is read after taking
+#       the project's go-live lock, and a declared command is refused, before
+#       any step runs, unless the clone is on the landing branch at that
+#       commit with no local changes.
 #   fm-go-live.sh live <project> <commit>
 #       Record <commit> live after following a declared runbook's go-live
 #       steps. Refused for a project whose go-live is a command (run it with
@@ -60,11 +63,14 @@
 #       under <projects> when none is named): live at the landed commit, or
 #       landed but not live with the live commit and any stated reason. The
 #       last line counts the projects landed but not live. Read-only.
-#   fm-go-live.sh check <project> <commit> [<clone>]
-#       Cleanup's test (bin/fm-teardown.sh): exit 0 when the project declares
-#       nothing to do, or a live or not-live record covers <commit>; else exit
-#       1 naming the command to run. <clone> is the clone the task's record
-#       names, when it is not <projects>/<project>. Read-only.
+#   fm-go-live.sh check <project> <commit> [<clone> [<branch>]]
+#       Cleanup's test (bin/fm-teardown.sh), for a commit cleanup has proved
+#       landed: exit 0 when the project declares nothing to do, the commit
+#       landed on a <branch> other than the landing branch (it goes live once
+#       it reaches the landing branch), or a live or not-live record covers
+#       <commit>; else exit 1 naming the command to run. <clone> is the clone
+#       the task's record names, when it is not <projects>/<project>.
+#       Read-only.
 #
 # A record covers a commit when the commit is an ancestor of the recorded one,
 # or (a squash or rebase landing) merging the commit into the recorded one
@@ -77,8 +83,9 @@
 # `how=copy` is a project whose only go-live is the copy's fast-forward.
 #
 # Exit: 0 finished (live recorded, already live, or nothing to do); 1 a failure
-# (the command failed, a record could not be written, another run holds the
-# project, or check found the commit not live); 2 usage; 3 the registry
+# (the command failed, the clone was not on the landed commit with a clean
+# tree, a record could not be written, another run holds the project, or check
+# found the commit not live); 2 usage; 3 the registry
 # refused the project's go-live or copy token; 4 the captain's copy needs him,
 # nothing changed; 5 a runbook's steps remain, the commit is not yet live.
 set -eu
@@ -257,16 +264,27 @@ fast_forward_copy() {  # <project>
   echo "fast-forwarded $1's copy $COPY by $behind commit(s) to ${LANDED:0:12}"
 }
 
+# The go-live command runs from the clone, so the clone must hold exactly the
+# landed tree: on the landing branch, at $LANDED, with nothing changed.
+clone_matches_landing() {  # <project>
+  local on head
+  on=$(git -C "$CLONE" symbolic-ref --quiet --short HEAD 2>/dev/null || echo "a detached HEAD")
+  head=$(git -C "$CLONE" rev-parse --verify --quiet HEAD) || head=
+  if [ "$on" != "$BRANCH" ] || [ "$head" != "$LANDED" ]; then
+    echo "error: $1's clone $CLONE is on $on at ${head:0:12}, not $BRANCH at ${LANDED:0:12}; check it out there, then run it again. Nothing ran" >&2
+    return 1
+  fi
+  if [ -n "$(git -C "$CLONE" status --porcelain 2>/dev/null || echo unreadable)" ]; then
+    echo "error: $1's clone $CLONE has local changes, so its tree is not the landed ${LANDED:0:12}; settle them, then run it again. Nothing ran" >&2
+    return 1
+  fi
+}
+
 cmd_run() {  # <project>
   local project=$1 rc how prior
   read_declarations "$project" || return
   if ! declares_something; then
     echo "$project declares no go-live and no copy; landing is the end, nothing to do"
-    return 0
-  fi
-  read_landing "$project" || return 1
-  if prior=$(covering_record "$project" "$LANDED" live); then
-    echo "$project is already live at ${prior%%	*}, which holds ${LANDED:0:12}"
     return 0
   fi
   # shellcheck source=bin/fm-wake-lib.sh
@@ -278,6 +296,14 @@ cmd_run() {  # <project>
     return 1
   }
   trap 'fm_lock_release "$GO_LIVE_LOCK"' EXIT
+  read_landing "$project" || return 1
+  if prior=$(covering_record "$project" "$LANDED" live); then
+    echo "$project is already live at ${prior%%	*}, which holds ${LANDED:0:12}"
+    return 0
+  fi
+  if [ "$GO_LIVE_KIND" = command ]; then
+    clone_matches_landing "$project" || return 1
+  fi
   if [ -n "$COPY" ]; then
     rc=0
     fast_forward_copy "$project" || rc=$?
@@ -397,8 +423,8 @@ cmd_status() {
   echo "landed but not live: $NOT_LIVE"
 }
 
-cmd_check() {  # <project> <commit> [<clone>]
-  local project=$1 commit=$2 clone=${3:-} rc
+cmd_check() {  # <project> <commit> [<clone> [<branch>]]
+  local project=$1 commit=$2 clone=${3:-} landed_on=${4:-} rc
   rc=0
   read_declarations "$project" || rc=$?
   if [ "$rc" -ne 0 ]; then
@@ -407,6 +433,7 @@ cmd_check() {  # <project> <commit> [<clone>]
   fi
   declares_something || return 0
   read_landing "$project" "$clone" || return 1
+  [ -z "$landed_on" ] || [ "$landed_on" = "$BRANCH" ] || return 0
   covering_record "$project" "$commit" live >/dev/null && return 0
   covering_record "$project" "$commit" not-live >/dev/null && return 0
   echo "REFUSED: $project is not live at ${commit:0:12}, which landed." >&2
@@ -422,7 +449,7 @@ case "$verb" in
   live) [ "$#" -eq 2 ] || usage; cmd_live "$1" "$2" ;;
   not-live) [ "$#" -ge 3 ] || usage; cmd_not_live "$@" ;;
   status) cmd_status "$@" ;;
-  check) [ "$#" -eq 2 ] || [ "$#" -eq 3 ] || usage; cmd_check "$@" ;;
+  check) [ "$#" -ge 2 ] && [ "$#" -le 4 ] || usage; cmd_check "$@" ;;
   -h|--help) usage 0 ;;
   *) usage ;;
 esac

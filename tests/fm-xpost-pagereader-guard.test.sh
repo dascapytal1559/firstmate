@@ -115,6 +115,27 @@ test_each_refusal_is_logged() {
   pass "each refusal appends time, tool, link and cwd to the home's log, and an unwritable log never stops one"
 }
 
+test_a_logged_link_is_one_short_line_of_plain_text() {
+  local before line long
+  before=$(wc -l < "$LOG" 2>/dev/null || echo 0)
+  call "$(fetch "$(printf 'https://x.com/a/status/12?q=\033[2J\033]0;owned\007\nforged\tline\r')")"
+  expect_denied 12 "a link carrying control bytes"
+  assert_equals $((before + 1)) "$(( $(wc -l < "$LOG") ))" "a link with line breaks adds exactly one log line"
+  line=$(tail -n 1 "$LOG")
+  assert_equals 4 "$(printf '%s' "$line" | awk -F '\t' '{print NF}')" "the line keeps its four fields"
+  printf '%s' "$line" | tr '\t' ' ' | LC_ALL=C grep -q '[[:cntrl:]]' &&
+    fail "the logged line still holds control bytes: $(printf '%s' "$line" | od -c | head -3)"
+  assert_equals 'https://x.com/a/status/12?q= [2J ]0;owned  forged line ' "$(printf '%s' "$line" | cut -f 3)" "each control byte became a space"
+
+  long="https://x.com/a/status/13?q=$(printf 'a%.0s' $(seq 1 5000))"
+  call "$(fetch "$long")"
+  expect_denied 13 "a very long link"
+  line=$(tail -n 1 "$LOG")
+  assert_equals 512 "$(printf '%s' "$line" | cut -f 3 | awk '{print length}')" "a long link is cut to 512 characters"
+  assert_equals "${long:0:512}" "$(printf '%s' "$line" | cut -f 3)" "the cut keeps the link's start"
+  pass "a logged link has its control bytes turned to spaces and is cut to 512 characters"
+}
+
 test_bad_input_fails_open() {
   call ''
   expect_allowed "empty stdin"
@@ -129,4 +150,5 @@ fm_test_run \
   test_web_fetch_helper_with_an_x_post_link_is_refused \
   test_other_helper_calls_pass \
   test_each_refusal_is_logged \
+  test_a_logged_link_is_one_short_line_of_plain_text \
   test_bad_input_fails_open

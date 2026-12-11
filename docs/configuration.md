@@ -1197,6 +1197,7 @@ A run on a marked nightly review's branch is refused there and lands only throug
 Files never read after their last change, and commits made after the last review pass (every commit a merge brought in, the tool's own document and lint steps from another run included), pass only on the captain's own words with `--captain-accepts`, and only together with `--expected-head` naming the commit he approved.
 `bin/fm-reviewed-line.sh status` shows, per project, whether the line is published and how much of main is still waiting for review, so a missed push shows as the line being ahead of the cloud, with why its last push did not go through or that the line was moved without one.
 `bin/fm-reviewed-line.sh report`, a step of `bin/fm-nightly-checks.sh`, puts each line still not published into the morning report, so one moved outside the script or stopped on an earlier night is raised every morning until it is published.
+`bin/fm-reviewed-line.sh push <project>` retries the push only of a line whose commit the newest landing, init or push record names; a line moved outside the script is never pushed by it, and its morning line names the last recorded commit to set the line back to instead.
 The file is a per-machine choice and is not inherited by secondmate homes.
 
 ## Night plan (config/night-plan)

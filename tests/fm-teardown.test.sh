@@ -1017,6 +1017,67 @@ test_landed_but_not_live_waits_for_go_live() {
   pass "a landed task whose project is not live at its commit waits for the go-live, then cleans up"
 }
 
+# The go-live wait holds only work cleanup has proved landed. A pushed branch
+# whose pull request closed without merging never landed, so nothing is owed a
+# go-live and cleanup proceeds; the same branch with its pull request merged is
+# landed and waits. A local-only task landed on a recorded base branch other
+# than the project's landing branch has not reached what goes live yet.
+test_go_live_wait_holds_only_landed_work() {
+  local case_dir rc wt_head state
+  for state in CLOSED MERGED; do
+    case_dir=$(make_case "go-live-pr-$state")
+    write_meta "$case_dir" no-mistakes ship
+    printf 'pr=https://github.com/example/repo/pull/7\n' >> "$case_dir/state/task-x1.meta"
+    wt_commit_file "$case_dir" feature.txt "pull request work"
+    git -C "$case_dir/wt" push -q origin fm/task-x1
+    wt_head=$(git -C "$case_dir/wt" rev-parse HEAD)
+    cat > "$case_dir/fakebin/gh" <<SH
+#!/usr/bin/env bash
+case " \$* " in
+  *" pr view "*"state,headRefOid,url"*) printf '%s\t%s\t%s\n' '$state' '$wt_head' 'https://github.com/example/repo/pull/7' ; exit 0 ;;
+esac
+echo "error: pull request not found" >&2
+exit 1
+SH
+    chmod +x "$case_dir/fakebin/gh"
+    printf '# Going live\n' > "$case_dir/runbook.md"
+    printf -- '- project [no-mistakes go-live=%s] - a runbook project (added 2026-01-01)\n' \
+      "$case_dir/runbook.md" > "$case_dir/data/projects.md"
+
+    set +e
+    run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr"
+    rc=$?
+    set -e
+    if [ "$state" = CLOSED ]; then
+      expect_code 0 "$rc" "go-live-pr-closed: a pull request closed without merging owes no go-live: $(cat "$case_dir/stderr")"
+      ! grep -q "is not live" "$case_dir/stderr" || fail "go-live-pr-closed: cleanup asked for a go-live of work that never landed"
+      assert_absent "$case_dir/state/task-x1.meta" "go-live-pr-closed: cleanup kept the record of unlanded, pushed work"
+    else
+      expect_code 1 "$rc" "go-live-pr-merged: a merged pull request's work must wait for its go-live"
+      assert_grep "is not live at ${wt_head:0:12}" "$case_dir/stderr" "go-live-pr-merged: the refusal names the commit"
+      assert_present "$case_dir/state/task-x1.meta" "go-live-pr-merged: the refusal keeps the task record"
+    fi
+  done
+
+  case_dir=$(make_case go-live-base-branch)
+  write_meta "$case_dir" local-only ship
+  printf 'base_branch=feature/hub\n' >> "$case_dir/state/task-x1.meta"
+  git -C "$case_dir/project" branch feature/hub main
+  wt_commit "$case_dir" "work on the base"
+  wt_head=$(git -C "$case_dir/wt" rev-parse HEAD)
+  git -C "$case_dir/project" update-ref refs/heads/feature/hub "$wt_head"
+  printf '# Going live\n' > "$case_dir/runbook.md"
+  printf -- '- project [local-only +yolo go-live=%s] - a runbook project (added 2026-01-01)\n' \
+    "$case_dir/runbook.md" > "$case_dir/data/projects.md"
+  set +e
+  run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 0 "$rc" "go-live-base-branch: work landed on a base branch that is not the landing branch owes no go-live yet: $(cat "$case_dir/stderr")"
+  assert_absent "$case_dir/state/task-x1.meta" "go-live-base-branch: cleanup kept the record of work landed on its base branch"
+  pass "the go-live wait holds only work proved landed on the branch that goes live"
+}
+
 # A local-only task that recorded a base branch is judged landed against that
 # local branch - the one bin/fm-merge-local.sh fast-forwarded - never against
 # the default branch the clone's origin/HEAD record names, and a recorded base
@@ -7468,6 +7529,7 @@ test_teardown_manual_backend_leaves_the_backlog_to_the_operator
 test_local_only_truly_unpushed_refuses
 test_local_only_merged_to_local_main_allows
 test_landed_but_not_live_waits_for_go_live
+test_go_live_wait_holds_only_landed_work
 test_local_only_landed_check_uses_recorded_base_branch
 test_teardown_leaves_the_merge_cleanup_request_to_its_cleanup
 test_landed_on_other_origin_branch_with_stale_refs_allows

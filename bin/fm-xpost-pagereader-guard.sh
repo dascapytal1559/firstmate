@@ -22,6 +22,8 @@
 # Log. Each refusal appends one tab-separated line - UTC time, tool name, the
 # refused link, the session's cwd - to data/xpost-pagereader-guard.log under the
 # firstmate home: FM_HOME when set, else the folder above this script's bin/.
+# Each field has every control byte (tab, line break, escape and the rest)
+# turned into a space and is cut to its first 512 characters.
 # A line in that log means a session still reached for a page reader on an X
 # post; the weekly review reads it as the alarm. A log that cannot be written
 # never stops the refusal.
@@ -82,9 +84,11 @@ x_post_id() {  # <link, with or without http(s)://>
   printf '%s' "${tail%%[!0-9]*}"
 }
 
-# One log field: tabs and line breaks become spaces.
+# One log field: control bytes become spaces, cut to 512 characters.
 field() {  # <text>
-  printf '%s' "$1" | tr '\t\n\r' '   '
+  local v
+  v=$(printf '%s' "$1" | LC_ALL=C tr '\001-\037\177' ' ')
+  printf '%s' "${v:0:512}"
 }
 
 refuse() {  # <tool> <link> <id>

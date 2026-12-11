@@ -10,7 +10,8 @@
 #   2. `check` reports each (item, date) pair once, reports a re-dated item
 #      again, and forgets a pair whose row no longer qualifies.
 #   3. A configured start (config/backlog-due-start) runs once, as firstmate's
-#      own detached job given the item id and date, and the line names the job.
+#      own detached job given the item id and date, and the line names the job,
+#      even when checks overlap.
 #   4. An unreadable backlog is reported once per distinct error; an empty one
 #      is an ordinary read.
 #   5. `arm` binds a shim the watcher trusts, refuses a malformed start file,
@@ -122,6 +123,26 @@ test_configured_start_runs_once_as_a_firstmate_job() {
   pass "a configured start runs once as firstmate's own job with the item id and date"
 }
 
+test_overlapping_checks_start_one_job() {
+  local h i n
+  h=$(new_home overlap \
+    '- [ ] weekly - Weekly review (kind: scout) (since 2026-11-01) (hold: weekly) (hold-kind: future) (hold-until: 2026-11-15)')
+  printf 'weekly true\n' > "$h/config/backlog-due-start"
+  # A slow disk: each scratch file takes a moment, so a check that has read
+  # the record is still writing it when the next one reads.
+  mkdir -p "$h/slowbin"
+  printf '#!/usr/bin/env bash\nsleep 0.5\nexec %q "$@"\n' "$(command -v mktemp)" > "$h/slowbin/mktemp"
+  chmod +x "$h/slowbin/mktemp"
+  for i in 1 2 3 4; do
+    PATH="$h/slowbin:$PATH" run_due "$h" check --today 2026-11-15 > "$h/out.$i" 2>&1 &
+  done
+  wait
+  n=$(cat "$h"/out.* | grep -c "started weekly's job")
+  [ "$n" = 1 ] || fail "overlapping checks started the job $n times: $(cat "$h"/out.*)"
+  [ -d "$h/state/firstmate-jobs/1" ] && [ ! -d "$h/state/firstmate-jobs/2" ] || fail "overlapping checks did not leave exactly one job"
+  pass "checks that overlap start a configured job once"
+}
+
 test_unreadable_backlog_reported_once() {
   local h out
   h=$(new_home broken '- [ ] gate - Gate (kind: task) (since 2026-11-01) (hold: wait) (hold-kind: future) (hold-until: 2026-11-10)')
@@ -168,5 +189,6 @@ fm_test_run \
   test_list_names_only_overdue_unstarted_rows \
   test_check_reports_each_pair_once \
   test_configured_start_runs_once_as_a_firstmate_job \
+  test_overlapping_checks_start_one_job \
   test_unreadable_backlog_reported_once \
   test_arm_binds_and_disarm_retires

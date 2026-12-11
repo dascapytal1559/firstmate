@@ -604,9 +604,11 @@ exit 0'
   pass 'a project naming its upstream fetches it before every push, so the guard passes over upstream authors'"'"' commits'
 }
 
-# The 2-4 Dec nights: the line was moved by hand and its push never ran.
+# The 2-4 Dec nights: the line was moved by hand and its push never ran. No
+# review covers such a commit, so push refuses it ("Nothing reaches the cloud
+# unreviewed"); setting the line back to its recorded commit settles it.
 test_a_line_moved_by_hand_is_caught_in_the_morning() {
-  local f out
+  local f out rc=0
   make_case by-hand
   f=$(work a.txt 'reviewed')
   git -C "$COPY" fetch -q "$WT" HEAD
@@ -614,16 +616,30 @@ test_a_line_moved_by_hand_is_caught_in_the_morning() {
   out=$(rl status proj)
   assert_contains "$out" "NOT PUBLISHED: reviewed is 1 commit(s) ahead of origin/main; no landing or push of $(short_sha "$f") is recorded" 'status did not show the unrecorded move'
   [ ! -e "$(morning)" ] || fail 'status wrote to the morning report'
+  out=$(rl push proj 2>&1) || rc=$?
+  expect_code 1 "$rc" 'a push of a line nothing recorded'
+  assert_contains "$out" "no landing or push of $(short_sha "$f") is recorded, so the line was moved outside this script and no review covers it; nothing pushed. Settle how it moved; nothing records nightly-reviewed at all" 'the refusal did not say why'
+  [ "$(cloud)" = "$BASE" ] || fail 'a line moved by hand was pushed'
+  assert_absent "$HOME_DIR/data/reviewed-line.log" 'a refused push wrote a record line'
+  git -C "$COPY" branch -D -q nightly-reviewed
+  rl init proj >/dev/null 2>&1 || fail 'init failed'
+  git -C "$COPY" update-ref refs/heads/nightly-reviewed "$f"
   out=$(rl report 2>&1) || fail "the report failed: $out"
   assert_contains "$out" 'proj: NOT PUBLISHED' 'the report did not print the unpublished line'
-  assert_grep "- **proj not published:** the reviewed line is 1 commit(s) ahead of origin/main; no landing or push of $(short_sha "$f") is recorded, so the line was moved outside this script and never pushed" "$(morning)"
-  out=$(rl push proj 2>&1) || fail "the push failed: $out"
+  assert_grep "- **proj not published:** the reviewed line is 1 commit(s) ahead of origin/main; no landing or push of $(short_sha "$f") is recorded, so the line was moved outside this script and never pushed. Push refuses it. Settle how it moved and set nightly-reviewed back to its last recorded commit $(short_sha "$BASE")." "$(morning)" 'the morning line did not name the recorded commit to go back to'
+  assert_no_grep 'bin/fm-reviewed-line.sh push proj' "$(morning)" 'the morning line advised pushing a line moved by hand'
+  rc=0
+  out=$(rl push proj 2>&1) || rc=$?
+  expect_code 1 "$rc" 'a push of a line moved by hand past its init'
+  [ "$(cloud)" = "$BASE" ] || fail 'a line moved by hand past its init was pushed'
+  assert_no_grep 'event=push' "$HOME_DIR/data/reviewed-line.log" 'a refused push wrote a record line'
+  git -C "$COPY" update-ref refs/heads/nightly-reviewed "$BASE"
   out=$(rl report 2>&1) || fail "the report failed: $out"
   [ -z "$out" ] || fail "the report printed a published line: $out"
   [ "$(grep -c 'published after all' "$(morning)")" = 1 ] || fail 'the morning report did not say the line was published after all, once'
   rm -f "$HOME_DIR/config/reviewed-line"
   out=$(rl report 2>&1) || fail "the report failed with no projects configured: $out"
-  pass 'a line moved outside the script and never pushed is named by status and by the morning report'"'"'s check'
+  pass 'a line moved outside the script is named by status and the morning report, and push refuses it until it is back at a recorded commit'
 }
 
 test_init_and_status_without_a_line() {

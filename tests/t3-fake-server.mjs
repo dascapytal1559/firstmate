@@ -187,7 +187,8 @@
 //   archiveKeepsRun (archive never ends the run), interruptStuck or
 //   waitTimesOut (an interrupt never ends the run), queueAfterInterrupt
 //   (text a queued run starts with once an interrupt lands), failTools
-//   ({name: {code, message}}), dropTools ({name: count}: close the connection
+//   ({name: {code, message}}), failActivityRead ({code, message}: refuse
+//   every t3_thread_read of the activity view), dropTools ({name: count}: close the connection
 //   without a reply or effect that many times), dropReplyTools ({name:
 //   count}: apply the call, then close without a reply), emptyReplyTools
 //   ({name: count}: answer 200 with an empty event stream and no effect, as a
@@ -731,6 +732,7 @@ async function callTool(w, name, a) {
     }
     case "t3_thread_read": {
       if (!t) return [notFound(a.threadId), false];
+      if (a.view === "activity" && w.failActivityRead) return [err(w.failActivityRead.code, w.failActivityRead.message), false];
       if ((a.limit ?? 0) > 100) return [err("invalid_request", "limit must be <= 100"), false];
       // T3 pages forward from afterPosition (exclusive), oldest first.
       const shown = (it) => a.view !== "messages" || ["user_message", "assistant_message", "proposed_plan"].includes(it.type);
