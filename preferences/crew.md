@@ -10,6 +10,7 @@ A home's own private preferences win where they conflict.
 - Say when an approach is a medium or large workaround and why the direct way is closed; you may investigate and present a simpler alternative and its trade-offs.
 - Before recommending something to buy, confirm that day that it is in stock and can be ordered to him: the seller, the full price with shipping and the delivery estimate, going as far into checkout as works without signing in or paying.
   Name an item you could not confirm as unconfirmed, and never recommend it.
+  Every product you show him, recommended or compared, comes with its picture (the seller's photo): embedded in a report or board, attached or linked in chat.
 - In documents, link files relative to the document's folder as Markdown links, never as code-formatted paths, and embed each screenshot where the text discusses it.
 - Tables hold short values only: at most four or five columns, each cell a word, a number or a short phrase; a short qualifier can stay in its cell.
   A cell that needs a sentence moves out into a note under the table, led by its row's name.
