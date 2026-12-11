@@ -24,12 +24,6 @@ How to carry out what `crew.md` asks of a worker; the principles stay in `crew.m
   For a drag to exact coordinates, dispatch pointer events with `chrome-devtools-axi eval` rather than repeating an element drag.
 - Set `CHROME_DEVTOOLS_AXI_SESSION=<your task id>` on every chrome-devtools-axi call and stop that session when you finish; never run Browser Use's CLI without pinning `BU_CDP_URL`.
 
-## Reading X posts
-
-- X post pages refuse page readers (HTTP 402), so never give one to a web fetcher.
-  Read a post with `curl -s https://api.fxtwitter.com/status/<id>` (`curl -sI` a t.co link first); a thread and first replies with its `/2/conversation/<id>` endpoint; 404 means gone.
-- Downloading an X post's media is fine by curl of the URLs fxtwitter gives or `yt-dlp --ignore-config`, never with a sign-in or cookies; if a post needs a sign-in, report needs-decision.
-
 ## Compatibility
 
 - Readers we own that you cannot change from your copy go under "Readers to change" in your report; they are not a needs-decision.
