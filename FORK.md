@@ -908,3 +908,24 @@ A stopped push reaching the morning report, and the upstream fetch before it, fo
 Details: [Reviewed line](docs/configuration.md#reviewed-line-configreviewed-line) and [`fm-reviewed-line.sh`](bin/fm-reviewed-line.sh).
 
 Upstream: none.
+
+### The captain's signed-in Chrome
+
+A worker reaches a one-off page the captain is signed in to through his own Chrome, with no Allow dialog, no new window and nothing taking over the screen, and leaves nothing behind in his browser.
+Chrome's own remote-debugging route asks him to click Allow on every connection, so an unattended try leaves a dialog on his screen; on 10 December four were left there.
+The Playwright Extension connects with a token instead, and on 11 December a trial reached his signed-in GitHub settings in background tabs in about 0.2 s; it also left the worker's tabs open, made one "Invalid token" tab per failed try, and let the token reach Chrome's history and, for a moment, the process list.
+[`fm-signed-in-browser.sh`](bin/fm-signed-in-browser.sh) is the one way in, and fixes what the wrapper can:
+
+- **The token is checked first.** A malformed, missing or exposed token file is refused before anything connects, and the token reaches only the server's environment, scrubbed from every log and result.
+- **One connect attempt.** A failed or lost connection ends the session with no retry, so a wrong token costs at most one tab.
+- **Its pages close.** Every page a session opened is closed when it stops, idles or is interrupted; a step that fails leaves the session, and its list of pages, in place.
+- **It stops at a sign-in.** A sign-in, code or "was this you?" page ends the session before anything can be typed into it.
+- **An opening date.** An optional `config/signed-in-browser-opens` date holds the route closed until then.
+
+Every ship and scout brief's browser rule names it and keeps chrome-devtools-axi's auto-connect off his Chrome; routine signed-in sites keep their own browsers.
+The package itself still puts the token in its connect page's address, which Chrome keeps in its history; only an upstream change can remove that.
+Upstream sends workers to chrome-devtools-axi for every page and has no route into a captain's signed-in browser.
+Approved by the captain on 2026-12-11 ("ok", to adopting it behind a small FirstMate wrapper).
+Details: [`fm-signed-in-browser.sh`](bin/fm-signed-in-browser.sh).
+
+Upstream: none.

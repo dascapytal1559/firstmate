@@ -1,0 +1,8 @@
+{
+  "name": "fm-signed-in-browser",
+  "private": true,
+  "description": "The Playwright MCP server bin/fm-signed-in-browser.sh drives in the captain's signed-in Chrome through the Playwright Extension; installed at first use with npm ci --ignore-scripts.",
+  "dependencies": {
+    "@playwright/mcp": "0.0.86"
+  }
+}

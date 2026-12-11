@@ -516,6 +516,10 @@ INBOX_DIR=$(shell_quote "$STATE/$ID.inbox")
 # the follow reports the job still running, declares the wait and ends its turn.
 JOB_START="FM_HOME=$(shell_quote "$FM_HOME") $(shell_quote "$FM_ROOT/bin/fm-job.sh") start $(shell_quote "$ID") -- <command> [args...]"
 JOB_FOLLOW="FM_HOME=$(shell_quote "$FM_HOME") $(shell_quote "$FM_ROOT/bin/fm-job.sh") follow $(shell_quote "$ID") <n>"
+# The captain's signed-in Chrome has one way in, bin/fm-signed-in-browser.sh,
+# which owns its safety contract; the browser rule line names it so the
+# chrome-devtools-axi default never reaches a signed-in page.
+SIGNED_IN_BROWSER_RULE="A page that needs the captain's signed-in Chrome goes only through \`FM_HOME=$(shell_quote "$FM_HOME") $(shell_quote "$FM_ROOT/bin/fm-signed-in-browser.sh") start $(shell_quote "$ID")\` (\`--help\` lists its other commands; \`stop\` it when you finish); never point chrome-devtools-axi's auto-connect, or anything else that asks for remote debugging, at that Chrome."
 CREWMATE_PAUSE_INSTRUCTIONS+="   Run any command you expect to take more than a few minutes, such as a broad test sweep or a long build, as a detached job rather than in the foreground or a background shell: \`$JOB_START\` (the command runs with no shell, so wrap shell syntax in \`bash -c '...'\`; when it may outlast the default timeout that \`--help\` names, give it as \`start $(shell_quote "$ID") --timeout <secs> -- <command> [args...]\`, after the task and before \`--\`).
    It runs in your working copy outside your session's process tree, so an app restart does not stop it, and it prints the job number and log path.
    Then follow it in the foreground with \`$JOB_FOLLOW\`, which streams its output until it ends, prints its outcome, exit code, and log path, and exits with its exit code; no \`$PAUSED_VERB\` line is needed while you follow, and stopping the follow never stops the job.
@@ -819,6 +823,7 @@ The report is the only thing that survives, so anything worth keeping must be in
 1. Never push to any remote and never open a PR.
 2. Stay inside this worktree; outside it, write only the report and status file below, except for the task's empty-inventory attestation through \`fm-captain-hold.sh complete --none\`, exactly as specified under Definition of done.
 3. Use gh-axi for GitHub operations and chrome-devtools-axi for browser operations.
+   $SIGNED_IN_BROWSER_RULE
 4. Report status by appending one line:
    \`$STATUS_APPEND\`
    States: working, needs-decision, blocked, $PAUSED_VERB, done, failed.
@@ -903,6 +908,7 @@ $RULE1
    Outside the worktree, write only that task material and the status and steering-inbox records authorized below.
    Leave the worktree clean before reporting done.
 3. $FORGE_RULE_LINE
+   $SIGNED_IN_BROWSER_RULE
 4. Report status by appending one line:
    \`$STATUS_APPEND\`
    States: working, needs-decision, blocked, $PAUSED_VERB, done, failed.

@@ -2004,6 +2004,27 @@ test_worker_role_scope
 # Rule 2 governs file edits rather than pool administration, so every crewmate
 # scaffold must prohibit the administrative act itself. The rule is emitted from
 # one shared string so the ship and scout copies cannot drift apart.
+# Every ship and scout brief's browser rule names the one way into the
+# captain's signed-in Chrome, with this home and task filled in, so the
+# chrome-devtools-axi default never reaches a signed-in page.
+test_browser_rule_names_the_signed_in_chrome_route() {
+  local home id brief args
+  home="$TMP_ROOT/signed-in-home"
+  mkdir -p "$home/data"
+  for args in "--mode local-only" "--mode direct-PR --forge forgejo" "--scout"; do
+    id="brief-signed-in-${args//[^a-z]/}"
+    # shellcheck disable=SC2086 # The flag set is meant to split.
+    FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" alpha $args >/dev/null 2>&1 \
+      || fail "fm-brief.sh $args exited non-zero"
+    brief="$home/data/$id/brief.md"
+    assert_grep "   A page that needs the captain's signed-in Chrome goes only through \`FM_HOME='$home' '$ROOT/bin/fm-signed-in-browser.sh' start '$id'\`" "$brief" \
+      "the $args brief's browser rule does not name the signed-in Chrome route for this home and task"
+    assert_grep "never point chrome-devtools-axi's auto-connect, or anything else that asks for remote debugging, at that Chrome." "$brief" \
+      "the $args brief does not keep chrome-devtools-axi off the signed-in Chrome"
+  done
+  pass "every ship and scout brief's browser rule names the one way into the signed-in Chrome"
+}
+
 test_crewmate_scaffolds_forbid_pool_administration() {
   local home id brief mode ship_rule scout_rule
   home="$TMP_ROOT/pool-admin-home"
@@ -2120,6 +2141,7 @@ test_branch_prefix_is_refused_where_it_does_not_apply
 test_branch_prefix_value_is_validated
 test_branch_prefix_command_is_shell_safe
 test_crewmate_scaffolds_forbid_pool_administration
+test_browser_rule_names_the_signed_in_chrome_route
 test_crewmate_scaffolds_open_with_status_then_work
 test_status_first_opening_is_off_by_default
 test_repository_positional_is_scout_optional_and_ship_required

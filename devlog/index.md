@@ -3916,3 +3916,36 @@ The choices made:
 - Replies recorded before the change are read as they are, and the receipts format is marked as a new version because each note now carries a list of replies instead of one.
 
 The evidence: the inbox suite now records three follow-ups across two notes, one on an acknowledged note, reads them in order past a cursor and one step at a time, and replays a retried reply without recording it twice.
+
+## 140. Workers reach his signed-in Chrome through one safe door (11 December 2026)
+
+![One session in his signed-in Chrome: token check, one connect, the worker's pages, and every way out closing those pages](media/signed-in-chrome-session.svg)
+
+A trial on 11 December connected a worker to his own signed-in Chrome through the Playwright Extension in about 0.2 seconds, with no Allow dialog, no new window and no screen takeover, and it stopped correctly at a sign-in page.
+It also found four problems: the worker's tabs stayed open after it finished, every failed connection left an "Invalid token" tab (a malformed token left about nine), Chrome's history kept the token, and the token showed for a moment in the process list.
+FirstMate asked whether to adopt it as the standard route for one-off signed-in pages behind a small wrapper, and rewrite the browser rules in one go.
+His answer:
+
+> ok
+>
+> — 11 December 2026
+
+What was built:
+
+- `bin/fm-signed-in-browser.sh` is the one way a worker drives his Chrome: `start <task>`, then `call <task> <tool> '<json>'` for each Playwright step, then `stop <task>`.
+  A small holder process keeps the session open between calls, so a session makes one connection however many steps it takes.
+- The token file is checked before anything starts (one line, no `=`, no spaces, readable by him alone), and its value goes only into the server's environment; every line the server writes and every result is scrubbed of it.
+- A failed connect ends the session at once, and so does a connection lost later, because the server's next step would open a fresh connect page.
+- Every page the session opened is closed when it stops, sits idle for ten minutes, or is interrupted; a step that fails leaves the session and its pages in place for the next step or the stop.
+- A page whose address, title or content reads as a sign-in, a code or "was this you?" ends the session after closing its pages, so nothing is ever typed into one.
+- Every ship and scout brief's browser rule now names the command and keeps chrome-devtools-axi's auto-connect, the route that left Allow dialogs on his screen, away from his Chrome.
+
+The choices made:
+
+- A command line rather than a tool server loaded into the worker's session, because a worker meets a signed-in page mid-task, and a session cannot load a new tool server without restarting.
+- `browser_close` and the raw-code tool are refused: the first only detaches in this mode and leaves the tabs open, and raw code would get around the sign-in stop and the page tracking.
+- The Codex-only browser trial holds his Chrome until 17 December. Rather than add a dated line that every worker would have to remember, the wrapper refuses to start before the date in a private config file, so the trial's end moves in one place.
+- The package itself still puts the token in its connect page's address, so Chrome's history and its brief launch command still carry it; the wrapper cannot change that, and an upstream request is the way to remove it.
+
+The evidence is the new suite, run against a stand-in server with no Chrome involved: a malformed, exposed or missing token never starts the server; a failed connect makes exactly one call; stop, idle and each of SIGTERM, SIGINT and SIGHUP leave no page open; a lost connection makes no further call; sign-in, code and "was this you?" pages end the session before any typing reaches it; and the token appears on no command line, in no log and in no output.
+The real pinned package started under the wrapper's exact flags and listed its tools without connecting; the first live run in his Chrome waits until the trial ends.

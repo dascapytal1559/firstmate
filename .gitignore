@@ -18,3 +18,4 @@ config/
 .tools/
 # The co-working editor's build-only packages (bin/fm-doc-build.sh).
 /bin/doc-cowork/node_modules/
+/bin/signed-in-browser/node_modules/

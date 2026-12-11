@@ -65,6 +65,7 @@ Outside T3 Code:
 - [Rule changes checked on the way in](FORK.md#rule-changes-checked-on-the-way-in): a change to one of the captain's rule files is refused until the rules runbook is loaded, for FirstMate and its Claude workers alike.
 - [Switch-ons land with the work](FORK.md#switch-ons-land-with-the-work): every ready report names the rule-file changes its worker proposed, and the work lands only once each one is applied.
 - [The reviewed line](FORK.md#the-reviewed-line): work lands at once and reaches the cloud only through a reviewed line that one script moves to the exact commit a review read in full, joins to main by a merge, and publishes.
+- [The captain's signed-in Chrome](FORK.md#the-captains-signed-in-chrome): a worker reaches a one-off signed-in page in the captain's own Chrome with no dialog, through one wrapper that checks the token, connects once, closes its pages and stops at a sign-in.
 
 Details and pictures: [FORK.md](FORK.md). The rest of this README is upstream's.
 
