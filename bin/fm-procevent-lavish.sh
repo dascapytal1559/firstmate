@@ -2,7 +2,7 @@
 # Lavish adapter for the generic process-to-event runner.
 #
 # Usage:
-#   fm-procevent-lavish.sh arm <artifact.html> [--for <task-id> [--through <sequence>]] [--agent-reply-file <path>]
+#   fm-procevent-lavish.sh arm <artifact.html> [--for <task-id> [--through <sequence>] [--preview <port>]] [--agent-reply-file <path>]
 #   fm-procevent-lavish.sh reply <artifact.html> --for <task-id> (--agent-reply <text> | --agent-reply-file <path>)
 #   fm-procevent-lavish.sh live-steer
 #   fm-procevent-lavish.sh classify <result-file>
@@ -23,6 +23,12 @@
 #            including <sequence>, so a round captured while the worker was
 #            busy stays open for it. Without --through every open round is
 #            acknowledged, the compatible form.
+# arm --preview <port>
+#            Record the TCP port of the server a worker runs to show the board's
+#            work, so bin/fm-fleet-idle.sh does not read it as running work. A
+#            restart on the same port needs nothing; a re-arm with --preview
+#            records a new one. docs/configuration.md "Crew-hosted Lavish review
+#            boards" owns the record.
 # reply      Post a worker's interim reply - the prompt "got it" - to a board
 #            that <task-id> holds, without acknowledging any round. It needs
 #            the synchronous `lavish-axi reply` and refuses on older releases.
@@ -296,6 +302,11 @@ cmd_arm() {
         through=$2
         shift 2
         ;;
+      --preview)
+        [ "$#" -ge 2 ] || usage
+        bound+=(--preview "$2")
+        shift 2
+        ;;
       --agent-reply-file)
         [ "$#" -ge 2 ] || usage
         reply_file=$2
@@ -311,9 +322,9 @@ cmd_arm() {
   done
   [ -n "$artifact" ] || usage
   [ -z "$reply_file" ] || [ -n "$task" ] || usage
-  [ -z "$through" ] || [ -n "$task" ] || usage
   case "$through" in *[!0-9]*) die "--through takes a round sequence number: $through" ;; esac
-  [ -z "$through" ] || bound=(--through "$through")
+  [ -z "$through" ] || bound+=(--through "$through")
+  [ "${#bound[@]}" -eq 0 ] || [ -n "$task" ] || usage
   command -v lavish-axi >/dev/null 2>&1 || die "lavish-axi is not installed"
   poll_retry_delay >/dev/null
   id=$(cmd_source_id "$artifact") || exit 1

@@ -113,6 +113,12 @@ send_and_end() {  # <round> <message>
 inbox() { printf '%s/state/%s.inbox\n' "$HOME_DIR" "$1"; }
 handled_marker() { printf '%s/state/procevent-inbox/%s.%s.handled\n' "$HOME_DIR" "$SRC" "$1"; }
 result_file() { printf '%s/state/procevent-inbox/%s.%s.result\n' "$HOME_DIR" "$SRC" "$1"; }
+# The port a board's preview server is recorded under, as a reader gets it.
+preview_port() {
+  # shellcheck source=bin/fm-procevent-lib.sh
+  ( . "$ROOT/bin/fm-procevent-lib.sh"; fm_procevent_task_sources "$HOME_DIR/state" ) \
+    | awk -F '\t' -v id="$SRC" '$2 == id { print $4 }'
+}
 board_state() { pe list | awk -v id="$SRC" '$1 == id { print $3; exit }'; }
 
 # --- the board keeps listening through a round and delivers each Send -------
@@ -270,6 +276,47 @@ pe handled "$SRC" 1 >/dev/null || fail "acknowledging the open round failed"
 concl=$(pe handled "$SRC" 2) || fail "acknowledging the worker's close failed"
 assert_contains "$concl" "retired: $SRC" "acknowledging the worker's close did not retire the board"
 pass "a worker that ends its board with an earlier round open is told to acknowledge both"
+
+# --- the board's preview server is recorded until the board is retired -------
+new_board preview 0.1.96 worker-p
+for bad in 0 65536 080 http "" 99999999999999999999; do
+  if lv arm "$ART" --for worker-p --preview "$bad" >/dev/null 2>&1; then
+    fail "arm accepted '$bad' as a preview port"
+  fi
+done
+[ -z "$(board_state)" ] || fail "a refused preview port left the board registered"
+lv arm "$ART" --for worker-p --preview 4310 >/dev/null || fail "arming with a preview server failed"
+[ "$(preview_port)" = 4310 ] || fail "arm did not record the preview server: $(preview_port)"
+wait_polls 1 || fail "the preview board never listened"
+feedback 1 "bolder"
+wait_file "$(inbox worker-p)/001.msg" || fail "round 1 of the preview board was not delivered"
+wait_polls 2 || fail "the preview board did not keep listening"
+[ "$(preview_port)" = 4310 ] || fail "a round dropped the preview record: $(preview_port)"
+lv arm "$ART" --for worker-p --through 1 >/dev/null || fail "re-arming the preview board failed"
+[ "$(preview_port)" = 4310 ] || fail "a re-arm without --preview dropped the record: $(preview_port)"
+feedback 2 "greener"
+wait_file "$(inbox worker-p)/002.msg" || fail "round 2 of the preview board was not delivered"
+wait_polls 3 || fail "the preview board did not keep listening after round 2"
+lv arm "$ART" --for worker-p --preview 4311 --through 2 >/dev/null || fail "re-arming with a new preview port failed"
+[ "$(preview_port)" = 4311 ] || fail "a re-arm beside a live listener did not record the new port: $(preview_port)"
+pass "arming records the board's preview port, and a live-steer re-arm keeps or replaces it"
+
+rearm_preview_board() { lv arm "$ART" --for worker-p "$@" >/dev/null || fail "arming the preview board again failed"; }
+lv retire "$ART" >/dev/null || fail "retiring the preview board failed"
+rearm_preview_board
+[ -z "$(preview_port)" ] || fail "a retired board left its preview record behind: $(preview_port)"
+wait_polls 4 || fail "the preview board armed afresh never listened"
+lv retire "$ART" >/dev/null || fail "retiring the preview board again failed"
+rearm_preview_board --preview 4312
+wait_polls 5 || fail "the preview board never listened again"
+session_end 5 user
+wait_file "$(inbox worker-p)/003.msg" || fail "the captain's end did not reach the worker"
+[ "$(preview_port)" = 4312 ] || fail "the preview record went before the board was concluded"
+pe handled "$SRC" 3 >/dev/null || fail "concluding the preview board failed"
+[ -z "$(board_state)" ] || fail "the concluded preview board stayed registered"
+[ -z "$(find "$HOME_DIR/state/procevent" -name "$SRC.preview")" ] || fail "concluding the board left its preview record behind"
+rm -f "$LS_ROOT/ended"
+pass "the preview record goes when the board is retired or concluded"
 
 # --- a listener that dies mid-round is restarted by reconcile ----------------
 new_board restart 0.1.96 worker-b

@@ -3651,7 +3651,7 @@ snapshot_firstmate_home_process_events() {
     echo "REFUSED: cannot stage recoverable process-event state for $label $home" >&2
     return 1
   }
-  for path in "$home/state/procevent"/*.source; do
+  for path in "$home/state/procevent"/*.source "$home/state/procevent"/*.preview; do
     [ -e "$path" ] || continue
     if [ ! -f "$path" ] || [ -L "$path" ] || ! cp -p -- "$path" "$backup/"; then
       rm -rf -- "$backup"
@@ -3678,7 +3678,7 @@ restore_firstmate_home_process_events() {
     echo "error: process-event restoration failed for $label $home; recover registrations from $backup" >&2
     return "$TEARDOWN_PROCEVENT_RESTORE_FAILED"
   }
-  for source in "$backup"/*.source; do
+  for source in "$backup"/*.source "$backup"/*.preview; do
     [ -e "$source" ] || continue
     [ -f "$source" ] && [ ! -L "$source" ] || {
       echo "error: process-event restoration failed for $label $home; recover registrations from $backup" >&2

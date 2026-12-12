@@ -189,9 +189,9 @@
 # when a pass ran). finish, which
 # bin/fm-teardown.sh runs at cleanup for a task this script sized, appends the
 # actual: duration since the start, the transcripts' tokens, weight and busy
-# minutes and the reading then of the account it runs on (the one a sized
-# move picked once its usage-limit record says the move happened, else the one
-# its start picked), and whether a usage limit cut the task off
+# minutes and the reading then of the account it runs on (the one its
+# usage-limit record's moved_to names, else the one its start picked), and
+# whether a usage limit cut the task off
 # (state/<id>.usage-limit). due prints one `check:` line per queued start
 # whose time has come and retires its entry, and the retry check once no
 # entry is left. report summarises estimate against actual per class,
@@ -1433,10 +1433,7 @@ cmd_finish() {
   started=$(printf '%s' "$start_rec" | jq -r '.ts')
   backend=$(printf '%s' "$start_rec" | jq -r '.backend')
   moved=$(meta_get "$STATE/$task.usage-limit" moved_to)
-  account=$(printf '%s' "$start_rec" | jq -r '.account // empty')
-  if [ -n "$moved" ] && jq -e --arg t "$task" --arg m "$moved" 'select(.event == "move" and .task == $t and .account == $m)' "$RECORDS" >/dev/null 2>&1; then
-    account=$moved
-  fi
+  account=${moved:-$(printf '%s' "$start_rec" | jq -r '.account // empty')}
   wt=$(meta_get "$meta" worktree)
   ended=$(now)
   root=

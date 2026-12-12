@@ -3845,6 +3845,14 @@ The registration persists as one task-owned source record, while each captured n
 Re-arm with `--through <round>` acknowledges the open rounds up to that sequence and leaves any later one open, so a round the captain sent while the worker was busy is never acknowledged unread; without `--through` it acknowledges every open round.
 The board is armed once while no record exists, and a further arm by the same owner is refused unless an unacknowledged nonterminal round within its bound is waiting, so an open round is never replaced before its owner acknowledges it.
 
+**Record the board's preview server**
+
+A worker that runs its own server to show the captain the work adds `--preview <port>` when it arms or re-arms the board, which records that TCP port in `state/procevent/<source-id>.preview`.
+`bin/fm-fleet-idle.sh` reads the record to leave the server out of the worker's running work, whatever process listens on that port and whether or not the board's listener is alive; every other listener of that worker, such as a test run, still counts, and so does a preview server that was never recorded.
+The record names the port, not the process, so a server restarted on the same port needs nothing more, and a re-arm without `--preview` keeps it.
+A server that moves to another port counts as work until a re-arm records the new one.
+The record goes when the board is retired.
+
 **Keep listening between rounds**
 
 With a Lavish that posts replies synchronously (`bin/fm-bootstrap.sh lavish-reply-compatible`), a worker-owned board keeps listening: once a nonterminal round's note is in the owner's steering inbox, the same runner polls again for the next Send instead of waiting for the owner's re-arm.

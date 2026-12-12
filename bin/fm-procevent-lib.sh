@@ -111,13 +111,22 @@ fm_procevent_runner_path() {
   printf '%s/%s.runner\n' "$(fm_procevent_registry_dir "$1")" "$2"
 }
 
-# fm_procevent_task_sources <state-root>: one "<task>\t<source-id>\t<runner>"
-# line per task-owned registration (a worker-owned board), where <runner> is
-# the recorded runner pid and so its listener's process group, or empty when no
-# runner is recorded. Read-only and lock-free: a reader that needs only "which
-# worker holds a board, and which group listens for it" takes no source lock.
+# fm_procevent_preview_path <state-root> <source-id>: where a worker-owned
+# board records the TCP port of its own preview server. It names the port, not
+# the process, so it still holds after the server is restarted.
+fm_procevent_preview_path() {
+  printf '%s/%s.preview\n' "$(fm_procevent_registry_dir "$1")" "$2"
+}
+
+# fm_procevent_task_sources <state-root>: one
+# "<task>\t<source-id>\t<runner>\t<preview-port>" line per task-owned
+# registration (a worker-owned board), where <runner> is the recorded runner pid
+# and so its listener's process group, and <preview-port> its recorded preview
+# server; either is empty when not recorded. Read-only and lock-free: a reader
+# that needs only "which worker holds a board, and which processes are the
+# board's" takes no source lock.
 fm_procevent_task_sources() {
-  local reg rec id task runner
+  local reg rec id task runner port
   reg=$(fm_procevent_registry_dir "$1")
   [ -d "$reg" ] || return 0
   for rec in "$reg"/*.source; do
@@ -128,7 +137,9 @@ fm_procevent_task_sources() {
     id=${rec##*/}; id=${id%.source}
     runner=$(head -1 "$(fm_procevent_runner_path "$1" "$id")" 2>/dev/null || true)
     case "$runner" in ''|*[!0-9]*) runner= ;; esac
-    printf '%s\t%s\t%s\n' "$task" "$id" "$runner"
+    port=$(head -1 "$(fm_procevent_preview_path "$1" "$id")" 2>/dev/null || true)
+    case "$port" in ''|*[!0-9]*) port= ;; esac
+    printf '%s\t%s\t%s\t%s\n' "$task" "$id" "$runner" "$port"
   done
 }
 

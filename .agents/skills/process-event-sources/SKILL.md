@@ -26,6 +26,7 @@ bin/fm-procevent-lavish.sh arm <artifact.html>
 
 A worker-owned board uses `bin/fm-procevent-lavish.sh arm <artifact.html> --for <task-id>` and re-arms with its reply and `--through <round>` after each nonterminal round; the existing handled marker is the acknowledgement, and with a Lavish that posts replies on its own the board keeps listening between rounds.
 Its unread rounds and notes reach firstmate only through the wake drain's BOARD FEEDBACK section, cleanup's refusal, and decision completion, which `bin/fm-procevent.sh task-board` feeds.
+A worker that runs its own preview server for the board adds `--preview <port>` to the arm, so the fleet-idle check does not read that server as running work.
 Arm it once, then re-arm only when a round is actually waiting: arming again with nothing to acknowledge is refused.
 A round's note carries the browser the captain typed it in, so T3 counts the work after it to that device ([where work comes from](../../../docs/t3code-backend.md#where-work-comes-from)).
 A terminal round is never re-armed: the board stays yours until you acknowledge it with `bin/fm-procevent.sh handled <source-id> <sequence>`, which retires it, and until then `retire` refuses the board too.

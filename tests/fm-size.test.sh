@@ -967,7 +967,21 @@ test_finish_reads_the_account_a_move_put_the_task_on() {
   SIZE_NOW=$((NOW + 1800)) run_tool finish --task fm-1 || fail "finish exits 0"
   [ "$(last_record | jq -c '[.event, .account, .usage.weight, .duration_minutes]')" = "[\"finish\",\"$CASE/a2\",4,30]" ] ||
     fail "after a move finish must read the account the task moved to: $(last_record)"
-  pass "finish reads the account a move put the task on, and a sized move that never happened leaves it where it was"
+  # A move to a named account (--instance) is never sized, so no move record.
+  wt="$CASE/wt-fm-2"
+  mkdir -p "$wt"
+  printf 'kind=ship\nworktree=%s\n' "$wt" > "$HOME_DIR/state/fm-2.meta"
+  pick fm-2 --account "$CASE/a1" >/dev/null
+  for n in 1 2; do
+    mkdir -p "$CASE/a$n/projects/$(printf '%s' "$wt" | sed 's/[^A-Za-z0-9]/-/g')"
+    cp "$CASE/a$n/projects/$(printf '%s' "$CASE/wt-fm-1" | sed 's/[^A-Za-z0-9]/-/g')/s.jsonl" \
+      "$CASE/a$n/projects/$(printf '%s' "$wt" | sed 's/[^A-Za-z0-9]/-/g')/s.jsonl"
+  done
+  printf 'instance=%s\nmoved_to=%s\n' "$CASE/a1" "$CASE/a2" > "$HOME_DIR/state/fm-2.usage-limit"
+  SIZE_NOW=$((NOW + 1800)) run_tool finish --task fm-2 || fail "finish exits 0"
+  [ "$(last_record | jq -c '[.event, .task, .account, .usage.weight]')" = "[\"finish\",\"fm-2\",\"$CASE/a2\",4]" ] ||
+    fail "after a move to a named account finish must read that account: $(last_record)"
+  pass "finish reads the account a move put the task on, sized or named, and a sized move that never happened leaves it where it was"
 }
 
 test_finish_report_and_refit() {
@@ -981,7 +995,7 @@ test_finish_report_and_refit() {
   mkdir -p "$wt"
   printf 'kind=ship\nworktree=%s\n' "$wt" > "$HOME_DIR/state/fin-1.meta"
   printf 'window=five_hour\nmoved_to=%s\n' "$CASE/a2" > "$HOME_DIR/state/fin-1.usage-limit"
-  dir="$CASE/a1/projects/$(printf '%s' "$wt" | sed 's/[^A-Za-z0-9]/-/g')"
+  dir="$CASE/a2/projects/$(printf '%s' "$wt" | sed 's/[^A-Za-z0-9]/-/g')"
   mkdir -p "$dir"
   {
     jq -nc --arg ts "$(jq -nr "$((NOW + 60)) | todate")" '{type: "assistant", requestId: "a", timestamp: $ts,

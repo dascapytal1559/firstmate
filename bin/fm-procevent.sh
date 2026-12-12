@@ -5,7 +5,7 @@
 #
 # Usage:
 #   fm-procevent.sh register <adapter> <source-id> -- <argv>...
-#   fm-procevent.sh register-task <adapter> <source-id> <task-id> [--through <sequence>] -- <argv>...
+#   fm-procevent.sh register-task <adapter> <source-id> <task-id> [--through <sequence>] [--preview <port>] -- <argv>...
 #   fm-procevent.sh task-board <task-id>|--all
 #   fm-procevent.sh register-extension <adapter> <source-id> --config-ref <reference>
 #   fm-procevent.sh start <source-id>
@@ -35,6 +35,8 @@
 #            `deliver-reply` under the source lock once the task is eligible,
 #            so a refused arm never posts it and a failed post publishes no registration.
 #            --through acknowledges only the open rounds up to that sequence.
+#            --preview records the TCP port of the board's own preview server
+#            until the board is retired; a re-arm without it keeps the port.
 #            When this registration's listener is already live (the adapter's
 #            `live-steer` kept it listening), the re-arm posts the reply and
 #            acknowledges without republishing anything.
@@ -516,6 +518,7 @@ task_round_blocks_listening_locked() {  # <source-id>
   return 1
 }
 runner_file()  { fm_procevent_runner_path "$STATE" "$1"; }
+preview_file() { fm_procevent_preview_path "$STATE" "$1"; }
 staging_file() { printf '%s/.%s.%s.output\n' "$REG" "$1" "$2"; }
 stranded_file() { printf '%s/.%s.stranded\n' "$REG" "$1"; }
 launch_failed_file() { printf '%s/.%s.launch-failed\n' "$REG" "$1"; }
@@ -642,16 +645,26 @@ cmd_register() {
 }
 
 cmd_register_task() {
-  local adapter=${1-} id=${2-} task=${3-} sep='' through='' result pending pending_adapter
+  local adapter=${1-} id=${2-} task=${3-} sep='' through='' preview='' result pending pending_adapter
   local reply_source='' reply_dest='' stale arg i adopting=0 pending_owner prior_record=''
   local pending_rounds=0 delivered live_listener=0
   local -a argv=() kept=()
   shift 3 2>/dev/null || usage
-  if [ "${1-}" = --through ]; then
-    through=${2-}
-    case "$through" in ''|*[!0-9]*) die "--through takes a round sequence number: $through" ;; esac
+  while :; do
+    case "${1-}" in
+      --through)
+        through=${2-}
+        case "$through" in ''|*[!0-9]*) die "--through takes a round sequence number: $through" ;; esac
+        ;;
+      --preview)
+        preview=${2-}
+        case "$preview" in ''|0*|*[!0-9]*|??????*) die "--preview takes a TCP port: $preview" ;; esac
+        [ "$preview" -le 65535 ] || die "--preview takes a TCP port: $preview"
+        ;;
+      *) break ;;
+    esac
     shift 2
-  fi
+  done
   sep=${1-}
   shift 2>/dev/null || usage
   [ "$adapter" = lavish ] || die "register-task is reserved for the Lavish adapter"
@@ -784,6 +797,13 @@ cmd_register_task() {
     rm -f -- "$reply_dest"
     fm_procevent_source_lock_release "$id"
     die "cannot post the reply to the live listener of $id: the installed lavish-axi cannot post a reply on its own"
+  fi
+  [ "$adopting" -eq 0 ] || rm -f -- "$(preview_file "$id")"
+  if [ -n "$preview" ] && ! (umask 077; printf '%s\n' "$preview" > "$(preview_file "$id")"); then
+    [ -z "$prior_record" ] || rm -f -- "$prior_record"
+    [ -z "$reply_dest" ] || rm -f -- "$reply_dest"
+    fm_procevent_source_lock_release "$id"
+    die "cannot record the board's preview server: $id"
   fi
   if [ "$live_listener" -eq 0 ] \
     && ! fm_procevent_task_registration_publish_locked "$STATE" "$adapter" "$id" "$task" "${argv[@]}"; then
@@ -1672,7 +1692,7 @@ retire_owned_terminal_source() {  # <source-id>
     && current_identity=$(fm_pr_file_identity "$registration" 2>/dev/null) \
     && [ "$current_identity" = "$CLAIM_REG_IDENTITY" ] \
     && fm_procevent_claim_mark_terminal_locked "$id" "$CLAIM_HOME" "$CLAIM_PID" "$CLAIM_TOKEN"; then
-    if rm -f -- "$registration" && [ ! -e "$registration" ] && [ ! -L "$registration" ]; then
+    if rm -f -- "$registration" "$(preview_file "$id")" && [ ! -e "$registration" ] && [ ! -L "$registration" ]; then
       fm_procevent_claim_release_terminal_self_locked "$id" "$CLAIM_HOME" "$CLAIM_PID" "$CLAIM_TOKEN" || status=1
     else
       status=1
@@ -2025,7 +2045,7 @@ cmd_reconcile() {
           pid=$FM_PROCEVENT_CLAIM_PID
           token=$FM_PROCEVENT_CLAIM_TOKEN
           if fm_procevent_claim_owned_by_state "$STATE" "$FM_HOME" \
-            && rm -f -- "$(source_file "$id")" \
+            && rm -f -- "$(source_file "$id")" "$(preview_file "$id")" \
             && [ ! -e "$(source_file "$id")" ] \
             && [ ! -L "$(source_file "$id")" ] \
             && fm_procevent_claim_reclaim_locked "$id" "$owner" "$pid" "$token" 2>/dev/null; then
@@ -2353,6 +2373,7 @@ cmd_handled() {
   if [ "$conclude" -eq 1 ]; then
     if [ "$status" -eq 0 ]; then
       rm -f -- "$(runner_file "$id")"
+      rm -f -- "$(preview_file "$id")"
       rm -f -- "$retained"
     else
       mv -f -- "$retained" "$registration"
@@ -2475,6 +2496,7 @@ cmd_retire() {
   fi
   rm -f -- "$(source_file "$id")"
   rm -f -- "$(runner_file "$id")"
+  rm -f -- "$(preview_file "$id")"
   rm -f -- "$(stranded_file "$id")"
   rm -f -- "$(launch_failed_file "$id")"
   rm -f -- "$REG/.$id.cleanup-failed"
