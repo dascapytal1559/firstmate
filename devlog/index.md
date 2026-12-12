@@ -3719,7 +3719,8 @@ The choices made:
 - The nightly check writes only when something is wrong, like the other nightly checks.
 
 The evidence: the reviewed-line suite stops a push with a stand-in guard and finds the reason in the record, in `status` and once in the morning report; stops a push on upstream authors until the upstream branch is fetched; and raises a line moved by hand.
-A replay of the 4 December state of the T3 Code line, in a throwaway copy, names the line as moved and never pushed, puts it in the morning report, and publishes it with `push`.
+A replay of the 4 December state of the T3 Code line, in a throwaway copy, names the line as moved and never pushed and puts it in the morning report.
+`push` refuses such a line, since no review covers a commit the script did not record, and the suite checks that too.
 
 ## 133. Every account order is a field the picker reads (10 December 2026)
 
