@@ -2343,7 +2343,7 @@ For example, a shareable page can only be shared by the login that published it:
 
 `bin/fm-spawn.sh --for <purpose>` starts that job on the purpose's account whether or not it fits and whatever a reset carve-out says; the sizing lines are still printed and the start recorded, and the decision, the record and the spawned line's reason begin `for <purpose>: <account> (his words <said>: "...")`.
 A purpose the file does not name is an error, and `--for` refuses beside `--t3-instance` or `--account`, on a relaunch, and without the file.
-The task record keeps the purpose as `purpose=<name>`, a relaunch included, so `bin/fm-usage-limit.sh move <task>` never takes the job off its account: with no `--instance` it applies the stopped account's reset when a carve-out allows one (exit 5), and otherwise refuses (exit 6) naming the purpose, its account and the soonest reset known for it; `--instance` stays firstmate's explicit override.
+The task record keeps the purpose as `purpose=<name>`, a relaunch included, so `bin/fm-usage-limit.sh move <task>` with no `--instance` never takes the job off its account ([usage-limit stops](t3code-backend.md#usage-limit-stops) owns what it does instead); `--instance` stays firstmate's explicit override.
 Changing his mind is one edit to the entry.
 
 With [`bin/fm-nm-claude.sh`](../bin/fm-nm-claude.sh) as no-mistakes' `agent_path_override.claude` (in `${NM_HOME:-~/.no-mistakes}/config.yaml`), each review run picks its own account.
