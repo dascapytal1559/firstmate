@@ -38,7 +38,9 @@
 #          reviewed line as the captain's copy holds it and head is main in
 #          the landing copy, or `project=<name> refused=<why>` when no review
 #          can start from it (no line, no main, or main not containing the
-#          line). Read-only; exits 0 when every project printed.
+#          line). A project whose settings or line cannot be read still gets
+#          its refused line, and the listing goes on to the next project; the
+#          exit is then 1. Nothing configured prints nothing. Read-only.
 # init     Create a project's reviewed line where it is absent: at the cloud
 #          branch's commit by default, or at --at. Refuses an existing line.
 # check    The review gate's check, for the worker driving a run before it
@@ -108,10 +110,11 @@
 # report gets a line at once.
 #
 # Morning lines go in <data>/morning/<local date>.md under "## Pushes after
-# review", once per project and day (bin/fm-security-log-lib.sh's
-# fm_security_briefing_line): "<project> not published" with the reason, and,
-# when a later push or the report finds the line published after such a line
-# that day, "<project> published after all".
+# review" (bin/fm-security-log-lib.sh's fm_security_briefing_append), one each
+# time a project's state changes that day, so its newest line is its state:
+# "<project> not published" with the reason, and, when a later push or the
+# report finds the line published after such a line, "<project> published
+# after all".
 #
 # Verification, for a run whose review step recorded rounds 1..n:
 #   - the run belongs to this project: its gate repository is the landing
@@ -621,19 +624,23 @@ publication_state() {
 MORNING_HEADING='## Pushes after review'
 morning_file() { printf '%s/morning/%s.md\n' "$DATA_DIR" "$(date +%F)"; }
 
-# Today's morning line for project P_*, from publication_state's verdict.
+# Today's morning line for project P_*, from publication_state's verdict:
+# written when the project's state changes, so the newest line is its state.
 morning_note() {
-  local file text
+  local file text newest='' stopped="- **$P_NAME not published:**"
   file=$(morning_file)
+  [ ! -f "$file" ] || newest=$(grep -F -e "$stopped" -e "- **$P_NAME published after all:**" -- "$file" | tail -1)
+  case "$newest" in "$stopped"*) newest=stopped ;; *) newest='' ;; esac
   if [ "$PUB_OK" = 1 ]; then
-    [ -n "$P_REMOTE" ] && [ -f "$file" ] && grep -qF -- "- **$P_NAME not published:**" "$file" || return 0
-    fm_security_briefing_line "$file" "$MORNING_HEADING" \
+    [ -n "$P_REMOTE" ] && [ "$newest" = stopped ] || return 0
+    fm_security_briefing_append "$file" "$MORNING_HEADING" \
       "- **$P_NAME published after all:** $P_REMOTE/$P_CLOUD_BRANCH holds the reviewed line at $(short "$REVIEWED") as of $(date +%H:%M)."
   else
+    [ "$newest" != stopped ] || return 0
     text=$PUB_TEXT
     case "$text" in "NOT PUBLISHED: reviewed is "*) text="the reviewed line is ${text#NOT PUBLISHED: reviewed is }" ;; esac
-    fm_security_briefing_line "$file" "$MORNING_HEADING" \
-      "- **$P_NAME not published:** $text. Once the cause is settled: bin/fm-reviewed-line.sh push $P_NAME"
+    fm_security_briefing_append "$file" "$MORNING_HEADING" \
+      "$stopped $text. Once the cause is settled: bin/fm-reviewed-line.sh push $P_NAME"
   fi
 }
 
@@ -690,11 +697,20 @@ cmd_status() {
 }
 
 cmd_pending() {
-  local name out
-  # shellcheck disable=SC2046 # project names hold no whitespace
-  [ "$#" -gt 0 ] || set -- $(configured_projects)
+  local name out status rc=0
+  if [ "$#" -eq 0 ]; then
+    [ -f "$CONFIG_FILE" ] || return 0
+    out=$(configured_projects) || exit 1
+    # shellcheck disable=SC2086 # project names hold no whitespace
+    set -- $out
+  fi
   for name in "$@"; do
+    status=0
     out=$(
+      why=$(load_project "$name" 2>&1 >/dev/null) || {
+        printf 'project=%s refused=%s\n' "$name" "$(printf '%s' "${why#fm-reviewed-line: }" | tr '\n' ' ')"
+        exit 1
+      }
       load_project "$name"
       reviewed=$(git -C "$P_COPY" rev-parse --verify --quiet "$(marker_ref)^{commit}") || {
         printf 'project=%s refused=no reviewed line (%s is absent from %s; create it with init)\n' "$name" "$P_MARKER" "$P_COPY"
@@ -711,9 +727,12 @@ cmd_pending() {
       fi
       printf 'project=%s landing=%s copy=%s main=%s marker=%s line=%s head=%s\n' \
         "$name" "$P_LANDING" "$P_COPY" "$P_MAIN" "$P_MARKER" "$reviewed" "$main"
-    ) || exit 1
+    ) || status=$?
+    [ -n "$out" ] || out="project=$name refused=its reviewed line could not be read"
     printf '%s\n' "$out"
+    [ "$status" -eq 0 ] || rc=1
   done
+  return "$rc"
 }
 
 cmd_report() {

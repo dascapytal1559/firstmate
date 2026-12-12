@@ -197,8 +197,9 @@
 //     worktreePath, turnAt (the latest run's completion, else its start or
 //     request time), and activityAt (while a run is active, the latest time
 //     the agent itself touched an item of that run - reasoning, a tool call,
-//     a message - else null; a queued prompt is not the agent's activity, so
-//     a doorbell never refreshes it); a thread the verified server does not
+//     a message - else null, also when that timeline read fails; a queued
+//     prompt is not the agent's activity, so a doorbell never refreshes it);
+//     a thread the verified server does not
 //     have reads exists:false.
 //   fm-t3-mcp.mjs read --thread <id> [--limit <n>]
 //     t3_thread_read: the thread record and its latest run, unchanged. T3
@@ -1133,7 +1134,7 @@ async function state(flags) {
     pendingRequestCount: t.pendingRequestCount ?? 0,
     worktreePath: t.worktreePath ?? null,
     turnAt: run.completedAt ?? run.startedAt ?? run.requestedAt ?? null,
-    activityAt: t.activeRunId ? await runActivityAt(session, threadId, t.itemCount ?? 0, t.activeRunId) : null,
+    activityAt: t.activeRunId ? await runActivityAt(session, threadId, t.itemCount ?? 0, t.activeRunId).catch(() => null) : null,
   };
 }
 

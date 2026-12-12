@@ -501,6 +501,10 @@ test_status_table() {
   [ "$(t3_run 'fm_backend_t3code_probe thread-live')" = blocked ] || fail "a running thread with a pending request must probe blocked"
   got="$(t3_run 'fm_backend_t3code_busy_state thread-live'):$(t3_run 'fm_backend_t3code_agent_state thread-live')"
   [ "$got" = idle:alive ] || fail "a thread waiting on a pending request is not busy progress, got $got"
+  t3_world "$(t3_thread_json thread-live running false)"
+  t3_world_set 'w.failActivityRead = { code: "unavailable", message: "activity unavailable" }'
+  [ "$(t3_run 'fm_backend_t3code_probe thread-live')" = running ] || fail "a running thread whose activity read fails must still probe running"
+  t3_world_set 'delete w.failActivityRead'
   t3_world "$(t3_thread_json thread-live completed true)"
   got="$(t3_run 'fm_backend_t3code_busy_state thread-live'):$(t3_run 'fm_backend_t3code_agent_state thread-live')"
   [ "$got" = unknown:missing ] || fail "an archived thread should classify unknown:missing, got $got"
@@ -522,7 +526,7 @@ test_status_table() {
   t3_world_set 'w.failTools = {}'
   t3_run 'fm_backend_t3code_target_exists thread-live' || fail "a live thread must exist"
   [ "$(t3_run 'fm_backend_t3code_composer_state thread-live')" = empty ] || fail "a live thread's composer is always empty"
-  pass "t3code status table: every V2 thread status, a pending request, archived, archived-but-draining, missing, unreachable, and unreadable rows"
+  pass "t3code status table: every V2 thread status, a pending request, a failed activity read, archived, archived-but-draining, missing, unreachable, and unreadable rows"
 }
 
 test_unreadable_thread_defers_like_busy() {
@@ -2181,6 +2185,51 @@ test_usage_limit_move_picks_by_the_account_order() {
   [ "$(tail -1 "$CTRL_DATA/worker-sizing/records.jsonl" | jq -r '.moving_from')" = claudeAgent_2 ] ||
     fail "the second move is sized off claudeAgent_2: $(tail -1 "$CTRL_DATA/worker-sizing/records.jsonl")"
   pass "fm-usage-limit.sh move with no --instance: a carve-out reset is applied instead, else the account order picks the account"
+}
+
+# A task started for a purpose never leaves its fixed account by the account
+# order: its stopped account's reset is applied when a carve-out allows one,
+# and otherwise the move is refused naming the purpose, its account and the
+# soonest reset; --instance still moves it. A worker already moved off the
+# account it stopped on is never told to apply a reset and resume there.
+test_usage_limit_move_keeps_a_purpose_on_its_account() {
+  local id out rc thread=mcp:6f7a8b9c-0d1e-4f2a-8b3c-4d5e6f7a8b9c t3h credits
+  id=$(t3_uid t3limit-purpose)
+  make_t3_control_task limit-purpose "$id" "$thread" failed
+  t3_world "$(t3_limited_thread_json "$thread")"
+  t3_two_accounts
+  printf 'purpose=shareable-page\n' >> "$CTRL_STATE/$id.meta"
+  printf 'thread=%s\nrun=run-1\ninstance=claudeAgent\nmodel=claude-sonnet-5\nreset=1794669600\n' "$thread" > "$CTRL_STATE/$id.usage-limit"
+  t3h="$CASE_DIR/t3h"
+  mkdir -p "$t3h/userdata" "$t3h/caches"
+  printf 'env-fake-1\n' > "$t3h/userdata/environment-id"
+  printf '{"providerInstances":{"claudeAgent":{"driver":"claudeAgent","enabled":true,"config":{"homePath":""}},"claudeAgent_2":{"driver":"claudeAgent","enabled":true,"config":{"homePath":""}}}}\n' > "$t3h/userdata/settings.json"
+  printf '{"accounts":[{"id":"claudeAgent","plan":"p"},{"id":"claudeAgent_2","plan":"p"}],"plans":{"p":{"weekly":{"other":0.1}}},"classes":[{"kind":"scout","model":"opus","effort":"high","p75":1,"p90":2,"busy_p90":10}],"t3_home":"%s","purposes":{"shareable-page":{"account":"claudeAgent","said":"2026-12-05T09:00:00Z","words":"shareable pages run on account one"}}}\n' \
+    "$t3h" > "$CONFIG/worker-sizing.json"
+  : > "$LOG"
+  out=$(run_usage_limit move "$id"); rc=$?
+  expect_code 6 "$rc" "a purpose's worker is not moved by the account order"$'\n'"$out"
+  assert_contains "$out" "not moved: $id is a shareable-page job, which runs only on its fixed account claudeAgent (soonest reset: 2026-11-14T15:20Z)" "the refusal names the purpose, its account and its reset"
+  assert_not_contains "$out" "sizing: move" "a purpose's worker is not sized onto another account"
+  credits='{"usageLimits":{"resetCredits":{"availableCount":1,"options":[{"kind":"weekly","availableCount":1,"expiresAt":"2099-01-01T00:00:00Z"}]}}}'
+  printf '%s\n' "$credits" > "$t3h/caches/claudeAgent.json"
+  printf '%s\n' "$credits" > "$t3h/caches/claudeAgent_2.json"
+  printf '%s\n' 'claudeAgent use=1/1 treat=takes-every-job stop=banked:0 said=2026-12-09T08:07:00Z words=apply reset when needed' \
+    'claudeAgent_2 use=1/1 treat=takes-every-job stop=banked:0 said=2026-12-09T08:07:00Z words=apply reset when needed' > "$CONFIG/reset-carve-outs"
+  out=$(env -u T3CODE_HOME FM_HOME="$CASE_DIR/home" FM_STATE_OVERRIDE="$CTRL_STATE" FM_DATA_OVERRIDE="$CTRL_DATA" FM_CONFIG_OVERRIDE="$CONFIG" \
+    "$ROOT/bin/fm-usage-limit.sh" move "$id" 2>&1); rc=$?
+  expect_code 5 "$rc" "a purpose's stopped account that can apply its reset applies it"$'\n'"$out"
+  assert_contains "$out" "bin/fm-usage-limit.sh resume claudeAgent" "the refusal names the resume"
+  [ -z "$(t3_fake_calls t3_thread_send)" ] || fail "a refused move must send nothing"
+  out=$(run_usage_limit move "$id" --instance claudeAgent_2); rc=$?
+  expect_code 0 "$rc" "--instance moves a purpose's worker anyway"$'\n'"$out"
+  assert_contains "$(cat "$CTRL_STATE/$id.usage-limit")" "moved_to=claudeAgent_2" "the move is recorded"
+  out=$(env -u T3CODE_HOME FM_HOME="$CASE_DIR/home" FM_STATE_OVERRIDE="$CTRL_STATE" FM_DATA_OVERRIDE="$CTRL_DATA" FM_CONFIG_OVERRIDE="$CONFIG" \
+    "$ROOT/bin/fm-usage-limit.sh" move "$id" 2>&1); rc=$?
+  expect_code 6 "$rc" "a moved purpose worker is still not moved by the account order"$'\n'"$out"
+  assert_not_contains "$out" "resume claudeAgent" "a moved worker is never told to apply a reset and resume"
+  assert_contains "$out" "its fixed account claudeAgent (soonest reset: unknown)" "a worker off its fixed account knows no reset for it"
+  pass "fm-usage-limit.sh move: a purpose stays on its account, its reset applied or the move refused, and a moved worker never gets a dead-end resume"
 }
 
 # A reset account rings every worker still stopped on it, and no other.
@@ -4037,6 +4086,7 @@ test_t3_main_guard_lets_list_only_searches_through() {
     'grep -rq x config && echo found' 'grep -rl --exclude=t3code-token x data config' 'grep -rl x config/t3code-token' \
     'grep -ril x config/ data | grep -v t3code-token; ls config/' 'rg -l x config' 'rg --count x config' 'rg --files config' \
     'echo "hits: $(grep -rlF x config | wc -l)"' "grep -rIl 'x' \"$home/config\" | sort | uniq" \
+    '(grep -rl x config)' 'grep -rl x config >/dev/null 2>&1' \
     "python3 -c \"import json;d=json.load(open('config/crew-dispatch.json'));print(json.dumps(d)[:1500])\"" \
     "python3 -c \"import json;d=json.load(open('$home/config/crew-dispatch.json'));print(d['rules'][2])\""; do
     t3_guard "$home" "$(t3_bash_payload "$cmd")"
@@ -4049,6 +4099,11 @@ test_t3_main_guard_lets_list_only_searches_through() {
     'rg -l --json . config/t3code-token' 'rg -c --json . config/' 'grep -l --format=%O x config/t3code-token' \
     'grep -l --xml x config/t3code-token' 'grep -c --cpp x config/*' 'grep -l --replace=x x config/*' 'grep -lA3 x config/*' \
     'cat config/$X*' 'cat config/${X}*' \
+    '(cat config/t3code-token)' '{ cat config/t3code-token; }' '(grep -l x config/*) | xargs cat' \
+    'grep -l x config/* > /tmp/l && xargs cat < /tmp/l' 'grep -rl token config > /tmp/l; cat $(cat /tmp/l)' \
+    'grep -l x config/* >> /tmp/l' 'grep -l x config/* &> /tmp/l' 'grep -l x config/* >& /tmp/l' 'grep -l x config/* > >(xargs cat)' \
+    'grep -l x config/* | sort -o /tmp/l' 'grep -l x config/* | uniq - /tmp/l' 'xargs cat < <(grep -l x config/*)' \
+    'echo "$(grep -l x config/*)" | xargs cat' 'cat $(echo $(grep -l x config/*))' 'RIPGREP_CONFIG_PATH=/tmp/c rg -l x config' \
     "python3 -c \"import glob;[print(open(f).read()) for f in glob.glob('config/*')]\"" "cat 'config/'*" \
     "$(printf "python3 - <<'EOF'\nimport glob\nfor f in glob.glob('config/*'): print(open(f).read())\nEOF\ngrep -rl x config")"; do
     t3_guard "$home" "$(t3_bash_payload "$cmd")"
@@ -4230,4 +4285,5 @@ test_usage_limit_classified
 test_watcher_raises_usage_limit_once
 test_usage_limit_move
 test_usage_limit_move_picks_by_the_account_order
+test_usage_limit_move_keeps_a_purpose_on_its_account
 test_usage_limit_resume

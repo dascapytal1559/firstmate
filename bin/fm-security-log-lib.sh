@@ -52,6 +52,8 @@
 #       append <line> to the morning briefing file under <heading> (written
 #       first when the file lacks it), unless the line's label, its text up to
 #       and including the first ":**", is already in the file.
+#   fm_security_briefing_append <briefing> <heading> <line>
+#       the same, whatever the file already holds.
 
 fm_security_log_path() {
   local data
@@ -109,9 +111,16 @@ HEAD
 }
 
 fm_security_briefing_line() {
-  local file=$1 heading=$2 text=$3 label lead=
-  label="${text%%:\*\**}:**"
-  if [ -f "$file" ] && grep -qF -- "$label" "$file"; then return 0; fi
+  local label
+  label="${3%%:\*\**}:**"
+  if [ -f "$1" ] && grep -qF -- "$label" "$1"; then return 0; fi
+  fm_security_briefing_append "$@"
+}
+
+# fm_security_briefing_append <file> <heading> <text>: add <text> under
+# <heading>, written once at the top of an empty file, whatever is there.
+fm_security_briefing_append() {
+  local file=$1 heading=$2 text=$3 lead=
   mkdir -p "${file%/*}" || return 1
   if [ ! -s "$file" ]; then
     lead="$heading"$'\n\n'

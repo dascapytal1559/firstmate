@@ -156,9 +156,59 @@ test_a_review_runs_by_its_range_not_the_date() {
   out=$(night '2026-12-13 23:00' start --words 'night' --only proj-review 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || fail "the next night exited $rc: $out"
   assert_contains "$out" "skipped proj-review: the same range" "a range under review on an earlier night"
-  assert_contains "$out" "already under review as proj-nightly-20261212b (night 20261212)" "the skip names the review"
+  assert_contains "$out" "already under review as proj-nightly-20261212b (started, night 20261212)" "the skip names the review"
   [ "$(grep -c '^proj-nightly' "$W/spawns")" -eq 2 ] || fail "a range was started twice: $(cat "$W/spawns")"
   pass "a review starts for each new range, even within one night's date, and never twice for one range"
+}
+
+# A deferred start that was dropped never reviewed its range, so the next
+# night starts it; one that launched holds it like a start. A now review holds
+# its range too, so the night does not review it again.
+test_a_range_is_held_only_by_a_review_that_ran() {
+  local out rc=0
+  make_world dropped
+  out=$(STANDIN_RC=75 night '2026-12-12 23:00' start --words 'bed' --only proj-review 2>&1)
+  assert_contains "$out" "deferred proj-review (proj-nightly-20261212)" "the deferred start"
+  out=$(night '2026-12-13 23:00' start --words 'bed' --only proj-review 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "the night after a dropped start exited $rc: $out"
+  assert_contains "$out" "started proj-review as proj-nightly-20261213" "a dropped start's range is reviewed the next night"
+
+  make_world launched
+  out=$(STANDIN_RC=75 night '2026-12-12 23:00' start --words 'bed' --only proj-review 2>&1)
+  assert_contains "$out" "deferred proj-review (proj-nightly-20261212)" "the deferred start"
+  printf 'launch\n' > "$HOME_DIR/data/proj-nightly-20261212/launch-brief.md"
+  out=$(night '2026-12-13 23:00' start --words 'bed' --only proj-review 2>&1)
+  assert_contains "$out" "already under review as proj-nightly-20261212 (deferred, night 20261212)" "a launched deferred start holds its range"
+
+  make_world now-held
+  out=$(night '2026-12-12 15:00' start --now --only proj-review --words 'review and deploy now' 2>&1) || fail "the now review failed: $out"
+  out=$(night '2026-12-12 23:00' start --words 'bed' --only proj-review 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "the bedtime after a now review exited $rc: $out"
+  assert_contains "$out" "already under review as proj-nightly-20261212 (started-now, night 20261212)" "a now review holds its range"
+  [ "$(grep -c '^proj-nightly' "$W/spawns")" -eq 1 ] || fail "the now review's range was started again: $(cat "$W/spawns")"
+  out=$(night '2026-12-12 23:05' check 2>&1)
+  assert_not_contains "$out" "proj-review" "the held range left the review open in the check"
+  pass "only a review that started, launched or was started now holds its range"
+}
+
+# A call after the review window closes, on the night a review started, keeps
+# that start as the night's answer instead of recording a refusal over it.
+test_a_later_call_keeps_tonights_review_start() {
+  local out rc=0
+  make_world held
+  sed -i.bak 's/^review-window .*/review-window 18:00-02:00/' "$HOME_DIR/config/night-plan"
+  out=$(night '2026-12-12 23:00' start --words 'bed' 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "the goodnight exited $rc: $out"
+  assert_contains "$out" "started proj-review as proj-nightly-20261212" "the night's review"
+  rc=0
+  out=$(night '2026-12-13 03:00' start --words 'bed again' --only proj-review 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "the call after the window exited $rc: $out"
+  assert_contains "$out" "already proj-review started tonight as proj-nightly-20261212: refused now: outside the review window" "the later call"
+  assert_no_regex "$(printf '\trefused\t')" "$HOME_DIR/data/nights/20261212.tsv" "a refusal recorded over the started review"
+  rc=0
+  out=$(night '2026-12-13 03:05' check 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "the check reopened the started review: $out"
+  pass "a later call keeps tonight's review start"
 }
 
 # A commit subject or the captain's words holding a placeholder's spelling are
@@ -226,6 +276,32 @@ test_skips_and_gaps_are_stated() {
   assert_line '^weekly-20261212 .* --scout --harness claude' "$W/spawns" "the scout's spawn arguments"
   assert_contains "$out" "WAITING FOR FIRSTMATE review:other: other has a reviewed line" "a project with no review job"
   pass "nothing landed, a skipped job and a project with no review job each get a stated outcome"
+}
+
+# A project whose reviewed-line settings cannot be read is listed as refused,
+# and the projects after it are still listed, so none drops out of the night.
+test_an_unreadable_project_does_not_hide_the_others() {
+  local out rc=0 config
+  make_world unreadable
+  config="$HOME_DIR/config/reviewed-line"
+  { printf 'broken landing=relative/path copy=%s main=main marker=nightly-reviewed cloud=none upstream=none guard=none\n' "$PROJ"
+    cat "$config"
+    printf 'other landing=%s copy=%s main=main marker=nightly-reviewed cloud=none upstream=none guard=none\n' "$PROJ" "$PROJ"
+  } > "$config.new" && mv "$config.new" "$config"
+  out=$(FM_HOME="$HOME_DIR" "$BIN/fm-reviewed-line.sh" pending 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "a listing with an unreadable project exited $rc: $out"
+  assert_contains "$out" "project=broken refused=project broken: landing must be an absolute path" "the unreadable project's line"
+  assert_contains "$out" "project=proj landing=$PROJ" "the project after it"
+  assert_contains "$out" "project=other landing=$PROJ" "the last project"
+  rc=0
+  out=$(night '2026-12-12 23:10' start --words 'night' --only proj-review 2>&1) || rc=$?
+  assert_contains "$out" "started proj-review as proj-nightly-20261212" "the readable project's review"
+  rc=0
+  out=$(night '2026-12-12 23:11' start --words 'night' 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "a night with projects left out exited $rc: $out"
+  assert_contains "$out" "WAITING FOR FIRSTMATE review:broken" "the unreadable project"
+  assert_contains "$out" "WAITING FOR FIRSTMATE review:other" "the project listed after it"
+  pass "an unreadable project is listed as refused and hides no other project"
 }
 
 # The backstop: no record, then a night whose syncs never started (6 Dec), are
@@ -310,9 +386,12 @@ fm_test_run \
   test_a_night_starts_each_due_job_with_its_brief \
   test_a_second_call_starts_only_what_is_missing \
   test_a_review_runs_by_its_range_not_the_date \
+  test_a_range_is_held_only_by_a_review_that_ran \
+  test_a_later_call_keeps_tonights_review_start \
   test_filled_values_are_not_read_as_placeholders \
   test_a_review_waits_for_the_night_unless_it_is_now \
   test_skips_and_gaps_are_stated \
+  test_an_unreadable_project_does_not_hide_the_others \
   test_the_check_holds_the_bedtime_turn_until_every_start_is_answered \
   test_the_dry_run_changes_nothing \
   test_queued_bedtime_work_starts_at_bedtime

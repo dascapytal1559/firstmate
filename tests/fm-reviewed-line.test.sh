@@ -529,9 +529,25 @@ test_a_failed_push_is_visible_and_retried() {
   [ "$(cloud)" = "$f" ] || fail 'the retry did not publish the line'
   [ "$(grep -c 'event=push' "$HOME_DIR/data/reviewed-line.log")" = 1 ] || fail 'the retry wrote no record line'
   assert_grep '- **proj published after all:**' "$(morning)"
+  extra=$(git -C "$CLOUD" commit-tree "$(git -C "$CLOUD" rev-parse 'main^{tree}')" -p "$BASE" -m 'pushed by hand again')
+  git -C "$CLOUD" update-ref refs/heads/main "$extra"
+  git -C "$COPY" fetch -q --prune origin '+refs/heads/main:refs/remotes/origin/main'
+  rc=0; out=$(rl push proj 2>&1) || rc=$?
+  [ "$rc" -eq 4 ] || fail "a second refused push exited $rc, not 4: $out"
+  [ "$(grep -c -F -e '- **proj not published:**' "$(morning)")" = 2 ] || fail "a second stop the same day was not reported: $(cat "$(morning)")"
+  case "$(grep -F -e '- **proj not published:**' -e '- **proj published after all:**' "$(morning)" | tail -1)" in
+    '- **proj not published:**'*) ;;
+    *) fail "the morning report ends on a published line while the line is unpublished: $(cat "$(morning)")" ;;
+  esac
+  rl report >/dev/null 2>&1 || true
+  [ "$(grep -c -F -e '- **proj not published:**' "$(morning)")" = 2 ] || fail 'the report wrote another line for the same stop'
+  git -C "$CLOUD" update-ref refs/heads/main "$BASE"
+  git -C "$COPY" fetch -q --prune origin '+refs/heads/main:refs/remotes/origin/main'
+  out=$(rl push proj 2>&1) || fail "the retry after the second stop failed: $out"
+  [ "$(grep -c -F -e '- **proj published after all:**' "$(morning)")" = 2 ] || fail "the second publication was not reported: $(cat "$(morning)")"
   out=$(rl push proj 2>&1) || fail "a second retry failed: $out"
   assert_contains "$out" 'nothing to publish' 'a published line was pushed again'
-  pass 'a refused push leaves the line moved, exits 4 with the reason, and shows in status and the morning report until push retries it'
+  pass 'a refused push leaves the line moved, exits 4 with the reason, and shows in status and the morning report, each change of state, until push retries it'
 }
 
 test_a_guard_stop_is_recorded_shown_and_reported() {

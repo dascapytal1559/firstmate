@@ -6,13 +6,17 @@
 #
 # move: move a stopped worker to another account, at once. With no
 #   --instance the account comes from the captain's account order, never from
-#   the caller: when the account the task's usage-limit record says it is on
-#   (the one it last moved to, else the one it stopped on) has a reset
-#   carve-out that allows a reset now (bin/fm-reset-carve-out.sh allows, with
-#   worker sizing's t3_home), nothing moves and it exits 5, as that
-#   reset is applied instead and the worker resumed on its own account (resume
-#   below); otherwise bin/fm-size.sh pick --moving-from sizes the move as a
-#   start of the task's kind, model and effort on every other account, reset
+#   the caller: when the worker is still on the account its usage-limit record
+#   says it stopped on (no move since) and that account has a reset carve-out
+#   that allows a reset now (bin/fm-reset-carve-out.sh allows, with worker
+#   sizing's t3_home), nothing moves and it exits 5, as that reset is applied
+#   instead and the worker resumed on its own account (resume below). A task
+#   whose record names a purpose (fm-spawn.sh --for, purpose= in its meta)
+#   runs only on that purpose's fixed account, so otherwise it exits 6 naming
+#   the purpose, its account and the soonest reset known for it. Any other
+#   task: bin/fm-size.sh pick --moving-from sizes the move off the account it
+#   is on (the one it last moved to, else the one it stopped on) as a start of
+#   the task's kind, model and effort on every other account, reset
 #   carve-outs first, and names the account, or exits 6 when none has room,
 #   with the soonest reset that would let it fit, for firstmate to escalate.
 #   Only a Claude worker's account is picked; --instance <instance-id> is
@@ -36,7 +40,8 @@
 # be picked (each says which); 2 invalid use; a move refusal exits with
 # bin/fm-t3-mcp.mjs's own status (3 T3 refused the change, 4 a check refused
 # it); 5 the stopped account's reset is to be applied instead; 6 no other
-# account has room. Nothing was moved on any refusal.
+# account has room, or the task's purpose fixes its account. Nothing was moved
+# on any refusal.
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -47,7 +52,7 @@ usage() {
 }
 
 [ "$#" -ge 1 ] || usage
-case "$1" in -h|--help) sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
+case "$1" in -h|--help) sed -n '2,44p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
 if [ -z "${FM_HOME:-}" ]; then
   echo "error: FM_HOME is not set; fm-usage-limit refuses to act without an explicit firstmate home" >&2
   exit 2
@@ -81,30 +86,41 @@ steer() {  # <task> <text>
 
 # picked_instance <task>: the account the captain's account order
 # moves the stopped task to, on stdout; exits 5 or 6 (header) or 1 with why.
-# The worker is on the account its record last moved it to, else the one it
-# stopped on; carve-outs read the T3 home worker sizing reads.
+# Only a worker still on the account it stopped on can have that account's
+# reset applied; a moved one is sized off the account it moved to. Carve-outs
+# read the T3 home worker sizing reads.
 picked_instance() {
-  local id=$1 rec stopped meta harness model allows rc=0 target t3_home=''
+  local id=$1 rec stopped moved current meta harness model allows rc=0 target t3_home='' purpose fixed reset
   rec=$(fm_usage_limit_path "$STATE" "$id")
-  stopped=$(fm_usage_limit_get "$rec" moved_to)
-  [ -n "$stopped" ] || stopped=$(fm_usage_limit_get "$rec" instance)
-  [ -n "$stopped" ] || { echo "error: $id has no usage-limit record naming the account it stopped on; pass --instance" >&2; return 1; }
+  stopped=$(fm_usage_limit_get "$rec" instance)
+  moved=$(fm_usage_limit_get "$rec" moved_to)
+  current=${moved:-$stopped}
+  [ -n "$current" ] || { echo "error: $id has no usage-limit record naming the account it stopped on; pass --instance" >&2; return 1; }
   meta="$STATE/$id.meta"
   harness=$(fm_meta_get "$meta" harness)
   [ "$harness" = claude ] || { echo "error: $id runs harness ${harness:-unknown}; only a Claude worker's account is picked, so pass --instance" >&2; return 1; }
   [ ! -f "$CONFIG/worker-sizing.json" ] || t3_home=$(jq -r '.t3_home // empty' "$CONFIG/worker-sizing.json" 2>/dev/null) || t3_home=
-  if allows=$(FM_HOME=$FM_HOME "$SCRIPT_DIR/fm-reset-carve-out.sh" allows "$stopped" ${t3_home:+--t3-home "$t3_home"} 2>/dev/null); then
+  if [ -z "$moved" ] && allows=$(FM_HOME=$FM_HOME "$SCRIPT_DIR/fm-reset-carve-out.sh" allows "$stopped" ${t3_home:+--t3-home "$t3_home"} 2>/dev/null); then
     printf 'not moved: %s can apply a banked reset now (%s)\napply that banked reset, then run bin/fm-usage-limit.sh resume %s; --instance moves it anyway\n' \
       "$stopped" "$allows" "$stopped"
     return 5
   fi
+  purpose=$(fm_meta_get "$meta" purpose)
+  if [ -n "$purpose" ]; then
+    fixed=$(jq -r --arg p "$purpose" '.purposes[$p].account // empty' "$CONFIG/worker-sizing.json" 2>/dev/null) || fixed=
+    reset=unknown
+    [ -z "$fixed" ] || [ "$fixed" != "$current" ] || reset=$(fm_usage_limit_reset_text "$(fm_usage_limit_get "$rec" reset)")
+    printf 'not moved: %s is a %s job, which runs only on its fixed account %s (soonest reset: %s); escalate to the captain with the account and reset time, or --instance moves it anyway\n' \
+      "$id" "$purpose" "${fixed:-unknown (config/worker-sizing.json names no such purpose)}" "$reset"
+    return 6
+  fi
   model=$(fm_usage_limit_get "$rec" model)
   case "$model" in ''|-) model=$(fm_meta_get "$meta" model) ;; esac
   target=$(FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE "$SCRIPT_DIR/fm-size.sh" pick --task "$id" --kind "$(fm_meta_get "$meta" kind)" \
-    --model "${model:-default}" --effort "$(fm_meta_get "$meta" effort)" --backend t3code --moving-from "$stopped" </dev/null) || rc=$?
+    --model "${model:-default}" --effort "$(fm_meta_get "$meta" effort)" --backend t3code --moving-from "$current" </dev/null) || rc=$?
   case "$rc" in
     0) ;;
-    76) echo "not moved: no account but $stopped has room for $id (the sizing lines above name the soonest reset); escalate to the captain with the account and reset time"; return 6 ;;
+    76) echo "not moved: no account but $current has room for $id (the sizing lines above name the soonest reset); escalate to the captain with the account and reset time"; return 6 ;;
     *) echo "error: sizing the move of $id failed (exit $rc); pass --instance" >&2; return 1 ;;
   esac
   [ -n "$target" ] || { echo "error: worker sizing picked no account for $id (is config/worker-sizing.json present?); pass --instance" >&2; return 1; }

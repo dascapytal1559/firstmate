@@ -1071,6 +1071,9 @@ test_spawn_starts_on_the_pick_or_defers() {
   out=$(spawn_ship sz-page --model claude-opus-5-5 --effort high --for shareable-page); rc=$?
   expect_code 0 "$rc" "a purpose's start launches: $out"
   assert_grep "account=$CASE/a2" "$HOME_DIR/state/sz-page.meta" "the worker starts on the purpose's account"
+  [ "$(grep '^purpose=' "$HOME_DIR/state/sz-page.meta")" = purpose=shareable-page ] ||
+    fail "the task record must keep the purpose as one line: $(cat "$HOME_DIR/state/sz-page.meta")"
+  assert_no_regex '^purpose=' "$HOME_DIR/state/sz-carved.meta" "a start with no --for records no purpose"
   assert_contains "$(printf '%s\n' "$out" | grep '^spawned sz-page ')" " sizing=\"for shareable-page: $CASE/a2 $(printf '%s' "$PURPOSE_WORDS" | tr '"' "'")" \
     "the spawned line's reason names the purpose and his words"
   out=$(spawn_ship sz-page2 --model claude-opus-5-5 --for shareable-page --account "$CASE/a1"); rc=$?

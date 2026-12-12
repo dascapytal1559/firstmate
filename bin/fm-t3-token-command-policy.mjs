@@ -10,11 +10,17 @@
 // below, prints file names and numbers, never a line of config/t3code-token, so it may name the credential, exclude it, or
 // search the config folder recursively or by glob. The command is list-only
 // when, after setting such searches aside, nothing else in it would be refused:
-//   - the search's output goes only to a text filter (head, tail, sort, uniq,
-//     wc, cut, tr, nl, column, or a grep that reads no file), never to xargs, a
-//     loop, a shell or an interpreter that could open the names it lists;
-//   - a search inside a command substitution counts only when echo or printf
-//     prints that substitution;
+//   - the search is the node's first word (no assignment or wrapper before
+//     it), and its output reaches only the terminal: through text filters
+//     (head, tail, sort, uniq, wc, cut, tr, nl, column, or a grep that reads no
+//     file) that write no file, never to xargs, a loop, a shell or an
+//     interpreter that could open the names it lists;
+//   - a search inside a group counts only when the group's output reaches
+//     only the terminal, and one inside a command substitution only when echo
+//     or printf prints that substitution and its output does too;
+//   - no node writes a file by redirection (only /dev/null and copies or
+//     closes of a file descriptor), since a later command could read the
+//     names from it;
 //   - everything else is checked as the guard checks it, but more strictly:
 //     the credential's name anywhere (save as the pattern of a grep that reads
 //     no file), a reader together with a glob in a config/ path word, a
@@ -148,24 +154,46 @@ function searchTool(name) {
   return "";
 }
 
-// The node's command, its search reading (when it is grep or rg), and its words.
+// The node's command, its search reading (when it is grep or rg, run as the
+// node's first word: no assignment or wrapper before it), and its words.
 function describe(node) {
   const position = commandPosition(node);
   const name = basename(position.command?.value);
-  const tool = position.unresolvedWrapperOption ? "" : searchTool(name);
+  const tool = position.unresolvedWrapperOption || position.index !== 0 ? "" : searchTool(name);
   const search = tool ? readSearch(tool, position.words, position.index + 1) : null;
   return { position, name, search };
 }
 
+// A text filter that writes only to its standard output: never sort -o or
+// --output, and never uniq's output-file operand.
 function stdinFilter(info) {
+  const args = info.position.words.slice(info.position.index + 1).map((word) => word.value);
+  if (info.name === "sort") return !args.some((value) => /^-[^-]*o/.test(value) || value.startsWith("--output"));
+  if (info.name === "uniq") return args.filter((value) => !value.startsWith("-") || value === "-").length < 2;
   if (TEXT_FILTERS.has(info.name)) return true;
   return Boolean(info.search && GREPS.has(info.name) && info.search.fileOperands === 0);
 }
 
-// Analyse one program (the command, or a substitution inside it), adding the
-// words that are not set aside to state.pool. Returns a reason when the
-// command cannot be list-only.
-function analyse(source, enclosing, state, depth) {
+// Whether a node's redirections write a file: any output redirection other
+// than to /dev/null or a copy or close of a file descriptor.
+function writesFile(node) {
+  return node.some((token, at) => {
+    if (token.type !== "redir" || !(token.value.startsWith(">") || token.value === "<>")) return false;
+    const next = node[at + 1];
+    if (token.value === ">&") return !token.inlineTarget && !(next?.type === "word" && /^(?:[0-9]+|-)$/.test(next.value));
+    return !((token.value === ">" || token.value === ">>") && next?.type === "word" && next.value === "/dev/null");
+  });
+}
+
+// Analyse one program (the command, a group, or a substitution inside it),
+// adding the words that are not set aside to state.pool. <toTerminal> says
+// whether the program's output reaches only the terminal: true for the
+// command itself, and for a group or a substitution only when the node that
+// carries it does (a substitution only when echo or printf prints it). A
+// list-only search is set aside only when its own output reaches only the
+// terminal, through text filters. Returns a reason when the command cannot be
+// list-only.
+function analyse(source, toTerminal, state, depth) {
   if (depth > 8) return "nested too deeply";
   const lexer = new Lexer(source);
   lexer.tokenize();
@@ -174,27 +202,27 @@ function analyse(source, enclosing, state, depth) {
   const infos = nodes.map(describe);
   for (let index = 0; index < nodes.length; index += 1) {
     const info = infos[index];
-    for (const token of nodes[index]) {
+    if (writesFile(nodes[index])) return "writes a file";
+    let terminal = toTerminal;
+    for (let next = index + 1; terminal && next < nodes.length && (separators[next - 1] === "|" || separators[next - 1] === "|&"); next += 1) {
+      if (!stdinFilter(infos[next])) terminal = false;
+    }
+    const tokens = nodes[index];
+    for (const [at, token] of tokens.entries()) {
       if (typeof token.heredoc === "string" && /config|t3code-token/.test(token.heredoc)) {
         return "a here-document mentions config";
       }
+      if (token.type === "group") {
+        const reason = analyse(token.content, terminal && tokens[at - 1]?.type !== "redir", state, depth + 1);
+        if (reason) return reason;
+      }
       for (const sub of token.subs || []) {
-        const reason = analyse(sub.content, sub.kind === "command" ? info.name : "", state, depth + 1);
+        const reason = analyse(sub.content, terminal && sub.kind === "command" && PRINTERS.has(info.name), state, depth + 1);
         if (reason) return reason;
       }
     }
-    let setAside = false;
-    if (info.search?.listOnly && (enclosing === null || PRINTERS.has(enclosing))) {
-      setAside = true;
-      for (let next = index + 1; next < nodes.length && (separators[next - 1] === "|" || separators[next - 1] === "|&"); next += 1) {
-        if (!stdinFilter(infos[next])) {
-          setAside = false;
-          break;
-        }
-      }
-    }
-    if (setAside) continue;
-    const words = nodes[index].filter((token) => token.type === "word");
+    if (info.search?.listOnly && terminal) continue;
+    const words = tokens.filter((token) => token.type === "word");
     const commandWords = info.position.words;
     const stdinGrep = Boolean(info.search && GREPS.has(info.name) && info.search.fileOperands === 0);
     for (const word of words) {
@@ -208,7 +236,7 @@ function analyse(source, enclosing, state, depth) {
 
 export function decide(command) {
   const state = { pool: [] };
-  const reason = analyse(command, null, state, 0);
+  const reason = analyse(command, true, state, 0);
   if (reason) return { listOnly: false, reason };
   // Quote and escape bytes removed, as the guard reads the command, so a quoted
   // path inside a payload still reads as one word.

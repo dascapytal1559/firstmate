@@ -28,7 +28,7 @@ A wrapper's options are skipped with their values, long options included, such a
 - **From a command substitution.** `kill $(pgrep ...)`, backticks, arithmetic such as `$((pid + 1))`, or a pid file read through a pipe or a glob (`$(cat p | tr -cd 0-9)`, `$(cat /tmp/*.pid)`).
 - **Broadcast and groups.** A target of `0`, `1`, or any negative number, and a lone `kill -N`.
 - **Found by a search.** A target held in a variable or read by `$(cat <file>)` when the same command also runs `pgrep`, `pidof`, `fuser`, or `ps` or `lsof` without `-p` as an option of its own, which is how a pid found by name reaches a variable or a file (`pid=$(pgrep x); kill "$pid"`, a `for` loop over `$(pgrep x)`, `pgrep x | while read p`, `pgrep -f vite > v.pid; kill $(cat v.pid)`).
-- **Unreadable.** A target that is neither a number, a job spec, nor one plain variable: another expansion such as `${pid:-0}`, a positional parameter such as the `$1` of `bash -c 'kill "$1"' _ 1234`, or a word such as the `{}` that `xargs` fills in.
+- **Unreadable.** A target that is neither a number, a job spec, nor one plain variable: another expansion such as `${pid:-0}`, a positional parameter such as the `$1` of `bash -c 'kill "$1"' _ 1234`, or a word such as the `{}` that `xargs` fills in; and a command name whose last part is an expansion, such as `$K -1` or `$(which kill) -1`, which may be kill, pkill or killall.
 - **A shell program it cannot see.** A shell that reads its program from a pipe, a file or the terminal (`echo 'kill -1' | sh`, `bash < script.sh`) in a command that mentions kill.
 
 ## What is allowed
@@ -37,7 +37,7 @@ A wrapper's options are skipped with their values, long options included, such a
 - Job specs of the worker's own shell, such as `kill %1`.
 - One plain variable per target: `$pid`, `"${pid}"`, `$!`, `$$`, or an array such as `"${pids[@]}"`.
 - `$(jobs -p)`, the shell's own background jobs, and `$(cat <file>)`, a pid file the worker wrote, named by one word of literal text and plain variables with no glob (`kill "$(cat "$PIDFILE")"`, `kill $(cat $DIR/server.pid)`), in a command that does not also search for processes.
-- `kill -0`, `kill -s 0` and `kill -n 0` with any target when 0 is the last signal the options set, read as bash reads them (every `-s` and `-n` counts and the last wins, so `kill -0 -s 9 -1` is a broadcast), since signal 0 is never delivered and only asks whether the process exists; `kill -l`, `kill -L`, and `ps -p "$pid"` to check a recorded pid.
+- `kill -0`, `kill -s 0` and `kill -n 0` with any target when 0 is the last signal the options set, read as bash reads them (every `-s` and `-n` counts and the last wins, so `kill -0 -s 9 -1` is a broadcast, and a first target with an expansion that other words follow, as in `kill -0 $A 9 -1`, leaves the signal unknown), since signal 0 is never delivered and only asks whether the process exists; `kill -l`, `kill -L`, and `ps -p "$pid"` to check a recorded pid.
 - Any command that only mentions these names, such as `grep pkill notes.txt` or `man pkill`.
 - A command the shell tokenizer cannot read in which kill, pkill and killall never appear as a whole word, once the body of each quoted here-document whose opening line names no shell is dropped and quoting is removed: `kill` only as data, such as a file name `fm-kill-guard.sh`, `process.kill(` in a script given to `python3` as a here-document, or the prose in one.
 

@@ -42,15 +42,21 @@
 #          firstmate to start by hand and `note`.
 #          A project with a reviewed line and no review job in the plan is
 #          `waiting` too (review:<project>), so a project cannot silently drop
-#          out of the night.
+#          out of the night; when the reviewed lines cannot be listed at all,
+#          review:coverage is `failed`.
 #          Idempotent: a job already started, deferred or noted tonight is
 #          not started again, so a second call starts only what is missing,
 #          except that a review is identified by the range it reviews (the
 #          reviewed line to main), not by the night: a review of a range
-#          already started or deferred on any night is not started again
-#          (`skipped` on a later night), and a range that moved, such as work
-#          landed after an early-morning goodnight, starts a review that same
-#          night. A skip or refusal is decided afresh at each call.
+#          already under way on any night - started, started now, or deferred
+#          while its recorded start still waits or has launched - is not
+#          started again (`skipped`, or `already` for tonight's own start),
+#          and a range that moved, such as work landed after an early-morning
+#          goodnight, starts a review that same night. A deferred start that
+#          was dropped never ran, so its range is started again. A skip or
+#          refusal is decided afresh at each call, but never recorded over a
+#          review already started or deferred tonight: that call prints
+#          `already` and the night keeps its start.
 #          --only limits the call to the named jobs (`bedtime` names every
 #          bedtime item). --note appends firstmate's text for tonight to that
 #          job's Firstmate spec. --skip records firstmate's reason for not
@@ -332,14 +338,28 @@ record_state() {  # <job>
   awk -F '\t' -v job="$1" '$2 == job && $3 != "started-now" { s = $3 "\t" $4 "\t" $5 "\t" $1 "\t" ($6 == "" ? "-" : $6) } END { if (s != "") print s }' "$RECORD"
 }
 
-# A review of exactly <range> already started or deferred for <job> on any
-# night: "<task>\t<night>" of the newest, or nothing.
+# The newest review of exactly <range> for <job> on any night that is under
+# way: started, started now, or deferred while its recorded start still waits
+# (bin/fm-deferred-start.sh list) or has launched. A deferred start that was
+# dropped never ran, so it does not count. Prints
+# "<outcome>\t<task>\t<night>", or nothing.
 range_started() {  # <job> <range>
-  local files=("$NIGHTS_DIR"/*.tsv)
+  local files=("$NIGHTS_DIR"/*.tsv) outcome task night found='' queued
   [ -f "${files[0]}" ] || return 0
-  awk -F '\t' -v job="$1" -v range="$2" '
-    $2 == job && $6 == range && ($3 == "started" || $3 == "deferred") { t = $4; n = FILENAME }
-    END { if (t != "") { sub(/.*\//, "", n); sub(/\.tsv$/, "", n); print t "\t" n } }' "${files[@]}"
+  queued=$("$SCRIPT_DIR/fm-deferred-start.sh" list 2>/dev/null) || queued=''
+  while IFS="$TAB" read -r outcome task night; do
+    [ -n "$outcome" ] || continue
+    if [ "$outcome" = deferred ] && [ ! -f "$DATA/$task/launch-brief.md" ]; then
+      case "$NL$queued" in *"$NL$task: "*) ;; *) continue ;; esac
+    fi
+    found=$outcome$TAB$task$TAB$night
+  done <<EOF
+$(awk -F '\t' -v job="$1" -v range="$2" '
+    $2 == job && $6 == range && ($3 == "started" || $3 == "started-now" || $3 == "deferred") {
+      n = FILENAME; sub(/.*\//, "", n); sub(/\.tsv$/, "", n); print $3 "\t" $4 "\t" n
+    }' "${files[@]}")
+EOF
+  [ -z "$found" ] || printf '%s\n' "$found"
 }
 
 night_noted() {
@@ -371,6 +391,17 @@ settle() {  # <outcome> <job> <task> <detail>
   say "$@"
   case "$1" in would|already) return 0 ;; esac
   record_line "$2" "$1" "$3" "$4"
+}
+
+# A review started or deferred tonight keeps that line as its answer: a later
+# call that would refuse, skip or fail before starting anything says so
+# without recording over it. <held> is the review's record_state, or empty.
+settle_review() {  # <held> <outcome> <job> <detail>
+  if [ -n "$1" ]; then
+    say already "$3 ${1%%"$TAB"*}" "$(printf '%s' "$1" | cut -f2)" "$2 now: $4"
+    return 0
+  fi
+  settle "$2" "$3" - "$4"
 }
 
 # --- briefs -----------------------------------------------------------------
@@ -471,9 +502,9 @@ EOF
 # shellcheck disable=SC2034 # the PH_* placeholders are read by fill through ${!name}
 start_job() {  # <job>
   local j=$1 kind state id dir repo p mode yolo base screen spec intent \
-    brief_file brief brief_args=() spawn_args=() rc log out text why note='' note_text err started
+    brief_file brief brief_args=() spawn_args=() rc log out text why note='' note_text err started \
+    held='' outcome task night RANGE=''
   kind=$(job_get "$j" kind)
-  RANGE=''
   if why=$(opt_for "$SKIPS" "$j"); then
     settle noted "$j" - "$why"
     return 0
@@ -498,16 +529,17 @@ start_job() {  # <job>
     PH_screen_before PH_screen_after PH_screen_out
   mode=$(job_get "$j" mode) yolo=$(job_get "$j" yolo) base=$(job_get "$j" base-branch)
   if [ "$kind" = review ]; then
+    case "${state%%"$TAB"*}" in started|deferred) held=$state ;; esac
     if [ "$NOW_MODE" -eq 0 ] && ! in_window; then
-      settle refused "$j" - "outside the review window $WINDOW: a review not started by ${WINDOW#*-} waits for the next night"
+      settle_review "$held" refused "$j" "outside the review window $WINDOW: a review not started by ${WINDOW#*-} waits for the next night"
       return 0
     fi
     out=$("$SCRIPT_DIR/fm-reviewed-line.sh" pending "$(job_get "$j" project)" 2>&1) || {
-      settle failed "$j" - "the reviewed line could not be read: $out"
+      settle_review "$held" failed "$j" "the reviewed line could not be read: $out"
       return 0
     }
     case "$out" in
-      *' refused='*) settle refused "$j" - "${out#* refused=}"; return 0 ;;
+      *' refused='*) settle_review "$held" refused "$j" "${out#* refused=}"; return 0 ;;
     esac
     for p in $out; do
       case "$p" in
@@ -520,15 +552,16 @@ start_job() {  # <job>
       esac
     done
     if [ "$PH_line" = "$PH_head_full" ]; then
-      settle skipped "$j" - "nothing landed since the reviewed line (${PH_line:0:10})"
+      settle_review "$held" skipped "$j" "nothing landed since the reviewed line (${PH_line:0:10})"
       return 0
     fi
     RANGE=$PH_line..$PH_head_full
     if [ "$NOW_MODE" -eq 0 ] && started=$(range_started "$j" "$RANGE") && [ -n "$started" ]; then
-      if [ "${started#*"$TAB"}" = "$NIGHT" ]; then
-        say already "$j started" "${started%%"$TAB"*}" "the same range ${PH_line:0:10}..${PH_head_full:0:10}"
+      IFS="$TAB" read -r outcome task night <<<"$started"
+      if [ "$night" = "$NIGHT" ] && [ "$outcome" != started-now ]; then
+        say already "$j $outcome" "$task" "the same range ${PH_line:0:10}..${PH_head_full:0:10}"
       else
-        settle skipped "$j" - "the same range ${PH_line:0:10}..${PH_head_full:0:10} is already under review as ${started%%"$TAB"*} (night ${started#*"$TAB"})"
+        settle_review "$held" skipped "$j" "the same range ${PH_line:0:10}..${PH_head_full:0:10} is already under review as $task ($outcome, night $night)"
       fi
       return 0
     fi
@@ -653,8 +686,13 @@ start_job() {  # <job>
 
 # Every configured reviewed line has a review job, or the night says so.
 check_review_coverage() {
-  local projects name j found
-  projects=$("$SCRIPT_DIR/fm-reviewed-line.sh" pending 2>/dev/null | sed -n 's/^project=\([^ ]*\).*/\1/p')
+  local projects name j found out rc=0
+  out=$("$SCRIPT_DIR/fm-reviewed-line.sh" pending 2>&1) || rc=$?
+  projects=$(printf '%s\n' "$out" | sed -n 's/^project=\([^ ]*\).*/\1/p')
+  if [ "$rc" -ne 0 ] && [ -z "$projects" ]; then
+    settle failed review:coverage - "the reviewed lines could not be listed (bin/fm-reviewed-line.sh pending exited $rc): $(printf '%s\n' "$out" | tail -1)"
+    return 0
+  fi
   for name in $projects; do
     found=0
     for j in $JOB_NAMES; do

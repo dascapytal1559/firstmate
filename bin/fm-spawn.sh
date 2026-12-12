@@ -599,8 +599,9 @@
 #   recorded as t3_instance= and refused on another backend, a relaunch, or a
 #   secondmate. --for <purpose> (sizing on, a Claude ship or scout) starts it
 #   on the account the file's purposes name for that kind of job, with the
-#   captain's words in the reason; it refuses beside --t3-instance or
-#   --account, on a relaunch or a secondmate, and without the file.
+#   captain's words in the reason, and is recorded as purpose= (kept on a
+#   relaunch); it refuses beside --t3-instance or --account, on a relaunch or
+#   a secondmate, and without the file.
 #   docs/configuration.md "Worker sizing" owns the contract.
 # Per-secondmate omp profile (config/secondmate-accounts/<id>/omp-profile):
 #   Opt-in, and read only for a local secondmate's own omp agent;
@@ -8199,6 +8200,9 @@ preserve_relaunch_meta() {
   # task record stays byte-identical.
   [ -z "$WORKER_ACCOUNT" ] || echo "account=$WORKER_ACCOUNT_DECLARED"
   [ -z "$WORKER_ACCOUNT_PROVIDER" ] || echo "account_provider=$WORKER_ACCOUNT_PROVIDER"
+  # The purpose a --for start named, read by bin/fm-usage-limit.sh move; not an
+  # owned key, so a relaunch carries it forward unchanged.
+  [ "$FOR_SET" -eq 0 ] || echo "purpose=$FOR_ARG"
   # The per-secondmate omp profile pin, only when one applies, so every other
   # task record stays byte-identical.
   [ -z "$OMP_PROFILE_PIN" ] || echo "omp_profile=$OMP_PROFILE_PIN"

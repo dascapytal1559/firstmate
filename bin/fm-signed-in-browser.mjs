@@ -18,6 +18,9 @@ const TOKEN_FILE = FM_HOME ? path.join(FM_HOME, "config", "playwright-extension-
 const TOKEN_ENV = "PLAYWRIGHT_MCP_EXTENSION_TOKEN";
 const OPENS_FILE = FM_HOME ? path.join(FM_HOME, "config", "signed-in-browser-opens") : "";
 const START_WAIT_MS = 120_000;
+// The holder answers the start this long before start stops waiting, so its
+// reply always has a reader.
+const START_MARGIN_MS = 10_000;
 const CALL_TIMEOUT_MS = 300_000;
 
 const EXIT = { ok: 0, usage: 1, toolError: 2, ended: 3, noSession: 4 };
@@ -266,6 +269,7 @@ async function holderMain(task) {
   const token = tok.token;
   const scrub = (s) => (s && s.includes(token) ? s.split(token).join("<token>") : s);
   const holderStartedAt = Date.now();
+  const startLeft = () => Math.max(1_000, holderStartedAt + START_WAIT_MS - START_MARGIN_MS - Date.now());
 
   const server = spawn(
     process.env.FM_SIGNED_IN_BROWSER_SERVER,
@@ -328,8 +332,8 @@ async function holderMain(task) {
       });
       server.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
     });
-  const callTool = async (name, args) => {
-    const m = await rpc("tools/call", { name, arguments: args });
+  const callTool = async (name, args, timeoutMs) => {
+    const m = await rpc("tools/call", { name, arguments: args }, timeoutMs);
     if (m.error) return { error: true, text: scrub(m.error.message || JSON.stringify(m.error)) };
     const text = (m.result?.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
     return { error: Boolean(m.result?.isError), text: scrub(text) };
@@ -421,6 +425,10 @@ async function holderMain(task) {
     await end(why);
     process.exit(code);
   };
+  report.on("error", (e) => {
+    note(`the start command is gone (${e.code || e.message}), so no one knows of this session`);
+    void finish("the start command is gone", EXIT.ended);
+  });
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => void finish(`received ${sig}`, EXIT.ended));
   process.on("uncaughtException", (e) => {
     note(`holder error: ${e.stack || e.message}`);
@@ -428,17 +436,17 @@ async function holderMain(task) {
   });
 
   // Start: initialize, then the session's one connect attempt.
-  const init = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fm-signed-in-browser", version: "1" } }, 60_000);
+  const init = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fm-signed-in-browser", version: "1" } }, Math.min(60_000, startLeft()));
   if (init.error) {
     const summary = await end("the server did not start");
     await reportStart({ code: EXIT.ended, text: `the server did not start: ${scrub(init.error.message)}\n${summary}` });
     return finish("start failed", EXIT.ended);
   }
   server.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
-  const listedTools = await rpc("tools/list", {}, 60_000);
+  const listedTools = await rpc("tools/list", {}, Math.min(60_000, startLeft()));
   tools = listedTools.result?.tools || [];
 
-  const first = await callTool("browser_tabs", { action: "list" });
+  const first = await callTool("browser_tabs", { action: "list" }, startLeft());
   if (first.error) {
     lost = true;
     const summary = await end("the connect attempt failed");

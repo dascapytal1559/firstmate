@@ -33,7 +33,9 @@
 //                 name reaches a variable or a file
 //   unreadable    a kill target that is neither a number, a job spec, nor one
 //                 plain variable ($pid, "${pid}", $!, $$, ${pids[@]}): another
-//                 expansion, or a word such as the `{}` xargs fills in
+//                 expansion, or a word such as the `{}` xargs fills in; and a
+//                 command name whose last part is an expansion ($K, $(which
+//                 kill)), in a command that mentions kill
 //   stdin         a shell that reads its program from a pipe, a file or the
 //                 terminal, which this check cannot see, in a command that
 //                 mentions kill
@@ -103,11 +105,13 @@ const NEGATIVE = /^-[0-9]+$/;
 // never wrote.
 const PID_FILE = /^(?:[^$*?[\]`\\]|\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\}|\$))+$/;
 // kill, pkill or killall as a whole shell word: a command name, a path's last
-// part, or a word after an operator or next to an expansion, never part of a
-// longer word.
-const KILL_WORD = /(?:^|[\s;&|(){}`<>=!/$])(?:kill|pkill|killall)(?=$|[\s;&|(){}`<>$"])/;
-// A parameter expansion, which may expand to nothing beside a word.
-const PARAMETER = /\$(?:\{[^}]*\}|[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!-])/g;
+// part, a brace-expansion item, or a word after an operator or next to an
+// expansion, never part of a longer word or a file extension.
+const KILL_WORD = /(?:^|[^A-Za-z0-9_.])(?:kill|pkill|killall)(?=$|[\s;&|(){}`<>$",])/;
+// A parameter expansion's name or opening, which may expand to nothing beside
+// a word; the text inside braces stays, since a default such as ${X:-kill}
+// is what runs.
+const PARAMETER = /\$(?:\{|[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!-])/g;
 
 const DESCRIPTIONS = {
   "by-name": (name) => `${name} picks processes by name or pattern`,
@@ -116,6 +120,7 @@ const DESCRIPTIONS = {
   broadcast: (target) => `kill ${target} signals a whole process group, every process, or launchd, not one process`,
   found: (finder) => `this command searches for processes (${finder}) and kills a pid held in a variable or a file`,
   unreadable: (target) => `kill's target ${target} is not a pid, a job, or one variable holding a recorded pid`,
+  command: (name) => `the command name ${name || "(a substitution)"} is an expansion this check cannot read, so it may be kill, pkill or killall`,
   stdin: (shell) => `${shell} reads its commands from a pipe, a file or the terminal, which this check cannot read`,
 };
 
@@ -283,6 +288,7 @@ function resolveRun(tokens) {
   }
   if (index < 0 || index >= words.length) return { name: "", args: [], feeders, payloads };
   const name = basename(words[index].value);
+  const unreadableName = !words[index].literal && (name === "" || /[$`]/.test(name));
   const args = words.slice(index + 1);
   let stdin = false;
   if (SHELLS.has(name)) {
@@ -305,7 +311,7 @@ function resolveRun(tokens) {
     const operands = name === "trap" ? args.slice(args[0].value === "--" ? 1 : 0, (args[0].value === "--" ? 1 : 0) + 1) : args;
     payloads.push(operands.map((word) => word.value).join(" "));
   }
-  return { name, args, feeders, payloads, stdin };
+  return { name, args, feeders, payloads, stdin, unreadableName };
 }
 
 // The option letters of ps and lsof after which the rest of the word is that
@@ -354,7 +360,9 @@ function recordedSubstitution(content) {
 // only before any other signal; `--` or the first other word ends the
 // options. Signal 0 is sent to nothing, so its targets are only asked about,
 // and only a literal 0 is that signal. A word with an expansion that starts
-// with - may still expand to an option, so it leaves the signal unknown.
+// with - may still expand to an option, so it leaves the signal unknown, and
+// so does a first target with an expansion that other words follow, since it
+// may expand to options that turn those words into a signal and targets.
 function killTargets(args) {
   if (args.length > 0 && /^-[lL]/.test(args[0].value)) return { list: true, targets: [] };
   let index = 0;
@@ -388,7 +396,8 @@ function killTargets(args) {
     signal = word.literal ? value.slice(1) : "";
     index += 1;
   }
-  return { list: false, probe: signal === "0", targets: args.slice(index) };
+  const targets = args.slice(index);
+  return { list: false, probe: signal === "0" && (targets.length <= 1 || targets[0].literal), targets };
 }
 
 function judgeKill(run, context) {
@@ -516,7 +525,7 @@ function withoutDataHeredocs(command) {
           const end = lineEnd === -1 ? command.length : lineEnd;
           const line = command.slice(at, end);
           if ((body.stripTabs ? line.replace(/^\t+/, "") : line) === body.delimiter) {
-            at = end;
+            at = end + 1;
             break;
           }
           if (body.data) dropped.push([at, end + 1]);
@@ -597,6 +606,7 @@ export function decide(command) {
   const context = { finder: runs.map(finderIn).find(Boolean) || "" };
   for (const run of runs) {
     if (NAME_KILLERS.has(run.name)) return { decision: "deny", code: "by-name", what: DESCRIPTIONS["by-name"](run.name) };
+    if (run.unreadableName) return { decision: "deny", code: "unreadable", what: DESCRIPTIONS.command(run.name) };
     if (run.stdin) return { decision: "deny", code: "stdin", what: DESCRIPTIONS.stdin(run.name) };
     if (run.name === "kill") {
       const verdict = judgeKill(run, context);

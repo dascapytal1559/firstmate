@@ -566,6 +566,7 @@ test_relaunch_preserves_durable_task_metadata() {
   add_ship_task "$dir" rl19 claude
   {
     printf '%s\n' 'x_request=request-19'
+    printf '%s\n' 'purpose=shareable-page'
     printf '%s\n' 'decisions_reviewed=1'
     printf '%s\n' 'caused_by={"threadId":"coord","runId":"run-c","messageId":"msg-c"}'
     printf '%s\n' 'pr=https://github.com/example/repo/pull/19'
@@ -590,6 +591,8 @@ test_relaunch_preserves_durable_task_metadata() {
     || fail "the task X request must survive relaunch"
   [ "$(meta_field "$dir" rl19 decisions_reviewed)" = 1 ] \
     || fail "the task decision state must survive relaunch"
+  [ "$(meta_field "$dir" rl19 purpose)" = shareable-page ] \
+    || fail "the purpose a --for start recorded must survive relaunch"
   [ -z "$(meta_field "$dir" rl19 caused_by)" ] \
     || fail "a cause line an older spawn wrote is no longer read, so a relaunch drops it"
   fm_pr_poll_artifacts_valid "$dir/home/state" rl19 "$ROOT/bin/fm-pr-poll.sh" \

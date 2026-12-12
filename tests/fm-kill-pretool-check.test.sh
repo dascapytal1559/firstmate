@@ -162,6 +162,11 @@ allow	kill -s 0 $(pgrep -f vite)
 allow	kill -n 0 0
 allow	kill -9 -s 0 -1
 unreadable	kill -s 0 -x 1234
+broadcast	kill -0 $A 9 -1
+unreadable	K=kill; $K -1
+unreadable	$(which kill) -1
+unreadable	K=kill; sudo "$K" -9 -1
+allow	"$ROOT/bin/fm-kill-pretool-check.sh" --command x
 by-name	kill -0 $(pkill x)
 allow	pgrep -fl chrome
 allow	pgrep -f x; kill 4567
@@ -271,7 +276,8 @@ test_unreadable_command_with_kill_only_as_data() {
     'for f in a bin/fm-kill-pretool-check.sh; do case $f in /*) p=$f;; *) p=x/$f;; esac; done' \
     $'( cd /x && python3 - <<\'EOF\'\nprint("before launchd would kill the launcher (")\nchild.kill("SIGTERM")\nEOF\ngrep -n a b )' \
     $'while IFS=$\'\\t\' read -r a b; do case "$a" in x) : ;; esac; done < kills.tsv' \
-    $'case 1 in 1) :;; esac; cat <<\'EOF\' # it\'s data\nkill -1\nEOF'; do
+    $'case 1 in 1) :;; esac; cat <<\'EOF\' # it\'s data\nkill -1\nEOF' \
+    $'case 1 in 1) :;; esac; cat <<\'A\' <<\'B\'\nx\nA\nkill -1 (\nB'; do
     out=$("$CHECK" --command "$command" 2>&1); rc=$?
     expect_code 0 "$rc" "kill only as data in an unreadable command must be allowed: $command"$'\n'"$out"
   done
@@ -290,7 +296,10 @@ test_unreadable_command_with_kill_only_as_data() {
     $'case 1 in 1) true;; esac; echo \\<<\'EOF\'\nkill -9 -1\nEOF' \
     $'case 1 in 1) true;; esac; echo "\n<<\'EOF\'"\nkill -1\nEOF' \
     'case 1 in 1) true;; esac; kill${IFS}-9${IFS}-1' \
-    'case 1 in 1) true;; esac; "$X"kill -1'; do
+    'case 1 in 1) true;; esac; "$X"kill -1' \
+    'case 1 in 1) true;; esac; ${X:-kill} -1' \
+    'case 1 in 1) true;; esac; {kill,true} -1' \
+    'case 1 in 1) true;; esac; {true,pkill} node'; do
     out=$("$CHECK" --command "$command" 2>&1); rc=$?
     expect_code 2 "$rc" "an unreadable command that may run kill must be refused: $command"
     assert_contains "$out" "could not read the command" "the refusal must say the check could not read it: $command"

@@ -13,8 +13,10 @@
 #         process that runs the pinned Playwright MCP server with --extension
 #         --background --session-name <task-id> and an output folder in the
 #         task's scratch space ($FM_HOME/data/<task-id>/signed-in-browser/out),
-#         and makes the session's one connect attempt. It prints the session's
-#         first tab list, or the connect error, and exits.
+#         and makes the session's one connect attempt, which has up to 110
+#         seconds of the 120 start waits. It prints the session's first tab
+#         list, or the connect error, and exits; a session whose start is gone
+#         before that answer ends itself.
 # call    Runs one Playwright MCP tool in the session (`tools` lists them, with
 #         their arguments) and prints its text result. A snapshot is a file
 #         in the output folder; the result names it.
