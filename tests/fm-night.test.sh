@@ -97,8 +97,8 @@ test_a_night_starts_each_due_job_with_its_brief() {
   assert_contains "$out" "started proj-review as proj-nightly-20261209" "the review start line"
   assert_contains "$out" "started proj-sync as proj-sync-20261209" "the sync start line"
   assert_not_contains "$out" "weekly" "a Saturday job started on a Wednesday night"
-  assert_grep "proj-nightly-20261209 $PROJ --mode local-only --yolo on --harness claude --model claude-opus-5-5 --effort high --dispatch-override nightly routine job, default lane --upkeep --base-branch nightly-reviewed --nightly-review --start-by 07:00" "$W/spawns" "the review's spawn arguments"
-  assert_line "^proj-sync-20261209 $W/home/\.\./proj --mode local-only --yolo on .* --upkeep --upstream-sync$" "$W/spawns" "the sync's spawn arguments"
+  assert_grep "proj-nightly-20261209 $PROJ --mode local-only --yolo on --harness claude --model claude-opus-5-5 --effort high --dispatch-override nightly routine job, default lane --upkeep --close-on-refusal --base-branch nightly-reviewed --nightly-review --start-by 07:00" "$W/spawns" "the review's spawn arguments"
+  assert_line "^proj-sync-20261209 $W/home/\.\./proj --mode local-only --yolo on .* --upkeep --close-on-refusal --upstream-sync$" "$W/spawns" "the sync's spawn arguments"
   brief="$HOME_DIR/data/proj-nightly-20261209/brief.md"
   assert_grep '"Im going to bed" (10 Dec, about 01:25). This task is part of the routine the bedtime triggers.' "$brief" "the intent line"
   assert_grep 'Standing words for the review.' "$brief" "the standing words"
@@ -249,7 +249,7 @@ test_queued_bedtime_work_starts_at_bedtime() {
   out=$(night '2026-12-10 01:25' start --only bedtime --words 'bed' 2>&1) || rc=$?
   [ "$rc" -eq 1 ] || fail "a night with an item waiting for firstmate exited $rc: $out"
   assert_contains "$out" "started bedtime:bed-task as bed-task" "the queued start"
-  assert_line "^bed-task $PROJ --mode local-only --yolo on --harness claude$" "$W/spawns" "the recorded spawn arguments"
+  assert_line "^bed-task $PROJ --mode local-only --yolo on --harness claude --close-on-refusal$" "$W/spawns" "the recorded spawn arguments"
   assert_contains "$out" "WAITING FOR FIRSTMATE bedtime:bed-other: no recorded start (bin/fm-night.sh queue); its hold says: At bedtime: restart the board server" "an item with no recorded start"
   night '2026-12-10 01:26' start --only proj-review --only proj-sync --words bed >/dev/null 2>&1 || fail "the night jobs failed"
   rc=0
@@ -408,7 +408,7 @@ test_a_failed_bedtime_start_is_retried() {
   out=$(night '2026-12-10 01:30' start --only bedtime --words 'bed' 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || fail "the retry exited $rc: $out"
   assert_contains "$out" "started bedtime:bed-task as bed-task" "the retried start"
-  [ "$(grep -cx "bed-task $PROJ --mode local-only --yolo on --harness claude" "$W/spawns")" -eq 2 ] \
+  [ "$(grep -cx "bed-task $PROJ --mode local-only --yolo on --harness claude --close-on-refusal" "$W/spawns")" -eq 2 ] \
     || fail "the retry did not run the same start again: $(cat "$W/spawns")"
   out=$(night '2026-12-10 01:31' start --only bedtime --words 'bed' 2>&1) || fail "a call after the retry failed: $out"
   [ "$(grep -c '^bed-task' "$W/spawns")" -eq 2 ] || fail "a started item was started again: $(cat "$W/spawns")"
@@ -465,16 +465,14 @@ row_state() {  # <task>: its backlog item's state, or nothing
   FM_HOME="$HOME_DIR" "$ROOT/bin/fm-tasks-axi.sh" show "$1" 2>/dev/null | sed -n 's/^  state: *//p' | head -1
 }
 
-# The real fm-spawn.sh refuses a task with no backlog item, so the goodnight
-# files each job's own: nothing is added by hand, a dry run adds nothing, and a
-# failed start's item is used again by the retry.
-test_the_night_files_the_backlog_items_the_real_spawn_needs() {
-  local out rc=0 fakebin before review="nightreview$$-20261209" sweep="nightsweep$$-20261209"
-  make_world real-spawn
+# Put the real fm-spawn.sh back in the world's bin, with a stand-in terminal that
+# remembers its open windows, and plan one review and one scout. Each job is
+# started by its own real_night call, which hands the stand-in terminal that
+# job's worktree.
+use_the_real_spawn() {
   rm -f "$BIN/fm-spawn.sh"
   ln -s "$ROOT/bin/fm-spawn.sh" "$BIN/fm-spawn.sh"
-  # Each job is started by its own call, which hands the stand-in terminal that
-  # job's worktree. The ids carry this process's number because fm-spawn keeps a
+  # The ids carry this process's number because fm-spawn keeps a
   # folder per task id directly under /tmp.
   sed -e "s|task=proj-nightly-|task=nightreview$$-|" -e '/^job proj-sync/d' \
     -e "s|^job weekly .*|job sweep kind=scout project=../proj task=nightsweep$$-{night}|" \
@@ -494,6 +492,11 @@ case "$*" in *"#{pane_current_path}"*) printf '%s\n' "$FM_FAKE_PANE_PATH"; exit 
 case "${1:-}" in
   display-message) printf 'firstmate\n' ;;
   list-windows) [ ! -e "$dir/windows" ] || cat "$dir/windows" ;;
+  kill-window)
+    while [ "$#" -gt 1 ] && [ "$1" != -t ]; do shift; done
+    grep -vxF -- "${2##*:=}" "$dir/windows" > "$dir/windows.left"
+    mv "$dir/windows.left" "$dir/windows"
+    ;;
   new-window)
     [ ! -e "$dir/no-window" ] || { echo 'no terminal' >&2; exit 1; }
     while [ "$#" -gt 1 ]; do [ "$1" != -n ] || printf '%s\n' "$2" >> "$dir/windows"; shift; done
@@ -503,13 +506,22 @@ exit 0
 SH
   chmod +x "$fakebin/tmux"
   mkdir -p "$W/user-home"
-  real_night() {  # <worktree> <args...>
-    local wt=$1
-    shift
-    HOME="$W/user-home" CLAUDE_CONFIG_DIR='' FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$wt" TMUX=fake,1,0 \
-      PATH="$fakebin:$PATH" night '2026-12-10 01:25' start --words 'bed' "$@" 2>&1
-  }
+}
 
+real_night() {  # <worktree> <args...>
+  local wt=$1
+  shift
+  HOME="$W/user-home" CLAUDE_CONFIG_DIR='' FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$wt" TMUX=fake,1,0 \
+    PATH="$fakebin:$PATH" night '2026-12-10 01:25' start --words 'bed' "$@" 2>&1
+}
+
+# The real fm-spawn.sh refuses a task with no backlog item, so the goodnight
+# files each job's own: nothing is added by hand, a dry run adds nothing, and a
+# failed start's item is used again by the retry.
+test_the_night_files_the_backlog_items_the_real_spawn_needs() {
+  local out rc=0 before review="nightreview$$-20261209" sweep="nightsweep$$-20261209"
+  make_world real-spawn
+  use_the_real_spawn
   before=$(cat "$HOME_DIR/data/backlog.md")
   real_night "$W/wt-review" --dry-run >/dev/null || fail "the dry run failed"
   assert_equals "$before" "$(cat "$HOME_DIR/data/backlog.md")" "the dry run changed the backlog"
@@ -530,6 +542,27 @@ SH
   pass "the goodnight files each night job's backlog item, so the real spawn starts it"
 }
 
+# A start refused after its terminal window opened, here because the copy cannot
+# fetch its base, is started by the next goodnight call with nothing closed by
+# hand (the start command's documented promise).
+test_a_start_refused_after_its_window_opened_is_retried() {
+  local out rc=0 review="nightreview$$-20261209"
+  make_world refused-window
+  use_the_real_spawn
+  git -C "$PROJ" remote set-url origin "$W/gone.git"
+  out=$(real_night "$W/wt-review" --only proj-review) || rc=$?
+  [ "$rc" -eq 1 ] || fail "a start that could not fetch its base exited $rc: $out"
+  assert_contains "$out" "could not fetch" "the first refusal, after the window opened"
+  git -C "$PROJ" remote set-url origin "$W/proj.git"
+  rc=0
+  out=$(real_night "$W/wt-review" --only proj-review) || rc=$?
+  [ "$rc" -eq 0 ] || fail "the retry exited $rc: $out"
+  assert_contains "$out" "started proj-review as $review" "the retried review"
+  assert_equals "fm-$review" "$(cat "$fakebin/windows")" "the windows open after the retry"
+  rm -rf "/tmp/fm-$review" "/tmp/fm-$review+"*
+  pass "a night job refused after its window opened is started by the next call"
+}
+
 fm_test_run \
   test_a_night_starts_each_due_job_with_its_brief \
   test_a_second_call_starts_only_what_is_missing \
@@ -546,4 +579,5 @@ fm_test_run \
   test_a_failed_bedtime_start_is_retried \
   test_a_window_past_the_day_end_keeps_one_night \
   test_every_reviewed_project_is_accounted_for_tonight \
-  test_the_night_files_the_backlog_items_the_real_spawn_needs
+  test_the_night_files_the_backlog_items_the_real_spawn_needs \
+  test_a_start_refused_after_its_window_opened_is_retried

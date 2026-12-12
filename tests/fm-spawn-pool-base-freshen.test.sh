@@ -978,6 +978,50 @@ test_non_polytoken_refused_launch_keeps_its_window() {
   pass "a non-polytoken launch refused after its slot claim keeps main's abort behavior"
 }
 
+# --close-on-refusal, for a start nobody is watching: the window a refused start
+# opened is closed, so the same start runs again by itself, unless the copy it
+# reached holds uncommitted work, which stays with its window.
+test_close_on_refusal_closes_only_a_clean_copys_window() {
+  local rec id out status slot world
+  id='pool-close-refusal-r1'
+  rec=$(make_originless_case close-refusal "$id")
+  read_case_record "$rec"
+  lay_out_as_pool_slot
+  slot=$POOL_DIR
+  git -C "$slot" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+  world="$CASE_DIR/tmux-world"
+  install_pool_world_tmux "$FAKEBIN_DIR" "$world" "$CASE_DIR/slots"
+
+  printf 'work to keep\n' > "$slot/unsaved.txt"
+  out=$(run_spawn "$id" --harness codex --mode no-mistakes --yolo off --close-on-refusal)
+  status=$?
+  [ "$status" -ne 0 ] || fail "a start on a copy with uncommitted work should refuse"
+  assert_contains "$out" "refusing to discard uncommitted work" "the refusal changed"$'\n'"$out"
+  [ -e "$world/fm-$id.id" ] || fail "the refusal closed the window of a copy holding uncommitted work"
+  assert_grep 'work to keep' "$slot/unsaved.txt" "the refusal lost uncommitted work"
+  rm -f "$slot/unsaved.txt" "$world/fm-$id.id" "$world/fm-$id.path"
+
+  out=$(run_spawn "$id" --harness codex --mode no-mistakes --yolo off --close-on-refusal)
+  status=$?
+  [ "$status" -ne 0 ] || fail "a start on a copy with an unusable origin should refuse"
+  assert_contains "$out" "could not fetch origin" "the refusal changed"$'\n'"$out"
+  [ ! -e "$world/fm-$id.id" ] || fail "the refused start left its window open"
+  [ ! -e "$SLOT_CLAIM" ] || fail "the refused start left its slot claim"
+
+  git -C "$slot" config --unset-all remote.origin.fetch
+  out=$(run_spawn "$id" --harness codex --mode no-mistakes --yolo off --close-on-refusal)
+  status=$?
+  expect_code 0 "$status" "the same start should run once its cause is gone"$'\n'"$out"
+  assert_grep "worktree=$slot" "$HOME_DIR/state/$id.meta" "the retry did not reuse the returned copy"
+  [ -e "$world/fm-$id.id" ] || fail "a start that launched closed its own window"
+
+  out=$(run_spawn "$id" --relaunch --close-on-refusal) && fail "a relaunch took --close-on-refusal"
+  assert_contains "$out" "--close-on-refusal applies to a fresh start" "the relaunch refusal"
+  [ -e "$world/fm-$id.id" ] || fail "the refused relaunch closed the running task's window"
+  rm -rf "/tmp/fm-$id" "/tmp/fm-$id+"*
+  pass "--close-on-refusal closes a refused start's window, but never one whose copy holds uncommitted work"
+}
+
 # install_isolation_flip_git <fakebin> <worktree>: a git that answers every
 # command truthfully except `rev-parse --show-toplevel` on <worktree>, which
 # reports a foreign root from its third read on - after the discovery poll's
@@ -1397,6 +1441,7 @@ test_pool_slot_claim_follows_the_spawn_outcome
 test_refused_launch_leaves_the_pool_for_a_retry_and_a_second_task
 test_refused_launch_spares_per_id_paths_under_a_contended_spawn_lock
 test_non_polytoken_refused_launch_keeps_its_window
+test_close_on_refusal_closes_only_a_clean_copys_window
 test_treehouse_isolation_refusal_points_at_what_survives
 test_linked_spawning_home_rejects_primary_before_refresh
 test_stale_pool_base_refreshes_before_branching

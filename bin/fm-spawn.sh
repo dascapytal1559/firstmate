@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Spawn a direct report: a crewmate in a treehouse or Orca worktree, or a
 # secondmate in its isolated firstmate home.
-# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--branch-prefix <prefix>] [--base-branch <branch>] [--closes <issue>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--fable-floor-override <reason>] [--hermes-profile <name>] [--account <entry>] [--t3-instance <id>] [--for <purpose>] [--backend <name>] [--herdr-resume-lock-wait] [--upkeep|--journal|--incident] [--start-by <HH:MM|UTC ISO>] [--upstream-sync] [--nightly-review]
-#        fm-spawn.sh <task-id> <project-dir> --scout [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--fable-floor-override <reason>] [--hermes-profile <name>] [--account <entry>] [--t3-instance <id>] [--for <purpose>] [--backend <name>] [--herdr-resume-lock-wait] [--upkeep|--journal|--incident] [--start-by <HH:MM|UTC ISO>]
+# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--branch-prefix <prefix>] [--base-branch <branch>] [--closes <issue>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--fable-floor-override <reason>] [--hermes-profile <name>] [--account <entry>] [--t3-instance <id>] [--for <purpose>] [--backend <name>] [--herdr-resume-lock-wait] [--upkeep|--journal|--incident] [--close-on-refusal] [--start-by <HH:MM|UTC ISO>] [--upstream-sync] [--nightly-review]
+#        fm-spawn.sh <task-id> <project-dir> --scout [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--fable-floor-override <reason>] [--hermes-profile <name>] [--account <entry>] [--t3-instance <id>] [--for <purpose>] [--backend <name>] [--herdr-resume-lock-wait] [--upkeep|--journal|--incident] [--close-on-refusal] [--start-by <HH:MM|UTC ISO>]
 #        fm-spawn.sh <task-id> [<firstmate-home>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] --secondmate
 #   --mode and --yolo are this task's delivery contract, REQUIRED for every ship
 #   spawn and refused on --scout and --secondmate spawns. Firstmate resolves both
@@ -239,6 +239,8 @@
 #   once to drop its claim after metadata publication too, and before its launch
 #   is delivered it closes the endpoint whose `treehouse get` shell leases the
 #   slot and removes the wiring, task temp root, and staged launch file it wrote.
+#   Any other harness leaves that endpoint open for the operator to inspect,
+#   unless the start passed --close-on-refusal (below).
 #   The local root is whatever bin/fm-wake-lib.sh's
 #   fm_firstmate_root_home resolves, so a home seeded from another machine anchors
 #   that lock itself rather than failing to resolve one;
@@ -849,6 +851,13 @@
 #   exactly, saying incident on the launch and the queued origin, and is
 #   refused beside either other label. A fix proposed to the captain that he
 #   approves or does himself is direct work and takes no label.
+#   --close-on-refusal is for a start nobody is watching, which bin/fm-night.sh
+#   passes: a spawn refused before its launch is delivered closes the endpoint
+#   it opened instead of leaving it to be inspected, so the same start can run
+#   again without anyone closing it by hand. An endpoint whose worktree holds
+#   uncommitted changes, or cannot be read, stays open. Orca, a projected Herdr
+#   pane and T3 Code clean up after a refused start by themselves, so it changes
+#   nothing there. Refused on a relaunch, whose endpoint is the task's own.
 #   --start-by <HH:MM | YYYY-MM-DDTHH:MMZ> is the latest time this start may
 #   still run if the away worker limit defers it (below): HH:MM is the next
 #   local occurrence, so a nightly review passes 07:00. It changes nothing
@@ -1172,6 +1181,7 @@ SPAWN_ARGV=("$@")
 START_BY_ARG=
 START_BY_SET=0
 START_BY_EPOCH=
+CLOSE_ON_REFUSAL=0
 UPSTREAM_SYNC=0
 NIGHTLY_REVIEW=0
 POS=()
@@ -1358,6 +1368,7 @@ for a in "$@"; do
     START_BY_ARG=${a#--start-by=}
     START_BY_SET=1
     ;;
+  --close-on-refusal) CLOSE_ON_REFUSAL=1 ;;
   --upstream-sync) UPSTREAM_SYNC=1 ;;
   --nightly-review) NIGHTLY_REVIEW=1 ;;
   *) POS+=("$a") ;;
@@ -1481,6 +1492,10 @@ if [ "$START_BY_SET" -eq 1 ]; then
     exit 1
   }
   START_BY_EPOCH=$("$SCRIPT_DIR/fm-deferred-start.sh" start-by "$START_BY_ARG") || exit 1
+fi
+if [ "$CLOSE_ON_REFUSAL" -eq 1 ] && [ "$RELAUNCH" -eq 1 ]; then
+  echo "error: --close-on-refusal applies to a fresh start, which opens its own endpoint; a relaunch runs in the task's existing one" >&2
+  exit 1
 fi
 # A nightly upstream merge is the routine's own local-only ship (header).
 if [ "$UPSTREAM_SYNC" -eq 1 ]; then
@@ -2244,12 +2259,14 @@ spawn_abort_cleanup() {
   # Firstmate wiring, task temp root, and staged launch file it wrote go with it.
   # Once a launch was delivered into an endpoint still open, a worker may be
   # running there, so those stay for the operator, as the refusal says.
-  if [ "$status" -ne 0 ] && [ "${HARNESS:-}" = polytoken ] &&
+  # --close-on-refusal (header) asks the same of the endpoint and the staged
+  # launch file on any harness.
+  if [ "$status" -ne 0 ] && { [ "${HARNESS:-}" = polytoken ] || [ "$CLOSE_ON_REFUSAL" -eq 1 ]; } &&
     { [ "$SPAWN_FRESH_ENDPOINT_OPENED" = 1 ] || [ "$SPAWN_FRESH_WIRING_PENDING" = 1 ] ||
       [ "$SPAWN_TASK_TMP_CREATED" = 1 ] || [ -n "$SPAWN_STAGED_LAUNCH_FILE" ]; } &&
     [ "$RELAUNCH" -eq 0 ] &&
     [ ! -e "$STATE/$ID.meta" ] && [ ! -L "$STATE/$ID.meta" ]; then
-    if [ "$SPAWN_FRESH_ENDPOINT_OPENED" = 1 ] && [ "$SPAWN_LAUNCH_SENT" = 0 ] && [ -n "${T:-}" ]; then
+    if [ "$SPAWN_FRESH_ENDPOINT_OPENED" = 1 ] && [ -n "${T:-}" ] && spawn_endpoint_closes_on_abort; then
       SPAWN_FRESH_ENDPOINT_OPENED=0
       local abort_tab_id=
       [ "$BACKEND" != zellij ] || abort_tab_id=${ZELLIJ_TAB_ID:-}
@@ -2516,6 +2533,7 @@ if [ "${#POS[@]}" -gt 0 ] && [ "${POS[0]}" != "$idpart" ] && case "$idpart" in *
   [ "$T3_INSTANCE_SET" -eq 0 ] || shared_args+=(--t3-instance "$T3_INSTANCE_ARG")
   [ "$FOR_SET" -eq 0 ] || shared_args+=(--for "$FOR_ARG")
   [ "$START_BY_SET" -eq 0 ] || shared_args+=(--start-by "$START_BY_ARG")
+  [ "$CLOSE_ON_REFUSAL" -eq 0 ] || shared_args+=(--close-on-refusal)
   [ "$UPSTREAM_SYNC" -eq 0 ] || shared_args+=(--upstream-sync)
   [ "$NIGHTLY_REVIEW" -eq 0 ] || shared_args+=(--nightly-review)
   for pair in "${POS[@]}"; do
@@ -5302,13 +5320,19 @@ spawn_worktree_isolated() { # <path>
   return 0
 }
 
-# spawn_endpoint_hint: the operator pointer for a pre-launch refusal. Only a
-# fresh polytoken spawn closes its endpoint on abort, so only it points away
-# from the window; every other harness keeps the plain inspect pointer.
+# 0 when a refusal now would close the endpoint this spawn opened: always for a
+# fresh polytoken spawn, and under --close-on-refusal only while the worktree it
+# reached, if any, holds no uncommitted changes, because closing returns the
+# slot to the pool.
 spawn_endpoint_closes_on_abort() {
-  [ "$SPAWN_FRESH_ENDPOINT_OPENED" = 1 ] && [ "$SPAWN_LAUNCH_SENT" = 0 ]
+  local changes
+  [ "$SPAWN_FRESH_ENDPOINT_OPENED" = 1 ] && [ "$SPAWN_LAUNCH_SENT" = 0 ] || return 1
+  [ "$HARNESS" != polytoken ] && [ -n "${WT:-}" ] || return 0
+  changes=$(git -C "$WT" status --porcelain 2>/dev/null) && [ -z "$changes" ]
 }
 
+# spawn_endpoint_hint: the operator pointer for a pre-launch refusal, which
+# points away from a window only when the refusal closes it.
 spawn_endpoint_hint() {
   if spawn_endpoint_closes_on_abort; then
     printf 'window %s is closed on exit, returning any pool slot it held' "$T"
@@ -6102,10 +6126,12 @@ EOF
     fi
     ;;
   esac
-  # Orca and the Herdr projection own their own abort cleanup above; every other
-  # endpoint a fresh polytoken spawn opened is closed by spawn_abort_cleanup when
-  # the spawn ends with no record before its launch is delivered.
-  if [ "$HARNESS" = polytoken ] && [ "$BACKEND" != orca ] && [ "${HERDR_PROJECTED:-0}" -ne 1 ]; then
+  # Orca, the Herdr projection and T3 Code own their own abort cleanup above;
+  # every other endpoint a fresh polytoken or --close-on-refusal spawn opened is
+  # closed by spawn_abort_cleanup when the spawn ends with no record before its
+  # launch is delivered.
+  if { [ "$HARNESS" = polytoken ] || [ "$CLOSE_ON_REFUSAL" -eq 1 ]; } &&
+    [ "$BACKEND" != orca ] && [ "$BACKEND" != t3code ] && [ "${HERDR_PROJECTED:-0}" -ne 1 ]; then
     SPAWN_FRESH_ENDPOINT_OPENED=1
   fi
 fi
