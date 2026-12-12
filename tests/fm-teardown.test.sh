@@ -1078,6 +1078,91 @@ SH
   pass "the go-live wait holds only work proved landed on the branch that goes live"
 }
 
+# The pipeline can add a commit on the same lines after the worker's last one,
+# and the squash merge then holds neither on its own. The forge names the commit
+# that landed the pull request, so cleanup waits for that one to be live, or to
+# carry a stated reason, under the commit its refusal prints. A merge commit the
+# landing branch does not hold proves nothing there, and cleanup refuses.
+test_go_live_wait_uses_the_pull_request_merge_commit() {
+  local case_dir rc scenario forge pushed how pr_head merge printed tmp
+  for scenario in github:local:live github:pushed:live github:local:not-live github:local:off-branch \
+    gitlab:local:live forgejo:local:live; do
+    IFS=: read -r forge pushed how <<<"$scenario"
+    case_dir=$(make_case "go-live-merge-commit-$forge-$pushed-$how")
+    write_meta "$case_dir" no-mistakes ship
+    wt_commit_file "$case_dir" feature.txt "worker wording"
+    [ "$pushed" = local ] || git -C "$case_dir/wt" push -q origin fm/task-x1
+    tmp="$case_dir/_pipeline"
+    git clone -q "$case_dir/origin.git" "$tmp"
+    git -C "$tmp" fetch -q "$case_dir/wt" fm/task-x1
+    git -C "$tmp" checkout -q -b pipeline FETCH_HEAD
+    printf '%s\n' "pipeline wording" > "$tmp/feature.txt"
+    git -C "$tmp" -c user.email=t@t -c user.name=t commit -q -am "no-mistakes fix"
+    pr_head=$(git -C "$tmp" rev-parse HEAD)
+    git -C "$tmp" push -q origin HEAD:refs/pull/7/head HEAD:refs/merge-requests/7/head
+    git -C "$tmp" checkout -q main
+    git -C "$tmp" merge -q --squash pipeline >/dev/null
+    git -C "$tmp" -c user.email=t@t -c user.name=t commit -q -m "squash merge"
+    merge=$(git -C "$tmp" rev-parse HEAD)
+    git -C "$tmp" push -q origin main
+    rm -rf "$tmp"
+    git -C "$case_dir/project" pull -q --ff-only origin main
+    git -C "$case_dir/wt" fetch -q origin refs/pull/7/head
+    [ "$how" != off-branch ] || merge=$pr_head
+    case "$forge" in
+      github)
+        printf 'pr=https://github.com/example/repo/pull/7\n' >> "$case_dir/state/task-x1.meta"
+        cat > "$case_dir/fakebin/gh" <<SH
+#!/usr/bin/env bash
+case " \$* " in
+  *" pr view "*"mergeCommit"*) printf '%s\t%s\t%s\t%s\n' MERGED '$pr_head' 'https://github.com/example/repo/pull/7' '$merge' ; exit 0 ;;
+  *" pr view "*"state,headRefOid,url"*) printf '%s\t%s\t%s\n' MERGED '$pr_head' 'https://github.com/example/repo/pull/7' ; exit 0 ;;
+esac
+echo "error: pull request not found" >&2
+exit 1
+SH
+        chmod +x "$case_dir/fakebin/gh" ;;
+      gitlab)
+        printf 'pr=https://gitlab.example.com/team/repo/-/merge_requests/7\n' >> "$case_dir/state/task-x1.meta"
+        : > "$case_dir/config/park-on-review"
+        add_glab_mr_for_head "$case_dir" merged "$pr_head" "$merge" ;;
+      forgejo)
+        printf 'pr=https://git.example.org/team/repo/pulls/7\n' >> "$case_dir/state/task-x1.meta"
+        add_tea_pull_for_head "$case_dir" true "$pr_head" "$merge" ;;
+    esac
+    printf '# Going live\n' > "$case_dir/runbook.md"
+    printf -- '- project [no-mistakes go-live=%s] - a runbook project (added 2026-01-01)\n' \
+      "$case_dir/runbook.md" > "$case_dir/data/projects.md"
+
+    set +e
+    run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr"
+    rc=$?
+    set -e
+    expect_code 1 "$rc" "$scenario: cleanup must wait while neither live nor a reason is recorded"
+    assert_present "$case_dir/state/task-x1.meta" "$scenario: the refusal keeps the task record"
+    if [ "$how" = off-branch ]; then
+      assert_grep "merge commit ${merge:0:12} is not on main" "$case_dir/stderr" "$scenario: the refusal names the merge commit the branch lacks"
+      continue
+    fi
+    assert_grep "is not live at ${merge:0:12}" "$case_dir/stderr" "$scenario: the refusal names the merge commit"
+    printed=$(sed -n 's/.*not-live project \([0-9a-f]*\) <reason>.*/\1/p' "$case_dir/stderr")
+    if [ "$how" = live ]; then
+      FM_DATA_OVERRIDE="$case_dir/data" FM_PROJECTS_OVERRIDE="$case_dir" \
+        "$ROOT/bin/fm-go-live.sh" live project "$merge" >/dev/null
+    else
+      FM_DATA_OVERRIDE="$case_dir/data" FM_PROJECTS_OVERRIDE="$case_dir" \
+        "$ROOT/bin/fm-go-live.sh" not-live project "$printed" "waits for the next build" >/dev/null
+    fi
+    set +e
+    run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr"
+    rc=$?
+    set -e
+    expect_code 0 "$rc" "$scenario: cleanup proceeds once the merge commit is recorded: $(cat "$case_dir/stderr")"
+    assert_absent "$case_dir/state/task-x1.meta" "$scenario: cleanup kept the record of settled work"
+  done
+  pass "cleanup tests a pull request's landing at the merge commit the forge names"
+}
+
 # A local-only task that recorded a base branch is judged landed against that
 # local branch - the one bin/fm-merge-local.sh fast-forwarded - never against
 # the default branch the clone's origin/HEAD record names, and a recorded base
@@ -1654,9 +1739,9 @@ test_squash_merged_rebased_branch_allows() {
 }
 
 # Override tea to answer one login for git.example.org and a pull request
-# read through "tea api" with the supplied merged flag and head.
+# read through "tea api" with the supplied merged flag, head, and merge commit.
 add_tea_pull_for_head() {
-  local case_dir=$1 merged=$2 head=$3
+  local case_dir=$1 merged=$2 head=$3 merge_commit=${4:-}
   cat > "$case_dir/fakebin/tea" <<SH
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$case_dir/tea.log"
@@ -1665,7 +1750,7 @@ if [ "\${1:-} \${2:-}" = "login list" ]; then
   exit 0
 fi
 [ "\${1:-}" = api ] || exit 1
-printf '{"state":"closed","merged":%s,"head":{"sha":"%s"}}\n' '$merged' '$head'
+printf '{"state":"closed","merged":%s,"head":{"sha":"%s"},"merge_commit_sha":"%s"}\n' '$merged' '$head' '$merge_commit'
 SH
   chmod +x "$case_dir/fakebin/tea"
 }
@@ -1708,12 +1793,12 @@ test_squash_merged_forgejo_pr_allows_when_main_moved_on() {
 }
 
 add_glab_mr_for_head() {
-  local case_dir=$1 state=$2 head=$3
+  local case_dir=$1 state=$2 head=$3 squash=${4:-0000000000000000000000000000000000000001}
   cat > "$case_dir/fakebin/glab" <<SH
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$case_dir/glab.log"
 [ "\${1:-} \${2:-}" = "mr view" ] || exit 1
-printf '{"state":"%s","sha":"%s","squash_commit_sha":"%s"}\n' '$state' '$head' 0000000000000000000000000000000000000001
+printf '{"state":"%s","sha":"%s","squash_commit_sha":"%s"}\n' '$state' '$head' '$squash'
 SH
   chmod +x "$case_dir/fakebin/glab"
 }
@@ -7530,6 +7615,7 @@ test_local_only_truly_unpushed_refuses
 test_local_only_merged_to_local_main_allows
 test_landed_but_not_live_waits_for_go_live
 test_go_live_wait_holds_only_landed_work
+test_go_live_wait_uses_the_pull_request_merge_commit
 test_local_only_landed_check_uses_recorded_base_branch
 test_teardown_leaves_the_merge_cleanup_request_to_its_cleanup
 test_landed_on_other_origin_branch_with_stale_refs_allows

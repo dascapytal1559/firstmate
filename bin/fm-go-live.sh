@@ -63,17 +63,19 @@
 #       under <projects> when none is named): live at the landed commit, or
 #       landed but not live with the live commit and any stated reason. The
 #       last line counts the projects landed but not live. Read-only.
-#   fm-go-live.sh check <project> <commit> [<clone> [<branch>]]
+#   fm-go-live.sh check <project> <commit> [<clone> [<branch> [<merge commit>]]]
 #       Cleanup's test (bin/fm-teardown.sh), for a commit cleanup has proved
 #       landed: exit 0 when the project declares nothing to do, the commit
 #       landed on a <branch> other than the landing branch (it goes live once
 #       it reaches the landing branch), or a live or not-live record covers
 #       the landing; else exit 1 naming the command to run. The landing is
-#       <commit> when it is on the landing branch, else (a squash or rebase
-#       landing) the first commit there that holds its work, and is the commit
-#       the refusal names. With no such commit, check refuses. <clone> is the
-#       clone the task's record names, when it is not <projects>/<project>.
-#       Read-only.
+#       <merge commit>, the one the forge names for the task's pull request,
+#       which must be on the landing branch. Without one it is <commit> when
+#       that is on the landing branch, else (a squash or rebase landing) the
+#       first commit there that holds its work. It is the commit the refusal
+#       names. With no such commit, check refuses. <clone> is the clone the
+#       task's record names, when it is not <projects>/<project>. An empty
+#       <branch> or <merge commit> is the same as none. Read-only.
 #
 # A record covers a commit when the recorded one holds its work: the commit is
 # an ancestor of the recorded one, or merging it into the recorded one is
@@ -462,8 +464,8 @@ cmd_status() {
   echo "landed but not live: $NOT_LIVE"
 }
 
-cmd_check() {  # <project> <commit> [<clone> [<branch>]]
-  local project=$1 commit=$2 clone=${3:-} landed_on=${4:-} landing rc
+cmd_check() {  # <project> <commit> [<clone> [<branch> [<merge commit>]]]
+  local project=$1 commit=$2 clone=${3:-} landed_on=${4:-} merge_commit=${5:-} landing missing rc
   rc=0
   read_declarations "$project" || rc=$?
   if [ "$rc" -ne 0 ]; then
@@ -473,8 +475,15 @@ cmd_check() {  # <project> <commit> [<clone> [<branch>]]
   declares_something || return 0
   read_landing "$project" "$clone" || return 1
   [ -z "$landed_on" ] || [ "$landed_on" = "$BRANCH" ] || return 0
-  landing=$(landing_of "$commit") || {
-    echo "REFUSED: $project is not live at ${commit:0:12}: no commit on $BRANCH in $CLONE is proven to hold its work." >&2
+  if [ -n "$merge_commit" ]; then
+    missing="its pull request's merge commit ${merge_commit:0:12} is not on $BRANCH in $CLONE"
+    landing=$(landed_commit "$project" "$merge_commit" 2>/dev/null) || landing=
+  else
+    missing="no commit on $BRANCH in $CLONE is proven to hold its work"
+    landing=$(landing_of "$commit") || landing=
+  fi
+  [ -n "$landing" ] || {
+    echo "REFUSED: $project is not live at ${commit:0:12}: $missing." >&2
     echo "Bring $BRANCH there up to the landing, run bin/fm-go-live.sh run $project, then retry the cleanup." >&2
     return 1
   }
@@ -493,7 +502,7 @@ case "$verb" in
   live) [ "$#" -eq 2 ] || usage; cmd_live "$1" "$2" ;;
   not-live) [ "$#" -ge 3 ] || usage; cmd_not_live "$@" ;;
   status) cmd_status "$@" ;;
-  check) [ "$#" -ge 2 ] && [ "$#" -le 4 ] || usage; cmd_check "$@" ;;
+  check) [ "$#" -ge 2 ] && [ "$#" -le 5 ] || usage; cmd_check "$@" ;;
   -h|--help) usage 0 ;;
   *) usage ;;
 esac

@@ -3883,12 +3883,12 @@ What was built:
 - The one-hour cap now runs from the thread's latest progress: the turn's start or end, or the agent's own latest step in the running turn (a thought, a tool call, a message), which T3 records with a time.
   A prompt queued into the thread does not count as progress, so a doorbell cannot hide a turn that really has hung.
 - `bin/fm-fleet-idle.sh` leaves out a board's listener and its preview server when the worker holds a board.
-  The listener is the process group its recorded runner leads; a preview server is a process listening on a port, a launcher whose children all serve, and anything under them.
+  The listener is the process group its recorded runner leads; the preview server is whatever listens on the port the board recorded with `arm --preview <port>`, a launcher whose children all serve that port, and anything under them.
 
 The choices made:
 
 - A turn with no agent activity at all for an hour still raises the alert: a single command hung that long is what the alert is for.
-- The preview rule applies only to a worker holding a board, so a board holder's test run still counts, and so does a server left up by a worker with no board.
+- The preview rule applies only to the port a worker's board recorded, so a board holder's test run still counts, and so does a server on any other port or one left up by a worker with no board.
 - With no way to read listening ports (no `lsof` or `ss`), a server counts as work, as before.
 
 The evidence: on the code before the change, the new cases reproduce both faults (a running turn past the hour with fresh tool activity raised an alert; the board's launcher script was named as running work), and both pass after it, beside the existing T3 watcher and fleet-idle cases.
