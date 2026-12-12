@@ -417,6 +417,7 @@ listening() {  # <pid>: the process listens on a TCP port, as fm-fleet-idle read
 # LAUNCHER_PID, SERVER_PID and SERVER_PORT.
 start_server() {  # <dir> <port, 0 for any>
   rm -f "$TMP_ROOT/server-port"
+  # shellcheck disable=SC2016 # The inner bash expands $1 and $2, its own arguments.
   LAUNCHER_PID=$(in_group "$1" bash -c 'python3 -c "import socket, sys, time
 s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind((\"127.0.0.1\", int(sys.argv[1]))); s.listen()

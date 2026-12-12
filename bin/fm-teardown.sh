@@ -2493,7 +2493,7 @@ validate_worktree_teardown_safety() {
 }
 
 go_live_refusal() {
-  "$SCRIPT_DIR/fm-go-live.sh" check "${PROJ##*/}" "$(git -C "$WT" rev-parse HEAD)" "$PROJ" "$BASE_BRANCH" "$PR_MERGE_COMMIT" 2>&1 >/dev/null
+  { "$SCRIPT_DIR/fm-go-live.sh" check "${PROJ##*/}" "$(git -C "$WT" rev-parse HEAD)" "$PROJ" "$BASE_BRANCH" "$PR_MERGE_COMMIT" >/dev/null; } 2>&1
 }
 
 # Landed work is also live, or not live for a stated reason (bin/fm-go-live.sh

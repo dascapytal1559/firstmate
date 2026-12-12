@@ -36,12 +36,10 @@
 #          home's backlog applies (bin/fm-backlog-transition-lib.sh), the
 #          task's item is filed first when it has none, because fm-spawn
 #          refuses a task without one; a failed start's item stays queued, and
-#          the retry uses it. Every start, a queued item's included, passes
-#          --close-on-refusal, so a refused one leaves no window for the retry
-#          to trip over. A spawn that launches is `started`; one
-#          bin/fm-spawn.sh defers (exit 75 or 76) is `deferred`, already
-#          recorded to start by itself; any other exit is `failed`, with the
-#          log named.
+#          the retry uses it. A spawn that
+#          launches is `started`; one bin/fm-spawn.sh defers (exit 75 or 76)
+#          is `deferred`, already recorded to start by itself; any other exit
+#          is `failed`, with the log named.
 #          A bedtime item whose start is recorded (`queue` below) has its hold
 #          cleared and is run through bin/fm-deferred-start.sh run; one with
 #          no recorded start is `waiting`, printed with its hold reason, for
@@ -662,7 +660,7 @@ start_job() {  # <job>
   spawn_args+=(--harness "$h")
   [ -z "$m" ] || spawn_args+=(--model "$m")
   [ -z "$e" ] || spawn_args+=(--effort "$e")
-  spawn_args+=(--dispatch-override "$PROFILE_WHY" --upkeep --close-on-refusal)
+  spawn_args+=(--dispatch-override "$PROFILE_WHY" --upkeep)
   [ -z "$base" ] || spawn_args+=(--base-branch "$base")
   case "$kind" in
     review)
@@ -906,7 +904,7 @@ cmd_queue() {
   [ "${1:-}" = "$item" ] || die "the spawn arguments after -- must start with the task id $item" 2
   out=$("$SCRIPT_DIR/fm-tasks-axi.sh" hold "$item" --kind future --reason "At bedtime: $reason" 2>&1) \
     || die "the hold was refused: $out"
-  "$SCRIPT_DIR/fm-deferred-start.sh" record "$item" --cwd "$FM_HOME" --reason "At bedtime: $reason" -- "$@" --close-on-refusal \
+  "$SCRIPT_DIR/fm-deferred-start.sh" record "$item" --cwd "$FM_HOME" --reason "At bedtime: $reason" -- "$@" \
     || die "the start could not be recorded; $item is held At bedtime with no recorded start"
   printf 'queued %s for bedtime: held "At bedtime: %s", its start recorded\n' "$item" "$reason"
 }
