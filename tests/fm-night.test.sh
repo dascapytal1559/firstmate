@@ -14,6 +14,8 @@ set -u
 
 TMP_ROOT=$(fm_test_tmproot fm-night)
 export TZ=UTC
+NL='
+'
 
 at() {  # <YYYY-MM-DD HH:MM>: epoch in TZ
   date -j -f '%Y-%m-%d %H:%M:%S' "$1:00" +%s 2>/dev/null || date -d "$1:00" +%s
@@ -312,6 +314,106 @@ test_inserted_text_is_never_filled_again() {
   pass "every placeholder is filled in one pass, and only a brief file's own unknown placeholder refuses a job"
 }
 
+# Every --note and --skip for a job is kept whole: several lines, and one given
+# again. One for a job the plan does not have is refused before anything starts.
+test_every_note_and_skip_is_kept_in_full() {
+  local out rc=0 brief record
+  make_world notes
+  out=$(night '2026-12-10 01:25' start --words 'bed' \
+    --note "proj-review=First paragraph.${NL}${NL}Second paragraph: do not land X." --note 'proj-review=A later thought.' \
+    --skip "proj-sync=Upstream is frozen${NL}until Monday." --skip 'proj-sync=He said so twice.' 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "a night with long notes exited $rc: $out"
+  brief=$(cat "$HOME_DIR/data/proj-nightly-20261209/brief.md")
+  assert_contains "$brief" "First paragraph.${NL}${NL}Second paragraph: do not land X.${NL}${NL}A later thought." "both notes, whole and in order"
+  record=$(grep "$(printf 'proj-sync\tnoted')" "$HOME_DIR/data/nights/20261209.tsv")
+  assert_contains "$record" "Upstream is frozen until Monday." "every line of the first reason"
+  assert_contains "$record" "He said so twice." "the second reason"
+  : > "$W/spawns"
+  rc=0
+  out=$(night '2026-12-10 23:10' start --words 'bed' --note 'proj-reveiw=Do not land X.' 2>&1) || rc=$?
+  [ "$rc" -eq 2 ] || fail "a note for no job exited $rc: $out"
+  assert_contains "$out" "names no job of the night plan: proj-reveiw" "the misnamed note"
+  [ ! -s "$W/spawns" ] || fail "a night with a misnamed note started work: $(cat "$W/spawns")"
+  pass "every note and skip reaches the night in full, and one for no job is refused"
+}
+
+# The backlog cannot be read: the night says so, its check holds the turn, and
+# the next call that reads it answers that line and no other.
+test_an_unreadable_backlog_holds_the_night_until_it_is_read() {
+  local out rc=0
+  make_world backlog
+  night '2026-12-10 01:20' start --only proj-review --only proj-sync --words bed >/dev/null 2>&1 || fail "the night jobs failed"
+  printf 'other landing=%s copy=%s main=main marker=nightly-reviewed cloud=none upstream=none guard=none\n' "$PROJ" "$PROJ" \
+    >> "$HOME_DIR/config/reviewed-line"
+  rm "$BIN/fm-fleet-snapshot.sh"
+  printf '#!/bin/sh\nexit 1\n' > "$BIN/fm-fleet-snapshot.sh"
+  chmod +x "$BIN/fm-fleet-snapshot.sh"
+  out=$(night '2026-12-10 01:25' start --words 'bed' 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "a night with an unreadable backlog exited $rc: $out"
+  rc=0
+  out=$(night '2026-12-10 01:26' check 2>&1) || rc=$?
+  [ "$rc" -eq 3 ] || fail "the check passed a night whose queued work was never read: $out"
+  assert_contains "$out" "bedtime (failed: the backlog could not be read" "the unread backlog in the check"
+  ln -sf "$ROOT/bin/fm-fleet-snapshot.sh" "$BIN/fm-fleet-snapshot.sh"
+  night '2026-12-10 01:27' start --words 'bed' >/dev/null 2>&1
+  rc=0
+  out=$(night '2026-12-10 01:28' check 2>&1) || rc=$?
+  [ "$rc" -eq 3 ] || fail "reading the backlog answered the project with no review: $out"
+  assert_contains "$out" "review:other (waiting" "the line the backlog does not answer"
+  assert_not_contains "$out" "bedtime (" "the backlog's own line after it was read"
+  pass "an unreadable backlog holds the night open until a later call reads it, which answers nothing else"
+}
+
+# A project found uncovered is answered by the call that finds it covered; the
+# one still uncovered stays open.
+test_a_project_covered_later_is_settled() {
+  local out rc=0 name
+  make_world cover-later
+  for name in other third; do
+    printf '%s landing=%s copy=%s main=main marker=nightly-reviewed cloud=none upstream=none guard=none\n' "$name" "$PROJ" "$PROJ" \
+      >> "$HOME_DIR/config/reviewed-line"
+  done
+  night '2026-12-10 01:25' start --words 'bed' >/dev/null 2>&1 && fail "a night with two projects uncovered exited 0"
+  printf '%s\n' 'job other-review kind=review project=other mode=local-only yolo=on task=other-nightly-{night}' \
+    >> "$HOME_DIR/config/night-plan"
+  cp "$HOME_DIR/config/night-briefs/proj-review.md" "$HOME_DIR/config/night-briefs/other-review.md"
+  out=$(night '2026-12-10 01:30' start --words 'bed' 2>&1)
+  assert_contains "$out" "started other-review as other-nightly-20261209" "the review added"
+  rc=0
+  out=$(night '2026-12-10 01:31' check 2>&1) || rc=$?
+  [ "$rc" -eq 3 ] || fail "the check passed with a project still uncovered: $out"
+  assert_contains "$out" "review:third (waiting" "the project still uncovered"
+  assert_not_contains "$out" "review:other" "the project covered since"
+  night '2026-12-10 01:32' note review:third --reason 'he reviews it himself' >/dev/null || fail "note failed"
+  night '2026-12-10 01:33' check >/dev/null 2>&1 || fail "the check still refused a night with every project answered"
+  pass "a project covered by a later call is settled, and one still uncovered stays open"
+}
+
+# A queued item whose start fails has lost its hold and its recorded start; the
+# next call puts the start back and runs it with the same arguments.
+test_a_failed_bedtime_start_is_retried() {
+  local out rc=0
+  make_world retry-item
+  FM_HOME="$HOME_DIR" "$ROOT/bin/fm-tasks-axi.sh" add bed-task 'A task for bedtime' --repo proj >/dev/null 2>&1 \
+    || fail "could not add the backlog item"
+  night '2026-12-09 20:00' queue bed-task --reason 'run the long sweep' -- bed-task "$PROJ" --mode local-only --yolo on --harness claude >/dev/null 2>&1 \
+    || fail "queue failed"
+  out=$(STANDIN_RC=1 night '2026-12-10 01:25' start --only bedtime --words 'bed' 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "a failed bedtime start exited $rc: $out"
+  assert_contains "$out" "FAILED bedtime:bed-task (bed-task)" "the failed start"
+  night '2026-12-10 01:26' start --only bedtime --dry-run --words 'bed' 2>&1 | grep -F 'would start bedtime:bed-task' >/dev/null \
+    || fail "the dry run left out the start to retry"
+  rc=0
+  out=$(night '2026-12-10 01:30' start --only bedtime --words 'bed' 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "the retry exited $rc: $out"
+  assert_contains "$out" "started bedtime:bed-task as bed-task" "the retried start"
+  [ "$(grep -cx "bed-task $PROJ --mode local-only --yolo on --harness claude" "$W/spawns")" -eq 2 ] \
+    || fail "the retry did not run the same start again: $(cat "$W/spawns")"
+  out=$(night '2026-12-10 01:31' start --only bedtime --words 'bed' 2>&1) || fail "a call after the retry failed: $out"
+  [ "$(grep -c '^bed-task' "$W/spawns")" -eq 2 ] || fail "a started item was started again: $(cat "$W/spawns")"
+  pass "a bedtime item whose start failed is started again by the next call, once"
+}
+
 # The test plan's window (18:00-07:00) runs past its day end (06:00): a start
 # at 06:30 belongs to the night that is ending, so it never answers the
 # coming night.
@@ -368,5 +470,9 @@ fm_test_run \
   test_queued_bedtime_work_starts_at_bedtime \
   test_a_deferred_now_review_leaves_the_night_its_own \
   test_inserted_text_is_never_filled_again \
+  test_every_note_and_skip_is_kept_in_full \
+  test_an_unreadable_backlog_holds_the_night_until_it_is_read \
+  test_a_project_covered_later_is_settled \
+  test_a_failed_bedtime_start_is_retried \
   test_a_window_past_the_day_end_keeps_one_night \
   test_every_reviewed_project_is_accounted_for_tonight

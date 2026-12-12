@@ -77,7 +77,9 @@
 #
 # A record covers a commit when the recorded one holds its work: the commit is
 # an ancestor of the recorded one, or merging it into the recorded one is
-# clean and changes nothing.
+# clean and changes nothing. Only a project's newest live record says what is
+# live now, so no older one covers anything. A not-live record older than it
+# covers only the recorded commit and its ancestors.
 #
 # Record: <data>/go-live.log (data/ of FM_HOME, or FM_DATA_OVERRIDE), one
 # tab-separated line per event, appended only by this script:
@@ -213,13 +215,25 @@ newest_live() {  # <project>
   project_records "$1" | awk -F '\t' '$1 == "live" { c = $2 } END { if (c != "") print c }'
 }
 
-# The first record of <event> that covers <commit>: prints "<commit>\t<how or reason>".
-covering_record() {  # <project> <commit> <event>
-  local ev c x
+# The live commit, when it covers <commit>.
+live_covering() {  # <project> <commit>
+  local live
+  live=$(newest_live "$1")
+  [ -n "$live" ] && covers "$live" "$2" && printf '%s\n' "$live"
+}
+
+# The reason of the newest not-live record that covers <commit>.
+not_live_reason() {  # <project> <commit>
+  local ev c x superseded=0
   while IFS="$(printf '\t')" read -r ev c x; do
-    [ "$ev" = "$3" ] || continue
-    if covers "$c" "$2"; then
-      printf '%s\t%s\n' "$c" "$x"
+    case "$ev" in
+      live) superseded=1; continue ;;
+      not-live) ;;
+      *) continue ;;
+    esac
+    if git -C "$CLONE" merge-base --is-ancestor "$2" "$c" 2>/dev/null \
+      || { [ "$superseded" -eq 0 ] && covers "$c" "$2"; }; then
+      printf '%s\n' "$x"
       return 0
     fi
   done <<EOF
@@ -322,8 +336,8 @@ cmd_run() {  # <project>
   }
   trap 'fm_lock_release "$GO_LIVE_LOCK"' EXIT
   read_landing "$project" || return 1
-  if prior=$(covering_record "$project" "$LANDED" live); then
-    echo "$project is already live at ${prior%%	*}, which holds ${LANDED:0:12}"
+  if prior=$(live_covering "$project" "$LANDED"); then
+    echo "$project is already live at $prior, which holds ${LANDED:0:12}"
     return 0
   fi
   if [ "$GO_LIVE_KIND" = command ]; then
@@ -419,15 +433,15 @@ status_line() {  # <project>
   read_declarations "$project" 2>/dev/null || { echo "$project: the registry refuses its go-live or copy token (bin/fm-project-mode.sh --go-live $project)"; NOT_LIVE=$((NOT_LIVE + 1)); return 0; }
   declares_something || return 0
   read_landing "$project" 2>/dev/null || { echo "$project: no landing branch to read"; return 0; }
-  if covering_record "$project" "$LANDED" live >/dev/null; then
+  if live_covering "$project" "$LANDED" >/dev/null; then
     echo "$project: live at ${LANDED:0:12}"
     return 0
   fi
   NOT_LIVE=$((NOT_LIVE + 1))
   live=$(newest_live "$project")
   live=${live:0:12}
-  if held=$(covering_record "$project" "$LANDED" not-live); then
-    echo "$project: landed ${LANDED:0:12}, not live (live: ${live:-never}$(copy_state)); stated reason: ${held#*	}"
+  if held=$(not_live_reason "$project" "$LANDED"); then
+    echo "$project: landed ${LANDED:0:12}, not live (live: ${live:-never}$(copy_state)); stated reason: $held"
   else
     echo "$project: landed ${LANDED:0:12}, not live (live: ${live:-never}$(copy_state)); run bin/fm-go-live.sh run $project"
   fi
@@ -464,8 +478,8 @@ cmd_check() {  # <project> <commit> [<clone> [<branch>]]
     echo "Bring $BRANCH there up to the landing, run bin/fm-go-live.sh run $project, then retry the cleanup." >&2
     return 1
   }
-  covering_record "$project" "$landing" live >/dev/null && return 0
-  covering_record "$project" "$landing" not-live >/dev/null && return 0
+  live_covering "$project" "$landing" >/dev/null && return 0
+  not_live_reason "$project" "$landing" >/dev/null && return 0
   echo "REFUSED: $project is not live at ${landing:0:12}, which landed the work of ${commit:0:12}." >&2
   echo "Run bin/fm-go-live.sh run $project, or state why it stays not live with bin/fm-go-live.sh not-live $project ${landing:0:12} <reason>, then retry the cleanup." >&2
   return 1

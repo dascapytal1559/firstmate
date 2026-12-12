@@ -39,19 +39,26 @@
 #          A bedtime item whose start is recorded (`queue` below) has its hold
 #          cleared and is run through bin/fm-deferred-start.sh run; one with
 #          no recorded start is `waiting`, printed with its hold reason, for
-#          firstmate to start by hand and `note`.
+#          firstmate to start by hand and `note`. An item whose start failed
+#          tonight is tried again by the next call, its hold already cleared.
+#          When the backlog cannot be read, `bedtime` itself is `failed`.
 #          A project with a reviewed line and no review job of the plan due
 #          tonight is `waiting` too (review:<project>), and one whose
 #          reviewed-line entry cannot be read is `failed` (review:<project>),
-#          so a project cannot silently drop out of the night.
+#          so a project cannot silently drop out of the night. A later call
+#          that finds that project covered, the reviewed lines listed
+#          (review:coverage), or the backlog read (bedtime) records the open
+#          line it answers as `settled`.
 #          Idempotent per night: a job already started, deferred or noted
 #          tonight is not started again, so a second call starts only what is
 #          missing; a skip or refusal is decided afresh at each call.
 #          --only limits the call to the named jobs (`bedtime` names every
 #          bedtime item). --note appends firstmate's text for tonight to that
-#          job's Firstmate spec, as written (no placeholder in it is filled).
-#          --skip records firstmate's reason for not
-#          starting that job tonight (`noted`) instead of starting it.
+#          job's Firstmate spec, as written (no placeholder in it is filled);
+#          the text may run over several lines. --skip records firstmate's
+#          reason for not starting that job tonight (`noted`) instead of
+#          starting it. Either may be given more than once for a job, every
+#          text kept in order, and each must name a job of the night plan.
 #          --now is the captain's "review and deploy now" for named review
 #          jobs (with --only), at any time: no window, no start-by, and every
 #          outcome is recorded with `-now` after it (`started-now`,
@@ -124,8 +131,8 @@
 # Record: <data>/nights/<night>.tsv (data/ of FM_HOME, or FM_DATA_OVERRIDE),
 # one tab-separated line per outcome, never rewritten:
 #   <epoch> <job> <outcome> <task or -> <detail>
-# outcome: started deferred skipped refused noted (answered) | failed waiting
-# (open), each with `-now` after it for a "now" review, never the night's. A
+# outcome: started deferred skipped refused noted settled (answered) | failed
+# waiting (open), each with `-now` after it for a "now" review, never the night's. A
 # job's newest line without `-now` is its state for the night, and its newest
 # line with it is its state for a "now" review.
 #
@@ -352,6 +359,7 @@ say() {  # <outcome> <job> <task> <detail>
     skipped) what="skipped $2" ;;
     refused) what="refused $2" ;;
     noted) what="noted $2" ;;
+    settled) what="settled $2" ;;
     failed) what="FAILED $2${3:+ ($3)}"; OPEN=1 ;;
     waiting) what="WAITING FOR FIRSTMATE $2"; OPEN=1 ;;
     would) what="would start $2 as $3" ;;
@@ -364,6 +372,14 @@ settle() {  # <outcome> <job> <task> <detail>
   say "$@"
   case "$1" in would|already) return 0 ;; esac
   record_line "$2" "$1" "$3" "$4"
+}
+
+# Answer a line an earlier call left open, when this call proves it good.
+settle_open() {  # <job> <detail>
+  [ "$DRY" -eq 0 ] || return 0
+  case "$(record_state "$1")" in
+    failed*|waiting*) settle settled "$1" - "$2" ;;
+  esac
 }
 
 # --- briefs -----------------------------------------------------------------
@@ -464,17 +480,17 @@ project_dir() {  # <setting>
 # --- one job ----------------------------------------------------------------
 
 DRY=0 NOW_MODE=0 WORDS='' SCRATCH=''
-NOTES='' SKIPS=''
+OPTS=()
 
-opt_for() {  # <list> <job>: the text given for the job, or exit 1
-  local item
-  while IFS= read -r item; do
-    [ -n "$item" ] || continue
-    [ "${item%%=*}" = "$2" ] && { printf '%s' "${item#*=}"; return 0; }
-  done <<EOF
-$1
-EOF
-  return 1
+opt_for() {  # <note|skip> <job>: every text given for the job, or exit 1
+  local item out='' rc=1
+  for item in ${OPTS[@]+"${OPTS[@]}"}; do
+    case "$item" in
+      "$1 $2="*) out="$out${out:+$NL$NL}${item#*=}"; rc=0 ;;
+    esac
+  done
+  printf '%s' "$out"
+  return "$rc"
 }
 
 # shellcheck disable=SC2034 # the PH_* placeholders are read by fill through ${!name}
@@ -482,7 +498,7 @@ start_job() {  # <job>
   local j=$1 kind state id dir repo p mode yolo base screen spec intent \
     brief_file brief brief_args=() spawn_args=() rc log out text why note='' note_text err
   kind=$(job_get "$j" kind)
-  if why=$(opt_for "$SKIPS" "$j"); then
+  if why=$(opt_for skip "$j"); then
     settle noted "$j" - "$why"
     return 0
   fi
@@ -571,7 +587,7 @@ start_job() {  # <job>
     text="$text$NL$NL$(cat "$BRIEFS_DIR/review-tail.md")"
   fi
   spec=$(fill "$text") || { settle failed "$j" - "$brief_file: $spec"; return 0; }
-  if note_text=$(opt_for "$NOTES" "$j"); then spec="$spec$NL$NL$note_text"; fi
+  if note_text=$(opt_for note "$j"); then spec="$spec$NL$NL$note_text"; fi
 
   case "$kind" in
     review)
@@ -660,6 +676,7 @@ check_review_coverage() {
     settle failed review:coverage "" "the reviewed lines could not be listed: $(printf '%s' "$out" | tail -1)"
     return 0
   fi
+  settle_open review:coverage "the reviewed lines are listed now"
   while IFS= read -r line; do
     case "$line" in project=*) ;; *) continue ;; esac
     name=${line#project=}
@@ -668,7 +685,10 @@ check_review_coverage() {
     for j in $JOB_NAMES; do
       [ "$(job_get "$j" kind)" = review ] && [ "$(job_get "$j" project)" = "$name" ] && job_due "$j" && found=1
     done
-    [ "$found" -eq 0 ] || continue
+    if [ "$found" -eq 1 ]; then
+      case "$line" in *' error='*) ;; *) settle_open "review:$name" "a review job of $name is due tonight" ;; esac
+      continue
+    fi
     case "$(record_state "review:$name")" in noted*) continue ;; esac
     case "$line" in
       *' error='*) settle failed "review:$name" "" "its entry in config/reviewed-line cannot be read: ${line#* error=}" ;;
@@ -679,15 +699,35 @@ $out
 EOF
 }
 
+# The bedtime items whose newest line tonight is a failed start.
+failed_bedtime_items() {
+  [ -f "$RECORD" ] || return 0
+  awk -F '\t' '$2 ~ /^bedtime:/ { s[$2] = $3 } END { for (j in s) if (s[j] == "failed") print substr(j, 9) }' "$RECORD" | sort
+}
+
+run_bedtime_item() {  # <item>
+  local item=$1 rc=0 out
+  out=$(cd "$FM_HOME" && "$SCRIPT_DIR/fm-deferred-start.sh" run "$item" 2>&1) || rc=$?
+  case "$rc" in
+    0) settle started "bedtime:$item" "$item" "" ;;
+    75) settle deferred "bedtime:$item" "$item" "$(printf '%s\n' "$out" | grep -m1 '^deferred' || printf '%s' "$out" | tail -1)" ;;
+    *) settle failed "bedtime:$item" "$item" "its recorded start exited $rc: $(printf '%s' "$out" | tail -1)" ;;
+  esac
+}
+
 start_bedtime_items() {
-  local snapshot items item reason entries line state rc out
+  local snapshot counts held items item reason entries line state out
   # shellcheck source=bin/fm-hold-count-lib.sh
   . "$SCRIPT_DIR/fm-hold-count-lib.sh"
-  snapshot=$("$SCRIPT_DIR/fm-fleet-snapshot.sh" --json --contribution-input 2>/dev/null) || {
+  if ! snapshot=$("$SCRIPT_DIR/fm-fleet-snapshot.sh" --json --contribution-input 2>/dev/null) \
+    || ! counts=$(printf '%s' "$snapshot" | fm_hold_counts 2>/dev/null); then
     settle failed bedtime - "the backlog could not be read (bin/fm-fleet-snapshot.sh)"
     return 0
-  }
-  items=$(printf '%s' "$snapshot" | fm_hold_counts | awk -F '\t' '$1 == "bedtime" && $2 == $3 { print $3 }' | awk '!seen[$0]++')
+  fi
+  settle_open bedtime "the backlog is read now"
+  held=$(printf '%s\n' "$counts" | awk -F '\t' '$1 == "bedtime" && $2 == $3 && !seen[$3]++ { print $3 }')
+  items=$(printf '%s\n' "$held"; failed_bedtime_items)
+  items=$(printf '%s\n' "$items" | awk '!seen[$0]++')
   entries=$("$SCRIPT_DIR/fm-deferred-start.sh" list 2>/dev/null)
   for item in $items; do
     state=$(record_state "bedtime:$item")
@@ -699,6 +739,19 @@ start_bedtime_items() {
     esac
     reason=$(printf '%s' "$snapshot" | jq -r --arg id "$item" '.backlog.records[] | select(.id == $id) | .hold_reason // ""' | head -1)
     line=$(printf '%s\n' "$entries" | grep -m1 "^$item: " || true)
+    case "$NL$held$NL" in
+      *"$NL$item$NL"*) ;;
+      *)
+        if [ "$DRY" -eq 1 ]; then
+          say would "bedtime:$item" "$item" "run again its recorded start, which failed tonight"
+        elif out=$("$SCRIPT_DIR/fm-deferred-start.sh" requeue "$item" 2>&1); then
+          run_bedtime_item "$item"
+        else
+          settle failed "bedtime:$item" "$item" "its failed start could not be put back: $(printf '%s' "$out" | tail -1)"
+        fi
+        continue
+        ;;
+    esac
     if [ -z "$line" ]; then
       settle waiting "bedtime:$item" - "no recorded start (bin/fm-night.sh queue); its hold says: $reason"
       continue
@@ -711,13 +764,7 @@ start_bedtime_items() {
       settle failed "bedtime:$item" "$item" "its hold could not be cleared: $(printf '%s' "$out" | tail -1)"
       continue
     }
-    rc=0
-    out=$(cd "$FM_HOME" && "$SCRIPT_DIR/fm-deferred-start.sh" run "$item" 2>&1) || rc=$?
-    case "$rc" in
-      0) settle started "bedtime:$item" "$item" "" ;;
-      75) settle deferred "bedtime:$item" "$item" "$(printf '%s\n' "$out" | grep -m1 '^deferred' || printf '%s' "$out" | tail -1)" ;;
-      *) settle failed "bedtime:$item" "$item" "its recorded start exited $rc: $(printf '%s' "$out" | tail -1)" ;;
-    esac
+    run_bedtime_item "$item"
   done
 }
 
@@ -745,15 +792,15 @@ take_lock() {
 }
 
 cmd_start() {
-  local words_file='' at='' only='' j any=0 want
+  local words_file='' at='' only='' opt_jobs='' j any=0 want
   WORDS=''
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --words-file) [ "$#" -ge 2 ] || die "--words-file needs a file" 2; words_file=$2; shift 2 ;;
       --words) [ "$#" -ge 2 ] || die "--words needs text" 2; WORDS=$2; shift 2 ;;
       --only) [ "$#" -ge 2 ] || die "--only needs a job" 2; only="$only $2"; shift 2 ;;
-      --note) [ "$#" -ge 2 ] && [ "${2#*=}" != "$2" ] || die "--note needs <job>=<text>" 2; NOTES="$NOTES$2$NL"; shift 2 ;;
-      --skip) [ "$#" -ge 2 ] && [ "${2#*=}" != "$2" ] || die "--skip needs <job>=<reason>" 2; SKIPS="$SKIPS$2$NL"; shift 2 ;;
+      --note) [ "$#" -ge 2 ] && [ "${2#*=}" != "$2" ] || die "--note needs <job>=<text>" 2; OPTS+=("note $2"); opt_jobs="$opt_jobs$NL${2%%=*}"; shift 2 ;;
+      --skip) [ "$#" -ge 2 ] && [ "${2#*=}" != "$2" ] || die "--skip needs <job>=<reason>" 2; OPTS+=("skip $2"); opt_jobs="$opt_jobs$NL${2%%=*}"; shift 2 ;;
       --now) NOW_MODE=1; shift ;;
       --dry-run) DRY=1; shift ;;
       --at) [ "$#" -ge 2 ] || die "--at needs a time" 2; at=$2; shift 2 ;;
@@ -774,6 +821,12 @@ cmd_start() {
     case " $JOB_NAMES " in *" $want "*) ;; *) die "--only names no job of the night plan: $want" 2 ;; esac
     [ "$NOW_MODE" -eq 0 ] || [ "$(job_get "$want" kind)" = review ] || die "--now starts review jobs only; $want is a $(job_get "$want" kind)" 2
   done
+  while IFS= read -r want; do
+    [ -n "$want" ] || continue
+    case " $JOB_NAMES " in *" $want "*) ;; *) die "--note or --skip names no job of the night plan: $want" 2 ;; esac
+  done <<EOF
+$opt_jobs
+EOF
   if [ -n "$at" ]; then
     NOW=$(parse_at "$at") || die "--at takes an epoch or YYYY-MM-DDTHH:MM" 2
   else
@@ -879,11 +932,11 @@ cmd_check() {
   night_noted && return 0
   jobs=''
   for j in $JOB_NAMES; do job_due "$j" && jobs="$jobs $j"; done
-  jobs="$jobs $(awk -F '\t' '$2 ~ /^(bedtime|review):/ && !seen[$2]++ { printf "%s ", $2 }' "$RECORD")"
+  jobs="$jobs $(awk -F '\t' '$2 ~ /^(bedtime$|bedtime:|review:)/ && !seen[$2]++ { printf "%s ", $2 }' "$RECORD")"
   for j in $jobs; do
     state=$(record_state "$j")
     case "${state%%"$TAB"*}" in
-      started|deferred|noted) ;;
+      started|deferred|noted|settled) ;;
       skipped|refused) in_window "$(printf '%s' "$state" | cut -f4)" || open="${open:+$open; }$j (not started tonight: its ${state%%"$TAB"*} line is from the day)" ;;
       '') open="${open:+$open; }$j (not started)" ;;
       *) open="${open:+$open; }$j (${state%%"$TAB"*}: $(printf '%s' "$state" | cut -f3 | cut -c1-120))" ;;

@@ -1497,7 +1497,7 @@ The flag is a home-local supervision-noise preference and is not inherited by se
 The optional local, gitignored `config/open-decision-reminders` presence flag enables a default-off watcher backstop for unanswered keyed `needs-decision` and `blocked` records.
 On each poll, the watcher queues at most one `check: open decision overdue: <task> key=<key> age=<seconds>s` wake for the oldest eligible overdue key, independently of pane state or supervision-branch classification.
 Declared `paused:` waits are exempt, and so is a key whose backlog call the captain set aside or already holds: parked, put off to a date that has not come, planned for later, waiting behind unfinished work, or held with no date.
-A call put off to a date that has come waits on the captain again, so its key reminds again from local midnight on that date.
+A call put off or planned to a date that has come is due now, so its key reminds again from local midnight on that date; work planned for bedtime or the next T3 restart stays exempt whatever its date.
 The watcher reads those holds from the same list as the wake drain's WAITING FOR CAPTAIN section, and a read that fails or times out exempts nothing.
 A `captain-hold-<task>-<n>` key, which a secondmate's `bin/fm-captain-hold.sh hold` relays on its parent channel, is exempt by that key prefix alone, because the captain already holds that decision.
 When that hold was set with `--until YYYY-MM-DD`, the relayed line carries a structured `[until=YYYY-MM-DD]` field before its first colon, and the key re-arms from local midnight on that date; a malformed field re-arms it at once.

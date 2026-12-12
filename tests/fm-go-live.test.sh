@@ -50,10 +50,11 @@ cat > "$H/data/projects.md" <<'EOF'
 - plain [local-only copy=~/Projects/plain] - a copy only (added 2026-01-01)
 - bare [local-only] - nothing to make live (added 2026-01-01)
 - fails [local-only go-live=golive/fails.sh] - a command that fails (added 2026-01-01)
+- back [local-only go-live=golive/site.sh] - a command, for landings taken back (added 2026-01-01)
 - broken [local-only copy=~/Projects/missing] - a copy that names nothing (added 2026-01-01)
 EOF
 for p in site app plain; do make_project "$p" copy; done
-for p in bare fails broken; do make_project "$p"; done
+for p in bare fails back broken; do make_project "$p"; done
 
 # Nothing declared: landing is the end.
 out=$(go_live run bare); rc=$?
@@ -289,5 +290,32 @@ landed=$(land site later.txt)
 go_live check site "$landed" "$H/projects/site" release || fail "check passes work landed on a branch that does not go live"
 go_live check site "$landed" "$H/projects/site" main 2>/dev/null && fail "check must refuse unlive work on the landing branch"
 pass "fm-go-live: check holds only work landed on the landing branch"
+
+# Only the newest live commit is live: a landed revert puts the tree back to an
+# older live commit's, and still has to go live.
+land back page.html good >/dev/null
+go_live run back >/dev/null || fail "the first go-live"
+land back page.html bad >/dev/null
+go_live run back >/dev/null || fail "the go-live to take back"
+git -C "$H/projects/back" revert --no-edit HEAD >/dev/null 2>&1 || fail "the revert fixture"
+landed=$(git -C "$H/projects/back" rev-parse HEAD)
+go_live check back "$landed" 2>/dev/null && fail "check must refuse a landed revert while the reverted commit is live"
+assert_contains "$(go_live status back)" "landed but not live: 1" "status counts the landed revert as not live"
+out=$(go_live run back); rc=$?
+expect_code 0 "$rc" "the revert's go-live"
+assert_contains "$(tail -1 "$GO_LIVE_TRACE")" "back $landed" "the command runs for the revert"
+go_live check back "$landed" || fail "check passes the revert once it is live"
+pass "fm-go-live: a landed revert is not live until its own go-live, whatever was live before"
+
+# A reason stated before the newest go-live holds that commit only, never a
+# later landing whose tree happens to match it.
+held=$(land back page.html experiment)
+go_live not-live back "$held" "an experiment" >/dev/null || fail "not-live records the experiment"
+land back page.html settled >/dev/null
+go_live run back >/dev/null || fail "the go-live after the experiment"
+landed=$(land back page.html experiment)
+go_live check back "$landed" 2>/dev/null && fail "an old reason must not answer for a new landing with the same tree"
+assert_not_contains "$(go_live status back)" "stated reason" "status must not show the old reason for the new landing"
+pass "fm-go-live: a not-live reason older than the live commit covers only the commit it named"
 
 echo "# fm-go-live.test.sh: all assertions passed"

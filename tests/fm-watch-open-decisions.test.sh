@@ -142,18 +142,27 @@ in_home() {  # <command...>
 # CAPTAIN reads: a key whose call the captain parked, put off to a date still
 # ahead, or that firstmate planned for later gets no reminder, nor does an
 # undated call already in his hands; a call put off to a date that has come
-# waits on him again and is reminded about, as is a key nobody holds.
+# waits on him again and is reminded about, as is a key nobody holds. Work
+# firstmate planned to a date is the same: quiet until it comes, unless it waits
+# for bedtime or the next T3 restart, which a date does not bring.
 test_backlog_holds_quiet_only_calls_not_waiting_now() {
   local now later today
   command -v tasks-axi >/dev/null 2>&1 || { pass "skipped: tasks-axi not found"; return; }
   reset_case
   touch "$CONFIG/open-decision-reminders"
-  seed_hold_backlog
   fm_epoch_seconds_to now
   today=$(date +%Y-%m-%d)
   later=$(date -v+14d +%Y-%m-%d 2>/dev/null || date -d '+14 days' +%Y-%m-%d)
+  seed_hold_backlog \
+    "- [ ] plan-later - Planned ahead (since 2026-11-01) (hold: after the release) (hold-kind: future) (hold-until: $later)" \
+    "- [ ] plan-today - Planned to today (since 2026-11-01) (hold: after the release) (hold-kind: future) (hold-until: $today)" \
+    '- [ ] plan-past - Planned and passed (since 2026-11-01) (hold: after the release) (hold-kind: future) (hold-until: 2026-11-02)' \
+    '- [ ] plan-bed - For bedtime (since 2026-11-01) (hold: At bedtime: sweep) (hold-kind: future) (hold-until: 2026-11-02)' \
+    '- [ ] plan-t3 - For the restart (since 2026-11-01) (hold: After the T3 restart: check it) (hold-kind: future) (hold-until: 2026-11-02)'
   for task in parked-w later-w due-w held-w plan-w plain-w; do
     in_home tasks-axi add "$task" "Task $task" --repo s >/dev/null || fail "seeding $task failed"
+  done
+  for task in parked-w later-w due-w held-w plan-w plain-w plan-later plan-today plan-past plan-bed plan-t3; do
     printf 'needs-decision [at=%s] [key=board-review]: review the board\n' "$((now - 1000))" > "$STATE/$task.status"
   done
   # As the life archive board was: its call held on a separate row, then parked.
@@ -168,8 +177,8 @@ test_backlog_holds_quiet_only_calls_not_waiting_now() {
     --reason "review today" --until "$today" >/dev/null || fail "putting due-w off to today failed"
   in_home "$ROOT/bin/fm-captain-hold.sh" hold held-w --reason "review it" >/dev/null || fail "holding held-w failed"
   in_home tasks-axi hold plan-w --kind future --reason "after the release" >/dev/null || fail "planning plan-w failed"
-  for _ in 1 2 3 4 5 6; do open_decision_reminder_tick "$now"; done
-  for task in parked-w later-w held-w plan-w; do
+  for _ in 1 2 3 4 5 6 7 8; do open_decision_reminder_tick "$now"; done
+  for task in parked-w later-w held-w plan-w plan-later plan-bed plan-t3; do
     grep -F "overdue: $task key=" "$FM_WAKE_QUEUE" >/dev/null \
       && fail "$task's decision, not waiting on the captain now, was reminded about: $(cat "$FM_WAKE_QUEUE")"
   done
@@ -177,9 +186,13 @@ test_backlog_holds_quiet_only_calls_not_waiting_now() {
     || fail "a call put off to a date that has come was not reminded about: $(cat "$FM_WAKE_QUEUE" 2>/dev/null)"
   grep -F 'overdue: plain-w key=board-review' "$FM_WAKE_QUEUE" >/dev/null \
     || fail "a decision nobody holds was not reminded about: $(cat "$FM_WAKE_QUEUE" 2>/dev/null)"
-  [ "$(count_wakes)" = 2 ] || fail "expected exactly the due and unheld decisions to remind: $(cat "$FM_WAKE_QUEUE")"
+  for task in plan-today plan-past; do
+    grep -F "overdue: $task key=board-review" "$FM_WAKE_QUEUE" >/dev/null \
+      || fail "$task, planned to a date that has come, was not reminded about: $(cat "$FM_WAKE_QUEUE" 2>/dev/null)"
+  done
+  [ "$(count_wakes)" = 4 ] || fail "expected exactly the due and unheld decisions to remind: $(cat "$FM_WAKE_QUEUE")"
   rm -rf -- "$TMP_ROOT/data" "$TMP_ROOT/.tasks.toml"
-  pass "parked, not-yet-due, planned and undated held calls stay quiet; a due put-off call and an unheld key remind"
+  pass "parked, not-yet-due, planned and undated held calls stay quiet; a put-off or planned call whose date has come and an unheld key remind"
 }
 
 # A child home's captain hold relayed on its parent channel is already in the

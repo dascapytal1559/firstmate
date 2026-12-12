@@ -3114,8 +3114,8 @@ open_decision_hold_deferred() {  # <until-column> <now-epoch>
 # fm_hold_reminder_quiet, over the same holds the wake drain's WAITING FOR
 # CAPTAIN reads (bin/fm-hold-count.sh --holds): a parked call, one put off to a
 # date that has not come, one planned for later or behind unfinished work, and
-# an undated call in the captain's hands stay quiet, while a call put off to a
-# date that has come reminds again. The holds are read once per tick, only when
+# an undated call in the captain's hands stay quiet, while a call put off or
+# planned to a date that has come reminds again. The holds are read once per tick, only when
 # a key is otherwise due, bounded by OPEN_DECISION_HOLD_READ_TIMEOUT_SECS; a
 # read that fails or times out quiets nothing, so a wait this watcher cannot
 # prove is not a wait.
