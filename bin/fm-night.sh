@@ -39,7 +39,10 @@
 #          the retry uses it. A spawn that
 #          launches is `started`; one bin/fm-spawn.sh defers (exit 75 or 76)
 #          is `deferred`, already recorded to start by itself; any other exit
-#          is `failed`, with the log named.
+#          is `failed`, with the log named. A start that failed after its
+#          terminal window opened can leave that window open to be inspected
+#          (a Claude start on tmux does); the retry then fails too, saying the
+#          window already exists, until someone closes it.
 #          A bedtime item whose start is recorded (`queue` below) has its hold
 #          cleared and is run through bin/fm-deferred-start.sh run; one with
 #          no recorded start is `waiting`, printed with its hold reason, for
