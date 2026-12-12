@@ -1572,6 +1572,8 @@ test_kept_hc_lease_after_failed_dispatch() {
         "the worker's commit is no longer checked out"
       assert_equals "$id" "$(cat "$case_dir/holder")" "failed dispatch lost the worker's lease"
       assert_contains "$out" "stays leased to $id" "failed dispatch did not point to the retained lease"
+      assert_absent "$case_dir/terminal.json" "post-launch abort left the kept terminal open"
+      assert_absent "$(home_of "$case_dir")/state/$id.git-hooks" "post-launch abort that closed its terminal left the git-hooks strip"
     fi
   done
   pass "kept hc dispatch returns a clean lease before launch and preserves unpublished work and its lease after launch"

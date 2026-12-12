@@ -2343,13 +2343,16 @@ spawn_abort_cleanup() {
   # copy, and a failed create with no address can still have made a terminal.
   if [ "$HC_KEEP_LEASED" = 1 ] && [ "$status" -ne 0 ] &&
     [ ! -e "$STATE/$ID.meta" ] && [ ! -L "$STATE/$ID.meta" ]; then
-    local hc_slot_status
-    if [ -n "${T:-}" ] && fm_backend_hc_kill "$T" "" "$W" &&
-      [ "$SPAWN_LAUNCH_SENT" = 0 ] &&
+    local hc_slot_status hc_closed=0
+    if [ -n "${T:-}" ] && fm_backend_hc_kill "$T" "" "$W"; then
+      SPAWN_ENDPOINT_CLOSED=1
+      hc_closed=1
+    fi
+    if [ "$hc_closed" = 1 ] && [ "$SPAWN_LAUNCH_SENT" = 0 ] &&
       hc_slot_status=$(git -C "$WT" status --porcelain --untracked-files=all 2>/dev/null) &&
       [ -z "$hc_slot_status" ] &&
       (cd "$PROJ_ABS" && spawn_treehouse return --force "$WT") >/dev/null 2>&1; then
-      SPAWN_ENDPOINT_CLOSED=1
+      :
     else
       echo "warning: $WT stays leased to $ID after the failed spawn; inspect the copy and close any kept terminal for $W before returning the slot" >&2
     fi

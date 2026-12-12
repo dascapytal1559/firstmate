@@ -6,8 +6,8 @@
 // The guard asks this only when it is about to refuse. A search that lists or
 // counts (grep, egrep or fgrep with -l, -L, -c or -q, or their long forms; rg
 // with -l, -c, -q, --files-with-matches, --files-without-match, --count,
-// --count-matches, --quiet or --files) prints file names and numbers, never a
-// line of config/t3code-token, so it may name the credential, exclude it, or
+// --count-matches, --quiet or --files), with no option outside SEARCH_OPTIONS
+// below, prints file names and numbers, never a line of config/t3code-token, so it may name the credential, exclude it, or
 // search the config folder recursively or by glob. The command is list-only
 // when, after setting such searches aside, nothing else in it would be refused:
 //   - the search's output goes only to a text filter (head, tail, sort, uniq,
@@ -37,35 +37,40 @@ import { fileURLToPath } from "node:url";
 const TOKEN = "t3code-token";
 // The guard's own reader list and its glob test on a config/ path word.
 const READER = /(^|[\s;|&(`])(cat|head|tail|less|more|bat|tac|nl|strings|xxd|od|hexdump|base64|grep|egrep|fgrep|rg|ag|sed|awk|gawk|jq|cut|paste|column|diff|cmp|python3?|node|perl|ruby|tee)(\s|$)/;
-const CONFIG_GLOB = /(^|[\s=(,])(\S*\/)?config\/[\]_A-Za-z0-9.~@%+:/{},*?[-]*[\]*?[]/;
+const CONFIG_GLOB = /(^|[\s=(,])(\S*\/)?config\/[\]_$A-Za-z0-9.~@%+:/{},*?[-]*[\]*?[]/;
 const CONFIG_DIR = /(^|[\s=/])config\/?(\s|$)/;
 const RECURSIVE_SEARCH = /(^|[\s;|&(`])((grep|egrep|fgrep)(\s[^;|&]*)?\s(-[A-Za-z0-9]*[rR][A-Za-z0-9]*|--recursive|--dereference-recursive|--directories=recurse|-d\s*recurse)|rg|ag)(\s|$)/;
 const PRINTERS = new Set(["echo", "printf"]);
 const TEXT_FILTERS = new Set(["head", "tail", "sort", "uniq", "wc", "cut", "tr", "nl", "column"]);
 const GREPS = new Set(["grep", "egrep", "fgrep"]);
 
-// Per tool: short options that list or count, short options that take an
-// argument, long options that list or count, long options that take one, and
-// long options never allowed in a list-only search.
+// Per tool, the only options a list-only search may use: short options that
+// list or count, short options that change only which files or lines match,
+// short options that take an argument, and the long forms of each. Any other
+// option makes the search not list-only, since some print matched lines even
+// beside -l or -c (rg --json, and ugrep's --format, --json, --xml, --csv,
+// --cpp and --replace, which a Claude session's grep runs).
 const SEARCH_OPTIONS = {
   grep: {
     listShort: new Set(["l", "L", "c", "q"]),
-    argShort: new Set(["A", "B", "C", "D", "d", "e", "f", "m"]),
+    plainShort: new Set(["E", "F", "G", "P", "H", "h", "I", "i", "n", "R", "r", "s", "v", "w", "x"]),
+    argShort: new Set(["D", "d", "e", "f", "m"]),
     listLong: new Set(["files-with-matches", "files-without-match", "count", "quiet", "silent"]),
-    argLong: new Set(["regexp", "file", "max-count", "context", "after-context", "before-context", "include", "exclude",
-      "exclude-dir", "include-dir", "exclude-from", "devices", "directories", "binary-files", "label"]),
-    refused: new Set(),
+    plainLong: new Set(["extended-regexp", "fixed-strings", "basic-regexp", "perl-regexp", "with-filename", "no-filename",
+      "ignore-case", "line-number", "recursive", "dereference-recursive", "no-messages", "invert-match", "word-regexp",
+      "line-regexp"]),
+    argLong: new Set(["regexp", "file", "max-count", "include", "exclude", "exclude-dir", "include-dir", "exclude-from",
+      "devices", "directories", "binary-files"]),
   },
   rg: {
     listShort: new Set(["l", "c", "q"]),
-    argShort: new Set(["A", "B", "C", "E", "e", "f", "g", "j", "M", "m", "r", "t", "T", "d"]),
+    plainShort: new Set(["F", "i", "S", "s", "v", "w", "x", "u", "."]),
+    argShort: new Set(["e", "f", "g", "m", "t", "T", "d", "j"]),
     listLong: new Set(["files-with-matches", "files-without-match", "count", "count-matches", "quiet", "files"]),
-    argLong: new Set(["regexp", "file", "max-count", "context", "after-context", "before-context", "glob", "iglob", "type",
-      "type-not", "type-add", "type-clear", "max-depth", "maxdepth", "threads", "encoding", "engine", "sort", "sortr",
-      "replace", "path-separator", "field-match-separator", "field-context-separator", "max-filesize", "pre-glob",
-      "ignore-file", "context-separator", "dfa-size-limit", "regex-size-limit", "max-columns", "colors",
-      "hostname-bin", "hyperlink-format", "generate"]),
-    refused: new Set(["pre"]),
+    plainLong: new Set(["fixed-strings", "ignore-case", "smart-case", "case-sensitive", "invert-match", "word-regexp",
+      "line-regexp", "unrestricted", "hidden", "no-ignore", "follow", "no-messages"]),
+    argLong: new Set(["regexp", "file", "max-count", "glob", "iglob", "type", "type-not", "max-depth", "maxdepth",
+      "threads"]),
   },
 };
 
@@ -100,8 +105,8 @@ function readSearch(tool, words, start) {
     if (value.startsWith("--")) {
       const equals = value.indexOf("=");
       const name = value.slice(2, equals === -1 ? undefined : equals);
-      if (options.refused.has(name)) refused = true;
       if (options.listLong.has(name)) listOnly = true;
+      else if (!(options.plainLong.has(name) && equals === -1) && !options.argLong.has(name)) refused = true;
       if (name === "files") filesMode = true;
       const isPattern = name === "regexp" || name === "file";
       if (isPattern) explicitPattern = true;
@@ -118,6 +123,7 @@ function readSearch(tool, words, start) {
     for (let offset = 1; offset < value.length; offset += 1) {
       const option = value[offset];
       if (options.listShort.has(option)) listOnly = true;
+      else if (!options.plainShort.has(option) && !options.argShort.has(option)) refused = true;
       if (options.argShort.has(option)) {
         const isPattern = option === "e" || option === "f";
         if (isPattern) explicitPattern = true;

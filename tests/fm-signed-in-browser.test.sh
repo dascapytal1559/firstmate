@@ -297,7 +297,60 @@ test_no_session() {
   pass "no session, a bad task id and a second start are refused without a connect"
 }
 
+# An idle limit a Node timer cannot hold as whole seconds (10m reads as NaN,
+# and anything past 2147483 s overflows to a 1 ms timer) refuses start.
+test_bad_idle_limit_refused_before_connect() {
+  local value
+  for value in 10m 0 -5 1.5 2147484; do
+    fresh
+    export FM_SIGNED_IN_BROWSER_IDLE_SECS=$value
+    sib start start "$TASK"
+    expect start 1 'FM_SIGNED_IN_BROWSER_IDLE_SECS must be a whole number of seconds' "idle limit '$value' was not refused"
+    [ ! -e "$FAKE_LOG" ] || fail "the server started for idle limit '$value'"
+  done
+  fresh
+  export FM_SIGNED_IN_BROWSER_IDLE_SECS=2147483
+  sib start start "$TASK"
+  [ "$(rc_of start)" = 0 ] || fail "the largest idle limit was refused: $(cat "$OUT/start")"
+  sib stop stop "$TASK"
+  pass "an idle limit that is not a whole number of seconds a timer can hold refuses start"
+}
+
+# A first start whose npm ci fails, or leaves the pinned server missing, stops
+# there with the reason instead of starting a missing program.
+test_failed_install_stops_start() {
+  local copy fakebin outcome
+  copy="$TMP_ROOT/install-copy"
+  fakebin="$TMP_ROOT/install-fakebin"
+  for outcome in fails installs-nothing; do
+    rm -rf "$copy" "$fakebin"
+    mkdir -p "$copy/bin/signed-in-browser" "$fakebin"
+    cp "$SIB" "$copy/bin/"
+    cp "$ROOT/bin/signed-in-browser/package.json" "$copy/bin/signed-in-browser/"
+    if [ "$outcome" = fails ]; then
+      printf '#!/bin/sh
+echo "npm ERR! network" >&2
+exit 1
+' > "$fakebin/npm"
+    else
+      printf '#!/bin/sh
+exit 0
+' > "$fakebin/npm"
+    fi
+    chmod +x "$fakebin/npm"
+    fresh
+    PATH="$fakebin:$PATH" FM_SIGNED_IN_BROWSER_SERVER='' "$copy/bin/fm-signed-in-browser.sh" start "$TASK" > "$OUT/install" 2>&1
+    printf '%s\n' "$?" > "$OUT/install.rc"
+    expect install 1 'nothing started' "an install that $outcome did not stop start"
+    [ ! -e "$FAKE_LOG" ] || fail "a server started after an install that $outcome"
+    [ ! -e "$copy/bin/signed-in-browser/.install.lock" ] || fail "an install that $outcome left its lock"
+  done
+  pass "a failed or empty install stops start with the reason"
+}
+
 fm_test_run \
+  test_bad_idle_limit_refused_before_connect \
+  test_failed_install_stops_start \
   test_malformed_token_refused_before_connect \
   test_opening_date_holds_the_route_closed \
   test_single_connect_attempt \

@@ -27,6 +27,18 @@ function die(message, code = EXIT.usage) {
   process.exit(code);
 }
 
+// The idle limit, FM_SIGNED_IN_BROWSER_IDLE_SECS (default 600): a whole number
+// of seconds that a Node timer can hold, which caps it at 2147483.
+const MAX_IDLE_SECS = Math.floor(0x7fffffff / 1000);
+function idleSeconds() {
+  const value = process.env.FM_SIGNED_IN_BROWSER_IDLE_SECS;
+  if (value === undefined || value === "") return 600;
+  if (!/^[1-9][0-9]*$/.test(value) || Number(value) > MAX_IDLE_SECS) {
+    die(`FM_SIGNED_IN_BROWSER_IDLE_SECS must be a whole number of seconds from 1 to ${MAX_IDLE_SECS} (got '${value}'); nothing started`);
+  }
+  return Number(value);
+}
+
 // --- token -----------------------------------------------------------------
 
 // Reads and checks the token. Every message names the file and the fault,
@@ -141,6 +153,7 @@ function print(reply) {
 
 async function startCommand(task) {
   if (!process.env.FM_SIGNED_IN_BROWSER_SERVER) die("no server program; run this through bin/fm-signed-in-browser.sh");
+  idleSeconds();
   const closed = closedUntil(OPENS_FILE);
   if (closed) die(`not started: ${closed}; report needs-decision for the page you need`);
   const tok = readToken(TOKEN_FILE);
@@ -330,7 +343,7 @@ async function holderMain(task) {
   let tools = [];
   let listener = null;
   let idleTimer = null;
-  const idleMs = Number(process.env.FM_SIGNED_IN_BROWSER_IDLE_SECS || 600) * 1000;
+  const idleMs = idleSeconds() * 1000;
 
   server.on("exit", (code, signal) => {
     serverExited = true;

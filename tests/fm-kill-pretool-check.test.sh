@@ -103,6 +103,12 @@ broadcast	watch --interval=1 kill 0
 broadcast	ionice --class 3 kill 0
 broadcast	kill -0
 broadcast	kill -9 -- -1 2>/dev/null; kill -0 1234
+broadcast	kill -0 -s 9 -1
+broadcast	kill -n 0 -s KILL -1
+broadcast	kill -s 0 -s 9 0
+broadcast	kill -0 -sKILL -1
+broadcast	kill -0 -n9 -1
+broadcast	kill -0 -$X 9 -1
 found	pid=$(pgrep x); kill "$pid"
 found	for p in $(pgrep x); do kill $p; done
 found	pgrep x | while read p; do kill "$p"; done
@@ -154,6 +160,8 @@ allow	until ! kill -0 $(cat $E/a.pid) 2>/dev/null; do sleep 2; done
 allow	kill -0 -- -1
 allow	kill -s 0 $(pgrep -f vite)
 allow	kill -n 0 0
+allow	kill -9 -s 0 -1
+unreadable	kill -s 0 -x 1234
 by-name	kill -0 $(pkill x)
 allow	pgrep -fl chrome
 allow	pgrep -f x; kill 4567
@@ -262,7 +270,8 @@ test_unreadable_command_with_kill_only_as_data() {
   for command in \
     'for f in a bin/fm-kill-pretool-check.sh; do case $f in /*) p=$f;; *) p=x/$f;; esac; done' \
     $'( cd /x && python3 - <<\'EOF\'\nprint("before launchd would kill the launcher (")\nchild.kill("SIGTERM")\nEOF\ngrep -n a b )' \
-    $'while IFS=$\'\\t\' read -r a b; do case "$a" in x) : ;; esac; done < kills.tsv'; do
+    $'while IFS=$\'\\t\' read -r a b; do case "$a" in x) : ;; esac; done < kills.tsv' \
+    $'case 1 in 1) :;; esac; cat <<\'EOF\' # it\'s data\nkill -1\nEOF'; do
     out=$("$CHECK" --command "$command" 2>&1); rc=$?
     expect_code 0 "$rc" "kill only as data in an unreadable command must be allowed: $command"$'\n'"$out"
   done
@@ -276,7 +285,12 @@ test_unreadable_command_with_kill_only_as_data() {
     $'( bash <<\'EOF\'\nkill -1 (\nEOF\n)' \
     $'( python3 - <<EOF\n$(kill -1) (\nEOF\n)' \
     $'( python3 - <<\'EOF\'\nprint("(")\nkill -1\n)' \
-    $'echo "<<\'X\'" (\nkill -1\nX'; do
+    $'echo "<<\'X\'" (\nkill -1\nX' \
+    $'case 1 in 1) true;; esac # see <<\'EOF\'\nkill -9 -1\nEOF' \
+    $'case 1 in 1) true;; esac; echo \\<<\'EOF\'\nkill -9 -1\nEOF' \
+    $'case 1 in 1) true;; esac; echo "\n<<\'EOF\'"\nkill -1\nEOF' \
+    'case 1 in 1) true;; esac; kill${IFS}-9${IFS}-1' \
+    'case 1 in 1) true;; esac; "$X"kill -1'; do
     out=$("$CHECK" --command "$command" 2>&1); rc=$?
     expect_code 2 "$rc" "an unreadable command that may run kill must be refused: $command"
     assert_contains "$out" "could not read the command" "the refusal must say the check could not read it: $command"

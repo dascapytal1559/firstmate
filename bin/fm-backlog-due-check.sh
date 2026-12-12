@@ -90,21 +90,24 @@ valid_date() {
 # with the reason on stdout when the backlog cannot be read or its shape is not
 # the one this parser knows, so a changed tasks-axi is reported, not silent.
 overdue_rows() {  # <today>
-  local today=$1 out rc=0
+  local today=$1 out rows errfile why rc=0
+  errfile=$(mktemp "${TMPDIR:-/tmp}/fm-backlog-due.XXXXXX") || { printf 'backlog read failed: no scratch file\n'; return 1; }
   out=$(fm_run_timed "$READ_TIMEOUT_SECS" env FM_HOME="$FM_HOME" \
-    "$SCRIPT_DIR/fm-tasks-axi.sh" list --state queued --fields hold_kind,hold_until,blocked 2>&1) || rc=$?
+    "$SCRIPT_DIR/fm-tasks-axi.sh" list --state queued --fields hold_kind,hold_until,blocked 2>"$errfile") || rc=$?
   if [ "$rc" -ne 0 ]; then
-    printf 'backlog read failed (exit %s): %s\n' "$rc" "$(printf '%s' "$out" | head -n 1)"
+    why=$(head -n 1 "$errfile")
+    rm -f "$errfile"
+    printf 'backlog read failed (exit %s): %s\n' "$rc" "${why:-$(printf '%s' "$out" | head -n 1)}"
     return 1
   fi
-  printf '%s\n' "$out" | awk -F, -v today="$today" -v fields="$FIELDS" '
+  rows=$(printf '%s\n' "$out" | awk -F, -v today="$today" -v fields="$FIELDS" '
     function unq(s) { sub(/^ +/, "", s); if (s ~ /^".*"$/) s = substr(s, 2, length(s) - 2); return s }
     /^count: 0$/ { empty = 1 }
     /^tasks\[[0-9]+\]\{/ {
       header = $0
       want = $0; sub(/^tasks\[/, "", want); sub(/\].*/, "", want)
       got = $0; sub(/^[^{]*\{/, "", got); sub(/\}:$/, "", got)
-      if (got != fields) { print "backlog list has unknown columns: " got; bad = 1; exit }
+      if (got != fields) { print "backlog list has unknown columns: " got > "/dev/stderr"; bad = 1; exit }
       table = 1
       next
     }
@@ -122,11 +125,17 @@ overdue_rows() {  # <today>
     }
     END {
       if (bad) exit 1
-      if (header == "" && !empty) { print "backlog list printed no task table"; exit 1 }
-      if (rows != want + 0) { print "backlog list showed " rows " of " want " rows"; exit 1 }
+      if (header == "" && !empty) { print "backlog list printed no task table" > "/dev/stderr"; exit 1 }
+      if (rows != want + 0) { print "backlog list showed " rows " of " want " rows" > "/dev/stderr"; exit 1 }
     }
-  ' | sort -t "$(printf '\t')" -k2,2 -k1,1
-  return "${PIPESTATUS[1]}"
+  ' 2>"$errfile") || rc=$?
+  why=$(head -n 1 "$errfile")
+  rm -f "$errfile"
+  if [ "$rc" -ne 0 ]; then
+    printf '%s\n' "${why:-backlog list could not be parsed (awk exit $rc)}"
+    return 1
+  fi
+  [ -z "$rows" ] || printf '%s\n' "$rows" | sort -t "$(printf '\t')" -k2,2 -k1,1
 }
 
 local_today() {

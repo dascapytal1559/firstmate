@@ -130,6 +130,54 @@ test_a_second_call_starts_only_what_is_missing() {
   pass "a second call starts only what is missing, and a failed start is retried under its own id"
 }
 
+# A review is identified by its range, not the night's date. The 12 Dec
+# goodnight came at 06:50, night 20261212; a goodnight before 06:00 on 13 Dec
+# is the same night, and must still review what landed since; the same range
+# is never started twice, that night or a later one.
+test_a_review_runs_by_its_range_not_the_date() {
+  local out rc=0 first
+  make_world range
+  out=$(night '2026-12-12 06:50' start --words 'going to bed now' --only proj-review 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "the late goodnight exited $rc: $out"
+  assert_contains "$out" "started proj-review as proj-nightly-20261212" "the late goodnight's review"
+  out=$(night '2026-12-12 06:55' start --words 'bed' --only proj-review 2>&1)
+  assert_contains "$out" "already proj-review started tonight as proj-nightly-20261212" "a second call over the same range"
+  first=$(git -C "$PROJ" rev-parse main)
+  git -C "$PROJ" branch -f nightly-reviewed "$first"
+  git -C "$PROJ" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'Land the day after the late goodnight'
+  rc=0
+  out=$(night '2026-12-13 04:30' start --words 'bed again' --only proj-review 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "the early-morning goodnight exited $rc: $out"
+  assert_contains "$out" "night 20261212" "the early-morning goodnight is the same night"
+  assert_contains "$out" "started proj-review as proj-nightly-20261212b" "work landed since the last review is reviewed that same night"
+  assert_line '^[0-9a-f]{10} Land the day after the late goodnight$' "$HOME_DIR/data/proj-nightly-20261212b/brief.md" "the new review's range"
+  assert_no_grep 'Land the second change' "$HOME_DIR/data/proj-nightly-20261212b/brief.md" "the new review reviewed the reviewed range again"
+  rc=0
+  out=$(night '2026-12-13 23:00' start --words 'night' --only proj-review 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "the next night exited $rc: $out"
+  assert_contains "$out" "skipped proj-review: the same range" "a range under review on an earlier night"
+  assert_contains "$out" "already under review as proj-nightly-20261212b (night 20261212)" "the skip names the review"
+  [ "$(grep -c '^proj-nightly' "$W/spawns")" -eq 2 ] || fail "a range was started twice: $(cat "$W/spawns")"
+  pass "a review starts for each new range, even within one night's date, and never twice for one range"
+}
+
+# A commit subject or the captain's words holding a placeholder's spelling are
+# put in as written: a filled value is never read again as a placeholder.
+test_filled_values_are_not_read_as_placeholders() {
+  local out rc=0 brief
+  make_world braces
+  git -C "$PROJ" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'Name task ids with {night} and {words}'
+  out=$(night '2026-12-10 01:25' start --words 'bed {date} {unknown}' --only proj-review 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "a subject holding braces failed the review: $out"
+  brief="$HOME_DIR/data/proj-nightly-20261209/brief.md"
+  assert_line '^[0-9a-f]{10} Name task ids with \{night\} and \{words\}$' "$brief" "the subject as written"
+  assert_grep '"bed {date} {unknown}" (10 Dec, about 01:25).' "$brief" "the words as written"
+  printf '%s\n' "## Captain's intent" 'Standing words.' '' '## Firstmate spec' 'Review {nope}.' > "$HOME_DIR/config/night-briefs/proj-sync.md"
+  out=$(night '2026-12-10 01:26' start --words 'bed' --only proj-sync 2>&1) && fail "an unknown placeholder in a brief file was accepted: $out"
+  assert_contains "$out" "the placeholder {nope} is unknown" "an unknown placeholder in the brief file"
+  pass "filled values are put in as written, and only a brief file's own unknown placeholder refuses"
+}
+
 # The 30 Nov daytime start: a review outside the window is refused with the
 # rule's reason, while the sync still starts; --now starts it anyway, as
 # started-now, which the night's own start does not count.
@@ -261,6 +309,8 @@ test_queued_bedtime_work_starts_at_bedtime() {
 fm_test_run \
   test_a_night_starts_each_due_job_with_its_brief \
   test_a_second_call_starts_only_what_is_missing \
+  test_a_review_runs_by_its_range_not_the_date \
+  test_filled_values_are_not_read_as_placeholders \
   test_a_review_waits_for_the_night_unless_it_is_now \
   test_skips_and_gaps_are_stated \
   test_the_check_holds_the_bedtime_turn_until_every_start_is_answered \

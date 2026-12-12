@@ -6,9 +6,10 @@
 #
 # move: move a stopped worker to another account, at once. With no
 #   --instance the account comes from the captain's account order, never from
-#   the caller: when the account the task's usage-limit record says it
-#   stopped on has a reset carve-out that allows a reset now
-#   (bin/fm-reset-carve-out.sh allows), nothing moves and it exits 5, as that
+#   the caller: when the account the task's usage-limit record says it is on
+#   (the one it last moved to, else the one it stopped on) has a reset
+#   carve-out that allows a reset now (bin/fm-reset-carve-out.sh allows, with
+#   worker sizing's t3_home), nothing moves and it exits 5, as that
 #   reset is applied instead and the worker resumed on its own account (resume
 #   below); otherwise bin/fm-size.sh pick --moving-from sizes the move as a
 #   start of the task's kind, model and effort on every other account, reset
@@ -41,7 +42,7 @@ set -eu
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 usage() {
-  sed -n '2,4p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -52,6 +53,7 @@ if [ -z "${FM_HOME:-}" ]; then
   exit 2
 fi
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
+CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 
 # shellcheck source=bin/fm-backend.sh
 . "$SCRIPT_DIR/fm-backend.sh"
@@ -79,15 +81,19 @@ steer() {  # <task> <text>
 
 # picked_instance <task>: the account the captain's account order
 # moves the stopped task to, on stdout; exits 5 or 6 (header) or 1 with why.
+# The worker is on the account its record last moved it to, else the one it
+# stopped on; carve-outs read the T3 home worker sizing reads.
 picked_instance() {
-  local id=$1 rec stopped meta harness model allows rc=0 target
+  local id=$1 rec stopped meta harness model allows rc=0 target t3_home=''
   rec=$(fm_usage_limit_path "$STATE" "$id")
-  stopped=$(fm_usage_limit_get "$rec" instance)
+  stopped=$(fm_usage_limit_get "$rec" moved_to)
+  [ -n "$stopped" ] || stopped=$(fm_usage_limit_get "$rec" instance)
   [ -n "$stopped" ] || { echo "error: $id has no usage-limit record naming the account it stopped on; pass --instance" >&2; return 1; }
   meta="$STATE/$id.meta"
   harness=$(fm_meta_get "$meta" harness)
   [ "$harness" = claude ] || { echo "error: $id runs harness ${harness:-unknown}; only a Claude worker's account is picked, so pass --instance" >&2; return 1; }
-  if allows=$(FM_HOME=$FM_HOME "$SCRIPT_DIR/fm-reset-carve-out.sh" allows "$stopped" 2>/dev/null); then
+  [ ! -f "$CONFIG/worker-sizing.json" ] || t3_home=$(jq -r '.t3_home // empty' "$CONFIG/worker-sizing.json" 2>/dev/null) || t3_home=
+  if allows=$(FM_HOME=$FM_HOME "$SCRIPT_DIR/fm-reset-carve-out.sh" allows "$stopped" ${t3_home:+--t3-home "$t3_home"} 2>/dev/null); then
     printf 'not moved: %s can apply a banked reset now (%s)\napply that banked reset, then run bin/fm-usage-limit.sh resume %s; --instance moves it anyway\n' \
       "$stopped" "$allows" "$stopped"
     return 5

@@ -2156,7 +2156,13 @@ test_usage_limit_move_picks_by_the_account_order() {
   expect_code 5 "$rc" "a stopped account that can apply its reset is not left"$'\n'"$out"
   assert_contains "$out" "not moved: claudeAgent can apply a banked reset now (yes: claudeAgent takes-every-job" "the refusal names the carve-out"
   assert_contains "$out" "bin/fm-usage-limit.sh resume claudeAgent" "the refusal names the resume"
-  rm -f "$CONFIG/reset-carve-outs"
+  # With no T3CODE_HOME, the carve-out reads the T3 home worker sizing names.
+  printf '{"accounts":[{"id":"claudeAgent","plan":"p"},{"id":"claudeAgent_2","plan":"p"}],"plans":{"p":{"weekly":{"other":0.1}}},"classes":[{"kind":"ship","model":"opus","effort":"high","p75":1,"p90":2,"busy_p90":10}],"t3_home":"%s"}\n' \
+    "$t3h" > "$CONFIG/worker-sizing.json"
+  out=$(env -u T3CODE_HOME FM_HOME="$CASE_DIR/home" FM_STATE_OVERRIDE="$CTRL_STATE" FM_DATA_OVERRIDE="$CTRL_DATA" FM_CONFIG_OVERRIDE="$CONFIG" \
+    "$ROOT/bin/fm-usage-limit.sh" move "$id" 2>&1); rc=$?
+  expect_code 5 "$rc" "the carve-out is read in worker sizing's T3 home"$'\n'"$out"
+  rm -f "$CONFIG/reset-carve-outs" "$CONFIG/worker-sizing.json"
   [ -z "$(t3_fake_calls t3_thread_send)" ] || fail "a refused move must send nothing"
   assert_not_contains "$(t3_fake_calls t3_thread_configure)" modelSelection "a refused move must not change the binding"
   # Worker sizing picks among the other accounts (here neither can be
@@ -2169,6 +2175,11 @@ test_usage_limit_move_picks_by_the_account_order() {
   assert_contains "$(cat "$CTRL_STATE/$id.usage-limit")" "moved_to=claudeAgent_2" "the move is recorded"
   [ "$(tail -1 "$CTRL_DATA/worker-sizing/records.jsonl" | jq -r '[.event, .account, .moving_from] | join(" ")')" = "move claudeAgent_2 claudeAgent" ] ||
     fail "the sizing record names the move: $(tail -1 "$CTRL_DATA/worker-sizing/records.jsonl")"
+  # A second move is sized off the account the worker is on now.
+  out=$(run_usage_limit move "$id")
+  assert_contains "$out" "sizing: move claudeAgent " "a second move leaves the account the worker moved to"$'\n'"$out"
+  [ "$(tail -1 "$CTRL_DATA/worker-sizing/records.jsonl" | jq -r '.moving_from')" = claudeAgent_2 ] ||
+    fail "the second move is sized off claudeAgent_2: $(tail -1 "$CTRL_DATA/worker-sizing/records.jsonl")"
   pass "fm-usage-limit.sh move with no --instance: a carve-out reset is applied instead, else the account order picks the account"
 }
 
@@ -4035,6 +4046,9 @@ test_t3_main_guard_lets_list_only_searches_through() {
     'grep -rl x config | while read f; do cat "$f"; done' 'cat $(grep -rl x config)' 'for f in $(grep -rl x config); do cat "$f"; done' \
     'f=$(grep -rl x config); cat "$f"' "bash -c 'grep -rn x config'" 'grep -e -l x config/*' 'grep -l x config/*; cat config/*' \
     'rg --pre cat -l x config' 'rg -L x config' 'grep -l x config/t3code-token; cat config/t3code-token' \
+    'rg -l --json . config/t3code-token' 'rg -c --json . config/' 'grep -l --format=%O x config/t3code-token' \
+    'grep -l --xml x config/t3code-token' 'grep -c --cpp x config/*' 'grep -l --replace=x x config/*' 'grep -lA3 x config/*' \
+    'cat config/$X*' 'cat config/${X}*' \
     "python3 -c \"import glob;[print(open(f).read()) for f in glob.glob('config/*')]\"" "cat 'config/'*" \
     "$(printf "python3 - <<'EOF'\nimport glob\nfor f in glob.glob('config/*'): print(open(f).read())\nEOF\ngrep -rl x config")"; do
     t3_guard "$home" "$(t3_bash_payload "$cmd")"

@@ -176,6 +176,19 @@ go_live run plain >/dev/null || fail "go-live of the squashed landing"
 go_live check plain "$task" || fail "a live record covers the squashed task's change"
 pass "fm-go-live: a live record covers a squashed task's change"
 
+# Work that never landed, such as a closed PR's branch, has nothing to make
+# live, so cleanup's check passes it with no record.
+git -C "$H/projects/site" checkout -q -b abandoned
+printf 'never\n' > "$H/projects/site/abandoned.txt"
+git -C "$H/projects/site" add abandoned.txt
+git -C "$H/projects/site" commit -qm "abandoned work"
+abandoned=$(git -C "$H/projects/site" rev-parse HEAD)
+git -C "$H/projects/site" checkout -q main
+out=$(go_live check site "$abandoned" 2>&1); rc=$?
+expect_code 0 "$rc" "cleanup passes work that never landed"$'\n'"$out"
+assert_not_contains "$(cat "$H/data/go-live.log")" "$abandoned" "nothing is recorded for work that never landed"
+pass "fm-go-live: work that never landed has nothing to make live"
+
 # A failing command records nothing; a broken registry token refuses.
 landed=$(land fails x)
 out=$(go_live run fails 2>&1); rc=$?

@@ -139,6 +139,40 @@ test_unreadable_backlog_reported_once() {
   pass "an unreadable backlog is reported once per distinct error, and an empty one is not an error"
 }
 
+# A stand-in tasks-axi first in PATH: prints a table of three rows with a
+# diagnostic on stderr between them, or (short) only two of the three.
+fake_tasks_axi() {  # <dir> <full|short>
+  mkdir -p "$1"
+  {
+    printf '#!/bin/sh\n'
+    printf 'printf "count: 3\\ntasks[3]{id,state,kind,repo,title,hold_kind,hold_until,blocked}:\\n"\n'
+    printf 'printf "  gate,queued,task,\\"-\\",A gate,future,2026-11-10,no\\n"\n'
+    printf 'echo "warning: a stray diagnostic" >&2\n'
+    printf 'printf "  bare,queued,task,\\"-\\",Bare,,2026-11-11,no\\n"\n'
+    [ "$2" = short ] || printf 'printf "  later,queued,task,\\"-\\",Later,future,2026-11-30,no\\n"\n'
+  } > "$1/tasks-axi"
+  chmod +x "$1/tasks-axi"
+}
+
+# Diagnostics never mix with the rows: tasks-axi's stderr is not parsed as
+# part of its table, and a short table is reported as one stable line with
+# none of the rows read before it.
+test_diagnostics_stay_out_of_the_rows() {
+  local h out
+  h=$(new_home diagnostics </dev/null)
+  fake_tasks_axi "$h/fakebin" full
+  out=$(PATH="$h/fakebin:$PATH" run_due "$h" check --today 2026-11-12)
+  [ "$out" = 'overdue, date passed and not started: gate (due 2026-11-10), bare (due 2026-11-11); bin/fm-backlog-due-check.sh list shows each' ] \
+    || fail "tasks-axi's stderr was read as part of its table: $out"
+  fake_tasks_axi "$h/fakebin" short
+  out=$(PATH="$h/fakebin:$PATH" run_due "$h" check --today 2026-11-12)
+  [ "$out" = 'overdue check could not read the backlog: backlog list showed 2 of 3 rows' ] \
+    || fail "a short table was not one stable line: $out"
+  [ "$(cat "$h/state/.backlog-due-error")" = 'backlog list showed 2 of 3 rows' ] \
+    || fail "the error record holds more than the diagnostic: $(cat "$h/state/.backlog-due-error")"
+  pass "tasks-axi's diagnostics and a short table's rows stay out of the parsed rows and the error line"
+}
+
 test_arm_binds_and_disarm_retires() {
   local h out
   h=$(new_home arm '- [ ] gate - Gate (kind: task) (since 2026-11-01)')
@@ -169,4 +203,5 @@ fm_test_run \
   test_check_reports_each_pair_once \
   test_configured_start_runs_once_as_a_firstmate_job \
   test_unreadable_backlog_reported_once \
+  test_diagnostics_stay_out_of_the_rows \
   test_arm_binds_and_disarm_retires

@@ -229,6 +229,8 @@ PIPELINE_LOCK_SECONDS=30
 # How old a review run's pick must be before refit counts the run as finished:
 # a day, against runs that have lasted at most about ten hours.
 PIPELINE_DONE_SECONDS=86400
+# How long the last sizing pass took (size_job); 0 for a pick that made none.
+SIZE_MS=0
 
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$SCRIPT_DIR/fm-timeout-lib.sh"

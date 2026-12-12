@@ -62,8 +62,9 @@
 #       last line counts the projects landed but not live. Read-only.
 #   fm-go-live.sh check <project> <commit> [<clone>]
 #       Cleanup's test (bin/fm-teardown.sh): exit 0 when the project declares
-#       nothing to do, or a live or not-live record covers <commit>; else exit
-#       1 naming the command to run. <clone> is the clone the task's record
+#       nothing to do, its landing branch does not hold <commit> (the work did
+#       not land, so there is nothing to make live), or a live or not-live
+#       record covers <commit>; else exit 1 naming the command to run. <clone> is the clone the task's record
 #       names, when it is not <projects>/<project>. Read-only.
 #
 # A record covers a commit when the commit is an ancestor of the recorded one,
@@ -407,6 +408,7 @@ cmd_check() {  # <project> <commit> [<clone>]
   fi
   declares_something || return 0
   read_landing "$project" "$clone" || return 1
+  covers "$LANDED" "$commit" || return 0
   covering_record "$project" "$commit" live >/dev/null && return 0
   covering_record "$project" "$commit" not-live >/dev/null && return 0
   echo "REFUSED: $project is not live at ${commit:0:12}, which landed." >&2

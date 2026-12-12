@@ -42,7 +42,8 @@
 #   further call, because the server's next call would open a fresh connect
 #   page.
 # - Every page the session opened is closed before it ends: on stop, on an
-#   idle session (no call for FM_SIGNED_IN_BROWSER_IDLE_SECS, default 600), on
+#   idle session (no call for FM_SIGNED_IN_BROWSER_IDLE_SECS, a whole number
+#   of seconds from 1 to 2147483, default 600; any other value refuses start), on
 #   SIGINT, SIGTERM or SIGHUP, and on an error inside the holder. Only a
 #   connection already lost, or a SIGKILL, leaves them; the session then says
 #   so.
@@ -105,7 +106,15 @@ ensure_package() {
     have=$(node -p 'try { require(process.argv[1]).version } catch { "" }' "$PKG_DIR/node_modules/@playwright/mcp/package.json" 2>/dev/null || true)
     if [ "$have" != "$want" ] || [ ! -x "$bin" ]; then
       echo "fm-signed-in-browser: installing @playwright/mcp $want" >&2
-      (cd "$PKG_DIR" && npm ci --ignore-scripts --no-audit --no-fund --loglevel=error) >&2
+      if ! (cd "$PKG_DIR" && npm ci --ignore-scripts --no-audit --no-fund --loglevel=error) >&2; then
+        echo "fm-signed-in-browser: npm ci could not install @playwright/mcp $want into $PKG_DIR; nothing started" >&2
+        exit 1
+      fi
+      have=$(node -p 'try { require(process.argv[1]).version } catch { "" }' "$PKG_DIR/node_modules/@playwright/mcp/package.json" 2>/dev/null || true)
+      if [ "$have" != "$want" ] || [ ! -x "$bin" ]; then
+        echo "fm-signed-in-browser: after npm ci, @playwright/mcp is ${have:-missing} (want $want) and $bin is not a program; nothing started" >&2
+        exit 1
+      fi
     fi
     rmdir "$lock" 2>/dev/null || true
     trap - EXIT

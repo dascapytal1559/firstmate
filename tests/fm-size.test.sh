@@ -836,6 +836,9 @@ test_a_headless_run_goes_where_a_worker_would_start() {
   out=$(run_tool headless --for shareable-page 2>"$CASE/err")
   assert_equals "$CASE/launch-a2" "$out" "a purpose's headless run went elsewhere"
   assert_contains "$(cat "$CASE/err")" "sizing: headless $CASE/a2 - for shareable-page: $CASE/a2 $PURPOSE_WORDS" "the line names the purpose and his words"
+  assert_not_contains "$(cat "$CASE/err")" "could not append" "a purpose's headless pick must be recorded"
+  [ "$(last_record | jq -r '[.event, .decision, .purpose, .account, .launcher] | join(" ")')" = "headless purpose shareable-page $CASE/a2 $CASE/launch-a2" ] ||
+    fail "a purpose's headless pick is recorded: $(last_record | jq -c '{event, decision, purpose, account, launcher}')"
   jq '.accounts |= map(del(.pipeline_launcher))' "$HOME_DIR/config/worker-sizing.json" > "$CASE/c" && mv "$CASE/c" "$HOME_DIR/config/worker-sizing.json"
   out=$(run_tool headless 2>&1); rc=$?
   expect_code 1 "$rc" "with no launcher named there is nothing to run"

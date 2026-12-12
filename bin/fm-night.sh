@@ -43,9 +43,14 @@
 #          A project with a reviewed line and no review job in the plan is
 #          `waiting` too (review:<project>), so a project cannot silently drop
 #          out of the night.
-#          Idempotent per night: a job already started, deferred or noted
-#          tonight is not started again, so a second call starts only what is
-#          missing; a skip or refusal is decided afresh at each call.
+#          Idempotent: a job already started, deferred or noted tonight is
+#          not started again, so a second call starts only what is missing,
+#          except that a review is identified by the range it reviews (the
+#          reviewed line to main), not by the night: a review of a range
+#          already started or deferred on any night is not started again
+#          (`skipped` on a later night), and a range that moved, such as work
+#          landed after an early-morning goodnight, starts a review that same
+#          night. A skip or refusal is decided afresh at each call.
 #          --only limits the call to the named jobs (`bedtime` names every
 #          bedtime item). --note appends firstmate's text for tonight to that
 #          job's Firstmate spec. --skip records firstmate's reason for not
@@ -117,7 +122,8 @@
 #
 # Record: <data>/nights/<night>.tsv (data/ of FM_HOME, or FM_DATA_OVERRIDE),
 # one tab-separated line per outcome, never rewritten:
-#   <epoch> <job> <outcome> <task or -> <detail>
+#   <epoch> <job> <outcome> <task or -> <detail> <range or ->
+# where range is a review's <line>..<head> (full commits), once it is known.
 # outcome: started deferred skipped refused noted (answered) | failed waiting
 # (open) | started-now (a "now" review, not the night's). A job's newest
 # line other than started-now is its state for the night.
@@ -275,6 +281,7 @@ check_job() {  # <job> <line number>
 # --- the night --------------------------------------------------------------
 
 NOW='' NIGHT='' NIGHT_DAY=''
+PLACEHOLDERS='task night home data prev_task project landing copy marker line head head_full count commits screen_before screen_after screen_out words date time'
 
 set_night() {  # uses NOW
   local end
@@ -307,19 +314,32 @@ job_due() {  # <job>: due on this night
 # --- the record -------------------------------------------------------------
 
 RECORD=''
+# The review range (<line>..<head>, full commits) of the review job being
+# started, written with each of its lines; empty for every other line.
+RANGE=''
 
 record_line() {  # <job> <outcome> <task> <detail>
   [ "$DRY" -eq 0 ] || return 0
   mkdir -p "$NIGHTS_DIR" || die "cannot create $NIGHTS_DIR"
-  printf '%s\t%s\t%s\t%s\t%s\n' "$NOW" "$1" "$2" "${3:--}" "$(printf '%s' "$4" | tr '\t\n' '  ')" >> "$RECORD" \
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$NOW" "$1" "$2" "${3:--}" "$(printf '%s' "$4" | tr '\t\n' '  ')" "${RANGE:--}" >> "$RECORD" \
     || die "cannot write $RECORD"
 }
 
 # The job's newest line other than started-now:
-# "<outcome>\t<task>\t<detail>\t<epoch>".
+# "<outcome>\t<task>\t<detail>\t<epoch>\t<range>".
 record_state() {  # <job>
   [ -f "$RECORD" ] || return 0
-  awk -F '\t' -v job="$1" '$2 == job && $3 != "started-now" { s = $3 "\t" $4 "\t" $5 "\t" $1 } END { if (s != "") print s }' "$RECORD"
+  awk -F '\t' -v job="$1" '$2 == job && $3 != "started-now" { s = $3 "\t" $4 "\t" $5 "\t" $1 "\t" ($6 == "" ? "-" : $6) } END { if (s != "") print s }' "$RECORD"
+}
+
+# A review of exactly <range> already started or deferred for <job> on any
+# night: "<task>\t<night>" of the newest, or nothing.
+range_started() {  # <job> <range>
+  local files=("$NIGHTS_DIR"/*.tsv)
+  [ -f "${files[0]}" ] || return 0
+  awk -F '\t' -v job="$1" -v range="$2" '
+    $2 == job && $6 == range && ($3 == "started" || $3 == "deferred") { t = $4; n = FILENAME }
+    END { if (t != "") { sub(/.*\//, "", n); sub(/\.tsv$/, "", n); print t "\t" n } }' "${files[@]}"
 }
 
 night_noted() {
@@ -361,28 +381,32 @@ brief_section() {  # <file> <heading>: the section's text
     on { print }' "$1" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' | sed -e '/./,$!d'
 }
 
-# Fill placeholders from the PH_* variables and keep conditional lines.
+# Fill placeholders from the PH_* variables and keep conditional lines. The
+# text is read once, left to right, so a value put in (a commit subject, the
+# captain's words) is never read again as a placeholder.
 fill() {  # <text>: filled text on stdout, or exit 1 naming what is left
-  local text=$1 out='' line key value left
+  local text=$1 rest='' out='' line key value re='\{([a-z_]*)\}'
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
       '[screen] '*) [ -n "${PH_screen_out:-}" ] || continue; line=${line#'[screen] '} ;;
       '[prev] '*) [ -n "${PH_prev_task:-}" ] || continue; line=${line#'[prev] '} ;;
     esac
-    out="$out$line$NL"
+    rest="$rest$line$NL"
   done <<EOF
 $text
 EOF
-  for key in task night home data prev_task project landing copy marker line head head_full count commits screen_before screen_after screen_out words date time; do
-    value=PH_$key
-    case "$out" in *"{$key}"*)
-      [ -n "${!value+set}" ] || { printf 'the placeholder {%s} has no value for this job\n' "$key"; return 1; }
-      out=${out//"{$key}"/${!value}}
-      ;;
+  while [[ $rest =~ $re ]]; do
+    key=${BASH_REMATCH[1]}
+    case " $PLACEHOLDERS " in
+      *" $key "*) ;;
+      *) printf 'the placeholder {%s} is unknown\n' "$key"; return 1 ;;
     esac
+    value=PH_$key
+    [ -n "${!value+set}" ] || { printf 'the placeholder {%s} has no value for this job\n' "$key"; return 1; }
+    out=$out${rest%%"{$key}"*}${!value}
+    rest=${rest#*"{$key}"}
   done
-  left=$(printf '%s' "$out" | grep -o '{[a-z_]*}' | head -1)
-  [ -z "$left" ] || { printf 'the placeholder %s is unknown\n' "$left"; return 1; }
+  out=$out$rest
   printf '%s' "${out%"$NL"}"
 }
 
@@ -447,16 +471,21 @@ EOF
 # shellcheck disable=SC2034 # the PH_* placeholders are read by fill through ${!name}
 start_job() {  # <job>
   local j=$1 kind state id dir repo p mode yolo base screen spec intent \
-    brief_file brief brief_args=() spawn_args=() rc log out text why note='' note_text err
+    brief_file brief brief_args=() spawn_args=() rc log out text why note='' note_text err started
   kind=$(job_get "$j" kind)
+  RANGE=''
   if why=$(opt_for "$SKIPS" "$j"); then
     settle noted "$j" - "$why"
     return 0
   fi
   state=$(record_state "$j")
+  # A review is identified by the range it reviews (below), so a started or
+  # deferred line answers it only for that range; a note, and a start
+  # recorded with no range, answer the night.
   if [ "$NOW_MODE" -eq 0 ]; then
-    case "${state%%"$TAB"*}" in
-      started|deferred|noted)
+    case "${state%%"$TAB"*}:$kind:$(printf '%s' "$state" | cut -f5)" in
+      started:review:*[!-]*|deferred:review:*[!-]*) ;;
+      started:*|deferred:*|noted:*)
         say already "$j ${state%%"$TAB"*}" "$(printf '%s' "$state" | cut -f2)" "$(printf '%s' "$state" | cut -f3)"
         return 0
         ;;
@@ -492,6 +521,15 @@ start_job() {  # <job>
     done
     if [ "$PH_line" = "$PH_head_full" ]; then
       settle skipped "$j" - "nothing landed since the reviewed line (${PH_line:0:10})"
+      return 0
+    fi
+    RANGE=$PH_line..$PH_head_full
+    if [ "$NOW_MODE" -eq 0 ] && started=$(range_started "$j" "$RANGE") && [ -n "$started" ]; then
+      if [ "${started#*"$TAB"}" = "$NIGHT" ]; then
+        say already "$j started" "${started%%"$TAB"*}" "the same range ${PH_line:0:10}..${PH_head_full:0:10}"
+      else
+        settle skipped "$j" - "the same range ${PH_line:0:10}..${PH_head_full:0:10} is already under review as ${started%%"$TAB"*} (night ${started#*"$TAB"})"
+      fi
       return 0
     fi
     PH_head=${PH_head_full:0:10}
