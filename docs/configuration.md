@@ -1204,6 +1204,7 @@ The file is a per-machine choice and is not inherited by secondmate homes.
 
 The optional local, gitignored `config/night-plan` file lists the jobs a home starts each night: a review per reviewed-line project, the forks' upstream syncs, and scouts such as a tools update or a weekly whole-suite run.
 `bin/fm-night.sh start` reads it at bedtime and starts every due job in one call, through `bin/fm-spawn.sh`, with a brief filled from `config/night-briefs/<job>.md`; a second call starts only what is missing.
+It files each job's backlog item itself, so nothing has to be added to the backlog beforehand.
 Reviews start only inside the plan's review window, each with `--start-by` at its end; syncs and scouts wait for nothing.
 `bin/fm-night.sh queue` records work for the next bedtime, and `bin/fm-night.sh check` is the turn-end backstop: it refuses while a planned start has no started task and no stated reason.
 `--dry-run` plans the night and writes the briefs to a scratch folder without starting or recording anything.

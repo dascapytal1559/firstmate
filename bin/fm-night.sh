@@ -32,7 +32,11 @@
 #          bin/fm-brief.sh and its two Task sections filled from the job's
 #          brief file (below); bin/fm-dispatch-resolve.sh records the dispatch
 #          decision bin/fm-spawn.sh requires, and the start passes the plan's
-#          profile with its stated reason as --dispatch-override. A spawn that
+#          profile with its stated reason as --dispatch-override. Where the
+#          home's backlog applies (bin/fm-backlog-transition-lib.sh), the
+#          task's item is filed first when it has none, because fm-spawn
+#          refuses a task without one; a failed start's item stays queued, and
+#          the retry uses it. A spawn that
 #          launches is `started`; one bin/fm-spawn.sh defers (exit 75 or 76)
 #          is `deferred`, already recorded to start by itself; any other exit
 #          is `failed`, with the log named.
@@ -493,6 +497,23 @@ opt_for() {  # <note|skip> <job>: every text given for the job, or exit 1
   return "$rc"
 }
 
+# File the task's backlog item when this home's backlog applies and has none;
+# exit 1 with the reason when it cannot be filed. A backlog that cannot be read
+# is left to fm-spawn.sh, which refuses the start and says why.
+file_backlog_item() {  # <task> <ship|scout> <project name> <title>
+  local out
+  # shellcheck source=bin/fm-tasks-axi-lib.sh
+  . "$SCRIPT_DIR/fm-tasks-axi-lib.sh"
+  # shellcheck source=bin/fm-backlog-transition-lib.sh
+  . "$SCRIPT_DIR/fm-backlog-transition-lib.sh"
+  fm_backlog_transition_applies "$CONFIG" "$DATA" "$2" || return 0
+  ! fm_backlog_row_probe "$DATA" "$1" || return 0
+  [ "$FM_BACKLOG_ROW_RESULT" = not_found ] || return 0
+  out=$("$SCRIPT_DIR/fm-tasks-axi.sh" add "$1" "$4" --kind "$2" --repo "$3" 2>&1) && return 0
+  printf '%s' "$out" | head -1
+  return 1
+}
+
 # shellcheck disable=SC2034 # the PH_* placeholders are read by fill through ${!name}
 start_job() {  # <job>
   local j=$1 kind state id dir repo p mode yolo base screen spec intent \
@@ -657,6 +678,10 @@ start_job() {  # <job>
     printf ')\n'
     return 0
   fi
+  err=$(file_backlog_item "$id" "$([ "$kind" = scout ] && printf scout || printf ship)" "$repo" "Night job $j, night $NIGHT") || {
+    settle failed "$j" "$id" "its backlog item could not be filed: $err"
+    return 0
+  }
   log="$DATA/$id/night-start.log"
   rc=0
   (cd "$FM_HOME" && "$SCRIPT_DIR/fm-spawn.sh" "${spawn_args[@]}") > "$log" 2>&1 || rc=$?

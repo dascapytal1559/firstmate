@@ -6,6 +6,7 @@
 #
 # A stand-in fm-spawn.sh in a symlinked bin records each start's arguments;
 # fm-brief.sh, fm-dispatch-resolve.sh and fm-reviewed-line.sh are the real ones.
+# The backlog case puts the real fm-spawn.sh back, with a stand-in terminal.
 # FM_NIGHT_NOW pins the clock; TZ pins its zone.
 set -u
 
@@ -460,6 +461,75 @@ test_every_reviewed_project_is_accounted_for_tonight() {
   pass "a project whose entry cannot be read, or whose review is not due tonight, is named, never dropped"
 }
 
+row_state() {  # <task>: its backlog item's state, or nothing
+  FM_HOME="$HOME_DIR" "$ROOT/bin/fm-tasks-axi.sh" show "$1" 2>/dev/null | sed -n 's/^  state: *//p' | head -1
+}
+
+# The real fm-spawn.sh refuses a task with no backlog item, so the goodnight
+# files each job's own: nothing is added by hand, a dry run adds nothing, and a
+# failed start's item is used again by the retry.
+test_the_night_files_the_backlog_items_the_real_spawn_needs() {
+  local out rc=0 fakebin before review="nightreview$$-20261209" sweep="nightsweep$$-20261209"
+  make_world real-spawn
+  rm -f "$BIN/fm-spawn.sh"
+  ln -s "$ROOT/bin/fm-spawn.sh" "$BIN/fm-spawn.sh"
+  # Each job is started by its own call, which hands the stand-in terminal that
+  # job's worktree. The ids carry this process's number because fm-spawn keeps a
+  # folder per task id directly under /tmp.
+  sed -e "s|task=proj-nightly-|task=nightreview$$-|" -e '/^job proj-sync/d' \
+    -e "s|^job weekly .*|job sweep kind=scout project=../proj task=nightsweep$$-{night}|" \
+    "$HOME_DIR/config/night-plan" > "$W/plan" && mv "$W/plan" "$HOME_DIR/config/night-plan"
+  mv "$HOME_DIR/config/night-briefs/weekly.md" "$HOME_DIR/config/night-briefs/sweep.md"
+  fm_git_add_origin "$PROJ" "$W/proj.git"
+  git -C "$PROJ" fetch -q origin
+  git -C "$PROJ" worktree add -q --detach "$W/wt-review" nightly-reviewed
+  git -C "$PROJ" worktree add -q --detach "$W/wt-sweep" main
+  touch "$HOME_DIR/state/.last-watcher-beat"
+  fakebin=$(fm_fakebin "$W")
+  fm_fake_exit0 "$fakebin" treehouse gh gh-axi no-mistakes
+  cat > "$fakebin/tmux" <<'SH'
+#!/usr/bin/env bash
+dir=$(dirname "$0")
+case "$*" in *"#{pane_current_path}"*) printf '%s\n' "$FM_FAKE_PANE_PATH"; exit 0 ;; esac
+case "${1:-}" in
+  display-message) printf 'firstmate\n' ;;
+  list-windows) [ ! -e "$dir/windows" ] || cat "$dir/windows" ;;
+  new-window)
+    [ ! -e "$dir/no-window" ] || { echo 'no terminal' >&2; exit 1; }
+    while [ "$#" -gt 1 ]; do [ "$1" != -n ] || printf '%s\n' "$2" >> "$dir/windows"; shift; done
+    ;;
+esac
+exit 0
+SH
+  chmod +x "$fakebin/tmux"
+  mkdir -p "$W/user-home"
+  real_night() {  # <worktree> <args...>
+    local wt=$1
+    shift
+    HOME="$W/user-home" CLAUDE_CONFIG_DIR='' FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$wt" TMUX=fake,1,0 \
+      PATH="$fakebin:$PATH" night '2026-12-10 01:25' start --words 'bed' "$@" 2>&1
+  }
+
+  before=$(cat "$HOME_DIR/data/backlog.md")
+  real_night "$W/wt-review" --dry-run >/dev/null || fail "the dry run failed"
+  assert_equals "$before" "$(cat "$HOME_DIR/data/backlog.md")" "the dry run changed the backlog"
+
+  touch "$fakebin/no-window"
+  out=$(real_night "$W/wt-review" --only proj-review) && fail "a start with no terminal exited 0: $out"
+  assert_equals queued "$(row_state "$review")" "a failed start's item: $out"
+  rm -f "$fakebin/no-window"
+  out=$(real_night "$W/wt-review" --only proj-review) || rc=$?
+  [ "$rc" -eq 0 ] || fail "the retry exited $rc: $out"
+  assert_contains "$out" "started proj-review as $review" "the retried review"
+  out=$(real_night "$W/wt-sweep" --only sweep) || fail "the scout did not start: $out"
+  assert_contains "$out" "started sweep as $sweep" "the scout"
+  assert_equals in_flight "$(row_state "$review")" "the started review's item"
+  assert_equals in_flight "$(row_state "$sweep")" "the started scout's item"
+  assert_equals 1 "$(grep -c "$review" "$HOME_DIR/data/backlog.md")" "the review's items after a retry"
+  rm -rf "/tmp/fm-$review" "/tmp/fm-$review+"* "/tmp/fm-$sweep" "/tmp/fm-$sweep+"*
+  pass "the goodnight files each night job's backlog item, so the real spawn starts it"
+}
+
 fm_test_run \
   test_a_night_starts_each_due_job_with_its_brief \
   test_a_second_call_starts_only_what_is_missing \
@@ -475,4 +545,5 @@ fm_test_run \
   test_a_project_covered_later_is_settled \
   test_a_failed_bedtime_start_is_retried \
   test_a_window_past_the_day_end_keeps_one_night \
-  test_every_reviewed_project_is_accounted_for_tonight
+  test_every_reviewed_project_is_accounted_for_tonight \
+  test_the_night_files_the_backlog_items_the_real_spawn_needs

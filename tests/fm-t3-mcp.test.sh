@@ -376,7 +376,7 @@ test_state_reads_activity_only_when_asked() {
   mcp state --thread "$thread"
   expect_code 0 "$RC" "state of a running thread: $ERR"
   assert_equals running "$(field "$OUT" status)" "the thread runs"
-  assert_equals $((reads + 1)) "$(t3_fake_calls t3_thread_read | wc -l)" "a plain state is one read, even while a run is active"
+  assert_equals $((reads + 1)) "$(($(t3_fake_calls t3_thread_read | wc -l)))" "a plain state is one read, even while a run is active"
   assert_equals false "$(node -e 'process.stdout.write(String("activityAt" in JSON.parse(process.argv[1])))' "$OUT")" "a plain state carries no activity time"
   mcp state --thread "$thread" --activity
   expect_code 0 "$RC" "state --activity: $ERR"
