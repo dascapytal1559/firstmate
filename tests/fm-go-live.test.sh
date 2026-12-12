@@ -176,6 +176,52 @@ go_live run plain >/dev/null || fail "go-live of the squashed landing"
 go_live check plain "$task" || fail "a live record covers the squashed task's change"
 pass "fm-go-live: a live record covers a squashed task's change"
 
+# The refusal for a squashed task names the squash commit, so the not-live
+# command it prints is accepted and clears the cleanup.
+squash_task() {  # <branch> <content> - squash-land a branch's change to shared.txt; sets TASK and SQUASH
+  git -C "$H/projects/plain" checkout -q -b "$1"
+  printf '%s\n' "$2" > "$H/projects/plain/shared.txt"
+  git -C "$H/projects/plain" add shared.txt
+  git -C "$H/projects/plain" commit -qm "$1 work"
+  TASK=$(git -C "$H/projects/plain" rev-parse HEAD)
+  git -C "$H/projects/plain" checkout -q main
+  git -C "$H/projects/plain" merge -q --squash "$1" >/dev/null
+  git -C "$H/projects/plain" commit -qm "squashed $1"
+  SQUASH=$(git -C "$H/projects/plain" rev-parse HEAD)
+}
+squash_task held first
+land plain unrelated.txt >/dev/null
+out=$(go_live check plain "$TASK" 2>&1); rc=$?
+expect_code 1 "$rc" "a squashed task that is not live"
+named=$(printf '%s\n' "$out" | sed -n 's/.*fm-go-live.sh not-live plain \([0-9a-f]*\) .*/\1/p')
+assert_equals "${SQUASH:0:12}" "$named" "the refusal names the commit that landed the squashed task"
+go_live not-live plain "$named" "waits for the next build" >/dev/null || fail "the not-live command the refusal names is accepted"
+go_live check plain "$TASK" || fail "cleanup accepts the reason stated for a squashed task"
+pass "fm-go-live: the not-live command a squashed task's refusal names clears its cleanup"
+
+# A later landing changes the same lines before the go-live: the live commit
+# still holds the squashed task, though the two no longer merge cleanly.
+squash_task early second
+land plain shared.txt third >/dev/null
+go_live check plain "$TASK" 2>/dev/null && fail "a squashed task under a later landing is not live before its go-live"
+go_live run plain >/dev/null || fail "go-live of the later landing"
+go_live check plain "$TASK" || fail "the live commit holds the squashed task that a later landing changed"
+pass "fm-go-live: a squashed task stays covered after a later landing on the same lines"
+
+# Work no landing-branch commit holds is never taken as landed, a conflict git
+# settles on the landed side (a delete against an edit) included.
+git -C "$H/projects/plain" checkout -q -b unlanded
+git -C "$H/projects/plain" rm -q shared.txt
+git -C "$H/projects/plain" commit -qm "delete the shared file"
+TASK=$(git -C "$H/projects/plain" rev-parse HEAD)
+git -C "$H/projects/plain" checkout -q main
+land plain shared.txt fourth >/dev/null
+go_live run plain >/dev/null || fail "go-live past the unlanded work"
+out=$(go_live check plain "$TASK" 2>&1); rc=$?
+expect_code 1 "$rc" "work no landing holds"
+assert_contains "$out" "is not live at ${TASK:0:12}" "the refusal names the work it could not find landed"
+pass "fm-go-live: work no landing is proven to hold is refused"
+
 # A failing command records nothing; a broken registry token refuses.
 landed=$(land fails x)
 out=$(go_live run fails 2>&1); rc=$?

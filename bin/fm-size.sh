@@ -42,10 +42,13 @@
 #      has spent since it started, never below zero; every no-mistakes run
 #      executing for one of them, on the pipeline's account, at the pipeline
 #      class's p75; and every start this script picked within pending_minutes whose
-#      task record is not written yet. A task's account is its t3_instance=
-#      (or account=) record, moved by a later usage-limit move, else the
-#      account its start record names, else the account whose login folder
-#      holds its newest transcript, else the standing mapping.
+#      task record is not written yet. The account a task runs on is its
+#      usage-limit record's moved_to, else that record's instance (the account
+#      its latest run stopped on; "-" or empty counts as none), else the
+#      account it started on. That start account is its t3_instance= (or
+#      account=) record, else the account its start record names, else the
+#      account whose login folder holds its newest transcript, else the
+#      standing mapping.
 #      A pipeline run's account is the one it picked (see pipeline below),
 #      found by the run id `no-mistakes axi status` reports for the task's
 #      branch. A run with no pick is counted on the account whose
@@ -189,9 +192,9 @@
 # when a pass ran). finish, which
 # bin/fm-teardown.sh runs at cleanup for a task this script sized, appends the
 # actual: duration since the start, the transcripts' tokens, weight and busy
-# minutes and the reading then of the account it runs on (the one its
-# usage-limit record's moved_to names, else the one its start picked), and
-# whether a usage limit cut the task off
+# minutes and the reading then of the account it runs on (step 3's rule, the
+# start account being the one its start record names), and whether a usage
+# limit cut the task off
 # (state/<id>.usage-limit). due prints one `check:` line per queued start
 # whose time has come and retires its entry, and the retry check once no
 # entry is left. report summarises estimate against actual per class,
@@ -719,15 +722,25 @@ append_record() {  # <json>
 
 # --- pick -----------------------------------------------------------------------
 
+# The account a task runs on, given the one it started on (step 3 of the
+# header's fit states the rule).
+current_account() {  # <task> <start-account>
+  local acct
+  acct=$(meta_get "$STATE/$1.usage-limit" moved_to)
+  [ -n "$acct" ] || acct=$(meta_get "$STATE/$1.usage-limit" instance)
+  case "$acct" in ''|-) acct=$2 ;; esac
+  printf '%s' "$acct"
+}
+
 # The account a live task runs on, and whether that was assumed.
 task_account() {  # <backend> <id> <meta> <accounts-json>
-  local acct moved
-  moved=$(meta_get "$STATE/$2.usage-limit" moved_to)
+  local acct
   if [ "$1" = t3code ]; then
-    acct=${moved:-$(meta_get "$3" t3_instance)}
+    acct=$(meta_get "$3" t3_instance)
   else
     acct=$(meta_get "$3" account)
   fi
+  acct=$(current_account "$2" "$acct")
   if [ -z "$acct" ]; then
     acct=$(last_start "$2" | jq -r '.account // empty' 2>/dev/null)
   fi
@@ -1433,7 +1446,7 @@ cmd_finish() {
   started=$(printf '%s' "$start_rec" | jq -r '.ts')
   backend=$(printf '%s' "$start_rec" | jq -r '.backend')
   moved=$(meta_get "$STATE/$task.usage-limit" moved_to)
-  account=${moved:-$(printf '%s' "$start_rec" | jq -r '.account // empty')}
+  account=$(current_account "$task" "$(printf '%s' "$start_rec" | jq -r '.account // empty')")
   wt=$(meta_get "$meta" worktree)
   ended=$(now)
   root=

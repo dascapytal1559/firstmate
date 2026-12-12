@@ -68,13 +68,16 @@
 #       landed: exit 0 when the project declares nothing to do, the commit
 #       landed on a <branch> other than the landing branch (it goes live once
 #       it reaches the landing branch), or a live or not-live record covers
-#       <commit>; else exit 1 naming the command to run. <clone> is the clone
-#       the task's record names, when it is not <projects>/<project>.
+#       the landing; else exit 1 naming the command to run. The landing is
+#       <commit> when it is on the landing branch, else (a squash or rebase
+#       landing) the first commit there that holds its work, and is the commit
+#       the refusal names. With no such commit, check refuses. <clone> is the
+#       clone the task's record names, when it is not <projects>/<project>.
 #       Read-only.
 #
-# A record covers a commit when the commit is an ancestor of the recorded one,
-# or (a squash or rebase landing) merging the commit into the recorded one
-# changes nothing.
+# A record covers a commit when the recorded one holds its work: the commit is
+# an ancestor of the recorded one, or merging it into the recorded one is
+# clean and changes nothing.
 #
 # Record: <data>/go-live.log (data/ of FM_HOME, or FM_DATA_OVERRIDE), one
 # tab-separated line per event, appended only by this script:
@@ -161,15 +164,37 @@ landed_commit() {  # <project> <commit>
   printf '%s\n' "$full"
 }
 
-# Does <recorded> hold the work of <commit>?
-covers() {  # <recorded> <commit>
+# Does <holder> hold the work of <commit>?
+covers() {  # <holder> <commit>
   local tree merged
   git -C "$CLONE" cat-file -e "$1^{commit}" 2>/dev/null || return 1
   git -C "$CLONE" cat-file -e "$2^{commit}" 2>/dev/null || return 1
   git -C "$CLONE" merge-base --is-ancestor "$2" "$1" && return 0
   tree=$(git -C "$CLONE" rev-parse "$1^{tree}") || return 1
-  merged=$(git -C "$CLONE" merge-tree --write-tree "$1" "$2" 2>/dev/null | head -1) || return 1
+  merged=$(git -C "$CLONE" merge-tree --write-tree --no-messages "$1" "$2" 2>/dev/null) || return 1
   [ "$merged" = "$tree" ]
+}
+
+# The commit on the landing branch that landed <commit>'s work: itself, or the
+# first one there that holds it. Fails when none does.
+landing_of() {  # <commit>
+  local full base c
+  full=$(git -C "$CLONE" rev-parse --verify --quiet "$1^{commit}") || return 1
+  if git -C "$CLONE" merge-base --is-ancestor "$full" "$LANDED"; then
+    printf '%s\n' "$full"
+    return 0
+  fi
+  base=$(git -C "$CLONE" merge-base "$full" "$LANDED") || return 1
+  while IFS= read -r c; do
+    if covers "$c" "$full"; then
+      printf '%s\n' "$c"
+      return 0
+    fi
+  done <<EOF
+$base
+$(git -C "$CLONE" rev-list --reverse --first-parent "$base..$LANDED")
+EOF
+  return 1
 }
 
 # Print "<event>\t<commit>\t<how or reason>" for each of the project's records,
@@ -424,7 +449,7 @@ cmd_status() {
 }
 
 cmd_check() {  # <project> <commit> [<clone> [<branch>]]
-  local project=$1 commit=$2 clone=${3:-} landed_on=${4:-} rc
+  local project=$1 commit=$2 clone=${3:-} landed_on=${4:-} landing rc
   rc=0
   read_declarations "$project" || rc=$?
   if [ "$rc" -ne 0 ]; then
@@ -434,10 +459,15 @@ cmd_check() {  # <project> <commit> [<clone> [<branch>]]
   declares_something || return 0
   read_landing "$project" "$clone" || return 1
   [ -z "$landed_on" ] || [ "$landed_on" = "$BRANCH" ] || return 0
-  covering_record "$project" "$commit" live >/dev/null && return 0
-  covering_record "$project" "$commit" not-live >/dev/null && return 0
-  echo "REFUSED: $project is not live at ${commit:0:12}, which landed." >&2
-  echo "Run bin/fm-go-live.sh run $project, or state why it stays not live with bin/fm-go-live.sh not-live $project ${commit:0:12} <reason>, then retry the cleanup." >&2
+  landing=$(landing_of "$commit") || {
+    echo "REFUSED: $project is not live at ${commit:0:12}: no commit on $BRANCH in $CLONE is proven to hold its work." >&2
+    echo "Bring $BRANCH there up to the landing, run bin/fm-go-live.sh run $project, then retry the cleanup." >&2
+    return 1
+  }
+  covering_record "$project" "$landing" live >/dev/null && return 0
+  covering_record "$project" "$landing" not-live >/dev/null && return 0
+  echo "REFUSED: $project is not live at ${landing:0:12}, which landed the work of ${commit:0:12}." >&2
+  echo "Run bin/fm-go-live.sh run $project, or state why it stays not live with bin/fm-go-live.sh not-live $project ${landing:0:12} <reason>, then retry the cleanup." >&2
   return 1
 }
 

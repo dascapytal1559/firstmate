@@ -529,6 +529,12 @@ test_running_work_is_counted() {
   pick run-legacy >/dev/null 2>&1
   [ "$(last_record | jq -c '.running[] | select(.task == "big-fable") | [.account, .assumed]')" = "[\"$CASE/a1\",false]" ] ||
     fail "a task with no recorded account is placed where its transcripts are: $(last_record | jq -c .running)"
+  # Moved to a2 and stopped there: the new stop record names only that account.
+  printf 'instance=%s\n' "$CASE/a2" > "$HOME_DIR/state/big-fable.usage-limit"
+  pick run-stopped --account "$CASE/a2" >/dev/null 2>&1
+  [ "$(last_record | jq -r '[.task, (.running[] | select(.task == "big-fable") | .account)] | join(" ")')" = "run-stopped $CASE/a2" ] ||
+    fail "a worker stopped on a second account is held there: $(last_record)"
+  rm "$HOME_DIR/state/big-fable.usage-limit"
   printf 'done [at=2]: ready\n' >> "$HOME_DIR/state/big-fable.status"
   out=$(pick run-2 2>&1)
   assert_contains "$out" "| 0 running" "a finished worker holds nothing"
@@ -981,6 +987,16 @@ test_finish_reads_the_account_a_move_put_the_task_on() {
   SIZE_NOW=$((NOW + 1800)) run_tool finish --task fm-2 || fail "finish exits 0"
   [ "$(last_record | jq -c '[.event, .task, .account, .usage.weight]')" = "[\"finish\",\"fm-2\",\"$CASE/a2\",4]" ] ||
     fail "after a move to a named account finish must read that account: $(last_record)"
+  # Moved to a2, then stopped there: the new stop replaces the record, which
+  # names only the account the latest run stopped on.
+  printf 'instance=%s\nresumed_at=%s\n' "$CASE/a2" "$NOW" > "$HOME_DIR/state/fm-2.usage-limit"
+  SIZE_NOW=$((NOW + 1800)) run_tool finish --task fm-2 || fail "finish exits 0"
+  [ "$(last_record | jq -c '[.event, .account, .usage.weight]')" = "[\"finish\",\"$CASE/a2\",4]" ] ||
+    fail "after a second stop finish must read the account that stop names: $(last_record)"
+  printf 'instance=-\n' > "$HOME_DIR/state/fm-2.usage-limit"
+  SIZE_NOW=$((NOW + 1800)) run_tool finish --task fm-2 || fail "finish exits 0"
+  [ "$(last_record | jq -c '[.event, .account, .usage.weight]')" = "[\"finish\",\"$CASE/a1\",2]" ] ||
+    fail "a stop that names no account leaves the task on its start account: $(last_record)"
   pass "finish reads the account a move put the task on, sized or named, and a sized move that never happened leaves it where it was"
 }
 
