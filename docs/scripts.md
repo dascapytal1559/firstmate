@@ -73,8 +73,9 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-arm-pretool-check.sh` | Stable PreToolUse transport for the watcher-arm command policy (docs/arm-pretool-check.md) |
 | `fm-arm-command-policy.mjs` | Semantic owner of the watcher-arm PreToolUse policy (docs/arm-pretool-check.md)   |
 | `fm-subagent-pretool-check.sh` | Primary-home delegation-shape PreToolUse guard (docs/subagent-guard.md) |
-| `fm-rule-pretool-check.sh` | PreToolUse check for rules a session must not skip: in the main session the skill gate (a gated command waits for its skill to load) and three command habits, and for the main session and Claude task workers the rule-file gate (an edit of a rule file waits for the home's `captain-rules` skill; on Codex only the primary's shell commands); `--post`, after each shell command, reports a rule file the command changed out of the gate's sight; `--rule-files` prints the rule-file list and `--self-test` runs at session start |
+| `fm-rule-pretool-check.sh` | PreToolUse check for rules a session must not skip: in the main session the skill gate (a gated command waits for its skill to load) and two command habits, and for the main session and Claude task workers the rule-file gate (an edit of a rule file waits for the home's `captain-rules` skill; on Codex only the primary's shell commands); `--post`, after each shell command, reports a rule file the command changed out of the gate's sight; `--rule-files` prints the rule-file list and `--self-test` runs at session start |
 | `fm-rule-command-policy.mjs` | Shell parsing behind `fm-rule-pretool-check.sh`: which firstmate scripts a command really runs, which files it writes, and the habits it breaks |
+| `fm-xpost-pagereader-guard.sh` | PreToolUse guard, registered in the user's Claude settings, that refuses WebFetch or the web-fetch helper on an X post link with the fxtwitter command to use instead, and logs each refusal |
 | `fm-supervision-instructions.sh` | Render the session-start primary-harness supervision block or the one-line repair instruction; `--core-files` and `--state-line` serve a Claude home that loads the supervision core |
 | `fm-protocol-core-check.sh` | Check that each always-loaded supervision core file still matches the hash of the upstream protocol file it was derived from |
 | `fm-claude-local-lib.sh` | The one reader of a home's `CLAUDE.local.md` imports, for the session-start rules check and the startup budget |
@@ -100,9 +101,10 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `backends/t3code.sh`     | Experimental T3 Code adapter driving the agent session through `fm-t3-mcp.mjs`       |
 | `backends/tern.sh`       | Experimental tern session-provider adapter                                           |
 | `fm-config-push.sh`      | Push declared inherited local material to live local or remote secondmates and send the placement-specific config reread when changed |
-| `fm-project-mode.sh`     | Resolve a project's registered delivery posture, forge binding, PR-text binding, or ship-branch prefix from `data/projects.md` for fleet sync, home seeding, and the forge and PR-text agreements a ship spawn or scout promotion applies |
+| `fm-project-mode.sh`     | Resolve a project's registered delivery posture, forge binding, PR-text binding, ship-branch prefix, go-live, or captain's copy from `data/projects.md` for fleet sync, home seeding, the go-live step, and the forge and PR-text agreements a ship spawn or scout promotion applies |
 | `fm-forge-detect.sh`     | Propose a clone's forge binding from its origin remote for project-add intake, never recording it |
 | [`fm-merge-local.sh`](../bin/fm-merge-local.sh) | Fast-forward a `local-only` task's local landing branch (its recorded base branch, else the default branch) to the commit the task's newest ready report names, checked against the approved commit when one is named |
+| `fm-go-live.sh` | After a landing, fast-forward the captain's copy, run or hand back the project's declared go-live, and record which commit is live; `check` is cleanup's test |
 | `fm-review-diff.sh`      | Review a crewmate branch or resolved PR head against the authoritative base          |
 | `fm-marker-lib.sh`       | Compatibility entry point for the from-firstmate carrier owned by `fm-operational-input.sh` |
 | `fm-task-inbox-lib.sh`   | Single owner of durable steering-inbox records, acknowledgement, doorbells, and the delivery-attempt ladder |
@@ -115,18 +117,21 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-t3-approve.sh`       | Allow or deny a recorded T3 worker's pending permission approval                     |
 | `fm-t3-restart.sh`       | After a T3 server restart, steer only the T3 workers whose turn T3 shows as cut off |
 | `fm-t3-restart-request.sh` | Before restarting T3, request the restart through its registry and wait until every turn has finished; cancel on a timeout or stop |
-| `fm-hold-count-lib.sh`   | Single owner of what counts for a task when deciding whose move it is - a due captain call, a park, a call put off to a date, a schedule, an open review board, or a landing that needs the captain's word - shared by the T3 crew cards and the wake drain |
-| `fm-hold-count.sh`       | Print those counts for this home, for the wake drain's WAITING FOR CAPTAIN section and its parked and put-off marks |
+| `fm-hold-count-lib.sh`   | Single owner of what counts for a task when deciding whose move it is - a due captain call, a park, a call put off to a date, a schedule, an open review board, or a landing that needs the captain's word - shared by the T3 crew cards, the wake drain, and the watcher's open-decision reminder |
+| `fm-hold-count.sh`       | Print those counts for this home, for the wake drain's WAITING FOR CAPTAIN section and its parked and put-off marks, and (with `--holds`, backlog holds only) for the open-decision reminder |
 | `fm-t3-crew-status.sh` | Keep each live T3 worker's card status label ("Waiting for captain", "Testing", "Failed", "Waiting", "Parked", "Scheduled", "Queued") in line with whose move it is |
 | `fm-t3-bridge.sh`        | Keep T3's Bridge in line with the objectives file and the model routing table |
 | `fm-t3-worker-reply.sh`  | Name the task behind a captain message T3 forwarded from a worker's thread, and the snooze or un-snooze it carries |
 | `fm-t3-main-pretool-check.sh` | PreToolUse credential seatbelt for a T3 home's main |
+| `fm-t3-token-command-policy.mjs` | Shell parsing behind `fm-t3-main-pretool-check.sh`: whether a command could print the T3 credential |
 | `fm-extension.sh`        | Expose extension binding commands through the tracked shell and remote-home command boundary |
 | `fm-procevent.sh`        | Register, supervise, capture, classify, acknowledge, and safely retire built-in or explicitly bound process-event sources |
 | `fm-procevent-remote-reply.sh` | Relay the remote-secondmate status stream through non-destructive process-event deltas |
 | `fm-procevent-quota.sh`  | Wake Firstmate when tracked quota drops below a threshold, is exhausted, or cannot be polled |
 | `fm-procevent-when.sh`   | Fire a trust-bound deterministic action at most once when its registered condition holds, then wake with the outcome |
 | `fm-fleet-idle.sh`       | Exit 0 when no direct report of this home is mid-turn or running its own work, for a "do X when the fleet goes idle" watch |
+| `fm-night.sh` | Start every due job of the home's night plan in one call at bedtime, queue work for the next bedtime, and check that nothing planned was left unstarted |
+| `fm-backlog-due-check.sh` | Standing check that wakes firstmate once when a queued backlog item's date has passed unstarted; `list` prints every overdue item |
 | `fm-job.sh`              | Run a worker's long command, or firstmate's own build, release or install, as a detached job that an app restart or a new session cannot stop, record it, deliver its result through the steering inbox (a worker's) or as a wake (firstmate's, a lost job included), hold a plain cleanup until a worker's job ends, and wake firstmate when a job is queued too long behind a shared lock or an idle placeholder holds one |
 | `fm-gate-refuse-lib.sh`  | Shared gate-context lifecycle boundary for real and lab homes                      |
 | `fm-watch-arm.sh`        | Verified home-scoped watcher arm wrapper with loud cycle endings and bounded lifecycle ledger |
@@ -167,7 +172,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-path-lib.sh`         | Fork-free `dirname`/`basename` equivalents with no source-time side effects             |
 | `fm-classify-lib.sh`     | Shared wake classification, durable keyed-decision folds and scans, unread status selection, home-owned status-append ranges, and bounded latest-event snapshots |
 | `fm-send.sh`             | Steer a task via a durable inbox record plus doorbell, or send a supported key or typed harness invocation through the recorded backend |
-| `fm-usage-limit.sh`      | Act on a T3 worker stopped by a provider usage limit: `move` it to another account at once, or `resume` every worker stopped on an account the captain says was reset ([t3code-backend.md](t3code-backend.md)) |
+| `fm-usage-limit.sh`      | Act on a T3 worker stopped by a provider usage limit: `move` it to another account at once, or `resume` every worker stopped on an account that was reset early ([t3code-backend.md](t3code-backend.md)) |
 | `fm-usage-limit-lib.sh`  | Single owner of the per-task usage-limit record that the watcher writes and `fm-usage-limit.sh` updates |
 | `fm-branch-prompt.sh`    | Emit the shared supervision branch's byte-stable system prompt ([pi-supervision-branch.md](pi-supervision-branch.md), [supervision-host.md](supervision-host.md)) |
 | `fm-branch-outcome.sh`   | Own the supervision branch's append-only outcome store, cursors, bounded status-coverage indexes, and session-start replay |
@@ -201,7 +206,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-merge-authority-lib.sh` | Resolve merge authority at the gate, persist it against the accepted canonical PR, and identity-check its later poll consumption |
 | `fm-parent-channel-lib.sh` | Resolve a secondmate home's parent channel and append a captain-facing outcome line to it at most once |
 | `fm-promote.sh`          | Promote a scout task in place to a protected ship task with an explicit delivery mode, write the ship instructions carrying that mode's definition of done, and supersede the task's brief so a later relaunch cannot revive stale scout delivery text |
-| `fm-teardown.sh`         | Fail-closed teardown: return landed ship worktrees, hold for named processes still running, require completed scout deliverables, retire secondmate homes |
+| `fm-teardown.sh`         | Fail-closed teardown: return landed ship worktrees, hold for named processes still running, wait for the project's go-live, require completed scout deliverables, retire secondmate homes |
 | `fm-harness.sh`          | Detect the running harness, resolve crew or secondmate harness, model, and effort, and validate the native-only `ultra` effort |
 | `fm-lock.sh`             | Per-home firstmate session lock                                                      |
 | `fm-x-lib.sh`            | Shared Relay config, relay, and reply-threading helpers                              |
@@ -214,7 +219,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-public-followup.sh`  | Brief, reconcile, and deliver typed public commitments, surface refusals, then rechain or retire retained loops |
 | `fm-public-followup-emit.sh` | Validate and report one typed terminal work result into its owning home, or stage it when that home is remote |
 | `fm-public-followup-collect.sh` | Read and retire the typed terminal results a remote work home staged for the home that owes the public reply |
-| `fm-inbox.sh`            | The captain's out-of-band capture surface: queue a note (optionally idempotent by request id), announce or repair its wake, record a durable primary reply, and emit bounded receipts and primary-readiness JSON |
+| `fm-inbox.sh`            | The captain's out-of-band capture surface: queue a note (optionally idempotent by request id), announce or repair its wake, record durable primary replies (several per note, a retry idempotent by request id), and emit bounded receipts and primary-readiness JSON |
 | `fm-mail.sh`             | General-purpose mail plane: read unseen IMAP mail, send one SMTP message, or surface new mail as a `check` wake via `poll` (configuration in the home's gitignored `.env`) |
 | `fm-mail.py`             | The IMAP/SMTP engine behind `fm-mail.sh` |
 | `fm-mail-check.sh`       | Standing received-mail poll: `arm` registers a watcher check that runs `fm-mail.sh poll` on the watcher cadence (new mail still wakes via the poll; the check's own line also wakes unless the poll is a proven no-op), `disarm` removes it |

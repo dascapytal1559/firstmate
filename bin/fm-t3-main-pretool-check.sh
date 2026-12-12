@@ -7,8 +7,11 @@
 # home's config directory, and a Bash command that names the file (except a lone ls,
 # stat, test, chmod, rm, or file), or that hands a glob over config/ to a
 # command that prints file contents (cat, head, tail, grep, and the like), is
-# denied with the reason. This is a guard against an agent's mistake, not a
-# security boundary: anything the main can run can still read the file.
+# denied with the reason, unless it reads config/ only through searches that
+# list file names or count matches (bin/fm-t3-token-command-policy.mjs). A
+# glob character counts only inside the config/ path word itself. This is a
+# guard against an agent's mistake, not a security boundary: anything the
+# main can run can still read the file.
 #
 # Usage:
 #   <PreToolUse JSON on stdin> | bin/fm-t3-main-pretool-check.sh [--claude]
@@ -27,7 +30,7 @@ CLAUDE_MODE=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --claude) CLAUDE_MODE=1; shift ;;
-    -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "error: unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -87,6 +90,18 @@ case "$TOOL" in
 esac
 
 [ -n "$CMD" ] || exit 0
+# A command the checks below would refuse still passes when it reads this
+# home's config folder only through searches that list file names or count
+# matches (bin/fm-t3-token-command-policy.mjs owns that decision); without node
+# or the policy, the refusal stands.
+POLICY="$SCRIPT_DIR/fm-t3-token-command-policy.mjs"
+deny_command() {
+  if [ -f "$POLICY" ] && command -v node >/dev/null 2>&1 &&
+    [ "$(node "$POLICY" --command "$CMD" 2>/dev/null)" = list-only ]; then
+    exit 0
+  fi
+  deny t3-token "$TOKEN_REASON"
+}
 # Quote and escape bytes removed so a quoted path still reads as one word.
 PLAIN=$CMD
 PLAIN=${PLAIN//\\/}
@@ -95,21 +110,25 @@ PLAIN=${PLAIN//\'/}
 case "$PLAIN" in
   *t3code-token*)
     case "$PLAIN" in
-      *[\;\|\&\`\<\>]*|*\$\(*) deny t3-token "$TOKEN_REASON" ;;
+      *[\;\|\&\`\<\>]*|*\$\(*) deny_command ;;
     esac
     case "$PLAIN" in
       ls\ *|stat\ *|test\ *|'[ '*|chmod\ *|rm\ *|file\ *) exit 0 ;;
     esac
-    deny t3-token "$TOKEN_REASON"
+    deny_command
     ;;
 esac
 READER_RE='(^|[[:space:];|&(`])(cat|head|tail|less|more|bat|tac|nl|strings|xxd|od|hexdump|base64|grep|egrep|fgrep|rg|ag|sed|awk|gawk|jq|cut|paste|column|diff|cmp|python3?|node|perl|ruby|tee)([[:space:]]|$)'
 if printf '%s' "$PLAIN" | grep -Eq "$READER_RE"; then
-  if printf '%s' "$PLAIN" | grep -Eq '(^|[[:space:]=])([^[:space:]]*/)?config/[^[:space:]]*[]*?[]'; then
-    deny t3-token "$TOKEN_REASON"
+  # A glob character counts only inside the config/ path word itself, so a
+  # bracket after it, such as a Python subscript on a named file, is not one;
+  # the word may open an argument list, as in glob.glob('config/*').
+  if printf '%s' "$PLAIN" | grep -Eq '(^|[[:space:]=(,])([^[:space:]]*/)?config/[]_[:alnum:].~@%+:/{},*?[$-]*[]*?[]'; then
+    deny_command
   fi
-  if printf '%s' "$PLAIN" | grep -Eq '(^|[[:space:];|&(`])(grep|egrep|fgrep)([[:space:]][^;|&]*)?[[:space:]](-[[:alnum:]]*[rR][[:alnum:]]*|--recursive|--dereference-recursive|--directories=recurse|-d[[:space:]]*recurse)([[:space:]]|$)'; then
-    # A recursive grep is denied only over this home's own config folder, named
+  if printf '%s' "$PLAIN" | grep -Eq '(^|[[:space:];|&(`])((grep|egrep|fgrep)([[:space:]][^;|&]*)?[[:space:]](-[[:alnum:]]*[rR][[:alnum:]]*|--recursive|--dereference-recursive|--directories=recurse|-d[[:space:]]*recurse)|rg|ag)([[:space:]]|$)'; then
+    # A recursive grep, or rg or ag (which search a folder by default), is
+    # denied only over this home's own config folder, named
     # by a spelling of the home or of the working directory (the home is
     # derived here, never hard-coded), or through a parent step this guard
     # cannot resolve; git's own "config" subcommand and other folders named
@@ -118,12 +137,12 @@ if printf '%s' "$PLAIN" | grep -Eq "$READER_RE"; then
     PREFIX_RE="\\./|([^[:space:]]*/)?\\.\\./|\\\$\\{?(FM_HOME|PWD)\\}?/|\\\$\\(pwd\\)/"
     case "$FM_HOME" in "${HOME:-/nonexistent}"/*) PREFIX_RE="$PREFIX_RE|(~|\\\$\\{?HOME\\}?)/$(printf '%s' "${FM_HOME#"$HOME"/}" | sed -e 's/[][\.*^$+?(){}|]/\\&/g')/" ;; esac
     if printf '%s' "$NO_GIT_CONFIG" | grep -Eq "(^|[[:space:]])($PREFIX_RE)?config/?([[:space:];|&)]|\$)"; then
-      deny t3-token "$TOKEN_REASON"
+      deny_command
     fi
     # An absolute path is resolved, so any spelling of the home (a symlinked
     # parent, the logical or the physical path) is recognised.
     while IFS= read -r WORD; do
-      case "$WORD" in /*) is_config_dir "$WORD" && deny t3-token "$TOKEN_REASON" ;; esac
+      case "$WORD" in /*) is_config_dir "$WORD" && deny_command ;; esac
     done <<EOF_WORDS
 $(printf '%s' "$NO_GIT_CONFIG" | tr -s ' \t;|&)' '\n')
 EOF_WORDS

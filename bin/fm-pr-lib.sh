@@ -1330,13 +1330,16 @@ github_read_required_producers() {  # <head>
 
 # Reads one merge request's state and its own head commit (the MR's sha, never
 # a merge, squash, or merge-train commit, which is what lets bin/fm-teardown.sh
-# prove a squash-merged or merge-train-merged copy landed).
+# prove a squash-merged or merge-train-merged copy landed), and separately the
+# commit that landed it: the merge commit, or the squash commit when the project
+# fast-forwards and so makes no merge commit.
 fm_pr_gitlab_read_record() {  # <host> <path> <number>
   local host=$1 path=$2 number=$3 project_url json fields line
-  local total=0 named=0 state='' merged='' head=''
+  local total=0 named=0 state='' merged='' head='' merge_commit=''
   FM_PR_RECORD_STATE=
   FM_PR_RECORD_MERGED=
   FM_PR_RECORD_HEAD=
+  FM_PR_RECORD_MERGE_COMMIT=
   command -v glab >/dev/null 2>&1 || return 1
   command -v jq >/dev/null 2>&1 || return 1
   project_url="https://$host/$path"
@@ -1349,7 +1352,8 @@ fm_pr_gitlab_read_record() {  # <host> <path> <number>
       if type == "object" and (.state | type == "string") and .state != "" then
         "state=" + .state,
         "merged=" + (if .state == "merged" then "true" else "false" end),
-        "head=" + (if (.sha | type) == "string" then .sha else "" end)
+        "head=" + (if (.sha | type) == "string" then .sha else "" end),
+        "merge_commit=" + (.merge_commit_sha // .squash_commit_sha // "" | tostring)
       else
         error("invalid merge request state")
       end' 2>/dev/null); then
@@ -1361,13 +1365,14 @@ fm_pr_gitlab_read_record() {  # <host> <path> <number>
       state=*) state=${line#state=} ;;
       merged=*) merged=${line#merged=} ;;
       head=*) head=${line#head=} ;;
+      merge_commit=*) merge_commit=${line#merge_commit=} ;;
       *) continue ;;
     esac
     named=$((named + 1))
   done <<FIELDS
 $fields
 FIELDS
-  if [ "$named" -ne 3 ] || [ "$total" -ne 3 ] || [ -z "$state" ] \
+  if [ "$named" -ne 4 ] || [ "$total" -ne 4 ] || [ -z "$state" ] \
     || { [ "$merged" != true ] && [ "$merged" != false ]; }; then
     return 1
   fi
@@ -1381,6 +1386,9 @@ FIELDS
   # Consumed by bin/fm-teardown.sh pr_is_merged; empty when the forge omitted it.
   # shellcheck disable=SC2034
   FM_PR_RECORD_HEAD=$head
+  # Consumed by bin/fm-teardown.sh pr_is_merged; empty when the forge omitted it.
+  # shellcheck disable=SC2034
+  FM_PR_RECORD_MERGE_COMMIT=$merge_commit
 }
 
 # tea addresses a repo by slug only and takes the host from a named login, so
@@ -1414,17 +1422,19 @@ fm_pr_forgejo_login() {  # <host>
   tea login list --output json 2>/dev/null | jq -er --arg h "$1" "$FM_PR_FORGEJO_LOGIN_JQ" 2>/dev/null
 }
 
-# The state, merged flag, and head commit of one Forgejo pull request, read
-# from the REST record through "tea api" so the credential never leaves tea.
+# The state, merged flag, head commit, and merge commit of one Forgejo pull
+# request, read from the REST record through "tea api" so the credential never
+# leaves tea.
 # "tea api" exits 0 on an HTTP error and prints the error body instead, so
 # only a record whose state, merged, and head.sha fields all have the expected
 # types is accepted; anything else returns 1 for an honest unknown.
 fm_pr_forgejo_read_record() {  # <host> <path> <number>
   local host=$1 path=$2 number=$3 login json fields line
-  local total=0 named=0 state='' merged='' head=''
+  local total=0 named=0 state='' merged='' head='' merge_commit=''
   FM_PR_RECORD_STATE=
   FM_PR_RECORD_MERGED=
   FM_PR_RECORD_HEAD=
+  FM_PR_RECORD_MERGE_COMMIT=
   command -v jq >/dev/null 2>&1 || return 1
   case "$number" in
     ''|*[!0-9]*) return 1 ;;
@@ -1441,7 +1451,8 @@ fm_pr_forgejo_read_record() {  # <host> <path> <number>
       then
         "state=" + .state,
         "merged=" + (.merged | tostring),
-        "head=" + .head.sha
+        "head=" + .head.sha,
+        "merge_commit=" + (.merge_commit_sha // "" | tostring)
       else
         error("invalid pull request record")
       end' 2>/dev/null); then
@@ -1453,13 +1464,14 @@ fm_pr_forgejo_read_record() {  # <host> <path> <number>
       state=*) state=${line#state=} ;;
       merged=*) merged=${line#merged=} ;;
       head=*) head=${line#head=} ;;
+      merge_commit=*) merge_commit=${line#merge_commit=} ;;
       *) continue ;;
     esac
     named=$((named + 1))
   done <<FIELDS
 $fields
 FIELDS
-  if [ "$named" -ne 3 ] || [ "$total" -ne 3 ] || [ -z "$state" ] \
+  if [ "$named" -ne 4 ] || [ "$total" -ne 4 ] || [ -z "$state" ] \
     || { [ "$merged" != true ] && [ "$merged" != false ]; }; then
     return 1
   fi
@@ -1473,6 +1485,9 @@ FIELDS
   # Consumed by bin/fm-teardown.sh pr_is_merged.
   # shellcheck disable=SC2034
   FM_PR_RECORD_HEAD=$head
+  # Consumed by bin/fm-teardown.sh pr_is_merged; empty when the forge omitted it.
+  # shellcheck disable=SC2034
+  FM_PR_RECORD_MERGE_COMMIT=$merge_commit
 }
 
 # gerrit-axi resolves its server from the current directory's origin remote

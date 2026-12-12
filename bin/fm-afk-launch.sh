@@ -375,12 +375,13 @@ fm_afk_launch_host_engine_note() {
 # scripts check (.agents/skills/afk/SKILL.md "While away" owns the rule): a
 # nightly review (nightly_review=1, bin/fm-reviewed-line.sh) or nightly
 # upstream merge (upstream_sync=1, bin/fm-merge-local.sh) lands; other
-# local-only work waits for the return; a pull request merges only when the
-# away words call for it. A ship whose work is already in - its local-only
-# report landed, or its recorded pull request merged - is not named. Silent for
-# quiet mode and when no ship is live.
+# local-only work is landed by main when its record says yolo=on (the away
+# session hands it back) and otherwise waits for the return; a pull request
+# merges only when the away words call for it. A ship whose work is already
+# in - its local-only report landed, or its recorded pull request merged - is
+# not named. Silent for quiet mode and when no ship is live.
 fm_afk_launch_landing_note() {
-  local meta id kind night='' waits='' prs=''
+  local meta id kind night='' main='' waits='' prs=''
   [ "${FM_AFK_MODE:-}" != quiet ] || return 0
   for meta in "$FM_AFK_LAUNCH_STATE"/*.meta; do
     [ -f "$meta" ] && [ ! -L "$meta" ] || continue
@@ -393,15 +394,20 @@ fm_afk_launch_landing_note() {
       || [ "$(sed -n 's/^upstream_sync=//p' "$meta" | tail -n 1)" = 1 ]; then
       night="$night${night:+, }$id"
     elif [ "$(sed -n 's/^mode=//p' "$meta" | tail -n 1)" = local-only ]; then
-      waits="$waits${waits:+, }$id"
+      if [ "$(sed -n 's/^yolo=//p' "$meta" | tail -n 1)" = on ]; then
+        main="$main${main:+, }$id"
+      else
+        waits="$waits${waits:+, }$id"
+      fi
     else
       prs="$prs${prs:+, }$id"
     fi
   done
-  [ -n "$night$waits$prs" ] || return 0
-  printf 'Landing while away: %s; %s; %s.\n' \
+  [ -n "$night$main$waits$prs" ] || return 0
+  printf 'Landing while away: %s; %s; %s; %s.\n' \
     "lands on its own once finished with no question for you (nightly review or upstream merge): ${night:-none}" \
-    "waits for your return to land, whatever its project's standing landing rule: ${waits:-none}" \
+    "lands through the main session, and goes live, once finished with no question for you (a project that lands green work without asking): ${main:-none}" \
+    "waits for your return to land: ${waits:-none}" \
     "pull request merges only if your words call for it: ${prs:-none}"
 }
 

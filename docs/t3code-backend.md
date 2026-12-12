@@ -259,7 +259,8 @@ Native uncertainty stays unknown instead of falling through to a hook record or 
 Watcher re-rings for ordinary records treat that uncertainty like busy, so a due doorbell waits and spends the same busy-deferral budget [`bin/fm-task-inbox-lib.sh`](../bin/fm-task-inbox-lib.sh) owns before a stuck-busy escalation.
 The initial `fm-send.sh` doorbell follows that library's best-effort ring contract instead.
 A thread's capture stays byte-identical through a long tool call, so before reporting a possible wedge the watcher rechecks the [thread status table](#restart-and-liveness-behavior) and resets its stale timer only for the `running` word.
-That deferral is itself bounded by `FM_BUSY_TURN_MAX_SECS`, measured from the latest run boundary T3 records (completion, or start while the run is still active), so a hung run still reaches the possible-wedge alert, and a missing run timestamp never defers.
+That deferral is itself bounded by `FM_BUSY_TURN_MAX_SECS`, measured from the thread's latest progress: the latest run boundary T3 records (completion, or start while the run is still active), or the agent's own latest item in the running turn (a reasoning step, a tool call, a message).
+So a long turn that keeps working is never reported as stuck however long it runs, a turn whose agent has touched nothing for that long still reaches the possible-wedge alert, a prompt queued into the thread does not count as progress, and missing timestamps never defer.
 `wedge_defer_t3code_running` in `bin/fm-watch.sh` owns that consult; all other classified words keep the ordinary escalation ladder, including its declared-wait, worktree-write, and dead-record checks.
 T3 starts every agent with the T3 server's own environment, not a login shell's.
 Codex runs each command through `/bin/zsh -lc` in that environment, so the Firstmate toolchain must survive the login shell's startup files, and a startup file that rebuilds `PATH` when a marker variable is missing hides it from every Codex worker; Claude's shell tool restores its own login-shell snapshot and is unaffected.
@@ -488,6 +489,8 @@ Run `/stow` first when the session holds anything worth keeping; `/clear` itself
 A startup check from the old session that is still running can refuse the lock for up to its two-minute bound, which needs a `/clear` within two minutes of the previous session's start.
 
 The main's credential guard in the same PreToolUse hook denies a Read or Grep of `config/t3code-token`, a Grep over `config/`, and a shell command that would print the file or a glob over `config/`, so the full-access credential stays out of the main thread's transcript; it guards against a mistake, not a determined reader.
+A shell command that reads `config/` only through searches that list file names or count matches (`grep -l`, `-L`, `-c` or `-q`, `rg -l`, `--count` or `--files`) passes, since it cannot print the credential, when it carries only options known not to print a matching line and its output stays on screen: no redirection, and piped only into text filters such as `head`, `wc` or `sort`, never to a file, `tee`, `xargs`, a loop, a group or an interpreter; [`bin/fm-t3-token-command-policy.mjs`](../bin/fm-t3-token-command-policy.mjs) owns that decision.
+A glob character counts only inside the `config/` path word itself, so a bracket after a named file, such as a Python subscript, is not a glob.
 
 Inspect a failed worker's thread error before sending a new turn through its normal steer path, which rings a failed thread like any other.
 A new turn continues the same driver and transcript; `fm-control.sh relaunch` remains refused.
@@ -507,10 +510,11 @@ A check wake is never the supervision session's while the captain is present, so
 
 [`bin/fm-usage-limit.sh`](../bin/fm-usage-limit.sh) acts on it, and its header owns the commands and exit codes:
 
-- `move <task> --instance <instance>` rebinds the stopped thread to another provider instance at once, through `t3_thread_configure` with the thread's own model and options, refused unless T3's catalog shows the target runs the same driver and offers that model and every option value, effort included.
+- `move <task> [--instance <instance>]` rebinds the stopped thread to another provider instance at once, through `t3_thread_configure` with the thread's own model and options, refused unless T3's catalog shows the target runs the same driver and offers that model and every option value, effort included.
   It reads the binding back before it records the move in the task's record, then sends the continuation through the ordinary steer.
-  Choosing the instance stays firstmate's, under the captain's account rules; a moved worker stays on its new instance.
-- `resume <instance>` rings every worker recorded as stopped on that instance and not moved since, for an account the captain says was reset early; no reset is detected automatically.
+  With no `--instance` the instance comes from the captain's account order: when the account it stopped on has a [reset carve-out](configuration.md#reset-carve-outs-configreset-carve-outs) that allows a reset, nothing moves, as that reset is applied instead; otherwise [worker sizing](configuration.md#worker-sizing-configworker-sizingjson) picks among the other accounts as for a new start, and when none has room nothing moves and the soonest reset is named for the captain.
+  `--instance` is firstmate's explicit choice, such as Codex where the work suits it; a moved worker stays on its new instance.
+- `resume <instance>` rings every worker recorded as stopped on that instance and not moved since, for an account reset early, by the captain or by firstmate under a carve-out; no reset is detected automatically.
 
 Configure first and message second matters: a message to the old binding restarts the run on the exhausted account.
 Between Claude instances with separate logins, T3 starts a new provider session and hands the conversation over as a trimmed selection, without the old session's reasoning.

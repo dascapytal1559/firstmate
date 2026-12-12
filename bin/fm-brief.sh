@@ -549,11 +549,19 @@ fi
 # config/wait-no-turns (docs/configuration.md) adds the line that a waiting
 # worker does not poll the inbox: checkpoint checks happen during active work,
 # so waiting still spends no turns.
+# A ship or scout works in a copy of some other project, so it needs the
+# reader's full path; a second mate works in its own firstmate home, possibly on
+# another host, where only the home-relative path resolves.
+if [ "$KIND" = secondmate ]; then
+  INBOX_LIB=bin/fm-task-inbox-lib.sh
+else
+  INBOX_LIB="$FM_ROOT/bin/fm-task-inbox-lib.sh"
+fi
 IFS= read -r -d '' INBOX_SECTION <<EOF || true
 # Firstmate instruction inbox
 Firstmate steers you through durable message files in $INBOX_DIR.
 When a terminal message says an instruction is waiting there - and at any natural checkpoint when you are unsure - list them with \`find $INBOX_DIR -maxdepth 1 -name '*.msg' 2>/dev/null | sort -V\`, read the complete contents of each record (including its final line even when it is not newline-terminated) and act on each message in numeric order, then acknowledge each handled message by moving it: \`mv $INBOX_DIR/NNN.msg $INBOX_DIR/handled/\`.
-Prefer the format-aware \`fm_task_inbox_body\` reader from \`bin/fm-task-inbox-lib.sh\` when it is available. If you read manually, a header line \`body-terminator=1\` means the writer added exactly one synthetic final newline to terminate the record file; that marked newline is not part of the logical message body, so remove only it and preserve any intentional trailing newlines. Legacy records without that marker may end without a newline; read them through the file end.
+Prefer the format-aware \`fm_task_inbox_body\` reader from \`$INBOX_LIB\` when it is available. If you read manually, a header line \`body-terminator=1\` means the writer added exactly one synthetic final newline to terminate the record file; that marked newline is not part of the logical message body, so remove only it and preserve any intentional trailing newlines. Legacy records without that marker may end without a newline; read them through the file end.
 The move IS the acknowledgement: without it firstmate rings again and eventually treats you as stuck. An empty or absent inbox needs no action.
 EOF
 if [ -e "$CONFIG/wait-no-turns" ]; then
@@ -697,7 +705,7 @@ HERDR_SECTION=$(printf '%s\n' \
 'On Herdr 0.7.3 the API socket is not relocatable by `HERDR_CONFIG_PATH`, `XDG_CONFIG_HOME`, or `HOME`.' \
 'A named non-`default` session plus an explicit `--session <name>` Herdr option on every call is the only viable local isolation.' \
 '' \
-'For tmux-based lab primaries, `bin/fm-lab-home.sh` owns the short private socket directory; do not place `TMUX_TMPDIR` under the lab home or worktree.' \
+'For tmux-based lab primaries, `'"$FM_ROOT"'/bin/fm-lab-home.sh` owns the short private socket directory; do not place `TMUX_TMPDIR` under the lab home or worktree.' \
 'Use `LAB_HOME_HELPER='"$(shell_quote "$FM_ROOT/bin/fm-lab-home.sh")"'`, then `LAB_TMUX_DIR=$("$LAB_HOME_HELPER" tmux-dir "$FM_HOME")` and launch tmux with `TMUX_TMPDIR="$LAB_TMUX_DIR"`.' \
 'Your single EXIT cleanup trap must kill only that server, by its explicit socket (`tmux -S "$LAB_TMUX_DIR/tmux-$(id -u)/<socket-name>" kill-server`) and only while that socket exists, never through `TMUX_TMPDIR` alone, which silently falls back to the default tmux server once the directory is gone; it must also call `"$LAB_HOME_HELPER" teardown "$FM_HOME"` and the Herdr teardown below; do not install a second trap that replaces either cleanup.' \
 '' \
@@ -709,7 +717,7 @@ HERDR_SECTION=$(printf '%s\n' \
 '   It re-checks refuse-default immediately before stop and again immediately before delete, and fails closed on ambiguity.' \
 '4. If an experiment requires a deliberate mid-run session stop, use only `"$HERDR_LAB_HELPER" stop "$HERDR_LAB_SESSION"`; it performs the same immediate refuse-default check.' \
 '5. Forbidden commands: direct `herdr server stop`, every other server-global operation such as `herdr server live-handoff` or reload/update operations, direct `herdr session stop`, direct `herdr session delete`, and any Herdr call scoped only by ambient or inline `HERDR_SESSION`.' \
-'6. See the `bin/fm-herdr-lab.sh` header for the fleet-state tripwire and `FM_HERDR_LAB_FLEET_SESSION` rule.' \
+'6. See the `'"$FM_ROOT"'/bin/fm-herdr-lab.sh` header for the fleet-state tripwire and `FM_HERDR_LAB_FLEET_SESSION` rule.' \
 '   A missing, stopped, or changed fleet session is a hard tripwire failure, never a cleanup warning to ignore.' \
 '' \
 'Never bypass the helper, even for a read-only lifecycle probe or cleanup after failure.')
@@ -782,10 +790,17 @@ if [ "$KIND" = scout ]; then
 # The review-board-design skill is the one owner of how a board's own page
 # looks; the Lavish line only points every board-building worker at it.
 BOARD_DESIGN_SENTENCE="Before you write or revise the board's page, read and follow \`$FM_ROOT/.agents/skills/review-board-design/SKILL.md\`, the house look that replaces Lavish's own design fallback."
+# shellcheck disable=SC2016 # The backticks are literal brief text.
+BOARD_PREVIEW_SENTENCE='If you run a server to show the captain the work on the board, give it a fixed port, restart it on that same port, and add `--preview <port>` to the arm command, or the server reads as you still working.'
+# The worker runs these from a copy of some other project, so each command
+# names this home and the script's full path.
+LAVISH_CMD="FM_HOME=$(shell_quote "$FM_HOME") $(shell_quote "$FM_ROOT/bin/fm-procevent-lavish.sh")"
+PROCEVENT_CMD="FM_HOME=$(shell_quote "$FM_HOME") $(shell_quote "$FM_ROOT/bin/fm-procevent.sh")"
+# shellcheck disable=SC2016 # The backticks are literal brief text; only the '"$VAR"' break-outs expand.
 if "$SCRIPT_DIR/fm-bootstrap.sh" lavish-reply-compatible >/dev/null 2>&1; then
-  LAVISH_LINE='If your deliverable is a visual artifact the captain will review and iterate on, use the lavish-axi rule: arm your board with bin/fm-procevent-lavish.sh arm <artifact.html> --for <task-id>; never run lavish-axi poll yourself. The board keeps listening, so every message the captain sends reaches your steering inbox as its own note, even while you work an earlier one. As soon as you read a round, before working it, post a short acknowledgement on the board with bin/fm-procevent-lavish.sh reply <artifact.html> --for <task-id> --agent-reply "<one line>"; when the round is done, re-arm with your full reply and --through <round> to acknowledge it. Write needs-decision [key=board-review] with the live board URL when the captain owes a decision, and stop at session_ended or an empty End without re-arming - acknowledge that final round, and any earlier one still open, with bin/fm-procevent.sh handled <source-id> <sequence> to conclude and retire your board. Never report done while a board note is unread or a round unacknowledged. '"$BOARD_DESIGN_SENTENCE"
+  LAVISH_LINE='If your deliverable is a visual artifact the captain will review and iterate on, use the lavish-axi rule: arm your board with `'"$LAVISH_CMD"' arm <artifact.html> --for <task-id>`; never run lavish-axi poll yourself. The board keeps listening, so every message the captain sends reaches your steering inbox as its own note, even while you work an earlier one. As soon as you read a round, before working it, post a short acknowledgement on the board with `'"$LAVISH_CMD"' reply <artifact.html> --for <task-id> --agent-reply "<one line>"`; when the round is done, re-arm with your full reply and --through <round> to acknowledge it. Write needs-decision [key=board-review] with the live board URL when the captain owes a decision, and stop at session_ended or an empty End without re-arming - acknowledge that final round, and any earlier one still open, with `'"$PROCEVENT_CMD"' handled <source-id> <sequence>` to conclude and retire your board. Never report done while a board note is unread or a round unacknowledged. '"$BOARD_PREVIEW_SENTENCE $BOARD_DESIGN_SENTENCE"
 elif "$SCRIPT_DIR/fm-bootstrap.sh" lavish-compatible >/dev/null 2>&1; then
-  LAVISH_LINE='If your deliverable is a visual artifact the captain will review and iterate on, use the lavish-axi rule: arm your board with bin/fm-procevent-lavish.sh arm <artifact.html> --for <task-id>; never run lavish-axi poll yourself. Re-arm with the reply after each nonterminal round to acknowledge it, route the board feedback through your steering inbox, write needs-decision [key=board-review] with the live board URL when the captain owes a decision, and stop at session_ended or an empty End without re-arming - acknowledge that final round with bin/fm-procevent.sh handled <source-id> <sequence> to conclude and retire your board. '"$BOARD_DESIGN_SENTENCE"
+  LAVISH_LINE='If your deliverable is a visual artifact the captain will review and iterate on, use the lavish-axi rule: arm your board with `'"$LAVISH_CMD"' arm <artifact.html> --for <task-id>`; never run lavish-axi poll yourself. Re-arm with the reply after each nonterminal round to acknowledge it, route the board feedback through your steering inbox, write needs-decision [key=board-review] with the live board URL when the captain owes a decision, and stop at session_ended or an empty End without re-arming - acknowledge that final round with `'"$PROCEVENT_CMD"' handled <source-id> <sequence>` to conclude and retire your board. '"$BOARD_PREVIEW_SENTENCE $BOARD_DESIGN_SENTENCE"
 else
   LAVISH_LINE='Lavish is unavailable (lavish-axi is missing or below its supported version floor), so deliver your findings as a text report without Lavish, even for a visual deliverable.'
 fi

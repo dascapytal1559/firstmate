@@ -39,6 +39,15 @@ umask 022
 # shellcheck source=tests/git-config-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/git-config-helpers.sh"
 
+# vite-plus finds its installed Node runtime through HOME, so a case that runs a
+# Node tool under a sandbox HOME would download a runtime into it, about 222 MB
+# per case. Pin the host's vite-plus home while HOME is still the real one. A
+# clean-environment run (`env -i`) drops this too, so one that sets a sandbox
+# HOME and reaches Node passes ${VP_HOME:+VP_HOME="$VP_HOME"} on.
+if [ -z "${VP_HOME:-}" ] && [ -d "${HOME:-}/.vite-plus" ]; then
+  export VP_HOME="$HOME/.vite-plus"
+fi
+
 # Exempt firstmate's own test suite from the gate-lifecycle refusal
 # (bin/fm-gate-refuse-lib.sh). The no-mistakes gate runs this suite FROM a gate
 # worktree - the exact environment that guard refuses - so without this every

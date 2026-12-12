@@ -38,6 +38,7 @@ Outside T3 Code:
 - [Ideas in the backlog](FORK.md#ideas-in-the-backlog): the backlog keeps ideas the captain may pick up apart from work, never dispatched.
 - [Parked pile](FORK.md#parked-pile): what the captain parks has no date, is never started or brought up, and comes back exactly as it was when he asks.
 - ["When no worker is running"](FORK.md#when-no-worker-is-running): "do X when the fleet goes idle" fires the moment the last worker's turn ends.
+- [Overdue items wake FirstMate](FORK.md#overdue-items-wake-firstmate): a queued item whose date passes with nobody starting it wakes FirstMate once.
 - [No CI by default](FORK.md#no-ci-by-default): no-mistakes runs here do not wait for CI, and clones inherit that.
 - [Live review boards](FORK.md#live-review-boards): a worker's review board passes on each message the captain sends at once, and the worker says "got it" right away.
 - [Designed review boards](FORK.md#designed-review-boards): a worker's review board is designed for its own subject, in day and night and at phone width, from one short guide.
@@ -46,6 +47,7 @@ Outside T3 Code:
 - [Local midnight](FORK.md#local-midnight): a decision put off to a date returns at the start of that day where the captain is.
 - [Quick report list](FORK.md#quick-report-list): Bearings lists past reports in one pass, a fraction of a second instead of seconds on a home with a thousand reports.
 - [Reported landings](FORK.md#reported-landings): a `local-only` ready report names its commit and exactly that commit lands, stage after stage, with no stored record to go stale.
+- [Going live is one step](FORK.md#going-live-is-one-step): one command after every landing updates the captain's own copy and makes the work live, and cleanup waits for it.
 - [Phone screen check](FORK.md#phone-screen-check): a phone-screen change lands only once its before-and-after pictures are taken and every change in them is marked meant, and each night names what changed that no task marked.
 - [Module contract gauges](FORK.md#module-contract-gauges): each night the morning briefing carries the life archive's four module-contract gauges, and every week is kept for a chart of the trend.
 - [Trusted review wakes](FORK.md#trusted-review-wakes): a worker parked on review restarts only for review activity from trusted people.
@@ -55,11 +57,14 @@ Outside T3 Code:
 - [Ranking by the week](FORK.md#ranking-by-the-week): accounts and models are ranked by the weekly allowance most at risk of being thrown away at its reset, weighted toward the reset and taken at each scope's tightest week, never by an untouched 5-hour window, with figures T3 could not read again ranked last.
 - [Supply-chain checks](FORK.md#supply-chain-checks): a new library gets a first look, dependencies are scanned nightly for advisories and malware, remote MCP servers are watched for changes, and every finding goes in one security log.
 - [Worker kill guard](FORK.md#worker-kill-guard): a worker stops only the processes it started, by their recorded pid, never by name, pattern or broadcast.
+- [X posts without page readers](FORK.md#x-posts-without-page-readers): a page reader sent to an X post, which always refuses it, is stopped and told what to use instead.
 - [Shared preferences](FORK.md#shared-preferences): the captain's way of working travels with the fork, read by FirstMate and every worker.
 - [Rules changed from upstream](FORK.md#rules-changed-from-upstream): seven of upstream's standing rules read differently here.
 - [Overnight starts](FORK.md#overnight-starts): the away worker limit counts only working workers and is a fixed number per home, a start it refuses runs by itself once a worker stops, and nightly upstream merges land overnight; a start dropped at its deadline is named, with why.
+- [The night starts in one call](FORK.md#the-night-starts-in-one-call): one command at bedtime starts every planned review, upstream sync and scout, and says what it could not start.
 - [Inbox notes stay in view](FORK.md#inbox-notes-stay-in-view): an inbox note nobody has acknowledged is listed with its age at every queue read and session start.
-- [The night's journal reaches main](FORK.md#the-nights-journal-reaches-main): the overnight supervisor hands the main session's own work back to it at once, the night's journal joins the away words, and a home can keep a turn from ending until its own check passes.
+- [Follow-up replies to an inbox note](FORK.md#follow-up-replies-to-an-inbox-note): FirstMate can answer an inbox note more than once, so whoever sent it reads each update in order.
+- [The night's journal reaches main](FORK.md#the-nights-journal-reaches-main): the overnight supervisor hands the main session's own work back to it at once, finished work to land in a project that lands without asking included, the night's journal joins the away words, and a home can keep a turn from ending until its own check passes.
 - [A lean contract](FORK.md#a-lean-contract): each session starts with less to read, a rule that binds at one moment loads at that moment, and a Claude home's session start is a short summary.
 - [Rule changes checked on the way in](FORK.md#rule-changes-checked-on-the-way-in): a change to one of the captain's rule files is refused until the rules runbook is loaded, for FirstMate and its Claude workers alike.
 - [Switch-ons land with the work](FORK.md#switch-ons-land-with-the-work): every ready report names the rule-file changes its worker proposed, and the work lands only once each one is applied.

@@ -6,7 +6,7 @@
 #
 # Usage:
 #   fm-screen-check.sh check <task-id>
-#   fm-screen-check.sh nightly plan <project-name>
+#   fm-screen-check.sh nightly plan <project-name> [--dry-run]
 #   fm-screen-check.sh nightly report [--no-write]
 #   fm-screen-check.sh -h | --help
 #
@@ -26,7 +26,8 @@
 #   The plan lives in data/screen-check/<project>/nightly/<stamp>/range. A
 #   planned night with no output yet is reused, its `after` moved to now, so
 #   a night that did not run is covered by the next. Exit 3, with nothing
-#   written, when nothing landed since `before`.
+#   written, when nothing landed since `before`. --dry-run prints the same
+#   lines and writes nothing (bin/fm-night.sh start --dry-run uses it).
 #
 # nightly report: one step of bin/fm-nightly-checks.sh. For each project in
 #   config/screen-check, every planned night not yet reported is read:
@@ -157,7 +158,7 @@ project_dir() {  # <project-name>
 }
 
 cmd_plan() {
-  local name=$1 dir default after before night open='' rc=0
+  local name=$1 dry=${2:-} dir default after before night open='' rc=0
   fm_screen_check_pathspecs "$name" >/dev/null || rc=$?
   case "$rc" in
     0) ;;
@@ -178,6 +179,10 @@ cmd_plan() {
   done <<EOF
 $(nights "$name")
 EOF
+  if [ -n "$dry" ]; then
+    printf 'before=%s\nafter=%s\nout=%s\n' "$before" "$after" "${open:-$(night_root "$name")/$(date +%Y%m%d-%H%M%S)}/screens"
+    return 0
+  fi
   if [ -n "$open" ]; then
     night=$open
   else
@@ -322,12 +327,16 @@ case "${1:-}" in
   nightly)
     case "${2:-}:$#" in
       plan:3) cmd_plan "$3" ;;
+      plan:4)
+        [ "$4" = --dry-run ] || die "nightly plan takes only --dry-run" 2
+        cmd_plan "$3" dry
+        ;;
       report:2) cmd_report 1 ;;
       report:3)
         [ "$3" = --no-write ] || die "nightly report takes only --no-write" 2
         cmd_report 0
         ;;
-      *) die "usage: fm-screen-check.sh nightly plan <project-name> | nightly report [--no-write]" 2 ;;
+      *) die "usage: fm-screen-check.sh nightly plan <project-name> [--dry-run] | nightly report [--no-write]" 2 ;;
     esac
     ;;
   *) usage >&2; exit 2 ;;

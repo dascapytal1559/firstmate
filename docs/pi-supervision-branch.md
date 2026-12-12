@@ -576,7 +576,7 @@ A leftover `state/.afk` flag declines nothing.
 - Main is parked, and reachable only for the classes only main can act on:
   - A watcher-failure alarm is delivered to main as always, because `fm_watch_arm_pi` lives there.
   - A wake the branch declines or cannot take (a broken branch inside its cooldown, an unresolvable or corrupt scan) falls back to main exactly as attended.
-  - Work the branch hands back with verdict main (this fork): main's own standing routines, such as an inbox note for main or a recorded start that expired.
+  - Work the branch hands back with verdict main (this fork): main's own standing routines, such as an inbox note for main or a recorded start that expired, and a finished local-only task in a project with standing landing approval, which main lands and makes live as by day.
     The report queues a check wake keyed `supervision-host-main:<seq>` (`bin/fm-branch-outcome.sh hand-back`), the one check row the branch never claims, and while it is queued every close goes to main (`branchOfferForWake`), which drains it with whatever else is queued and acts under its standing authority.
     The store keeps the row with verdict `main`, read once like a routine note.
 
@@ -619,7 +619,7 @@ Each relocated script keeps its own gate, enforcing exactly what a script can ch
 | `bin/fm-pr-merge.sh` | Merges a pull request synchronously under the record lock after the [merge helper's guards](../bin/fm-pr-merge.sh) pass, and refuses `--allow-red`, `--allow-missing`, and `--allow-no-pipeline` while away, so the green gate is absolute in this posture; which pull request the words meant is the branch's reading. |
 | `bin/fm-spawn.sh` | Dispatches work the words explicitly call for from a queued backlog item (already queued, or filed by the branch for exactly that step), and a start main already decided that the spend cap deferred, run as recorded once a worker stops (`bin/fm-deferred-start.sh`); defers a fresh ordinary spawn for either actor once as many ordinary workers are working as the record's spend cap (relaunches and secondmates exempt). |
 | `bin/fm-send.sh --resolve-key` | Answers a decision the words pre-answer, or one `ask-user-authority`'s judgment (carried verbatim in the branch prompt) lets firstmate decide. |
-| `bin/fm-merge-local.sh` | Never relocated, except a nightly upstream merge marked at spawn (`--upstream-sync`), which the branch lands once the worker's ready report is its newest event, holding the record lock through the landing. |
+| `bin/fm-merge-local.sh` | Never relocated, except a nightly upstream merge marked at spawn (`--upstream-sync`), which the branch lands once the worker's ready report is its newest event, holding the record lock through the landing; the record never bars main, so a finished task whose record says `yolo=on` is handed back to main, which lands it. |
 | `bin/fm-reviewed-line.sh land` | Relocated only for a nightly review marked at spawn (`--nightly-review`), which the branch lands and publishes once the worker's done report is its newest event; passing unread files or commits made after the last review on the captain's word stays main's, and `land-run` (a run with no marked task) is never relocated. |
 
 The merge-authority record and the outcome row's summary are the audit trail.
@@ -670,7 +670,7 @@ The generated prompt includes the [scout-completion](../.agents/skills/scout-com
 - Leases, guards, and non-branch-home invariance.
 - The away relocation: only under a valid live record, never for an ordinary local-only landing, queued-only branch dispatch rather than orphaned in-flight recovery, the spend cap for both actors and its lock-held recheck, and the attended guarded-action behavior restored by archive or an invalid record.
 
-`tests/fm-deferred-start.test.sh` covers the working-only count, a deferred spawn's recorded start, its room check and start-by expiry, and the branch running it; `tests/fm-merge-local.test.sh` covers the away landing of a nightly upstream merge and the refusal of every other local-only landing.
+`tests/fm-deferred-start.test.sh` covers the working-only count, a deferred spawn's recorded start, its room check and start-by expiry, and the branch running it; `tests/fm-merge-local.test.sh` covers the away landing of a nightly upstream merge, main's away landing of a `yolo=on` task, and the branch's refusal of every other local-only landing.
 `tests/fm-reviewed-line.test.sh` covers the away landing of a nightly review and its refusal while attended or with a question open.
 
 `tests/fm-afk-return.test.sh` covers the ordered cleanup-due section, its durable merge-marker requirement, and exclusion of both a done task without durable merge evidence and a persistent secondmate carrying that evidence.

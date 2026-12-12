@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="360" viewBox="0 0 820 360" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="13">
+  <rect width="820" height="360" fill="#ffffff"/>
+  <text x="20" y="30" font-size="17" font-weight="600" fill="#222">A push that does not go through now reaches the morning report</text>
+  <text x="20" y="62" font-weight="600" fill="#222">Before: the landing printed it once, the record said push=failed, and nothing else</text>
+  <rect x="20" y="72" width="780" height="40" rx="8" fill="#fbeaea" stroke="#d99"/>
+  <text x="34" y="96" font-family="Menlo, monospace" font-size="12" fill="#222">event=land  project=t3code-fork  ...  push=failed  guard=required</text>
+  <text x="20" y="142" font-weight="600" fill="#222">Now: the record keeps why, and the morning report gets a line at once</text>
+  <rect x="20" y="152" width="780" height="40" rx="8" fill="#e8f4ec" stroke="#8c9"/>
+  <text x="34" y="176" font-family="Menlo, monospace" font-size="12" fill="#222">push=stopped  why=the copy's pre-push hook (its privacy guard) said: ...</text>
+  <rect x="20" y="202" width="780" height="78" rx="8" fill="#e8f4ec" stroke="#8c9"/>
+  <text x="34" y="224" font-weight="600" fill="#222">## Pushes after review</text>
+  <text x="34" y="246" font-size="12" fill="#222">- t3code-fork not published: the reviewed line is 205 commit(s) ahead of origin/main;</text>
+  <text x="34" y="264" font-size="12" fill="#222">  its push at 02:41 on 10 Dec was stopped before anything was sent: ...</text>
+  <text x="20" y="310" font-weight="600" fill="#222">And every morning at 05:30, until it is published</text>
+  <text x="20" y="332" font-size="12" fill="#444">The nightly checks raise any line still ahead of GitHub, including one moved by hand with no push, as on 3 and 4 December.</text>
+</svg>

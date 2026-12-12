@@ -42,9 +42,22 @@
 #     parent is init (or a systemd user manager), which proves it is no longer
 #     a descendant of the agent or the app hosting it, so restarting that app
 #     cannot stop it. A worker waiting only on such a job reads idle, and a job
-#     whose runner is still inside the agent's tree counts as before. The
-#     process listing comes from
-#     /proc where it exists, else lsof;
+#     whose runner is still inside the agent's tree counts as before. A
+#     worker that holds a board (a task-owned process-event source, such as
+#     a Lavish review board, registered with bin/fm-procevent.sh) is waiting
+#     on the captain, so neither the board's listener nor the board's preview
+#     server is work in flight: the listener is the process group its
+#     recorded runner leads, and the preview server is the process in the
+#     worker's worktree listening on the TCP port the board recorded when it
+#     was armed (fm_procevent_task_sources in bin/fm-procevent-lib.sh prints
+#     both), a process every one of whose children is that server (the script
+#     or package runner that launched it), and everything under either. Neither
+#     ends by itself, so counting them kept the fleet busy for as long as a
+#     board stayed open. A board holder's other running work still counts, any
+#     other listener included: a test run that opens a port, or a preview
+#     server the board never recorded. Listening ports come from lsof, else
+#     ss; when neither can tell, servers count as work. The process listing
+#     comes from /proc where it exists, else lsof;
 #     when neither can list working directories this exits 2 rather than
 #     guess.
 #   - secondmate: an idle secondmate pane is its healthy waiting state, so
@@ -74,6 +87,8 @@ esac
 . "$SCRIPT_DIR/fm-busy-lib.sh"
 # shellcheck source=bin/fm-agent-process-lib.sh
 . "$SCRIPT_DIR/fm-agent-process-lib.sh"
+# shellcheck source=bin/fm-procevent-lib.sh
+. "$SCRIPT_DIR/fm-procevent-lib.sh"
 
 say() { [ "$QUIET" -eq 1 ] || printf '%s\n' "$1"; }
 
@@ -167,22 +182,49 @@ cwd_table() {
   '
 }
 
-# running_work <worktrees-file> [pane-pids] [job-runner-pids]: for each
+# listen_ports: print "<pid><TAB><port>" for every TCP port a process this user
+# can see listens on, from lsof, else ss. Prints nothing when neither can tell,
+# so a server then reads as ordinary running work.
+listen_ports() {
+  if command -v lsof >/dev/null 2>&1; then
+    lsof -nP -w -iTCP -sTCP:LISTEN -Fpn 2>/dev/null | awk '
+      /^p/ { pid = substr($0, 2) }
+      /^n/ { sub(/.*:/, ""); printf "%s\t%s\n", pid, $0 }
+    '
+  elif command -v ss >/dev/null 2>&1; then
+    ss -Hltnp 2>/dev/null | awk '
+      {
+        port = $4; sub(/.*:/, "", port)
+        while (match($0, /pid=[0-9]+/)) {
+          printf "%s\t%s\n", substr($0, RSTART + 4, RLENGTH - 4), port
+          $0 = substr($0, RSTART + RLENGTH)
+        }
+      }
+    '
+  fi
+  return 0
+}
+
+# running_work <worktrees-file> [pane-pids] [job-runner-pids] [boards]: for each
 # "<id><TAB><worktree>" line, print "<id><TAB><pid> <command>" for the first
 # process working inside that worktree that is not the agent, in the agent's
 # process group, one of the agent's parents, an MCP server a harness process
 # started, a shell among the space-separated
 # pane-pids of dead endpoints, or a detached job: a process at or under one of
 # the space-separated job-runner-pids whose runner's parent is init or a
-# systemd user manager. Returns 2 when processes cannot be listed.
+# systemd user manager, or, for a task named in the space-separated
+# <task>:<runner-pid>:<preview-port> boards, its board's listener group or
+# preview server (the header owns both). Returns 2 when processes cannot be listed.
 running_work() {
-  local wts=$1 panes=" ${2-} " runners=${3-} tmp candidates agents agent_groups skip_pids mcp_pairs='' id pid ppid pgid comm pcomm
+  local wts=$1 panes=" ${2-} " runners=${3-} boards=${4-} tmp candidates agents agent_groups skip_pids mcp_pairs='' id pid ppid pgid comm pcomm
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-fleet-idle.XXXXXX") || return 2
   if ! LC_ALL=C ps -axo pid=,ppid=,pgid=,comm= > "$tmp/ps" 2>/dev/null \
     || ! cwd_table > "$tmp/cwd" || [ ! -s "$tmp/cwd" ]; then
     rm -rf "$tmp"
     return 2
   fi
+  : > "$tmp/listen"
+  [ -z "$boards" ] || listen_ports > "$tmp/listen"
   # Processes whose working directory is a worktree or inside one.
   candidates=$(awk -F '\t' -v OFS='\t' '
     FILENAME == ARGV[1] { wt[$1] = $2; next }
@@ -220,13 +262,40 @@ running_work() {
 $candidates
 EOF
   skip_pids="$skip_pids $(fm_agent_mcp_server_pids "$mcp_pairs" | tr '\n' ' ')"
-  printf '%s\n' "$candidates" | awk -F '\t' -v agents="$agents" -v groups="$agent_groups" -v panes="$skip_pids" -v runners="$runners" '
+  printf '%s\n' "$candidates" > "$tmp/candidates"
+  awk -F '\t' -v agents="$agents" -v groups="$agent_groups" -v panes="$skip_pids" -v runners="$runners" -v boards="$boards" '
+    # serving(id, p): p is the preview server task id recorded, or p has
+    # children and every one of them serves.
+    function serving(id, p, depth,   k) {
+      if ((id, p) in served) return served[id, p]
+      if (nkids[p] == 0 || depth > 64) return served[id, p] = 0
+      for (k = 1; k <= nkids[p]; k++)
+        if (!serving(id, kid[p, k], depth + 1)) return served[id, p] = 0
+      return served[id, p] = 1
+    }
+    BEGIN {
+      n = split(boards, b, " ")
+      for (i = 1; i <= n; i++) {
+        split(b[i], bt, ":"); holds[bt[1]] = 1
+        if (bt[2] != "") boardgroup[bt[2]] = 1
+        if (bt[3] != "") preview[bt[1], bt[3]] = 1
+      }
+    }
+    # Files in order: the process table, the listening ports, then the
+    # candidates twice - the first pass indexes them, the second decides each.
     FILENAME == ARGV[1] {
-      split($0, f, " "); parent[f[1]] = f[2]
+      split($0, f, " "); parent[f[1]] = f[2]; kid[f[2], ++nkids[f[2]]] = f[1]
       c = $0; sub(/^ *[0-9]+ +[0-9]+ +[0-9]+ +/, "", c); comm[f[1]] = c
       next
     }
-    FNR == 1 {
+    FILENAME == ARGV[2] {
+      for (id in holds) if ((id, $2) in preview) served[id, $1] = 1
+      next
+    }
+    FNR == 1 { pass++ }
+    pass == 1 { if ($2 != "") incand[$1, $2] = 1; next }
+    !started {
+      started = 1
       n = split(runners, r, " ")
       for (i = 1; i <= n; i++) {
         pp = parent[r[i]]
@@ -243,15 +312,19 @@ EOF
       for (i = 1; i <= n; i++) group[g[i]] = 1
     }
     $2 == "" || ($2 in skip) || ($4 in group) || ($1 in seen) { next }
+    ($1 in holds) && ($4 in boardgroup) { next }
     {
       p = $2
       for (hop = 0; p != "" && p > 1 && hop < 64; hop++) {
         if (p in detached) next
+        # A preview server tree of a board holder: the serving process is itself
+        # running work of this worker, never an agent or a process skipped above.
+        if (($1 in holds) && (($1, p) in incand) && !(p in skip) && serving($1, p, 0)) next
         p = parent[p]
       }
       seen[$1] = 1; printf "%s\t%s %s\n", $1, $2, $5
     }
-  ' "$tmp/ps" -
+  ' "$tmp/ps" "$tmp/listen" "$tmp/candidates" "$tmp/candidates"
   rm -rf "$tmp"
   return 0
 }
@@ -285,7 +358,15 @@ if [ -n "$idle_worktrees" ]; then
   if compgen -G "$STATE/*.jobs/*/record" >/dev/null; then
     job_runners=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" bash "$SCRIPT_DIR/fm-job.sh" live 2>/dev/null | cut -f2 | tr '\n' ' ')
   fi
-  if ! running=$(running_work "$wts_file" "$dead_panes" "$job_runners"); then
+  # Boards held by workers whose session reads idle or gone.
+  boards=''
+  while IFS=: read -r btask brunner bport; do
+    [ -n "$btask" ] || continue
+    case $'\n'"$idle_worktrees" in *$'\n'"$btask"$'\t'*) boards="$boards $btask:$brunner:$bport" ;; esac
+  done <<EOF
+$(fm_procevent_task_sources "$STATE" | awk -F '\t' '{ print $1 ":" $3 ":" $4 }')
+EOF
+  if ! running=$(running_work "$wts_file" "$dead_panes" "$job_runners" "$boards"); then
     rm -f "$wts_file"
     printf 'error: cannot list running processes and their working directories (needs /proc or lsof)\n' >&2
     exit 2

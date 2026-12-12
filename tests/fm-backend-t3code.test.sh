@@ -1069,7 +1069,11 @@ test_housekeeping_preserves_unknown_stale_recheck() {
 # Drive the real watcher with an unchanged transcript and an expired wedge
 # timer. The pipeline fixture binds to a real repository's branch and HEAD,
 # so fm-crew-state.sh performs its ordinary run attribution.
-# [turn] is `hung` to age the latest turn boundary past the busy-turn bound.
+# [turn] is `hung` to age the latest turn boundary past the busy-turn bound;
+# `hung-working` also gives that old turn an agent tool call touched just now
+# (3 Dec: a worker whose one turn outlived the bound while it kept working was
+# reported stuck every few minutes), and `hung-prompted` gives it only a
+# prompt queued just now, which is not the agent's own progress.
 test_t3_stale_watcher() {  # <thread-status> <absorb|surface|dead> [harness] [fresh] [turn]
   local session=$1 expected=$2 harness=${3:-codex} state fb hash out _
   local fresh=${4:-} turn=${5:-} busy_bound=3600 turn_at
@@ -1080,8 +1084,12 @@ test_t3_stale_watcher() {  # <thread-status> <absorb|surface|dead> [harness] [fr
   # The spawn record below is aged past the bound, so only T3's own run
   # boundary can keep a running thread under it.
   turn_at=$(node -e 'process.stdout.write(new Date().toISOString())')
-  [ "$turn" != hung ] || turn_at=2000-01-01T00:00:00.000Z
+  case "$turn" in hung*) turn_at=2000-01-01T00:00:00.000Z ;; esac
   FM_T3_TURN_AT="$turn_at" t3_world_set 'const run = Object.values(w.threads)[0].runs[0]; run.startedAt = process.env.FM_T3_TURN_AT; run.completedAt = Object.values(w.threads)[0].activeRunId ? null : process.env.FM_T3_TURN_AT'
+  case "$turn" in
+    hung-working) t3_world_set 'const t = Object.values(w.threads)[0]; for (const it of t.items) { it.runId = "run-1"; it.updatedAt = "2000-01-01T00:00:00.000Z"; } t.items.push({ type: "dynamic_tool", status: "running", text: "long check", runId: "run-1", updatedAt: new Date().toISOString() })' ;;
+    hung-prompted) t3_world_set 'const t = Object.values(w.threads)[0]; for (const it of t.items) { it.runId = "run-1"; it.updatedAt = "2000-01-01T00:00:00.000Z"; } t.items.push({ type: "user_message", status: "pending", text: "Firstmate instruction waiting", runId: "run-1", updatedAt: new Date().toISOString() })' ;;
+  esac
 
   state="$CASE_DIR/state"; fb="$CASE_DIR/fakebin"; out="$CASE_DIR/watch.out"
   mkdir -p "$state" "$fb" "$CASE_DIR/data"
@@ -2120,6 +2128,48 @@ test_usage_limit_move() {
   assert_contains "$(t3_fake_calls t3_thread_send)" "Firstmate instruction waiting" "the continuation goes through the ordinary steer"
   assert_contains "$(cat "$CTRL_STATE/$id.usage-limit")" "moved_to=claudeAgent_2" "the move is recorded"
   pass "fm-usage-limit.sh move: catalog-checked, configured before the message, read back, recorded, then steered; refusals move and send nothing"
+}
+
+# With no --instance the account comes from the captain's account order: a
+# stopped account whose reset carve-out allows a reset is reset instead of
+# left, and otherwise worker sizing picks among the other accounts; nothing
+# moves when no account can be picked.
+test_usage_limit_move_picks_by_the_account_order() {
+  local id out rc thread=mcp:5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b t3h
+  id=$(t3_uid t3limit-pick)
+  make_t3_control_task limit-pick "$id" "$thread" failed
+  t3_world "$(t3_limited_thread_json "$thread")"
+  t3_two_accounts
+  printf 'thread=%s\nrun=run-1\ninstance=claudeAgent\nmodel=claude-sonnet-5\n' "$thread" > "$CTRL_STATE/$id.usage-limit"
+  : > "$LOG"
+  out=$(run_usage_limit move "$id"); rc=$?
+  expect_code 1 "$rc" "with no sizing file there is no account order to pick by"$'\n'"$out"
+  assert_contains "$out" "pass --instance" "the refusal says how to choose by hand"
+  # The stopped account's carve-out allows a reset: that reset is applied instead.
+  t3h="$CASE_DIR/t3h"
+  mkdir -p "$t3h/userdata" "$t3h/caches"
+  printf 'env-fake-1\n' > "$t3h/userdata/environment-id"
+  printf '{"providerInstances":{"claudeAgent":{"driver":"claudeAgent","enabled":true,"config":{"homePath":""}}}}\n' > "$t3h/userdata/settings.json"
+  printf '{"usageLimits":{"resetCredits":{"availableCount":1,"options":[{"kind":"weekly","availableCount":1,"expiresAt":"2099-01-01T00:00:00Z"}]}}}\n' > "$t3h/caches/claudeAgent.json"
+  printf 'claudeAgent use=1/1 treat=takes-every-job stop=banked:0 said=2026-12-09T08:07:00Z words=apply reset when needed\n' > "$CONFIG/reset-carve-outs"
+  out=$(T3CODE_HOME="$t3h" run_usage_limit move "$id"); rc=$?
+  expect_code 5 "$rc" "a stopped account that can apply its reset is not left"$'\n'"$out"
+  assert_contains "$out" "not moved: claudeAgent can apply a banked reset now (yes: claudeAgent takes-every-job" "the refusal names the carve-out"
+  assert_contains "$out" "bin/fm-usage-limit.sh resume claudeAgent" "the refusal names the resume"
+  rm -f "$CONFIG/reset-carve-outs"
+  [ -z "$(t3_fake_calls t3_thread_send)" ] || fail "a refused move must send nothing"
+  assert_not_contains "$(t3_fake_calls t3_thread_configure)" modelSelection "a refused move must not change the binding"
+  # Worker sizing picks among the other accounts (here neither can be
+  # measured, so the first other one, with a warning).
+  printf '{"accounts":[{"id":"claudeAgent","plan":"p"},{"id":"claudeAgent_2","plan":"p"}],"plans":{"p":{"weekly":{"other":0.1}}},"classes":[{"kind":"ship","model":"opus","effort":"high","p75":1,"p90":2,"busy_p90":10}],"t3_home":"%s"}\n' \
+    "$CASE_DIR/no-t3" > "$CONFIG/worker-sizing.json"
+  out=$(run_usage_limit move "$id"); rc=$?
+  expect_code 0 "$rc" "a picked move should succeed"$'\n'"$out"
+  assert_contains "$out" "sizing: move claudeAgent_2" "the sizing line names the move"
+  assert_contains "$(cat "$CTRL_STATE/$id.usage-limit")" "moved_to=claudeAgent_2" "the move is recorded"
+  [ "$(tail -1 "$CTRL_DATA/worker-sizing/records.jsonl" | jq -r '[.event, .account, .moving_from] | join(" ")')" = "move claudeAgent_2 claudeAgent" ] ||
+    fail "the sizing record names the move: $(tail -1 "$CTRL_DATA/worker-sizing/records.jsonl")"
+  pass "fm-usage-limit.sh move with no --instance: a carve-out reset is applied instead, else the account order picks the account"
 }
 
 # A reset account rings every worker still stopped on it, and no other.
@@ -3904,7 +3954,7 @@ t3_main_home() {
   local home="$TMP_ROOT/main-$1"
   mkdir -p "$home/bin" "$home/state" "$home/config"
   printf '# Firstmate\n' > "$home/AGENTS.md"
-  cp "$ROOT/bin/fm-t3-main-pretool-check.sh" "$home/bin/"
+  cp "$ROOT/bin/fm-t3-main-pretool-check.sh" "$ROOT/bin/fm-t3-token-command-policy.mjs" "$ROOT/bin/fm-arm-command-policy.mjs" "$home/bin/"
   git init -q "$home"
   printf '{"origin":"http://127.0.0.1:9","access_token":"tok-secret-value"}\n' > "$home/config/t3code-token"
   chmod 600 "$home/config/t3code-token"
@@ -3965,6 +4015,45 @@ test_t3_main_guard_keeps_the_token_out_of_the_transcript() {
   pass "t3code main guard: commands that would print config/t3code-token are denied, ordinary reads pass"
 }
 
+# A search that only lists file names or counts matches cannot print the
+# credential, nor can a bracket after a named file such as a Python subscript,
+# so both pass; every form that could print it, including listed names handed
+# to a reader directly, through a file, a printed substitution, a group or a
+# loop, and a search with an option that prints lines, is still refused, and
+# without the policy the refusal stands.
+test_t3_main_guard_lets_list_only_searches_through() {
+  local home cmd
+  home=$(t3_main_home list-only)
+  for cmd in 'grep -rl x config' 'grep -rln x config 2>/dev/null | head -5' 'grep -c x config/*' 'grep -L x config/*' \
+    'grep -rq x config && echo found' 'grep -rl --exclude=t3code-token x data config' 'grep -rl x config/t3code-token' \
+    'grep -ril x config/ data | grep -v t3code-token; ls config/' 'rg -l x config' 'rg --count x config' 'rg --files config' \
+    'echo "hits: $(grep -rlF x config | wc -l)"' "grep -rIl 'x' \"$home/config\" | sort | uniq" 'grep -rl foo config/ | wc -l' \
+    "python3 -c \"import json;d=json.load(open('config/crew-dispatch.json'));print(json.dumps(d)[:1500])\"" \
+    "python3 -c \"import json;d=json.load(open('$home/config/crew-dispatch.json'));print(d['rules'][2])\""; do
+    t3_guard "$home" "$(t3_bash_payload "$cmd")"
+    expect_code 0 "$GUARD_RC" "a search that only lists or counts, or a bracket after a named file, passes: $cmd ($GUARD_ERR)"
+  done
+  for cmd in 'grep -rn x config' 'grep -r x config | head' 'grep -rl x config | xargs cat' 'grep -rl x config | sort | xargs head' \
+    'grep -rl x config | while read f; do cat "$f"; done' 'cat $(grep -rl x config)' 'for f in $(grep -rl x config); do cat "$f"; done' \
+    'f=$(grep -rl x config); cat "$f"' "bash -c 'grep -rn x config'" 'grep -e -l x config/*' 'grep -l x config/*; cat config/*' \
+    'rg --pre cat -l x config' 'rg -L x config' 'grep -l x config/t3code-token; cat config/t3code-token' \
+    "python3 -c \"import glob;[print(open(f).read()) for f in glob.glob('config/*')]\"" "cat 'config/'*" 'p=t3code; cat config/$p*' 'head config/${x}*' \
+    "$(printf "python3 - <<'EOF'\nimport glob\nfor f in glob.glob('config/*'): print(open(f).read())\nEOF\ngrep -rl x config")" \
+    'echo $(grep -l . config/*) | xargs cat' 'grep -rl . config > /tmp/l; xargs cat < /tmp/l' 'cat $(echo $(grep -rl . config))' \
+    'for f in $(echo $(grep -rl . config)); do cat "$f"; done' 'rg -l --json . config/' "grep -l --format='%O%~' . config/*" \
+    'grep -rl . config | tee /tmp/l' 'grep -rl x config &> /tmp/l; xargs cat < /tmp/l' 'grep -rl x config | sort -o /tmp/l' \
+    'grep -lZ x config/* | sort --files0-from=-' 'grep -rl x config | grep -rh .' '(cat config/*)' '{ cat config/t3code-token; }' \
+    "$(printf 'while true; do\ngrep -rl x config\ndone | xargs cat')" 'eval "exec >/tmp/l"; grep -rl x config; xargs cat </tmp/l'; do
+    t3_guard "$home" "$(t3_bash_payload "$cmd")"
+    expect_code 2 "$GUARD_RC" "a command that could print the credential is still denied: $cmd"
+    assert_contains "$GUARD_ERR" "t3-token" "the denial names the credential: $cmd"
+  done
+  rm -f "$home/bin/fm-t3-token-command-policy.mjs"
+  t3_guard "$home" "$(t3_bash_payload 'grep -rl x config')"
+  expect_code 2 "$GUARD_RC" "without the list-only policy the refusal stands"
+  pass "t3code main guard: searches that only list or count, and brackets after a named file, pass; reads of the credential stay refused"
+}
+
 # A main the restart ended reopens with its lock naming the process that is
 # gone. T3's note, which opens the resume of a cut turn and wakes an idle main
 # alike, is what sends it to session start, so the guard lets its first tool
@@ -4017,6 +4106,8 @@ test_t3_stale_watcher starting surface
 test_t3_stale_watcher completed surface
 test_t3_stale_watcher failed dead
 test_t3_stale_watcher running surface codex '' hung
+test_t3_stale_watcher running absorb codex '' hung-working
+test_t3_stale_watcher running surface codex '' hung-prompted
 test_missing_credential_names_signin
 test_revoked_credential_names_signin
 test_capability_gate_refuses_control
@@ -4092,6 +4183,7 @@ test_fractional_poll_event_wait
 test_housekeeping_removes_the_iterated_stale_marker
 test_t3_restart_inert_without_t3
 test_t3_main_guard_keeps_the_token_out_of_the_transcript
+test_t3_main_guard_lets_list_only_searches_through
 test_t3_main_guard_lets_a_reopened_main_work
 test_t3_restart_recovery
 test_t3_restart_rings_only_cut_turns
@@ -4130,4 +4222,5 @@ test_watcher_rings_a_failed_thread
 test_usage_limit_classified
 test_watcher_raises_usage_limit_once
 test_usage_limit_move
+test_usage_limit_move_picks_by_the_account_order
 test_usage_limit_resume

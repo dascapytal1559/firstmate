@@ -4,12 +4,16 @@
 #
 # bin/fm-wake-drain.sh runs it once per presentation, under a time bound, for
 # its WAITING FOR CAPTAIN section and the parked and put-off marks on OPEN
-# DECISIONS. It is a script of its own so the drain never loads the libraries
-# the landing check needs. bin/fm-t3-crew-status.sh calls the same library functions in its own
+# DECISIONS. bin/fm-watch.sh's opt-in open-decision reminder runs it with
+# --holds, under a time bound, to tell which open decisions wait on the
+# captain now (fm_hold_reminder_quiet). It is a script of its own so neither
+# loads the libraries the landing check needs. bin/fm-t3-crew-status.sh calls the same library functions in its own
 # pass, where it has already read every worker's state.
 #
 # Usage:
-#   fm-hold-count.sh
+#   fm-hold-count.sh [--holds]
+#
+# --holds prints only the backlog's holds and reads no worker's state.
 #
 # Output, one TSV line per fact and task it counts for, no column ever empty:
 #   <kind> <task> <row-id> <hold-origin> <hold-until> <blockers> <title> <key> <came>
@@ -35,7 +39,12 @@ FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 
-[ "$#" = 0 ] || { sed -n '/^# Usage:/,/^#   fm-hold-count.sh$/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+holds_only=false
+case "$#:${1:-}" in
+  0:) ;;
+  1:--holds) holds_only=true ;;
+  *) sed -n '/^# Usage:/,/^# --holds /p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+esac
 command -v jq >/dev/null 2>&1 || { echo "fm-hold-count: jq is required" >&2; exit 1; }
 
 # shellcheck source=bin/fm-backend.sh
@@ -62,6 +71,7 @@ if ! { env FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-fleet-snapshot.sh" --contribution-
   exit 1
 fi
 cat "$WORK/holds"
+[ "$holds_only" = false ] || exit 0
 
 # The tasks holding open boards, and the ships whose landing may need the
 # captain's word: each is read once, in parallel, under the bound.

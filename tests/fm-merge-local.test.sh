@@ -816,6 +816,23 @@ test_an_ordinary_landing_still_waits_while_away() {
   pass 'every other local-only landing still refuses the supervision branch while the captain is away'
 }
 
+# The overnight hand-back of a finished yolo=on task rests on this: the record
+# bars the branch from landing it, never main, which lands it while away under
+# the standing authority it has by day.
+test_main_lands_a_yolo_task_while_away() {
+  local out rc
+  make_case main-away on
+  report
+  go_away
+  rc=0
+  out=$(away_land 2>&1) || rc=$?
+  [ "$rc" -eq 6 ] || fail "the branch landed a yolo=on task while away (exit $rc): $out"
+  [ "$(main_head)" = "$BASE" ] || fail 'a refused branch landing moved main'
+  out=$(land 2>&1) || fail "main's away landing of a yolo=on task refused: $out"
+  [ "$(main_head)" = "$X" ] || fail "main's away landing did not land the reported commit: $out"
+  pass 'main lands a yolo=on local-only task while the captain is away, and the branch still may not'
+}
+
 # A nightly review lands only through its project's reviewed line.
 test_a_nightly_review_lands_only_through_its_reviewed_line() {
   make_case nightly-review
@@ -1001,6 +1018,25 @@ test_recorded_base_shadowed_by_a_tag_lands_on_the_branch() {
   pass 'a same-named tag does not displace the recorded base branch it lands on'
 }
 
+# A landing is not a go-live: for a project that declares one, the landing
+# names the go-live step, and it runs nothing itself.
+test_a_landing_names_the_go_live_step() {
+  make_case names-go-live
+  report
+  assert_landed "$X" 'no go-live'
+  assert_not_contains "$LANDING" 'fm-go-live.sh' 'a project with nothing to make live was given a go-live step'
+  printf '#!/bin/sh\ntouch "%s/ran"\n' "$CASE" > "$CASE/send.sh"
+  chmod +x "$CASE/send.sh"
+  printf -- '- project [local-only +yolo go-live=%s] - a command project (added 2026-01-01)\n' "$CASE/send.sh" \
+    > "$HOME_DIR/data/projects.md"
+  commit stage-2 >/dev/null
+  report
+  assert_landed "$(git -C "$WT" rev-parse HEAD)" 'declared go-live'
+  assert_contains "$LANDING" 'next: bin/fm-go-live.sh run project' 'the landing did not name the go-live step'
+  assert_absent "$CASE/ran" 'the landing ran the go-live itself'
+  pass 'a landing names the go-live step of a project that declares one, and runs nothing'
+}
+
 fm_test_run test_two_tasks_cannot_undo_a_same_tree_landing \
   test_unreported_commits_after_a_landing_do_not_land \
   test_a_caller_built_done_line_cannot_attach_unreported_commits \
@@ -1017,11 +1053,12 @@ fm_test_run test_two_tasks_cannot_undo_a_same_tree_landing \
   test_change_after_hold_check_refuses test_diverged_default_refuses \
   test_change_during_approval_check_refuses \
   test_a_nightly_upstream_merge_lands_while_away test_away_landing_needs_passed_checks \
-  test_an_ordinary_landing_still_waits_while_away \
+  test_an_ordinary_landing_still_waits_while_away test_main_lands_a_yolo_task_while_away \
   test_a_nightly_review_lands_only_through_its_reviewed_line \
   test_a_report_without_switch_ons_is_not_ready test_a_report_of_no_switch_ons_lands \
   test_an_unapplied_switch_on_refuses_naming_it test_an_applied_switch_on_lands \
   test_switch_on_declarations_that_are_not_ready \
   test_recorded_base_lands_the_reported_commit_on_that_branch \
   test_recorded_base_shadowed_by_a_tag_lands_on_the_branch \
-  test_a_landing_on_the_recorded_base_reads_landed
+  test_a_landing_on_the_recorded_base_reads_landed \
+  test_a_landing_names_the_go_live_step

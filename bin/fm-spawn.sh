@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Spawn a direct report: a crewmate in a treehouse or Orca worktree, or a
 # secondmate in its isolated firstmate home.
-# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--branch-prefix <prefix>] [--base-branch <branch>] [--closes <issue>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--fable-floor-override <reason>] [--hermes-profile <name>] [--account <entry>] [--t3-instance <id>] [--backend <name>] [--herdr-resume-lock-wait] [--upkeep|--journal|--incident] [--start-by <HH:MM|UTC ISO>] [--upstream-sync] [--nightly-review]
-#        fm-spawn.sh <task-id> <project-dir> --scout [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--fable-floor-override <reason>] [--hermes-profile <name>] [--account <entry>] [--t3-instance <id>] [--backend <name>] [--herdr-resume-lock-wait] [--upkeep|--journal|--incident] [--start-by <HH:MM|UTC ISO>]
+# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--branch-prefix <prefix>] [--base-branch <branch>] [--closes <issue>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--fable-floor-override <reason>] [--hermes-profile <name>] [--account <entry>] [--t3-instance <id>] [--for <purpose>] [--backend <name>] [--herdr-resume-lock-wait] [--upkeep|--journal|--incident] [--start-by <HH:MM|UTC ISO>] [--upstream-sync] [--nightly-review]
+#        fm-spawn.sh <task-id> <project-dir> --scout [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--fable-floor-override <reason>] [--hermes-profile <name>] [--account <entry>] [--t3-instance <id>] [--for <purpose>] [--backend <name>] [--herdr-resume-lock-wait] [--upkeep|--journal|--incident] [--start-by <HH:MM|UTC ISO>]
 #        fm-spawn.sh <task-id> [<firstmate-home>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] --secondmate
 #   --mode and --yolo are this task's delivery contract, REQUIRED for every ship
 #   spawn and refused on --scout and --secondmate spawns. Firstmate resolves both
@@ -365,8 +365,7 @@
 #   itself a linked worktree of the project repository still launches. A pane
 #   that never reaches an isolated worktree refuses at the end of that wait,
 #   naming the last path seen and why it was rejected.
-#   The root home acquires every task slot (the pane's `treehouse get` and the
-#   Herdr and t3code durable leases alike) from Treehouse's default pool; a
+#   The root home acquires every task slot from Treehouse's default pool; a
 #   local secondmate home passes `--root` so its slot comes from a pool outside
 #   the Firstmate home and is a worktree of that home's own clone, never
 #   another home's (bin/fm-wake-lib.sh's fm_treehouse_spawn_root owns the choice).
@@ -571,7 +570,11 @@
 #   bin/fm-size.sh has arranged the wake that retries it. --t3-instance alone
 #   (sizing off) starts on that T3 provider instance for this one start; it is
 #   recorded as t3_instance= and refused on another backend, a relaunch, or a
-#   secondmate. docs/configuration.md "Worker sizing" owns the contract.
+#   secondmate. --for <purpose> (sizing on, a Claude ship or scout) starts it
+#   on the account the file's purposes name for that kind of job, with the
+#   captain's words in the reason; it refuses beside --t3-instance or
+#   --account, on a relaunch or a secondmate, and without the file.
+#   docs/configuration.md "Worker sizing" owns the contract.
 # Per-secondmate omp profile (config/secondmate-accounts/<id>/omp-profile):
 #   Opt-in, and read only for a local secondmate's own omp agent;
 #   bin/fm-omp-profile-lib.sh owns the file and its refusals. A pinned launch
@@ -1151,6 +1154,8 @@ ACCOUNT_ARG=
 ACCOUNT_SET=0
 T3_INSTANCE_ARG=
 T3_INSTANCE_SET=0
+FOR_ARG=
+FOR_SET=0
 # The usage label this start was given (--upkeep, --journal, --incident) and
 # every label flag seen, for the exclusivity check.
 SPAWN_LABEL=
@@ -1240,6 +1245,10 @@ for a in "$@"; do
     t3-instance)
       T3_INSTANCE_ARG=$a
       T3_INSTANCE_SET=1
+      ;;
+    for)
+      FOR_ARG=$a
+      FOR_SET=1
       ;;
     start-by)
       START_BY_ARG=$a
@@ -1339,6 +1348,11 @@ for a in "$@"; do
     T3_INSTANCE_ARG=${a#--t3-instance=}
     T3_INSTANCE_SET=1
     ;;
+  --for) want_value=for ;;
+  --for=*)
+    FOR_ARG=${a#--for=}
+    FOR_SET=1
+    ;;
   --start-by) want_value="start-by" ;;
   --start-by=*)
     START_BY_ARG=${a#--start-by=}
@@ -1428,6 +1442,16 @@ if [ "$T3_INSTANCE_SET" -eq 1 ]; then
     echo 'error: --t3-instance applies to ship and scout starts; a secondmate runs on its home'"'"'s own mapping' >&2
     exit 1
   }
+fi
+# --for names the kind of job whose account the worker sizing file fixes; the
+# rest is checked once the harness and backend are resolved.
+if [ "$FOR_SET" -eq 1 ]; then
+  case "$FOR_ARG" in
+    ''|*[!a-z0-9-]*) echo 'error: --for requires a purpose name from config/worker-sizing.json (lowercase letters, digits or -)' >&2; exit 1 ;;
+  esac
+  [ "$KIND" != secondmate ] || { echo 'error: --for applies to ship and scout starts, not a secondmate' >&2; exit 1; }
+  [ "$T3_INSTANCE_SET" -eq 0 ] && [ "$ACCOUNT_SET" -eq 0 ] ||
+    { echo 'error: --for picks the account itself; give it without --t3-instance or --account' >&2; exit 1; }
 fi
 # A usage label is the birth of a fresh ship or scout thread, and one thread
 # is born as only one of them (header).
@@ -1988,6 +2012,7 @@ T3CODE_PROJECT_ID=
 T3CODE_MODEL_SELECTION=
 T3CODE_PARENT_THREAD=
 HERDR_LEASED=0
+HC_KEEP_LEASED=0
 HERDR_PROJECTION_ABORT_CLEANUP=0
 HERDR_PROJECTION_ABORT_SESSION=
 HERDR_PROJECTION_ABORT_TASK_PANE=
@@ -2281,6 +2306,23 @@ spawn_abort_cleanup() {
       echo "warning: the worktree $WT stays leased to $ID after the failed spawn; once inspected, run 'treehouse return --force $WT' from $PROJ_ABS" >&2
     fi
   fi
+  # A kept terminal can restart in the slot even after every process exits.
+  # Return its lease only if no launch was sent, the exact endpoint is closed,
+  # and the copy is clean. A worker may leave unpublished commits in a clean
+  # copy, and a failed create with no address can still have made a terminal.
+  if [ "$HC_KEEP_LEASED" = 1 ] && [ "$status" -ne 0 ] &&
+    [ ! -e "$STATE/$ID.meta" ] && [ ! -L "$STATE/$ID.meta" ]; then
+    local hc_slot_status
+    if [ -n "${T:-}" ] && fm_backend_hc_kill "$T" "" "$W" &&
+      [ "$SPAWN_LAUNCH_SENT" = 0 ] &&
+      hc_slot_status=$(git -C "$WT" status --porcelain --untracked-files=all 2>/dev/null) &&
+      [ -z "$hc_slot_status" ] &&
+      (cd "$PROJ_ABS" && spawn_treehouse return --force "$WT") >/dev/null 2>&1; then
+      SPAWN_ENDPOINT_CLOSED=1
+    else
+      echo "warning: $WT stays leased to $ID after the failed spawn; inspect the copy and close any kept terminal for $W before returning the slot" >&2
+    fi
+  fi
   # A spawn that aborts after claiming its slot but before its record survives
   # must not leave a claim naming a task no record describes. The release is a
   # read-then-remove, so it runs only while the project lock that wrote the
@@ -2472,6 +2514,7 @@ if [ "${#POS[@]}" -gt 0 ] && [ "${POS[0]}" != "$idpart" ] && case "$idpart" in *
   [ -z "$SPAWN_LABEL" ] || shared_args+=("--$SPAWN_LABEL")
   [ "$ACCOUNT_SET" -eq 0 ] || shared_args+=(--account "$ACCOUNT_ARG")
   [ "$T3_INSTANCE_SET" -eq 0 ] || shared_args+=(--t3-instance "$T3_INSTANCE_ARG")
+  [ "$FOR_SET" -eq 0 ] || shared_args+=(--for "$FOR_ARG")
   [ "$START_BY_SET" -eq 0 ] || shared_args+=(--start-by "$START_BY_ARG")
   [ "$UPSTREAM_SYNC" -eq 0 ] || shared_args+=(--upstream-sync)
   [ "$NIGHTLY_REVIEW" -eq 0 ] || shared_args+=(--nightly-review)
@@ -3904,6 +3947,12 @@ if [ "$T3_INSTANCE_SET" -eq 1 ]; then
   [ "$BACKEND" = t3code ] || { echo "error: --t3-instance applies only to backend=t3code, not $BACKEND; on a pane backend name the account with --account" >&2; exit 1; }
   [ "$RELAUNCH" -eq 0 ] || { echo "error: --t3-instance applies to a fresh start; a relaunch keeps its thread's instance" >&2; exit 1; }
 fi
+if [ "$FOR_SET" -eq 1 ]; then
+  [ "$RELAUNCH" -eq 0 ] || { echo "error: --for applies to a fresh start; a relaunch keeps its account" >&2; exit 1; }
+  [ "$HARNESS" = claude ] || { echo "error: --for picks a Claude account; this start runs harness $HARNESS" >&2; exit 1; }
+  [ -f "$CONFIG/worker-sizing.json" ] ||
+    { echo "error: --for needs $CONFIG/worker-sizing.json, whose purposes name each one's account (docs/configuration.md \"Worker sizing\")" >&2; exit 1; }
+fi
 # Worker sizing (header above): before the account is resolved, so the pick
 # becomes this start's --t3-instance on T3 Code or its --account elsewhere.
 SIZING_WHY=
@@ -3917,7 +3966,7 @@ if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ "$HARNESS" = claude ]
   sizing_rc=0
   sizing_pick=$(FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_DATA_OVERRIDE=$DATA FM_CONFIG_OVERRIDE=$CONFIG \
     "$SCRIPT_DIR/fm-size.sh" pick --task "$ID" --kind "$KIND" --model "${MODEL:-default}" --effort "${EFFORT:-default}" \
-    --backend "$BACKEND" ${sizing_explicit:+--account "$sizing_explicit"} </dev/null) || sizing_rc=$?
+    --backend "$BACKEND" ${sizing_explicit:+--account "$sizing_explicit"} ${FOR_ARG:+--for "$FOR_ARG"} </dev/null) || sizing_rc=$?
   case "$sizing_rc" in
     0) ;;
     "$SPAWN_SIZING_QUEUED_EXIT")
@@ -5552,6 +5601,15 @@ if [ -e "$STATE/$ID.backlog-close" ] || [ -L "$STATE/$ID.backlog-close" ]; then
   exit 1
 fi
 
+# Lease outside the terminal so the slot survives loss of its processes.
+spawn_lease_task_slot() {
+  WT=$(cd "$PROJ_ABS" && spawn_treehouse get --lease --lease-holder "$ID") || {
+    echo "error: treehouse get --lease failed to lease a worktree for $ID from $PROJ_ABS${T:+; $(spawn_endpoint_hint)}" >&2
+    exit 1
+  }
+  [ -n "$WT" ] || { echo "error: treehouse get --lease did not report a worktree for $ID" >&2; exit 1; }
+}
+
 W="fm-$ID"
 if [ "$RELAUNCH" -eq 1 ]; then
   # A secondmate's home already resolved WT above through the same validation a
@@ -5964,8 +6022,15 @@ EOF
     T="$TERN_SESSION_ID:$TERN_BLOCK_ID"
     ;;
   hc)
+    HC_CWD=$PROJ_ABS
     HC_SES=$(fm_backend_hc_container_ensure) || exit 1
-    HC_TERMINAL=$(fm_backend_hc_create_task "$HC_SES" "$W" "$PROJ_ABS") || exit 1
+    if [ "${FM_HC_KEEP_TASKS:-}" = 1 ]; then
+      spawn_lease_task_slot
+      HC_KEEP_LEASED=1
+      validate_spawn_worktree "treehouse get --lease" "$WT (leased to $ID)"
+      HC_CWD=$WT
+    fi
+    HC_TERMINAL=$(fm_backend_hc_create_task "$HC_SES" "$W" "$HC_CWD") || exit 1
     T="$HC_SES:$HC_TERMINAL"
     ;;
   orca)
@@ -6125,24 +6190,6 @@ spawn_send_key() { # <target> <key>
     fi
     ;;
   esac
-}
-
-# Lease the task copy durably instead of typing the interactive `treehouse get`
-# into the pane. That command runs a subshell, so the later `cd` lands inside
-# it and the pane's top-level shell stays in the project; Herdr restores a pane
-# from that top-level shell's cwd, so a host restart reopened every worker in
-# the primary clone. A durable lease needs no subshell, which lets the cd in
-# spawn_enter_recorded_worktree move the top-level shell itself. A lease
-# outlives its pane, so an aborted spawn returns it (spawn_abort_cleanup) and
-# bin/fm-teardown.sh returns it for a finished task.
-spawn_lease_herdr_slot() {
-  WT=$(cd "$PROJ_ABS" && spawn_treehouse get --lease --lease-holder "$ID") || {
-    echo "error: treehouse get --lease failed to lease a worktree for $ID from $PROJ_ABS; $(spawn_endpoint_hint)" >&2
-    exit 1
-  }
-  [ -n "$WT" ] || { echo "error: treehouse get --lease did not report a worktree for $ID" >&2; exit 1; }
-  HERDR_LEASED=1
-  validate_spawn_worktree "treehouse get --lease" "$WT (leased to $ID; once inspected, release it with 'treehouse return --force $WT' from $PROJ_ABS)"
 }
 
 # Enter the exact copy recorded for this task immediately before trust setup and
@@ -6680,8 +6727,10 @@ elif [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ]; then
   if [ "$BACKEND" = t3code ]; then
     :
   elif [ "$BACKEND" = herdr ]; then
-    spawn_lease_herdr_slot
-  else
+    spawn_lease_task_slot
+    HERDR_LEASED=1
+    validate_spawn_worktree "treehouse get --lease" "$WT (leased to $ID; once inspected, release it with 'treehouse return --force $WT' from $PROJ_ABS)"
+  elif [ "$HC_KEEP_LEASED" = 0 ]; then
     if [ -n "$SPAWN_TREEHOUSE_ROOT" ]; then
       spawn_send_text_line "$WT_TARGET" "treehouse --root $(shell_quote "$SPAWN_TREEHOUSE_ROOT") get"
     else
@@ -6752,8 +6801,7 @@ elif [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ]; then
     fi
   fi
 
-  # Claim the pool slot for this task. Except on Herdr, whose slot
-  # spawn_lease_herdr_slot leased durably, the interactive `treehouse get` sent
+  # Claim the pool slot for this task. The interactive `treehouse get` sent
   # to the pane above records only a process lease, so Treehouse cannot say
   # which task a slot belongs to once that task's worker exits - and that is
   # exactly when the slot is handed on and this task's worktree= line goes
@@ -8052,6 +8100,7 @@ preserve_relaunch_meta() {
   if [ "$BACKEND" = hc ]; then
     echo "hc_session=$HC_SES"
     echo "hc_terminal=$HC_TERMINAL"
+    [ "$HC_KEEP_LEASED" = 0 ] || echo "hc_keep=1"
   fi
   if [ "$KIND" = secondmate ]; then
     echo "home=$PROJ_ABS"

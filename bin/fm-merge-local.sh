@@ -52,7 +52,8 @@
 # Every other gate below still applies, --expected-head included when yolo is off, and the
 # away record's lock is held from that recheck through the ref transaction so
 # a return cannot land between them. Every other local-only task refuses the
-# branch in both postures.
+# branch in both postures. The record never bars main, which lands a yolo=on
+# task the branch hands back while away (bin/fm-branch-prompt.sh "Postures").
 # A landing is recorded on the task as meta landed_head= (the full id landed)
 # and landed_at= (epoch seconds), which bin/fm-dod-lib.sh's
 # fm_dod_local_ready_landed reads.
@@ -394,3 +395,10 @@ fm_t3_origin_landed_record "$STATE" "$ID"
 echo "merged $BRANCH into local $DEFAULT ($before -> $after) in $PROJ"
 [ "$later" = 0 ] \
   || echo "landed the reported commit $MERGE_HEAD; $BRANCH has $later later commit(s) that no ready report names, left on the branch"
+# Landing is not going live: name the next step for a project that declares one
+# (bin/fm-go-live.sh owns it, and cleanup waits for it).
+project_name=${PROJ##*/}
+if [ "$("$SCRIPT_DIR/fm-project-mode.sh" --go-live "$project_name" 2>/dev/null || echo refused)" != none ] \
+  || [ "$("$SCRIPT_DIR/fm-project-mode.sh" --copy "$project_name" 2>/dev/null || echo refused)" != none ]; then
+  echo "next: bin/fm-go-live.sh run $project_name"
+fi

@@ -13,6 +13,8 @@
 # auto|manual, "auto" when the project registers none.
 # With --go-live it prints how the project goes live after a landing: "none",
 # "command <absolute path>" or "runbook <absolute path>" (see go-live below).
+# With --copy it prints "none" or the absolute path of the captain's own copy of
+# the project (see copy below).
 #
 # MECHANICAL CONSUMERS ONLY. This answers "what posture did the captain register
 # for this project", never "how does this task ship". A task's delivery mode,
@@ -25,8 +27,8 @@
 # and --forge for bin/fm-spawn.sh's forge agreement and yolo refusal and for
 # bin/fm-promote.sh, which takes the forge binding from here because it is a
 # project fact rather than a task choice. --pr is read the same way by
-# bin/fm-spawn.sh's PR-text agreement and by bin/fm-promote.sh. --go-live is
-# read by firstmate after every landing (AGENTS.md section 7).
+# bin/fm-spawn.sh's PR-text agreement and by bin/fm-promote.sh. --go-live and
+# --copy are read by bin/fm-go-live.sh, which firstmate runs after every landing.
 #
 # Registry line format (data/projects.md):
 #   - <name> - <desc> (added <date>)                                 -> no-mistakes off fm/  (legacy default)
@@ -38,9 +40,10 @@
 #   - <name> [direct-PR forge=external] - <desc> (added <date>)      -> direct-PR off, --forge external
 #   - <name> [no-mistakes pr=manual] - <desc> (added <date>)         -> no-mistakes off, --pr manual
 #   - <name> [local-only +yolo go-live=<path>] - <desc> (added <date>) -> local-only on, --go-live <kind> <path>
+#   - <name> [local-only copy=~/Projects/<name>] - <desc> (added <date>) -> local-only off, --copy <path>
 #   <name> may contain spaces; it ends at the literal " [" or " - " that follows it.
 #   Bracket tokens are order-independent: +yolo, branch=<prefix>, forge=<value>,
-#   pr=<value>, and go-live=<path> are recognized by their own shape wherever they appear,
+#   pr=<value>, go-live=<path>, and copy=<path> are recognized by their own shape wherever they appear,
 #   and whichever token is left over is the mode. <prefix> must not contain a space; an empty override
 #   ("branch=") resolves to "" for a bare "<task-id>" ship branch instead of the
 #   legacy "fm/<task-id>".
@@ -123,6 +126,14 @@
 #   stdout, exit status 3, the token named; the other output forms ignore the
 #   token, so a broken go-live never changes how a project ships.
 #
+# copy (orthogonal) = the captain's own working copy of the project, which
+#   bin/fm-go-live.sh fast-forwards after each landing. Absent means `none`:
+#   the project has no copy of his beside firstmate's clone. <path> follows the
+#   go-live path rules and names a directory. Declared, never inferred: a copy
+#   is not guessed from the clone's origin or from a folder of the same name.
+#   --copy REFUSES an empty value or a path that names no directory the same
+#   way, and the other output forms ignore the token.
+#
 # --raw prints the registered mode annotation unmapped, so a caller that must
 # tell a conditional policy apart from a flat mode sees "no-mistakes-prod-only"
 # itself. Not combined with --branch-prefix, which has no conditional-policy leg.
@@ -145,7 +156,7 @@
 # to the forge binding, so it prints even when the forge token is malformed;
 # every path that reads the forge binding (default, --forge, and spawn's
 # forge-agreement check) still refuses.
-# Usage: fm-project-mode.sh [--raw|--branch-prefix|--forge|--pr|--go-live] <project-name>
+# Usage: fm-project-mode.sh [--raw|--branch-prefix|--forge|--pr|--go-live|--copy] <project-name>
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -158,27 +169,29 @@ BRANCH_PREFIX_QUERY=0
 WANT_FORGE=0
 WANT_PR=0
 WANT_GO_LIVE=0
+WANT_COPY=0
 case "${1:-}" in
   --raw) RAW=1; shift ;;
   --branch-prefix) BRANCH_PREFIX_QUERY=1; shift ;;
   --forge) WANT_FORGE=1; shift ;;
   --pr) WANT_PR=1; shift ;;
   --go-live) WANT_GO_LIVE=1; shift ;;
+  --copy) WANT_COPY=1; shift ;;
 esac
-NAME=${1:?usage: fm-project-mode.sh [--raw|--branch-prefix|--forge|--pr|--go-live] <project-name>}
+NAME=${1:?usage: fm-project-mode.sh [--raw|--branch-prefix|--forge|--pr|--go-live|--copy] <project-name>}
 
 if [ ! -f "$REG" ]; then
   echo "warn: no registry at $REG; defaulting $NAME to no-mistakes off" >&2
   if [ "$BRANCH_PREFIX_QUERY" -eq 1 ]; then
     echo "fm/"
-  elif [ "$WANT_FORGE" -eq 1 ] || [ "$WANT_GO_LIVE" -eq 1 ]; then echo none
+  elif [ "$WANT_FORGE" -eq 1 ] || [ "$WANT_GO_LIVE" -eq 1 ] || [ "$WANT_COPY" -eq 1 ]; then echo none
   elif [ "$WANT_PR" -eq 1 ]; then echo auto; else echo "no-mistakes off"; fi
   exit 0
 fi
 
 # awk emits one "near <token>" line per keyed token whose key is a near miss of
-# `forge`, then "posture <mode> <yolo> <forge> <pr> <go-live> <branch-prefix>"
-# (go-live is `none` or the whole `go-live=<path>` token; branch-prefix
+# `forge`, then "posture <mode> <yolo> <forge> <pr> <go-live> <copy> <branch-prefix>"
+# (go-live and copy are `none` or the whole `go-live=<path>` or `copy=<path>` token; branch-prefix
 # is the raw prefix, defaulting to "fm/"; forge is `none` or the whole
 # `forge=<value>` token and pr is `auto` or the whole `pr=<value>` token, so an
 # empty value survives the split), or nothing if the project is
@@ -208,7 +221,7 @@ parsed=$(awk -v n="$NAME" '
     if (substr($0, 1, plen) != prefix) next
     after = substr($0, plen + 1);
     if (after != "" && substr(after, 1, 2) != " [" && substr(after, 1, 3) != " - ") next
-    mode="no-mistakes"; yolo="off"; branch="fm/"; forge="none"; pr="auto"; golive="none";
+    mode="no-mistakes"; yolo="off"; branch="fm/"; forge="none"; pr="auto"; golive="none"; copy="none";
     if (substr(after, 1, 2) == " [") {
       s="";
       nk = split(after, rest, " ");
@@ -226,6 +239,7 @@ parsed=$(awk -v n="$NAME" '
         if (a[j] ~ /^forge=/) { forge = a[j]; continue }
         if (a[j] ~ /^pr=/) { pr = a[j]; continue }
         if (a[j] ~ /^go-live=/) { golive = a[j]; continue }
+        if (a[j] ~ /^copy=/) { copy = a[j]; continue }
         if (a[j] ~ /^[^=]+=/) {
           key = substr(a[j], 1, index(a[j], "=") - 1);
           e = dist(key, "forge");
@@ -238,7 +252,7 @@ parsed=$(awk -v n="$NAME" '
     }
     # branch is printed LAST: an empty branch= override must survive as an
     # empty final field, which only holds when nothing follows it.
-    print "posture", mode, yolo, forge, pr, golive, branch; exit
+    print "posture", mode, yolo, forge, pr, golive, copy, branch; exit
   }
 ' "$REG")
 
@@ -246,7 +260,7 @@ if [ -z "$parsed" ]; then
   echo "warn: project \"$NAME\" not in registry; defaulting to no-mistakes off" >&2
   if [ "$BRANCH_PREFIX_QUERY" -eq 1 ]; then
     echo "fm/"
-  elif [ "$WANT_FORGE" -eq 1 ] || [ "$WANT_GO_LIVE" -eq 1 ]; then echo none
+  elif [ "$WANT_FORGE" -eq 1 ] || [ "$WANT_GO_LIVE" -eq 1 ] || [ "$WANT_COPY" -eq 1 ]; then echo none
   elif [ "$WANT_PR" -eq 1 ]; then echo auto; else echo "no-mistakes off"; fi
   exit 0
 fi
@@ -260,8 +274,8 @@ while IFS=' ' read -r kind rest; do
 done <<EOF
 $parsed
 EOF
-while IFS=' ' read -r m y f p g b; do
-  mode=$m; yolo=$y; rest_forge=$f; rest_pr=$p; go_live=$g; branch=$b
+while IFS=' ' read -r m y f p g c b; do
+  mode=$m; yolo=$y; rest_forge=$f; rest_pr=$p; go_live=$g; copy=$c; branch=$b
 done <<EOF
 $posture
 EOF
@@ -277,23 +291,43 @@ if [ "$BRANCH_PREFIX_QUERY" -eq 1 ]; then
   exit 0
 fi
 
-if [ "$WANT_GO_LIVE" -eq 1 ]; then
-  case "$go_live" in
-    none|'') echo none; exit 0 ;;
-  esac
-  path=${go_live#go-live=}
+# A go-live or copy token's path: relative to the firstmate home unless it
+# starts with / or ~/. Prints the absolute path, or refuses (exit 3) when the
+# value is empty.
+registered_path() {  # <whole token> <what it names>
+  local token=$1 what=$2 path
+  path=${token#*=}
   # shellcheck disable=SC2088 # a literal ~/ prefix in the registry, not a path to expand
   case "$path" in
-    '') echo "refused: empty go-live binding \"go-live=\" registered for $NAME in $REG; name the go-live command or runbook, or drop the token when the project has no go-live" >&2; exit 3 ;;
+    '') echo "refused: empty $what binding \"${token%%=*}=\" registered for $NAME in $REG; name the $what, or drop the token when the project has none" >&2; exit 3 ;;
     /*) ;;
     '~/'*) path="$HOME/${path#'~/'}" ;;
     *) path="$FM_HOME/$path" ;;
   esac
+  printf '%s\n' "$path"
+}
+if [ "$WANT_GO_LIVE" -eq 1 ]; then
+  case "$go_live" in
+    none|'') echo none; exit 0 ;;
+  esac
+  path=$(registered_path "$go_live" "go-live command or runbook") || exit 3
   if [ ! -f "$path" ]; then
     echo "refused: $go_live registered for $NAME in $REG names no file ($path); correct the registry entry" >&2
     exit 3
   fi
   if [ -x "$path" ]; then echo "command $path"; else echo "runbook $path"; fi
+  exit 0
+fi
+if [ "$WANT_COPY" -eq 1 ]; then
+  case "$copy" in
+    none|'') echo none; exit 0 ;;
+  esac
+  path=$(registered_path "$copy" "captain's copy") || exit 3
+  if [ ! -d "$path" ]; then
+    echo "refused: $copy registered for $NAME in $REG names no directory ($path); correct the registry entry" >&2
+    exit 3
+  fi
+  echo "$path"
   exit 0
 fi
 

@@ -52,7 +52,7 @@ In a home with `config/progress-sweep`, a `check: progress-orphan <id> <reason>`
 
 Work never stops for an account limit: work a limit has stopped moves at once to another subscription with room; otherwise a running worker stays where it started.
 A worker stopped by a provider usage limit (a `check: usage-limit:` wake, or a failed T3 run titled "Usage limit reached") is never routine: work does not stop for an account limit.
-Move it at once to an account that passes the captain's account rules with `bin/fm-usage-limit.sh move <id> --instance <instance>`, and when no account qualifies, escalate it to the captain with the account and reset time; `bin/fm-usage-limit.sh resume <instance>` rings every worker still stopped on an account once the captain says it was reset.
+Move it at once with `bin/fm-usage-limit.sh move <id>`, which takes the account from the captain's account order; when it reports that the stopped account's reset is to be applied instead, apply it, and when it reports that no account has room, escalate it to the captain with the account and reset time; `bin/fm-usage-limit.sh resume <instance>` rings every worker still stopped on an account once it was reset.
 
 ## Session-start reconciliation for a dead ordinary direct report
 

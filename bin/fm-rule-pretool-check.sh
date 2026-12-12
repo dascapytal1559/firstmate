@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # fm-rule-pretool-check.sh - PreToolUse check for rules a session must not
-# skip: the skill gate, the rule-file gate and three command habits.
+# skip: the skill gate, the rule-file gate and two command habits.
 #
 # Skill gate (main session). Rules that apply only at one step live in a skill,
 # and AGENTS.md keeps the line saying when to load it. A session that forgets
@@ -71,9 +71,8 @@
 #   - fm-merge-local.sh, fm-teardown.sh or fm-pr-merge.sh piped onward and then
 #     chained with && or ||, without set -o pipefail: the chain would take the
 #     last pipe stage's status and run on after a refusal.
-#   - The page reader (the WebFetch tool, or the web-fetch helper) given an
-#     x.com or twitter.com address, which refuses it: the reason names the
-#     fxtwitter command that reads the post instead.
+# (A page reader given an X post link is refused in every Claude session by
+# bin/fm-xpost-pagereader-guard.sh, registered in the user's Claude settings.)
 #
 # Scope. In a genuine primary home (bin/fm-primary-scope-lib.sh) every check
 # acts, with marks under that home's state/. Anywhere else this script runs (a
@@ -569,17 +568,6 @@ rule_gate() {  # <path as written> <cwd>
   deny rule-file "$shown is a rule file. Load the $RULES_SKILL skill$again first (or read $FM_HOME/.agents/skills/$RULES_SKILL/SKILL.md): every change to a rule file, a fact included, runs its intake - placement by reader, a duplicate and conflict search across every rule file, size against the ceilings, the registry row and the log entry - and its check. This refuses every change to a rule file until that skill is loaded in this session, and again $RULE_MARK_TTL_MINUTES minutes after each load."
 }
 
-x_reason() {  # <text holding the address>
-  local id
-  id=$(printf '%s' "$1" | sed -nE 's#.*(x|twitter)\.com/[^ ]*/(status|article)/([0-9]+).*#\3#p' | head -n 1)
-  id=${id:-<id>}
-  printf 'x.com and twitter.com pages refuse the page reader (HTTP 402). Run curl -s https://api.fxtwitter.com/status/%s instead: it returns the full text, expanded links, media addresses and the quoted post, and 404 means the post is gone (the id is the number after /status/ or /article/; curl -sI a t.co link first). For threads, search or media see preferences/workers-howto.md "Reading X posts".' "$id"
-}
-
-is_x_address() {  # <text>
-  printf '%s' "$1" | grep -Eqi '(^|[^A-Za-z0-9.-])((www|mobile)\.)?(x|twitter)\.com(/|$|[^A-Za-z0-9.-])'
-}
-
 # After a shell command: report a rule file it changed out of the gate's sight.
 if [ "$MODE" = post ]; then
   [ -f "$BEFORE" ] || exit 0
@@ -624,20 +612,6 @@ case "$TOOL" in
   Edit|Write|MultiEdit|NotebookEdit)
     TARGET=$(printf '%s' "$PAYLOAD" | jq -r '.tool_input.file_path // .tool_input.notebook_path // empty' 2>/dev/null) || exit 0
     [ -n "$TARGET" ] && rule_gate "$TARGET" "$CWD"
-    exit 0
-    ;;
-  WebFetch)
-    [ "$WORKER" -eq 0 ] || exit 0
-    URL=$(printf '%s' "$PAYLOAD" | jq -r '.tool_input.url // empty' 2>/dev/null) || exit 0
-    is_x_address "$URL" && deny x-page-reader "$(x_reason "$URL")"
-    exit 0
-    ;;
-  Agent|Task)
-    [ "$WORKER" -eq 0 ] || exit 0
-    KIND=$(printf '%s' "$PAYLOAD" | jq -r '.tool_input.subagent_type // empty' 2>/dev/null) || exit 0
-    [ "$KIND" = "web-fetch" ] || exit 0
-    PROMPT=$(printf '%s' "$PAYLOAD" | jq -r '.tool_input.prompt // empty' 2>/dev/null) || exit 0
-    is_x_address "$PROMPT" && deny x-page-reader "$(x_reason "$PROMPT")"
     exit 0
     ;;
   Bash) ;;
@@ -688,7 +662,7 @@ while IFS="$TAB" read -r kind first second; do
       ;;
     guarded-pipe)
       [ "$WORKER" -eq 0 ] || continue
-      deny guarded-pipe "$first is piped onward and then chained with && or ||, so the chain would take the last pipe stage's exit status and run on after a refusal. Run $first on its own, or put set -o pipefail first."
+      deny guarded-pipe "Start the command with set -o pipefail; (this check accepts that), or run $first on its own. As written, $first is piped onward and then chained with && or ||, so the chain takes the last pipe stage's exit status and runs on even after $first refuses."
       ;;
     invoked)
       [ "$WORKER" -eq 0 ] || continue

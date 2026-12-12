@@ -4,7 +4,8 @@
 # Covers the durable order contract: request-id idempotency, the crash window
 # between save and announce, saved-but-unannounced repair, the unknown
 # announced state of notes that predate the marker, bounded receipts JSON with
-# omission disclosure, the reply cursor's strict order, and the readiness
+# omission disclosure, several replies per note read in order through the
+# reply cursor, idempotent reply retries by request id, and the readiness
 # projection's model-aware verdict and unknown path. Human note/list/drain
 # behaviour stays unchanged when the new flags are omitted.
 set -euo pipefail
@@ -253,7 +254,7 @@ while [ "$i" -lt 21 ]; do
 done
 
 receipts=$(run_inbox "$home" receipts) || fail "receipts should succeed"
-assert_equals "fm-inbox-receipts.v1" "$(printf '%s' "$receipts" | json_get schema)" \
+assert_equals "fm-inbox-receipts.v2" "$(printf '%s' "$receipts" | json_get schema)" \
   "receipts use the receipts schema"
 assert_equals "20" "$(printf '%s' "$receipts" | json_len pending)" \
   "pending list is bounded without a reveal flag"
@@ -340,18 +341,72 @@ after_id=$(printf '%s' "$after" | python3 -c 'import json,sys; print(json.load(s
 assert_equals "$later" "$after_id" \
   "a same-second reply recorded after the cursor is still delivered"
 
-set +e
-conflict=$(run_inbox "$home" reply "$earlier" "answer one" 2>&1)
-conflict_code=$?
-set -e
-expect_code 1 "$conflict_code" "a second reply for the same note is refused"
-assert_contains "$conflict" "already recorded" "the refusal names the existing record"
 pass "the reply channel is durable and its cursor is a strict order"
+
+# Follow-up replies: a note may carry several replies, each with its own
+# sequence, read in order through the cursor by whoever submitted the note.
+# A note already acknowledged still takes a follow-up.
+run_inbox "$home" drain --ack "$earlier" >/dev/null || fail "ack before follow-up failed"
+followup_cursor=$(run_inbox "$home" receipts --all-replies | json_get reply_cursor)
+run_inbox "$home" reply "$earlier" "follow-up one" >/dev/null \
+  || fail "a follow-up reply on an acknowledged note must be recorded"
+run_inbox "$home" reply "$later" "follow-up two" >/dev/null || fail "second follow-up failed"
+run_inbox "$home" reply "$earlier" "follow-up three" >/dev/null || fail "third follow-up failed"
+followups=$(run_inbox "$home" receipts --all-replies --all-handled --after "$followup_cursor") \
+  || fail "receipts after follow-ups should succeed"
+assert_equals "follow-up one|follow-up two|follow-up three" \
+  "$(printf '%s' "$followups" | python3 -c 'import json,sys
+print("|".join(r["body"] for r in json.load(sys.stdin)["replies"]))')" \
+  "follow-ups past the cursor arrive in the order they were recorded"
+assert_equals "answer one|follow-up one|follow-up three" \
+  "$(printf '%s' "$followups" | python3 -c 'import json,sys
+d=json.load(sys.stdin)
+note=[n for n in d["handled"] if n["id"]==sys.argv[1]][0]
+print("|".join(r["body"] for r in note["replies"]))' "$earlier")" \
+  "the note lists every reply it carries, in order"
+step_cursor=$(printf '%s' "$followups" | json_get replies 0 cursor)
+stepped=$(run_inbox "$home" receipts --all-replies --after "$step_cursor") \
+  || fail "receipts stepping through follow-ups should succeed"
+assert_equals "follow-up two|follow-up three" \
+  "$(printf '%s' "$stepped" | python3 -c 'import json,sys
+print("|".join(r["body"] for r in json.load(sys.stdin)["replies"]))')" \
+  "a reader advancing its cursor one reply at a time sees each follow-up once"
+pass "a note takes several replies, each read once and in order through the cursor"
+
+# Idempotent retry: the same request id on the same note replays the original
+# reply instead of recording a second one; a new request id is a new reply.
+first=$(run_inbox "$home" reply --json --request-id rel-1 "$later" "release approved") \
+  || fail "reply with a request id failed"
+assert_equals "created" "$(printf '%s' "$first" | json_get outcome)" \
+  "the first reply with a request id is created"
+before_retry=$(run_inbox "$home" receipts --all-replies | json_len replies)
+retry=$(run_inbox "$home" reply --json --request-id rel-1 "$later" "release approved") \
+  || fail "a retried reply must succeed"
+assert_equals "replay" "$(printf '%s' "$retry" | json_get outcome)" \
+  "a retry with the same request id is a replay"
+assert_equals "$(printf '%s' "$first" | json_get cursor)" \
+  "$(printf '%s' "$retry" | json_get cursor)" \
+  "the replay names the original reply's cursor"
+assert_equals "$before_retry" "$(run_inbox "$home" receipts --all-replies | json_len replies)" \
+  "a retried reply does not record twice"
+assert_equals "replay $later" \
+  "$(run_inbox "$home" reply --request-id rel-1 "$later" "release approved")" \
+  "the human output says the retry was a replay"
+assert_equals "created" \
+  "$(run_inbox "$home" reply --json --request-id rel-1 "$earlier" "other note" | json_get outcome)" \
+  "a request id is scoped to its note"
+assert_equals "created" \
+  "$(run_inbox "$home" reply --json --request-id rel-2 "$later" "release live" | json_get outcome)" \
+  "a new request id on the same note records a new reply"
+assert_equals "rel-2" \
+  "$(run_inbox "$home" receipts --all-replies | python3 -c 'import json,sys
+print(json.load(sys.stdin)["replies"][-1]["request_id"])')" \
+  "receipts carry each reply's request id"
+pass "a retried reply with the same request id replays instead of recording twice"
 
 # A lost sequence counter must not move the cursor backwards: the next reply
 # still sorts after every reply a client has already read.
-lost_cursor=$(printf '%s' "$replies" | python3 -c 'import json,sys
-print(json.load(sys.stdin)["reply_cursor"])')
+lost_cursor=$(run_inbox "$home" receipts --all-replies | json_get reply_cursor)
 rm -f "$home/state/inbox/.replies/.seq"
 third="1700000000-mmmmmm"
 printf 'id=%s\nat=2026-01-01T00:00:00Z\nsource=text\nannounce_marker=1\n--\norder three\n' \
@@ -375,7 +430,7 @@ printf 'id=%s\nat=2026-01-01T00:00:00Z\n--\nno sequence here\n' \
 malformed=$(run_inbox "$home" receipts) || fail "receipts with a malformed reply should succeed"
 assert_equals "0" "$(printf '%s' "$malformed" | json_len replies)" \
   "a reply without a sequence is not placed in the reply stream"
-assert_contains "$malformed" "malformed replies without a valid sequence: 1 ($bad)" \
+assert_contains "$malformed" "malformed replies without a note id or valid sequence: 1 ($bad)" \
   "receipts name the malformed reply"
 pass "a reply without a valid sequence is reported as malformed"
 

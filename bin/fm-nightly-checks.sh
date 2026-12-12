@@ -17,6 +17,8 @@
 #                                   task marked as meant.
 #   6. bin/fm-contract-gauges.sh    the life archive's module contract: four
 #                                   gauges from its git history.
+#   7. bin/fm-reviewed-line.sh      each reviewed line not published, with
+#      report                       why its push did not go through.
 # A step's diagnostics go to stderr as it wrote them. Exit status: 0 when
 # every step succeeded, else 1, after all steps have run.
 set -u
@@ -33,7 +35,7 @@ esac
 
 status=0
 for step in fm-clear-watch.sh fm-usage-labels-check.sh fm-osv-scan.sh fm-mcp-tools.sh \
-  'fm-screen-check.sh nightly report' fm-contract-gauges.sh; do
+  'fm-screen-check.sh nightly report' fm-contract-gauges.sh 'fm-reviewed-line.sh report'; do
   # shellcheck disable=SC2086 # a step is its script and its fixed arguments
   if ! bash "$SCRIPT_DIR/"$step; then
     echo "fm-nightly-checks: $step failed" >&2

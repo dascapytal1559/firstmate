@@ -198,6 +198,7 @@ EOF
     VERSION_OUT=$("$bin" --version 2>&1) || fail "$h --version failed: $VERSION_OUT"
     check_harness "$h" "fm-lp-auth-$h-$$" '' '' '/login to log into a provider|to re-authenticate' '' 'unknown launch-auth' \
       env -i PATH="$PATH" HOME="$PI_HOME_LAB" PI_CODING_AGENT_DIR="$PI_HOME_LAB/auth-$h" PI_OFFLINE=1 TERM=xterm-256color \
+      ${VP_HOME:+VP_HOME="$VP_HOME"} \
       "$bin" -e "$PI_HOME_LAB/launch-auth.ts" --model fm-local-auth-guard/tiny --session-dir "$PI_HOME_LAB/sessions-$h" hello
     [ -z "$(find "$PI_HOME_LAB/sessions-$h" -name '*.jsonl' -print -quit 2>/dev/null)" ] \
       || fail "$h $VERSION_OUT: auth preflight unexpectedly recorded a session"

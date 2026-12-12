@@ -103,6 +103,46 @@ fm_procevent_any_registered() {
   return 1
 }
 
+# fm_procevent_runner_path <state-root> <source-id>: where a built-in source's
+# runner records its pid while it runs. The runner leads its own process group
+# (fm-procevent.sh requires that isolation), so that group is the listener and
+# every child it starts.
+fm_procevent_runner_path() {
+  printf '%s/%s.runner\n' "$(fm_procevent_registry_dir "$1")" "$2"
+}
+
+# fm_procevent_preview_path <state-root> <source-id>: where a worker-owned
+# board records the TCP port of its own preview server. It names the port, not
+# the process, so it still holds after the server is restarted.
+fm_procevent_preview_path() {
+  printf '%s/%s.preview\n' "$(fm_procevent_registry_dir "$1")" "$2"
+}
+
+# fm_procevent_task_sources <state-root>: one
+# "<task>\t<source-id>\t<runner>\t<preview-port>" line per task-owned
+# registration (a worker-owned board), where <runner> is the recorded runner pid
+# and so its listener's process group, and <preview-port> its recorded preview
+# server; either is empty when not recorded. Read-only and lock-free: a reader
+# that needs only "which worker holds a board, and which processes are the
+# board's" takes no source lock.
+fm_procevent_task_sources() {
+  local reg rec id task runner port
+  reg=$(fm_procevent_registry_dir "$1")
+  [ -d "$reg" ] || return 0
+  for rec in "$reg"/*.source; do
+    [ -f "$rec" ] && [ ! -L "$rec" ] || continue
+    grep -qx 'kind=task-owned' "$rec" 2>/dev/null || continue
+    task=$(sed -n 's/^owner_task=//p' "$rec" | head -1)
+    [ -n "$task" ] || continue
+    id=${rec##*/}; id=${id%.source}
+    runner=$(head -1 "$(fm_procevent_runner_path "$1" "$id")" 2>/dev/null || true)
+    case "$runner" in ''|*[!0-9]*) runner= ;; esac
+    port=$(head -1 "$(fm_procevent_preview_path "$1" "$id")" 2>/dev/null || true)
+    case "$port" in ''|*[!0-9]*) port= ;; esac
+    printf '%s\t%s\t%s\t%s\n' "$task" "$id" "$runner" "$port"
+  done
+}
+
 # --- worker-event doorbell ----------------------------------------------------
 # The watcher rings this once for every batch of worker signals it sees (a
 # status write or a turn-end marker), whether it then surfaces or absorbs the

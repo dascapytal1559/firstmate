@@ -23,7 +23,7 @@ if ! fm_busy_pi_stream_version_supported "$PI_VERSION"; then
 fi
 TMP_ROOT=$(fm_test_tmproot fm-pi-worker-stream-live)
 sdk_env=(env -i)
-for name in NO_MISTAKES_GATE CODEX_MANAGED_BY_NPM CODEX_MANAGED_PACKAGE_ROOT; do
+for name in NO_MISTAKES_GATE CODEX_MANAGED_BY_NPM CODEX_MANAGED_PACKAGE_ROOT VP_HOME; do
   [ "${!name+x}" != x ] || sdk_env+=("$name=${!name}")
 done
 

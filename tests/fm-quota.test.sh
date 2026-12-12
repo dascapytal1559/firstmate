@@ -67,6 +67,7 @@ run_tool() {
   local sub=
   case "${1-}" in snapshot|weekly) sub=$1; shift ;; esac
   env -i HOME="$CASE/user-home" PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" FM_QUOTA_NOW="$NOW_EPOCH" \
+    ${VP_HOME:+VP_HOME="$VP_HOME"} \
     FM_CARVE_OUT_NOW="$NOW_EPOCH" ${FM_QUOTA_MAX_AGE+FM_QUOTA_MAX_AGE="$FM_QUOTA_MAX_AGE"} \
     CLAUDE_CONFIG_DIR="$CASE/ambient-claude" CODEX_HOME="$CASE/ambient-codex" \
     QUOTA_AXI_CLAUDE_PROFILES="$CASE/ambient-profiles" "$TOOL" ${sub:+"$sub"} --t3-home "$T3" "$@"
@@ -602,6 +603,7 @@ test_real_quota_axi_reads_the_snapshot() {
   reading claudeLate claudeAgent c@example.test "$(jq -rn --argjson s "$((now - 28800))" '$s | todate')" \
     "$(jq -c --argjson now "$now" "$resets"' | .[0].resetsAt = ($now - 21600 | todate)' <<< "$CLAUDE_W")"
   out=$(env -i HOME="$CASE/user-home" PATH="$(dirname "$real"):$PATH" FM_HOME="$HOME_DIR" \
+    ${VP_HOME:+VP_HOME="$VP_HOME"} \
     "$TOOL" --t3-home "$T3" --json 2>/dev/null)
   assert_equals 'fresh fresh fresh' "$(jq -r '[.providers[] | select(.provider == "claude") | .state.status] | join(" ")' <<< "$out")" \
     "every Claude account answers, one of them rolled past its reset and one with its 5-hour window unknown"
@@ -620,9 +622,11 @@ test_real_quota_axi_reads_the_snapshot() {
   assert_equals 'number' "$(jq -r '[.providers[] | select(.provider == "claude") | .quotaSemantics.effectiveAvailability[]
     | select(.scope == "all_models") | .selection.spendPriority | type] | first' <<< "$out")" "spendPriority is computed from T3's numbers"
   out=$(env -i HOME="$CASE/user-home" PATH="$(dirname "$real"):$PATH" FM_HOME="$HOME_DIR" \
+    ${VP_HOME:+VP_HOME="$VP_HOME"} \
     "$TOOL" --t3-home "$T3" 2>/dev/null)
   assert_contains "$out" ",reused,\"last refreshed " "the TOON names the reading's real age"
   out=$(env -i HOME="$CASE/user-home" PATH="$(dirname "$real"):$PATH" FM_HOME="$HOME_DIR" \
+    ${VP_HOME:+VP_HOME="$VP_HOME"} \
     "$TOOL" weekly --t3-home "$T3" 2>/dev/null)
   printf '%s\n' "$out" | grep -Eq '^  provider=claude account=claudeagent scope=all_models weeklyScore=-?[0-9.]+ windows=seven_day$' ||
     fail "the weekly score is computed from the real full report's week alone: $out"

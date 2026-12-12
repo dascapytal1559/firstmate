@@ -166,6 +166,21 @@ test_branch_prompt_routes_completed_scouts_through_guarded_cleanup() {
   pass "emitted branch prompt routes completed scouts through existing policies and leased cleanup, preserving unfinished work"
 }
 
+test_branch_prompt_hands_back_a_landing_with_the_go_live_step() {
+  local prompt usage
+  prompt=$(bash "$ROOT/bin/fm-branch-prompt.sh") || fail "branch prompt generator failed"
+  usage=$("$ROOT/bin/fm-go-live.sh" --help 2>&1) || fail "fm-go-live.sh --help failed"
+  assert_contains "$usage" "fm-go-live.sh run <project>" \
+    "fm-go-live.sh no longer offers the run verb the hand-back names"
+  assert_contains "$prompt" \
+    "land it with \`bin/fm-merge-local.sh\`, and run the project's go-live with \`bin/fm-go-live.sh run <project>\`" \
+    "branch prompt's hand-back does not name the go-live step that makes the landing live"
+  case "$prompt" in
+    *"fm-project-mode.sh --go-live"*) fail "branch prompt still hands back go-live as the registry reader, which only prints the setting" ;;
+  esac
+  pass "emitted branch prompt hands a landing back with the go-live step that records it live"
+}
+
 # --- append-only outcome store ------------------------------------------------
 
 test_outcome_store_is_append_only_with_cursor_reads() {
@@ -1673,6 +1688,7 @@ WRAPPER
 test_branch_prompt_is_byte_stable_and_above_cache_floor
 test_branch_prompt_home_include_is_appended_last
 test_branch_prompt_routes_completed_scouts_through_guarded_cleanup
+test_branch_prompt_hands_back_a_landing_with_the_go_live_step
 test_outcome_store_is_append_only_with_cursor_reads
 test_outcome_append_keeps_a_bounded_display_tail
 test_outcome_tail_keeps_whole_newest_rows_within_its_byte_budget

@@ -25,9 +25,10 @@ A wrapper's options are skipped with their values, long options included, such a
 
 - **By name.** `pkill` and `killall` in any form, by full path included.
 - **From a pipe or search.** `kill` run by `xargs`, `parallel` or `find -exec`, whose targets come from their input.
-- **From a command substitution.** `kill $(pgrep ...)`, backticks, or arithmetic such as `$((pid + 1))`.
+- **From a command substitution.** `kill $(pgrep ...)`, backticks, arithmetic such as `$((pid + 1))`, or a pid file read through a pipe or a glob (`$(cat p | tr -cd 0-9)`, `$(cat /tmp/*.pid)`).
 - **Broadcast and groups.** A target of `0`, `1`, or any negative number, and a lone `kill -N`.
 - **Found by a search.** A target held in a variable or read by `$(cat <file>)` when the same command also runs `pgrep`, `pidof`, `fuser`, or `ps` or `lsof` without `-p` as an option of its own, which is how a pid found by name reaches a variable or a file (`pid=$(pgrep x); kill "$pid"`, a `for` loop over `$(pgrep x)`, `pgrep x | while read p`, `pgrep -f vite > v.pid; kill $(cat v.pid)`).
+- **More than one signal.** `kill -0 -s 9 -1`, `kill -0 -n 9 -1` or `kill -s 0 -s KILL -1`: bash sends the last signal given, while zsh and `/bin/kill` send the first and read the rest as targets.
 - **Unreadable.** A target that is neither a number, a job spec, nor one plain variable: another expansion such as `${pid:-0}`, a positional parameter such as the `$1` of `bash -c 'kill "$1"' _ 1234`, or a word such as the `{}` that `xargs` fills in.
 - **A shell program it cannot see.** A shell that reads its program from a pipe, a file or the terminal (`echo 'kill -1' | sh`, `bash < script.sh`) in a command that mentions kill.
 
@@ -36,8 +37,8 @@ A wrapper's options are skipped with their values, long options included, such a
 - `kill [-SIGNAL | -s SIGNAL | -n NUMBER] <pid>...` with literal process numbers of 2 or more, and `kill -- <pid>`.
 - Job specs of the worker's own shell, such as `kill %1`.
 - One plain variable per target: `$pid`, `"${pid}"`, `$!`, `$$`, or an array such as `"${pids[@]}"`.
-- `$(jobs -p)`, the shell's own background jobs, and `$(cat <file>)`, a pid file the worker wrote, named by a literal path or one plain variable (`kill "$(cat "$PIDFILE")"`), in a command that does not also search for processes.
-- `kill -l`, `kill -L`, `kill -0 "$pid"`, and `ps -p "$pid"` to check a recorded pid.
+- `$(jobs -p)`, the shell's own background jobs, and `$(cat <file>)`, a pid file the worker wrote, named by one word of literal text and plain variables with no glob (`kill "$(cat "$PIDFILE")"`, `kill $(cat $DIR/server.pid)`), in a command that does not also search for processes.
+- `kill -0`, `kill -s 0` and `kill -n 0` as the only signal, with any target, since signal 0 is never delivered and only asks whether the process exists; `kill -l`, `kill -L`, and `ps -p "$pid"` to check a recorded pid.
 - Any command that only mentions these names, such as `grep pkill notes.txt` or `man pkill`.
 
 ## Where the edges sit, and why
@@ -46,6 +47,8 @@ A wrapper's options are skipped with their values, long options included, such a
 - **`kill 1` is refused.** Process 1 is launchd and is never a worker's own process.
 - **A lone `kill -N` is refused.** Shells read `-N` as a signal, but `-1` is also the every-process target, so the shape is too close to the incident to allow.
 - **`$(jobs -p)` and `$(cat <file>)` are allowed.** Both name only processes the worker started and recorded; every other substitution is refused because the policy cannot tell what it selects.
+A glob in the pid file's name is refused because it can select pid files the worker never wrote; a variable in it is trusted for the reason below.
+- **Signal 0 is allowed with any target when it is the only signal.** It delivers nothing, so `kill -0 -- -1` or `kill -0 $(pgrep x)` stops no process; a `pkill` or another `kill` inside its substitution is still judged on its own.
 - **A variable or a pid file is trusted unless the same command searches for processes.** A tool call cannot see a variable set or a file written by an earlier call, so either is taken to hold a recorded pid.
 - **`ps -eopid,comm` is a search.** Only `-p` as an option of its own selects a pid; the `p` there is part of the `-o` column list.
 - **`ssh` payloads are read.** The captain's other machines are shared too.
@@ -80,7 +83,7 @@ The launch command sets them after every value the launch-environment allowlist 
 - A script that calls `/usr/bin/pkill` or `/usr/bin/killall` by full path bypasses the stand-ins; the command check still refuses that path when it is typed into a Claude command.
 - `kill` is a shell builtin, so a script's own `kill 0` or `kill -- -<pgid>` is outside both layers; only a Claude command that contains it is refused.
 - A `bash -l` login shell runs `path_helper` from `/etc/profile` and has no startup file the environment can point at, so the stand-ins come after `/usr/bin` there; zsh login shells, which Codex uses, are covered.
-- The shell tokenizer cannot read a `case ... esac` statement, so a command holding one that mentions kill is refused as unreadable; run the case outside the command that kills.
+- The shell tokenizer cannot read a `case ... esac` statement or a here-document inside a parenthesized group, so such a command that mentions kill anywhere, even only as data such as the file name `fm-kill-guard.sh`, is refused as unreadable; run the case or the group in a command of its own.
 - Port and name killers other than `pkill` and `killall`, such as `npx kill-port` and `npx fkill-cli`, are outside both layers.
 - `sudo pkill` runs with sudo's own reset PATH, so the stand-ins do not catch it there; the command check still refuses it when it is typed into a Claude command.
 - macOS paths are case-insensitive, so a case variant such as `/usr/bin/PKILL` reaches the real program past both layers.

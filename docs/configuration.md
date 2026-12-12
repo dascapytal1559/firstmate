@@ -10,8 +10,8 @@ Start with the directory layout, then use the setting reference for the behavior
 | Firstmate's code, private files, or project location | [FM_HOME](#fm_home) and [operational home layout](#operational-home-layout-and-state) |
 | Task windows and worker tools | [Runtime backend](#runtime-backend-configbackend--fm_backend) and [harness support](#harness-support) |
 | Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [several Codex accounts](#several-codex-accounts-configcodex-accounts), [Fable quota floor](#fable-quota-floor-configfable-quota-floor), [worker sizing](#worker-sizing-configworker-sizingjson), [reset carve-outs](#reset-carve-outs-configreset-carve-outs), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
-| Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), [stow guard](#stow-guard-configstow-guard), [rule files](#rule-files-configrule-files), [turn-end home check](#turn-end-home-check-configturnend-check), and [switch-on check](#switch-on-check-configswitch-on-check) |
-| Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [away worker limit](#away-worker-limit-configaway-worker-limit), [reviewed line](#reviewed-line-configreviewed-line), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), [freshness gate](#freshness-gate-configfm-ask-freshness), and [Calm preference](#calm-preference-configcalm) |
+| Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [overdue items](#overdue-items-configbacklog-due-start), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), [stow guard](#stow-guard-configstow-guard), [rule files](#rule-files-configrule-files), [turn-end home check](#turn-end-home-check-configturnend-check), and [switch-on check](#switch-on-check-configswitch-on-check) |
+| Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [away worker limit](#away-worker-limit-configaway-worker-limit), [reviewed line](#reviewed-line-configreviewed-line), [night plan](#night-plan-confignight-plan), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), [freshness gate](#freshness-gate-configfm-ask-freshness), and [Calm preference](#calm-preference-configcalm) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
 | Review bots on owned GitHub pull requests | [Contribution review bots](#contribution-review-bots-configcontribution-review-bots) |
 | Replies on GitHub issues the home opened | Enable [`config/contribution-issue-replies`](#issue-replies-configcontribution-issue-replies) only if you accept the prompt injection risk of letting anyone, including untrusted non-maintainers, wake the agent with a reply. |
@@ -583,6 +583,14 @@ The rest of FirstMate reads a parked row as follows:
 - The waiting list sets a task aside only when its own row is parked or put off; a parked call it raised hides that call alone, not its landing or review board.
 - Cleanup keeps a parked call open on the pile, and a park with no record too, since it may be a call; parked work whose worker finished is closed with its park lifted, so it shows as landed and is never started again.
 - A T3 card reads `Parked`.
+
+### Overdue items (config/backlog-due-start)
+
+A dated item whose date passes with nobody starting it wakes firstmate once.
+Arm it once per home with `bin/fm-backlog-due-check.sh arm`, which writes `state/backlog-due.check.sh` and binds it with `bin/fm-check-register.sh`, so the watcher's check sweep runs it; `disarm` retires it.
+It reads the structured `hold-until` date of every queued row, wakes once per item and date, and leaves out captain calls (the waiting list already shows a call whose date has come), parked rows, ideas, and rows still blocked.
+The optional local, gitignored `config/backlog-due-start` names a command to start when a given item falls due, one `<item-id> <command>` per line, which runs as firstmate's own detached job; `arm` refuses a malformed line.
+[`bin/fm-backlog-due-check.sh`](../bin/fm-backlog-due-check.sh) owns the rules, the records, and `list`, which prints every overdue item.
 
 ### Automatic dispatch and completion
 
@@ -1171,21 +1179,36 @@ Each such project keeps a reviewed line: a branch that trails main, holds only w
 Each line of the file names one project and where its pieces live, for example:
 
 ```text
-t3code-fork landing=/path/to/home/projects/t3code-fork copy=/path/to/captains/t3code-fork main=main marker=nightly-reviewed cloud=origin/main guard=required
+t3code-fork landing=/path/to/home/projects/t3code-fork copy=/path/to/captains/t3code-fork main=main marker=nightly-reviewed cloud=origin/main upstream=upstream/main guard=required
 ```
 
-`landing` is the copy firstmate lands work in, `copy` is the captain's copy that holds the line and pushes it (it may be the same directory), `cloud` is the remote branch the line is published to or `none`, and `guard=required` makes every move refuse unless the captain's copy has its pre-push privacy guard installed.
+`landing` is the copy firstmate lands work in, `copy` is the captain's copy that holds the line and pushes it (it may be the same directory), `cloud` is the remote branch the line is published to or `none`, `upstream` is a fork's upstream branch (a remote of the captain's copy) fetched before every push or `none`, and `guard=required` makes every move refuse unless the captain's copy has its pre-push privacy guard installed.
+Every setting is required.
 A project's review worker is started with `bin/fm-spawn.sh --nightly-review`, which is refused for a project this file does not name.
 A review whose run opens a pull request is scaffolded with `bin/fm-brief.sh --mode no-mistakes --nightly-review`, so its worker starts the run itself instead of waiting to be told; `bin/fm-spawn.sh` refuses that review on the ordinary brief.
 Such a task lands only through `bin/fm-reviewed-line.sh land <task>`: `bin/fm-merge-local.sh` and `bin/fm-pr-merge.sh` refuse it.
 The landing joins the reviewed commit to main by a merge, moves the line to it, pushes it, and appends one line to `data/reviewed-line.log`.
+Fetching the upstream branch first lets the privacy guard pass over upstream's own commits after an upstream merge, instead of stopping on their authors' addresses.
+A push that does not go through, whether the guard stopped it, the cloud refused it, or the cloud could not be reached, is recorded with git's and the guard's own words and gets a line in that day's morning report (`data/morning/<date>.md`, under "Pushes after review") at once.
 A run that waits only on its own open pull request, with CI ready and the pull request on the run's final commit, counts as finished: the landing's push is what merges that pull request.
 While the captain is away, the supervision branch may run that landing for a review whose worker reported done with no question or blocker still open after it; other lines after the report, such as suite results, do not hold it.
 A finished run with no marked task, such as a review that ran before its project's line was set up, lands with `bin/fm-reviewed-line.sh land-run <project> <run-id> --expected-head <commit>`: the same checks, by main only.
 A run on a marked nightly review's branch is refused there and lands only through `land <task-id>`, which checks its switch-ons.
 Files never read after their last change, and commits made after the last review pass (every commit a merge brought in, the tool's own document and lint steps from another run included), pass only on the captain's own words with `--captain-accepts`, and only together with `--expected-head` naming the commit he approved.
-`bin/fm-reviewed-line.sh status` shows, per project, whether the line is published and how much of main is still waiting for review, so a missed push shows as the line being ahead of the cloud.
+`bin/fm-reviewed-line.sh status` shows, per project, whether the line is published and how much of main is still waiting for review, so a missed push shows as the line being ahead of the cloud, with why its last push did not go through or that the line was moved without one.
+`bin/fm-reviewed-line.sh report`, a step of `bin/fm-nightly-checks.sh`, puts each line still not published into the morning report, so one moved outside the script or stopped on an earlier night is raised every morning until it is published.
+`bin/fm-reviewed-line.sh push <project>` retries the push only of a line whose commit the newest landing, init or push record names; a line moved outside the script is never pushed by it, and its morning line names the last recorded commit to set the line back to instead.
 The file is a per-machine choice and is not inherited by secondmate homes.
+
+## Night plan (config/night-plan)
+
+The optional local, gitignored `config/night-plan` file lists the jobs a home starts each night: a review per reviewed-line project, the forks' upstream syncs, and scouts such as a tools update or a weekly whole-suite run.
+`bin/fm-night.sh start` reads it at bedtime and starts every due job in one call, through `bin/fm-spawn.sh`, with a brief filled from `config/night-briefs/<job>.md`; a second call starts only what is missing.
+It files each job's backlog item itself, so nothing has to be added to the backlog beforehand.
+Reviews start only inside the plan's review window, each with `--start-by` at its end; syncs and scouts wait for nothing.
+`bin/fm-night.sh queue` records work for the next bedtime, and `bin/fm-night.sh check` is the turn-end backstop: it refuses while a planned start has no started task and no stated reason.
+`--dry-run` plans the night and writes the briefs to a scratch folder without starting or recording anything.
+The script's header owns the file format, the brief placeholders and the per-night record; the file is a per-machine choice and is not inherited by secondmate homes.
 
 ## Lane capacity (config/lane-capacity)
 
@@ -1474,7 +1497,9 @@ The flag is a home-local supervision-noise preference and is not inherited by se
 
 The optional local, gitignored `config/open-decision-reminders` presence flag enables a default-off watcher backstop for unanswered keyed `needs-decision` and `blocked` records.
 On each poll, the watcher queues at most one `check: open decision overdue: <task> key=<key> age=<seconds>s` wake for the oldest eligible overdue key, independently of pane state or supervision-branch classification.
-Declared `paused:` waits and tasks already held for the captain are exempt.
+Declared `paused:` waits are exempt, and so is a key whose backlog call the captain set aside or already holds: parked, put off to a date that has not come, planned for later, waiting behind unfinished work, or held with no date.
+A call put off or planned to a date that has come is due now, so its key reminds again from local midnight on that date; work planned for bedtime or the next T3 restart stays exempt whatever its date.
+The watcher reads those holds from the same list as the wake drain's WAITING FOR CAPTAIN section, and a read that fails or times out exempts nothing.
 A `captain-hold-<task>-<n>` key, which a secondmate's `bin/fm-captain-hold.sh hold` relays on its parent channel, is exempt by that key prefix alone, because the captain already holds that decision.
 When that hold was set with `--until YYYY-MM-DD`, the relayed line carries a structured `[until=YYYY-MM-DD]` field before its first colon, and the key re-arms from local midnight on that date; a malformed field re-arms it at once.
 Note text never decides either exemption.
@@ -1492,7 +1517,7 @@ Both settings must be canonical positive integers of at most nine digits, with t
 Invalid settings stop the watcher with an error when the flag is present.
 Pass them in the watcher's environment, or export them in `config/watch.env` for watchers started through `bin/fm-watch-arm.sh`.
 The flag is home-local and is not inherited by secondmate homes.
-`bin/fm-watch.sh`'s `open_decision_reminder_tick` owns the per-key schedule, which persists across watcher restarts, and `captain_hold_due_tick` owns the captain-hold wake.
+`bin/fm-watch.sh`'s `open_decision_reminder_tick` owns the per-key schedule, which persists across watcher restarts, `bin/fm-hold-count-lib.sh`'s `fm_hold_reminder_quiet` owns which backlog holds exempt a key, and `captain_hold_due_tick` owns the captain-hold wake.
 
 ## Validating-run deferral (config/wedge-defer-validating)
 
@@ -2300,8 +2325,20 @@ The file is local, gitignored, and not inherited into secondmate homes.
 | `queue_notice_minutes`, `pending_minutes` | the wait after which the captain hears of a queued start (default 60), and how long a just-picked start is counted before its task record exists (default 15) |
 | `default_model`, `default_effort`, `prices`, `t3_home` | the family and effort a `default` model or effort is sized as (opus, high), per-family list prices per million input and output tokens, and T3's data folder as for the [Fable quota floor](#fable-quota-floor-configfable-quota-floor) |
 | `quota_axi_path` | the quota-axi that computes from T3's readings, when the caller's PATH may lack it, as the no-mistakes daemon's can; default quota-axi on PATH |
+| `purposes` | kinds of job that must run on one fixed account, by name: each `{"account": <one of accounts>, "said": <ISO time>, "words": <the captain's words>}` |
 
-A malformed file, an undefined plan, a missing weekly rate, or the retired `pipeline_account` key refuses the start and names the problem.
+A malformed file, an undefined plan, a missing weekly rate, a purpose with no words or naming an unlisted account, or the retired `pipeline_account` key refuses the start and names the problem.
+
+A purpose holds a standing order about one kind of job in the tool that obeys it, with the captain's words beside it.
+For example, a shareable page can only be shared by the login that published it:
+
+```json
+"purposes": {"shareable-page": {"account": "claudeAgent", "said": "2026-12-05T09:00:00Z", "words": "carve outs are artifacts on account1"}}
+```
+
+`bin/fm-spawn.sh --for <purpose>` starts that job on the purpose's account whether or not it fits and whatever a reset carve-out says; the sizing lines are still printed and the start recorded, and the decision, the record and the spawned line's reason begin `for <purpose>: <account> (his words <said>: "...")`.
+A purpose the file does not name is an error, and `--for` refuses beside `--t3-instance` or `--account`, on a relaunch, and without the file.
+Changing his mind is one edit to the entry.
 
 With [`bin/fm-nm-claude.sh`](../bin/fm-nm-claude.sh) as no-mistakes' `agent_path_override.claude` (in `${NM_HOME:-~/.no-mistakes}/config.yaml`), each review run picks its own account.
 The run's first claude start is sized like a worker, as the `pipeline` class, against the accounts that name a `pipeline_launcher`, and runs claude through the launcher of the account a worker's pick would take, which a standing [reset carve-out](#reset-carve-outs-configreset-carve-outs) decides first.
@@ -2310,6 +2347,10 @@ A review cannot wait, so when no account fits it runs on the account with the hi
 When no quota can be read it goes to the first account with a standing reset carve-out, else stays on the most recent run's pick, and the record says which; outside a run folder it uses that pick without recording one.
 Nothing about this ever stops a review: with no account to name, claude runs as an ordinary launcher would run it.
 Each run's pick is kept in `state/worker-sizing/pipeline/<run>` for a week and recorded as a `pipeline` record in `data/worker-sizing/records.jsonl`.
+
+Any other claude run outside a worker or a review, such as a headless trial or an evaluator firstmate starts itself, takes its launcher from `bin/fm-size.sh headless [--model <model>] [--effort <effort>] [--for <purpose>]`, which prints the `pipeline_launcher` of the account a worker would start on now, so the run goes where the account order says rather than where the reader guesses.
+It is sized as a scout of that model and effort against the accounts that name a launcher, reset carve-outs first; it is starting now, so where a worker would wait it takes the highest-ranked account whose week is not out.
+`--for` takes the purpose's account; each pick is recorded as a `headless` record.
 
 A running review is held on the account its run picked.
 A run with no pick is held on the account whose `pipeline_launcher` is the launcher the no-mistakes config names, which is how a pipeline pinned to one account's launcher is counted.
@@ -2333,6 +2374,7 @@ A queued start exits 76 with nothing leased or launched, so its backlog item sta
 `state/worker-sizing-retry.check.sh`, registered as a watcher check while any start is queued and retired once none is, then wakes firstmate at that time to dispatch it again, and a wait over `queue_notice_minutes` says to tell the captain.
 
 The pick becomes that one start's `--t3-instance` on T3 Code or its `--account` elsewhere; `config/t3code-instances` is never rewritten.
+A worker stopped by a usage limit is moved by the same pick: `bin/fm-usage-limit.sh move <task>` runs `bin/fm-size.sh pick --moving-from <account>`, which sizes the move on every other account, records it as a `move` record, and never queues it ([usage-limit stops](t3code-backend.md#usage-limit-stops)).
 An explicit `--t3-instance <id>` or `--account <entry>` from firstmate is still sized and recorded, and starts there even when it does not fit.
 The spawn's last line ends with the pick's reason, `sizing="<why>"`, taken from that start's record, so a reader that keeps only that line still sees why the account was chosen.
 `--t3-instance` also works without the file, for one start on another T3 instance, and is recorded as `t3_instance=` in the task record.
@@ -3803,6 +3845,14 @@ After opening the artifact as required above, the worker arms it with `bin/fm-pr
 The registration persists as one task-owned source record, while each captured nonterminal round remains open until the worker re-arms and the existing handled marker acknowledges that round.
 Re-arm with `--through <round>` acknowledges the open rounds up to that sequence and leaves any later one open, so a round the captain sent while the worker was busy is never acknowledged unread; without `--through` it acknowledges every open round.
 The board is armed once while no record exists, and a further arm by the same owner is refused unless an unacknowledged nonterminal round within its bound is waiting, so an open round is never replaced before its owner acknowledges it.
+
+**Record the board's preview server**
+
+A worker that runs its own server to show the captain the work adds `--preview <port>` when it arms or re-arms the board, which records that TCP port in `state/procevent/<source-id>.preview`.
+`bin/fm-fleet-idle.sh` reads the record to leave the server out of the worker's running work, whatever process listens on that port and whether or not the board's listener is alive; every other listener of that worker, such as a test run, still counts, and so does a preview server that was never recorded.
+The record names the port, not the process, so a server restarted on the same port needs nothing more, and a re-arm without `--preview` keeps it.
+A server that moves to another port counts as work until a re-arm records the new one.
+The record goes when the board is retired.
 
 **Keep listening between rounds**
 

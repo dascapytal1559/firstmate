@@ -192,11 +192,15 @@
 //     time answered in UTC, and nothing else, in any key order (the answer
 //     is threadId then at); anything else exits 2. T3 checks the thread
 //     itself when the reference is sent.
-//   fm-t3-mcp.mjs state --thread <id>
+//   fm-t3-mcp.mjs state --thread <id> [--activity]
 //     exists, archived, status, activeRunId, pendingRequestCount,
 //     worktreePath, and turnAt (the latest run's completion, else its start or
-//     request time); a thread the verified server does not have reads
-//     exists:false.
+//     request time); with --activity also activityAt (while a run is active,
+//     the latest time the agent itself touched an item of that run -
+//     reasoning, a tool call, a message - else null, as it is when the
+//     timeline's tail cannot be read; a queued prompt is not the agent's
+//     activity, so a doorbell never refreshes it), at the cost of a second
+//     read; a thread the verified server does not have reads exists:false.
 //   fm-t3-mcp.mjs read --thread <id> [--limit <n>]
 //     t3_thread_read: the thread record and its latest run, unchanged. T3
 //     caps --limit at 100.
@@ -548,7 +552,7 @@ const EFFORT_OPTION_IDS = ["reasoningEffort", "reasoning_effort", "effort", "tho
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const REPEATABLE = new Set(["option", "thread", "escalated", "instance"]);
 // Flags that take no value: flags[key] is true when given.
-const SWITCHES = new Set(["if-unclaimed", "upkeep", "journal", "incident"]);
+const SWITCHES = new Set(["if-unclaimed", "upkeep", "journal", "incident", "activity"]);
 // The usage labels a launch may carry, at most one each.
 const LAUNCH_LABELS = ["upkeep", "journal", "incident"];
 // Every MCP session this invocation opened, ended when the verb returns.
@@ -1130,7 +1134,35 @@ async function state(flags) {
     pendingRequestCount: t.pendingRequestCount ?? 0,
     worktreePath: t.worktreePath ?? null,
     turnAt: run.completedAt ?? run.startedAt ?? run.requestedAt ?? null,
+    ...(flags.activity === true ? { activityAt: t.activeRunId ? await runActivityAt(session, threadId, t.itemCount ?? 0, t.activeRunId) : null } : {}),
   };
+}
+
+// The newest items the activity time is read from: a run's latest work is at
+// the timeline's tail, behind at most a few queued prompts.
+const ACTIVITY_ITEMS = 20;
+
+// runActivityAt: the latest updatedAt (else createdAt) among the timeline's
+// newest items that belong to <runId> and are the agent's own, as ISO text,
+// or null when none of them carries a parseable time. A user_message is a
+// prompt someone sent, never the agent's progress.
+export function latestRunActivity(items, runId) {
+  let latest = null;
+  for (const it of items ?? []) {
+    if (it?.runId !== runId || it?.type === "user_message") continue;
+    const at = Date.parse(it.updatedAt ?? it.createdAt ?? "");
+    if (Number.isFinite(at) && (latest === null || at > latest)) latest = at;
+  }
+  return latest === null ? null : new Date(latest).toISOString();
+}
+
+async function runActivityAt(session, threadId, itemCount, runId) {
+  try {
+    const { items } = await readTail(session, threadId, itemCount, ACTIVITY_ITEMS);
+    return latestRunActivity(items, runId);
+  } catch {
+    return null;
+  }
 }
 
 function realOrRaw(p) {

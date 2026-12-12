@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="330" viewBox="0 0 820 330" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="13">
+  <rect width="820" height="330" fill="#ffffff"/>
+  <text x="20" y="30" font-size="17" font-weight="600" fill="#222">The weekly rule review's date passes: before and after</text>
+  <text x="20" y="62" font-weight="600" fill="#222">Before (30 Nov to 10 Dec)</text>
+  <rect x="20" y="72" width="180" height="56" rx="8" fill="#f6efe2" stroke="#cb9"/>
+  <text x="34" y="96" fill="#222">30 Nov: the date</text>
+  <text x="34" y="114" fill="#222">passes</text>
+  <rect x="220" y="72" width="580" height="56" rx="8" fill="#f6e6e6" stroke="#c99"/>
+  <text x="234" y="96" fill="#222">Nothing wakes anyone. The corrections ledger stays at 22 Nov,</text>
+  <text x="234" y="114" fill="#222">and eight other dated items had already gone the same way.</text>
+  <text x="20" y="160" font-weight="600" fill="#222">After (the 30 Nov backlog replayed on 1 Dec)</text>
+  <rect x="20" y="170" width="180" height="140" rx="8" fill="#e8f4ec" stroke="#8c9"/>
+  <text x="34" y="194" fill="#222">The overdue check</text>
+  <text x="34" y="212" fill="#555">wakes Firstmate once,</text>
+  <text x="34" y="230" fill="#555">naming every item</text>
+  <text x="34" y="248" fill="#555">past its date: nine,</text>
+  <text x="34" y="266" fill="#555">rules-fact-check last</text>
+  <rect x="220" y="170" width="280" height="140" rx="8" fill="#e8f4ec" stroke="#8c9"/>
+  <text x="234" y="194" fill="#222">It starts the review's mechanical half</text>
+  <text x="234" y="212" fill="#555">registry check, tool-call counts,</text>
+  <text x="234" y="230" fill="#555">his messages since the ledger's last</text>
+  <text x="234" y="248" fill="#555">week, cut into chunks to read, and</text>
+  <text x="234" y="266" fill="#555">the counts: about 10 seconds</text>
+  <rect x="520" y="170" width="280" height="140" rx="8" fill="#e8f4ec" stroke="#8c9"/>
+  <text x="534" y="194" fill="#222">Its summary says what is next</text>
+  <text x="534" y="212" fill="#555">the three reviews to start, the</text>
+  <text x="534" y="230" fill="#555">Sundays missing from the ledger,</text>
+  <text x="534" y="248" fill="#555">and the hold to the next Sunday;</text>
+  <text x="534" y="266" fill="#555">reading and judging stay with agents</text>
+</svg>

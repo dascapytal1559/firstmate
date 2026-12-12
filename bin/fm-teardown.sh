@@ -9,7 +9,7 @@
 # it is removed: those records are the only thing that names what survived, so
 # reporting such a close as a completed cleanup strands the endpoint instead of
 # merely leaving it behind. endpoint_close_refusal below owns that refusal and
-# the one site where --force overrides it, and bin/fm-backend.sh's
+# the conditions for a --force override. bin/fm-backend.sh's
 # fm_backend_kill owns what each backend can prove about its own close - an
 # already-exited endpoint is not a failure and stays silent.
 # Removing state/<id>.meta and landing the backlog transition are one step, not
@@ -140,6 +140,14 @@
 # branch, or into the task's recorded base branch when it has one (firstmate
 # performs that merge after configured approval), as a fallback for the common
 # case where there is no remote at all.
+# Landed work whose project declares a go-live or a captain's copy also
+# REFUSES until it is live, or recorded not live with a stated reason
+# (exit 1); bin/fm-go-live.sh `check` owns that test and names the command.
+# A landing proved through a merged pull request is tested at the merge commit
+# the forge names, read in the same lookup.
+# Work not proved landed (a pull request closed without merging, a branch only
+# pushed) is not held to it, and work landed on a recorded base branch other
+# than the landing branch goes live once it reaches that branch.
 # Safety is proved again after task processes are reaped, before backlog-close
 # publication, branch deletion, or worktree return.
 # Scout tasks (kind=scout in meta) carve out of that check: their worktree is
@@ -1456,6 +1464,7 @@ if [ "${FM_TEARDOWN_GUARD_DONE:-0}" != 1 ]; then
 fi
 HOME_PATH=$(grep '^home=' "$META" | cut -d= -f2- || true)
 PR_URL=$(grep '^pr=' "$META" | tail -1 | cut -d= -f2- || true)
+PR_MERGE_COMMIT=
 # tasktmp is recorded by fm-spawn for tasks that set up a per-task temp root
 # (/tmp/fm-<id>/); absent for tasks spawned before that change, so tolerate empty.
 TASK_TMP=$(grep '^tasktmp=' "$META" | cut -d= -f2- || true)
@@ -1893,7 +1902,8 @@ EOF
 # and everything else through GitHub. Returns
 # non-zero when the PR is not merged, the current work is not contained in the
 # PR head, no PR is found, or any forge read error occurs - the caller then
-# falls back to the content check.
+# falls back to the content check. On success PR_MERGE_COMMIT is the commit the
+# forge says landed the PR, empty when it names none.
 # The GitLab merged-MR read is opt-in with the park-on-review flags
 # (bin/fm-park.sh, docs/configuration.md "Park on review"); without either a
 # GitLab MR goes through the GitHub read like any other target.
@@ -1902,7 +1912,8 @@ gitlab_mr_landing_opted_in() {
 }
 
 pr_is_merged() {
-  local branch=$1 target view state remainder head resolved_url current landed=0
+  local branch=$1 target view state remainder head resolved_url merge_commit current landed=0
+  PR_MERGE_COMMIT=
   if [ -n "$PR_URL" ]; then
     target=$PR_URL
   else
@@ -1913,22 +1924,27 @@ pr_is_merged() {
     fm_pr_forgejo_read_record "$FM_PR_HOST" "$FM_PR_PATH" "$FM_PR_NUMBER" || return 1
     [ "$FM_PR_RECORD_MERGED" = true ] || return 1
     head=$FM_PR_RECORD_HEAD
+    merge_commit=$FM_PR_RECORD_MERGE_COMMIT
     fm_pr_head_valid "$head" || return 1
     resolved_url=$FM_PR_URL
   elif gitlab_mr_landing_opted_in && fm_pr_url_parse "$target" && [ "$FM_PR_PROVIDER" = gitlab ]; then
     fm_pr_gitlab_read_record "$FM_PR_HOST" "$FM_PR_PATH" "$FM_PR_NUMBER" || return 1
     [ "$FM_PR_RECORD_MERGED" = true ] || return 1
     head=$FM_PR_RECORD_HEAD
+    merge_commit=$FM_PR_RECORD_MERGE_COMMIT
     fm_pr_head_valid "$head" || return 1
     resolved_url=$FM_PR_URL
   else
-    view=$(cd "$WT" && gh pr view "$target" --json state,headRefOid,url -q '.state + "\t" + .headRefOid + "\t" + .url' 2>/dev/null) || return 1
+    view=$(cd "$WT" && gh pr view "$target" --json state,headRefOid,url,mergeCommit -q '.state + "\t" + .headRefOid + "\t" + .url + "\t" + (.mergeCommit.oid // "")' 2>/dev/null) || return 1
     state=${view%%$'\t'*}
     remainder=${view#*$'\t'}
     [ "$state" != "$view" ] || return 1
     head=${remainder%%$'\t'*}
-    resolved_url=${remainder#*$'\t'}
     [ "$head" != "$remainder" ] || return 1
+    remainder=${remainder#*$'\t'}
+    resolved_url=${remainder%%$'\t'*}
+    merge_commit=${remainder#"$resolved_url"}
+    merge_commit=${merge_commit#$'\t'}
     case "$state" in
       MERGED|merged) ;;
       *) return 1 ;;
@@ -1947,6 +1963,7 @@ pr_is_merged() {
     [ -n "$resolved_url" ] || return 1
     PR_URL=$resolved_url
   fi
+  PR_MERGE_COMMIT=$merge_commit
   return 0
 }
 
@@ -2382,7 +2399,7 @@ read_worktree_dirt() {
 }
 
 validate_worktree_teardown_safety() {
-  local dirty unpushed_raw unpushed DEFAULT unmerged_raw unmerged branch
+  local dirty unpushed_raw unpushed DEFAULT unmerged_raw unmerged branch landed=0
   [ -d "$WT" ] || return 0
   [ "$FORCE" != "--force" ] || return 0
   case "$KIND" in
@@ -2446,6 +2463,7 @@ validate_worktree_teardown_safety() {
       echo "Merge the branch into local $DEFAULT first (bin/fm-merge-local.sh after the captain approves), or push to a fork/remote, or get the captain's explicit OK to discard, then --force." >&2
       return 1
     fi
+    landed=1
   elif [ -n "$dirty" ]; then
     echo "REFUSED: worktree $WT has uncommitted changes." >&2
     report_worktree_dirt "$dirty"
@@ -2469,7 +2487,35 @@ validate_worktree_teardown_safety() {
       echo "Push the branch, land its PR, or get the captain's explicit OK to discard, then --force." >&2
       return 1
     fi
+    landed=1
   fi
+  validate_landed_work_is_live "$landed"
+}
+
+go_live_refusal() {
+  "$SCRIPT_DIR/fm-go-live.sh" check "${PROJ##*/}" "$(git -C "$WT" rev-parse HEAD)" "$PROJ" "$BASE_BRANCH" "$PR_MERGE_COMMIT" 2>&1 >/dev/null
+}
+
+# Landed work is also live, or not live for a stated reason (bin/fm-go-live.sh
+# check). Work this teardown has not proved landed has nothing to make live:
+# landing is proved only when the go-live test would otherwise refuse, so a
+# project with nothing to do, or a commit already covered, costs no lookup. That
+# proof can name the pull request's merge commit, so the test runs again on it.
+validate_landed_work_is_live() {  # <1 when landing is already proved>
+  local refusal branch
+  refusal=$(go_live_refusal) && return 0
+  if [ "$1" != 1 ]; then
+    if [ "$MODE" = local-only ]; then
+      branch=${BASE_BRANCH:-$(default_branch 2>/dev/null || true)}
+      [ -n "$branch" ] && git -C "$WT" merge-base --is-ancestor HEAD "refs/heads/$branch" 2>/dev/null || return 0
+    else
+      branch=$(git -C "$WT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo HEAD)
+      work_is_landed "$branch" || return 0
+      refusal=$(go_live_refusal) && return 0
+    fi
+  fi
+  printf '%s\n' "$refusal" >&2
+  return 1
 }
 
 # Fix 1 (see script header): does the active-or-most-recent no-mistakes run in
@@ -3622,7 +3668,7 @@ snapshot_firstmate_home_process_events() {
     echo "REFUSED: cannot stage recoverable process-event state for $label $home" >&2
     return 1
   }
-  for path in "$home/state/procevent"/*.source; do
+  for path in "$home/state/procevent"/*.source "$home/state/procevent"/*.preview; do
     [ -e "$path" ] || continue
     if [ ! -f "$path" ] || [ -L "$path" ] || ! cp -p -- "$path" "$backup/"; then
       rm -rf -- "$backup"
@@ -3649,7 +3695,7 @@ restore_firstmate_home_process_events() {
     echo "error: process-event restoration failed for $label $home; recover registrations from $backup" >&2
     return "$TEARDOWN_PROCEVENT_RESTORE_FAILED"
   }
-  for source in "$backup"/*.source; do
+  for source in "$backup"/*.source "$backup"/*.preview; do
     [ -e "$source" ] || continue
     [ -f "$source" ] && [ ! -L "$source" ] || {
       echo "error: process-event restoration failed for $label $home; recover registrations from $backup" >&2
@@ -4084,26 +4130,25 @@ preflight_firstmate_home_herdr_children() {  # <home>
 # about its own close is bin/fm-backend.sh's fm_backend_kill contract.
 #
 # Returns 0 when the caller must continue anyway and 1 when it must stop.
-# <honors-force> is 1 at exactly one site, the generic non-Herdr/non-Orca/non-T3
-# close, where --force is the operator's existing authority to discard this
-# task's records deliberately AND continuing is actually reachable: the
-# worktree is already returned by then and nothing after it needs the backend
-# that could not close.
+# The late close can set <honors-force> to 1 because any worktree return has
+# already run and the remaining cleanup can proceed without the endpoint.
+# There, --force authorizes discarding this task's records deliberately.
 # It is 0 everywhere else. The Orca site refuses under --force too, because
 # the step immediately after it removes the Orca worktree through the same CLI
 # whose absence is the only thing that arm ever reports, so a forced continue
 # would die there having removed nothing while this message claimed otherwise.
 # The T3 site refuses under --force because stop and archive must succeed before
 # its worktree or home can be released (see the native cleanup site below).
+# Kept hc terminals have their own close before the worktree reaper because
+# the core can restore their shells in the leased copy.
 # The two forced secondmate child sites refuse because that path is only ever
 # reached under --force, so honoring force would delete the refusal rather
 # than override it, and would contradict the adjacent Herdr child gate that
 # stops forced cleanup for this same hazard.
 #
-# What is retained is this run's records, not a durable guarantee: a task
-# carrying a backlog transition already wrote its pending-close marker, and the
-# next session start replays that marker and removes the retained record. The
-# message says so rather than promising a retention teardown does not own.
+# A pending-close marker can cause the next session start to remove retained
+# records. The message says so rather than promising a retention teardown does
+# not own.
 endpoint_close_refusal() {  # <subject> <backend> <target> <honors-force>
   local subject=$1 backend=$2 target=$3 honors_force=$4
   echo "error: the $backend endpoint $target for $subject could not be closed, so it may still be live." >&2
@@ -4112,7 +4157,7 @@ endpoint_close_refusal() {  # <subject> <backend> <target> <honors-force>
     return 0
   fi
   echo "error: stopping this cleanup without removing the task's records, so the record naming $target is still here to reconcile from." >&2
-  echo "error: that retention is not durable across a session start: if this task carries a backlog transition, the next session replays its pending close and removes the retained record, so reconcile the surviving endpoint yourself rather than trusting the retention." >&2
+  echo "error: if a pending backlog close is already recorded for this task, this retention is not durable across a session start. Startup can replay the pending close and remove the retained record. Reconcile the surviving endpoint before then." >&2
   if [ "$honors_force" = 1 ]; then
     echo "error: rerun teardown once the close can succeed, or rerun with --force to discard this task's records deliberately." >&2
   fi
@@ -4623,6 +4668,19 @@ if [ "$KIND" != secondmate ]; then
     exit 1
   }
 fi
+
+# Close a kept hc terminal before reaping processes in its worktree or
+# recording a pending backlog close. On refusal, the reaper must leave the
+# terminal alone and the lease must stay held, even under --force.
+# See tests/fm-teardown-endpoint-safety.test.sh for the mismatched-label case.
+HC_KEEP_CLOSED=0
+if [ "$BACKEND" = hc ] && [ "$TEARDOWN_WINDOWLESS" != 1 ] &&
+   [ "$(meta_value "$META" hc_keep)" = 1 ]; then
+  fm_backend_kill hc "$T" "" "fm-$ID" \
+    || { endpoint_close_refusal "$ID" hc "$T" 0; exit 1; }
+  HC_KEEP_CLOSED=1
+fi
+
 if [ "$KIND" != secondmate ] && teardown_owns_worktree; then
   reap_task_worktree_processes worktree "$WT" "$TASK_TMP"
 elif [ "$KIND" != secondmate ]; then
@@ -4804,7 +4862,8 @@ if [ "$BACKEND" = rex ] && [ "$KIND" = secondmate ] && [ "$TEARDOWN_WINDOWLESS" 
   ( unset FM_ROOT_OVERRIDE; FM_HOME="$HOME_PATH" FM_ROOT="$HOME_PATH" STATE="$HOME_PATH/state" \
     fm_backend_kill "$BACKEND" "$T" "" "fm-$ID" ) \
     || endpoint_close_refusal "$ID" "$BACKEND" "$T" 1 || exit 1
-elif [ "$BACKEND" != orca ] && [ "$BACKEND" != t3code ] && [ "$BACKEND" != herdr ] && [ "$TEARDOWN_WINDOWLESS" != 1 ]; then
+elif [ "$BACKEND" != orca ] && [ "$BACKEND" != t3code ] && [ "$BACKEND" != herdr ] &&
+     [ "$TEARDOWN_WINDOWLESS" != 1 ] && [ "$HC_KEEP_CLOSED" = 0 ]; then
   # Undo Firstmate's own opt-in Rex attention mark, progress, and tint first
   # (bin/fm-rex-marks.sh), so a pane the close cannot reach is not left showing
   # a stale request. A task with no cached record costs nothing.

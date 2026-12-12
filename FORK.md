@@ -188,8 +188,9 @@ Now a stopped thread takes a steer like any other, since T3 Code continues the s
 The watcher reads why the run failed, using T3's typed failure fields when it has them and otherwise the run's "Usage limit reached" error and Claude's limit notice, and raises one notification per stopped run naming the account, the limit, and its reset time.
 That notification goes to FirstMate itself, never only to the supervision session, and the stuck-worker playbook and the supervision session's instructions both say a usage-limit stop is acted on or escalated, never filed as routine.
 FirstMate moves the worker at once with `bin/fm-usage-limit.sh move`, which checks the other account offers the same model and effort, rebinds the thread there, reads the binding back, records the move, and sends the continuation through the ordinary steer.
-Which account to move to stays FirstMate's choice under the captain's account rules, and a moved worker finishes where it is; only new work goes back.
-When the captain says an account was reset early, `bin/fm-usage-limit.sh resume <account>` rings every worker still stopped on it; nothing detects such a reset on its own.
+The account comes from the captain's account order, not from FirstMate's memory of it: worker sizing picks among the other accounts as for a new start, and an account whose [reset carve-out](docs/configuration.md#reset-carve-outs-configreset-carve-outs) allows a reset is reset instead of left; FirstMate names another account, such as Codex, only as its own explicit choice.
+A moved worker finishes where it is; only new work goes back.
+When an account was reset early, by the captain or by FirstMate under a carve-out, `bin/fm-usage-limit.sh resume <account>` rings every worker still stopped on it; nothing detects such a reset on its own.
 T3 Code's own "Resume after usage limits" setting stays the backstop for the natural reset, when no account has room or FirstMate itself was down.
 Moving across accounts hands the conversation over trimmed, so a worker deep in an investigation can lose some of its thread; its brief, status, and files are untouched.
 Outside contributors' open upstream PRs head the same way by relaunching a fresh worker on another profile; moving the same T3 Code thread without losing its conversation is this fork's.
@@ -373,8 +374,9 @@ Upstream: none.
 FirstMate's own session cannot read the T3 Code password file, so that credential never lands in a transcript.
 `config/t3code-token` is a full-access credential, and a T3 Code thread keeps whatever its agent reads.
 So in a home signed in to T3 Code, FirstMate's own session is refused any read of that file, a search over `config/`, and a shell command that would print the file or a glob over `config/`.
+A search that only lists file names or counts matches passes, since it cannot print the file, and so does a bracket after a named file, such as a Python subscript.
 This guards against a mistake, not a determined reader, and only Claude runs the check.
-Details: [`fm-t3-main-pretool-check.sh`](bin/fm-t3-main-pretool-check.sh).
+Details: [`fm-t3-main-pretool-check.sh`](bin/fm-t3-main-pretool-check.sh) and [`fm-t3-token-command-policy.mjs`](bin/fm-t3-token-command-policy.mjs).
 
 Upstream: none.
 
@@ -451,12 +453,23 @@ Upstream: none.
 An instruction such as "restart when no worker is running" fires the moment the last worker's turn ends, instead of on a timer.
 The instruction becomes a watch, and the watcher rings a doorbell on every worker status write or turn-end it sees, including the routine ones it absorbs; a watch armed with `--on-worker-event` re-checks at once.
 `bin/fm-fleet-idle.sh` is the check: no worker of this home is inside a turn or still has its own work running in its worktree, such as a background test run, with an unreadable worker counted as busy.
+A worker waiting on its review board does not keep the fleet busy: the board's listener and the preview server it recorded are left out.
 The action still fires at most once, and FirstMate gets the outcome as an ordinary wake.
 The watch's interval stays as the backstop for a worker whose agent does not mark turn ends.
 The condition-then-action watch itself is upstream's ([`fm-procevent-when.sh`](bin/fm-procevent-when.sh)); firing on a worker's turn end and the fleet-idle check are this fork's.
 Details: [the fleet-idle pattern](docs/configuration.md#process-to-event-sources-stateprocevent).
 
 Upstream: partly ([#2200](https://github.com/kunchenguid/firstmate/pull/2200), the condition-then-action watch).
+
+### Overdue items wake FirstMate
+
+A queued backlog item whose date passes with nobody starting it wakes FirstMate once, instead of waiting to be noticed.
+The weekly rule review's date passed on 30 November and nothing brought it up for ten days.
+A standing check the watcher runs, [`fm-backlog-due-check.sh`](bin/fm-backlog-due-check.sh), wakes once per item and date, and can start a command the home names for an item; the captain's own calls, parked items, ideas and items still waiting on other work are left out.
+Upstream's nearest piece is its opt-in heartbeat sweep ([`config/progress-sweep`](docs/configuration.md#heartbeat-progress-sweep-configprogress-sweep)), which looks for any item idle with no stated reason; waking on an item's own date is this fork's.
+Details: [Overdue items](docs/configuration.md#overdue-items-configbacklog-due-start).
+
+Upstream: none.
 
 ### No CI by default
 
@@ -559,6 +572,18 @@ An outside contributor's open upstream PR proves a rebase identical by comparing
 Approved by the captain on 2026-11-19.
 Details: [`fm-merge-local.sh`](bin/fm-merge-local.sh) and the ready-report contract in [`fm-dod-lib.sh`](bin/fm-dod-lib.sh).
 
+### Going live is one step
+
+After every landing FirstMate runs one command for the project, [`fm-go-live.sh`](bin/fm-go-live.sh), and cleanup waits for it.
+The step fast-forwards the captain's own copy, runs the project's declared go-live command or hands back its runbook, and records which commit is live; the registry entry declares both (`go-live=` and `copy=`, read only by [`fm-project-mode.sh`](bin/fm-project-mode.sh)).
+Before, each of those was a step FirstMate ran from memory after a landing: about 28 hand fast-forwards of the captain's copies a day, and six recorded corrections by 22 November on the rule that T3 Code installs after a landing are automatic.
+Nothing runs on a landing by itself, because the captain declined a landing hook on 2026-11-29; instead the local landing names the step, a cleanup of landed work refuses until the project is live at that commit or recorded not live with a stated reason, and `status` lists what is landed but not live.
+Upstream has no go-live after a landing, so it has no step to keep.
+Approved by the captain on 2026-11-29 ("We should make each projects go live into a command") and started on 2026-12-10.
+Details: [`fm-go-live.sh`](bin/fm-go-live.sh).
+
+Upstream: none.
+
 ### Phone screen check
 
 A change to a project's phone screens lands only once its screen check has pictured the screens before and after, found no new layout fault, and every changed picture is marked as meant, and each night the day's landings are pictured together.
@@ -642,6 +667,7 @@ Among the accounts where it fits, the pick is the highest weekly score ([ranking
 When no account has room, the start waits for the soonest reset where it fits and FirstMate is woken then; a wait over about an hour is reported to the captain.
 The sizing is a script inside the start, printing one short line per account, so it costs FirstMate almost nothing however many workers start in a day.
 Review runs follow the same rule: the review pipeline starts claude through a launcher that sizes each run at its first start and keeps that account for the whole run, so reviews follow the pace through the week instead of sitting on one configured account.
+FirstMate's own one-off claude runs outside a worker, such as headless trials, ask the same sizing for their launcher (`bin/fm-size.sh headless`), and a kind of job that only one account can do, such as a shareable page only the publishing login can share, is a named purpose in the file with the captain's words, started with `--for`.
 Upstream no-mistakes routes a run between agents by quota (claude or codex), not between several accounts of one agent, so the per-run account pick is this fork's.
 Every start and every cleanup is recorded, and `bin/fm-size.sh report` and `refit` show how estimates compared with what workers actually spent and update the cost table from that data.
 The multi-account list and measuring each account are upstream's, with an optional mid-task quota watch, but upstream leaves account eligibility to FirstMate's judgement, with quota-axi as data only; deterministic sizing, and ranking inside it on T3 Code too, are this fork's.
@@ -700,11 +726,19 @@ Every ship and scout in every project now carries two guards:
 - **A check before the command.** On Claude, [`fm-kill-pretool-check.sh`](bin/fm-kill-pretool-check.sh) refuses `pkill` and `killall` in any form, `kill` of a command substitution or of what `xargs` or `find -exec` feeds it, a broadcast or process-group target, and a pid found by name in the same command, wherever the command runs it.
 - **Stand-ins on the path.** `pkill` and `killall` stand-ins come first on the worker's PATH, kept first in zsh login shells by a small per-launch startup folder, so a script or a worker without hooks (Codex) gets the same refusal.
 
-`kill` of a recorded pid, `kill $(jobs -p)` and a pid file the worker wrote still work, and a command the check cannot read but which mentions kill is refused.
+`kill` of a recorded pid, `kill $(jobs -p)`, a pid file the worker wrote and `kill -0` as the only signal still work; a `kill` given more than one signal (`kill -0 -s 9 -1`) is refused, and so is any command the check cannot read that mentions kill anywhere.
 The main session, secondmates and the review pipeline's own agents are not covered.
 Upstream gives workers no such guard.
 Asked for by the captain on 2026-12-09 ("Yeah, we definitely need to stop this for good.").
 Details: [Worker kill guard](docs/kill-guard.md).
+
+Upstream: none.
+
+### X posts without page readers
+
+A Claude session, worker or helper that sends a page reader to an X post is stopped before the call, because X answers every such reader with an error.
+[`fm-xpost-pagereader-guard.sh`](bin/fm-xpost-pagereader-guard.sh) refuses the call, gives the command that does read the post, and logs the refusal.
+It works once it is registered in the user's own Claude settings, and then covers every project on the machine; its header has the entry to add.
 
 Upstream: none.
 
@@ -733,8 +767,8 @@ Everything else in those rules stands, the limits on force, discarding work, des
 - **Routine steps** ([AGENTS.md](AGENTS.md) section 9): FirstMate does the routine steps of work already asked for without asking, and tells the captain; upstream also needs no approval but keeps such steps out of sight, because it reports outcomes, not mechanics.
 - **Account limits** (the `stuck-crewmate-recovery` and `quota-array-dispatch` skills): work a limit has stopped moves at once to another subscription with room, and other running workers stay where they started; upstream keeps the account chosen at the start and reports a tight choice rather than moving on.
 - **New projects** (the `project-management` skill): a new project is registered to land its own finished, green work unless the captain says otherwise; upstream leaves that off until the captain turns it on, because autonomy "exists only as an explicit grant, never as a default".
-- **Going live** ([AGENTS.md](AGENTS.md) sections 1 and 7): after landing, FirstMate runs the go-live the project's registry entry declares (`go-live=`, a command or a runbook; `bin/fm-project-mode.sh` owns the format), and only those steps, and reports say whether work is landed or also live; upstream lets FirstMate run a project operation only when the captain approves that one in the moment, with no standing authority, because the first mate stays free to command by never doing the work itself.
-- **The captain's own copy** ([AGENTS.md](AGENTS.md) sections 1 and 8): after every landing FirstMate also fast-forwards the captain's own copy of the project, and stops and says so if that copy is off its default branch, dirty in the way, or diverged; upstream refreshes only FirstMate's clone, because FirstMate reads projects and never changes them.
+- **Going live** ([AGENTS.md](AGENTS.md) sections 1 and 7): after landing, FirstMate runs the go-live the project's registry entry declares through [`fm-go-live.sh`](bin/fm-go-live.sh) (`go-live=`, a command or a runbook), and only those steps, and reports say whether work is landed or also live; upstream lets FirstMate run a project operation only when the captain approves that one in the moment, with no standing authority, because the first mate stays free to command by never doing the work itself.
+- **The captain's own copy** ([AGENTS.md](AGENTS.md) sections 1 and 7): the same go-live step also fast-forwards the captain's own copy of the project (`copy=` in its registry entry), and stops and says so if that copy is off its default branch, dirty in the way, or diverged; upstream refreshes only FirstMate's clone, because FirstMate reads projects and never changes them.
 - **Signed-in sites** ([AGENTS.md](AGENTS.md) section 9): a worker drives the captain's signed-in browsers on whitelisted sites with no approval per sign-in, and only the password vault and checks only the captain can pass reach them; upstream sends every credential or login to the captain.
 - **Tools upstream prescribes** (the `session-start-recovery` and `bootstrap-diagnostics` skills): a missing tool FirstMate's or T3 Code's upstream prescribes is installed without asking; upstream installs nothing until the captain approves it in the session, because bootstrap never assumes consent.
 
@@ -751,13 +785,24 @@ This fork changes four things:
 
 - **Working workers only.** A worker stops counting once it has finished, failed, or is waiting on an answer, a blocker, or the captain; a paused worker still counts, because it resumes on its own.
 - **A fixed limit.** The limit is a number set per home in `config/away-worker-limit` (18 on the captain's), not a snapshot of whatever was running at bedtime; a home without the file gets 4, upstream's own floor, so the most workers it lets work at once is never higher than upstream's limit would be.
-- **A recorded start.** A start the limit refuses is recorded with its exact arguments, the overnight supervisor runs it once a worker stops, and one still waiting at its start-by time (07:00 for nightly reviews) is dropped.
+- **A recorded start.** A start the limit refuses is recorded with its exact arguments, the overnight supervisor runs it once a worker stops, and one still waiting at its start-by time (for a planned nightly review, the end of the [review window](#the-night-starts-in-one-call)) is dropped.
   The drop is never silent: half an hour before the start-by a waiting start is named once with what it waits on, its drop is named with the same reason while the captain is away too, and the return brief leads with it, because on 2 December the FirstMate review waited behind an upstream merge that ran past 07:00 and was dropped with no word until the captain asked.
-- **Nightly upstream merges land.** A FirstMate or T3 Code upstream merge started with `--upstream-sync` is landed by the overnight supervisor once its worker reports it ready, as is a nightly review ([The reviewed line](#the-reviewed-line)); every other local-only landing still waits for the captain.
+- **Nightly upstream merges land.** A FirstMate or T3 Code upstream merge started with `--upstream-sync` is landed by the overnight supervisor once its worker reports it ready, as is a nightly review ([The reviewed line](#the-reviewed-line)); it lands no other local-only work, though a finished task in a project where FirstMate lands green work itself goes to the main session to land ([Hand-back](#the-nights-journal-reaches-main)).
   An away entry names, from each live worker's record, which work lands overnight and which waits for his return, so the goodnight reply cannot promise a landing the away rules hold; upstream's entry names neither.
 
 Approved by the captain on 2026-12-01; the warning and the named drop follow his 2 December ask to stop that night's breakdown happening again.
 Details: [Away worker limit](docs/configuration.md#away-worker-limit-configaway-worker-limit) and [Postures](docs/pi-supervision-branch.md#postures).
+
+Upstream: none.
+
+### The night starts in one call
+
+At bedtime one command, [`fm-night.sh`](bin/fm-night.sh), starts every job of the home's night plan: a review for each project with landed work waiting, the upstream syncs, the scouts, and anything queued for bedtime.
+It writes each job's brief, says what it started and what it could not, and a second call starts only what is missing.
+Reviews start only inside the plan's review window; the other jobs wait for nothing.
+A project that keeps a reviewed line but has no review in the plan is named, so it cannot silently drop out of the night, and the same script's `check` can hold the bedtime turn open while a planned start has neither started nor a stated reason.
+Upstream has no night routine.
+Details: [Night plan](docs/configuration.md#night-plan-confignight-plan).
 
 Upstream: none.
 
@@ -775,6 +820,20 @@ Details: [`bin/fm-wake-drain.sh`](bin/fm-wake-drain.sh) and [`bin/fm-inbox.sh`](
 
 Upstream: none.
 
+### Follow-up replies to an inbox note
+
+FirstMate can answer a note in its inbox more than once, so whoever sent the note reads every update, in order, instead of only the first answer.
+On 10 December another agent system on the same Mac sent a handover request as an inbox note, and FirstMate answered that one release was waiting on the captain; once he approved, a second answer to the same note was refused, so the sender's copy stayed out of date until it happened to send a new note.
+Upstream records one reply per note and refuses a second one.
+Read from upstream's [#5103](https://github.com/kunchenguid/firstmate/pull/5103), its code and its tests, that rule protects two things: a reply retried after a lost answer cannot be recorded twice, and each note has one reply file named after it, which receipts show as one `reply` field.
+This fork records each reply as its own record, named by its sequence and read by its headers, and receipts list a note's replies in order beside the one cursor stream they already had.
+Retries keep their protection the way upstream's notes already have it: `reply --request-id` on the same note returns the original reply as a replay, and the request id is written into the reply record itself, so no crash can leave a reply without it.
+That is the smallest departure: upstream's sequence, lock, cursor and record format stay as they are, a reply recorded before this change is read unchanged, and only the per-note refusal and the per-note field change, so the receipts schema moves to `fm-inbox-receipts.v2`.
+Asked for by the captain on 2026-12-10, for a smooth channel between that agent system and FirstMate.
+Details: [`bin/fm-inbox.sh`](bin/fm-inbox.sh).
+
+Upstream: none.
+
 ### The night's journal reaches main
 
 A journal recorded just before bed is read, and its asks planned, before the night starts, and anything that is the main session's own work during the night wakes the main session instead of waiting for the morning.
@@ -784,12 +843,15 @@ This fork changes four things:
 - **Hand-back.** The overnight supervisor reports work that belongs to the main session's standing routines (a journal or other inbox note, a recorded start that expired or was dropped) with a third verdict, `main`.
   That records the outcome and queues a check for the main session, the one check the overnight supervisor never takes, and while it waits every wake goes to the main session, which acts under its standing authority and goes back to sleep.
   Upstream's away session takes every wake while the captain is away and can only hold what it may not do for the return.
+  Finished local-only work in a project where FirstMate lands green work itself is handed back too, once it has no open question, and the main session lands it and makes it live as by day; on 9 December ten such pieces waited for the morning, and by then nine needed a rebase.
+  Upstream keeps every local landing for the captain's return because its landing script has no gate of its own that would hold the overnight session to the captain's away record; that reason stands, because the overnight session still lands none of this work and the main session lands it under the authority it has by day.
+  One more kind of hand-back is the smallest departure that reaches the need: letting the overnight session land such work itself would add a landing actor to the script and still need the main session to make it live.
 - **Journal in the away words.** `bin/fm-afk-launch.sh enter --journal-file` records the night's journal transcript, verbatim, after the goodnight words, so the overnight supervisor's mandate covers the journal's asks; upstream records only the words typed with `/afk`.
 - **A home turn-end check.** A home can install `config/turnend-check`, which the Claude Stop hook `bin/fm-turnend-home-check.sh` runs at every turn end of the main session, blocking a turn end it refuses a bounded number of times; the captain's home uses it to keep the bedtime turn open while the journal is still being transcribed or its note is unread.
   Upstream has no home-defined turn-end check.
 - **The goodnight journal gate** that the bedtime routine runs before planning is the captain's own home script, beside the voice-journal pass, so it is not part of the fork.
 
-Approved by the captain on 2026-12-02 ("Yeah, I mostly agree"), answering the prevention proposals of that day's breakdown investigation.
+Approved by the captain on 2026-12-02 ("Yeah, I mostly agree"), answering the prevention proposals of that day's breakdown investigation, and on 2026-12-10 ("Yep ok im convinced") for handing back finished work to land.
 Details: [Postures](docs/pi-supervision-branch.md#while-the-record-exists) and [turn-end home check](docs/configuration.md#turn-end-home-check-configturnend-check).
 
 Upstream: none.
@@ -802,7 +864,7 @@ Two weeks of recorded sessions showed most of the always-loaded text going unuse
 - **The contract.** Lines of `AGENTS.md` that bind only in one situation moved into the skill that loads in that situation (`task-dispatch` and `knowledge-routing` are new), and the contract keeps each trigger.
   A line that moved whole conflicts with its deletion when upstream changes it, so the nightly merge sees every such change and updates the skill's copy.
   The contract stays under 32,000 bytes, below the 32,768 bytes at which Codex cuts project instructions; a test fails above that, and the tracked `.codex/config.toml` raises the cut as a second guard.
-- **A check at the command.** A primary home's PreToolUse check, `bin/fm-rule-pretool-check.sh`, refuses a brief, spawn, promotion, landing, merge or cleanup once when its skill has not been loaded in the session, and refuses three command habits: reading the wake drain through a filter, a pipe before `&&` after a guarded step, and the page reader on an X post.
+- **A check at the command.** A primary home's PreToolUse check, `bin/fm-rule-pretool-check.sh`, refuses a brief, spawn, promotion, landing, merge or cleanup once when its skill has not been loaded in the session, and refuses two command habits: reading the wake drain through a filter, and a pipe before `&&` after a guarded step.
   It tests itself at every session start and says what is not enforced when that test fails.
 - **Rules loaded with every request.** A Claude home's own `CLAUDE.local.md` imports its rule files and the supervision core under `docs/supervision-protocols/core/`, the part of each protocol a session needs on every turn; each core file records the hash of the upstream protocol file it came from, and a test fails when that file changes.
   Session start checks the imports, and Claude's recorded yes to imports from outside the project when the home keeps rule files there, and then prints a summary that aims at 6,000 characters instead of the full digest, with the lines a session relies on in its first 2,000; on any gap it names the gap and prints the full digest.
@@ -865,12 +927,14 @@ Before, "reviewed" was a marker moved by hand and the push was a sentence in the
 - **Every file read.** It reads the review tool's own record and moves nothing while a file changed since the line was never read after its last change, crediting a read from an earlier pass when the file has not changed since, as the tool's own repair does; the tool's documentation and lint commits after its last pass are listed, not held, and any other commit after it, a test or CI fix included, holds the line.
   At the review gate the worker runs the same check with `--repair`, which first asks the tool for its own coverage pass.
 - **A merge, never a rewrite.** The reviewed commit joins main by a merge, so daytime work landed during the review needs no second worker and the reviewed commit keeps its identity.
-- **Published or visibly not.** The line is pushed behind the copy's privacy guard as part of the move, one record line is kept per move, and `status` shows a line ahead of the cloud as not published until `push` retries it.
+- **Published or visibly not.** The line is pushed behind the copy's privacy guard as part of the move, after fetching a fork's upstream so the guard passes over upstream's own commits, and one record line is kept per move.
+  A push that does not go through is recorded with the guard's or git's own words and reaches the morning report at once, and `status` and the nightly checks show the line as not published until `push` retries it. `push` publishes only a line a landing, init or push record names, so a line moved outside the script, as on 3 and 4 December, is never pushed: it is raised every morning, naming the last recorded commit to set the line back to.
 - **By itself overnight.** A review started with `fm-spawn --nightly-review` lands only through this script, and while the captain is away the overnight supervisor lands and publishes one whose worker reported done with no question or blocker left open after it, as it already lands the nightly upstream merges.
   A review that opens a pull request starts its own run and lands while the run waits on that pull request, since the landing's push is what merges it.
 
 Upstream reviews each task on its own worker before it lands, so it has no line to keep; the fork reviews after landing because the captain wants his changes live at once and never blocked by a review.
 Approved by the captain on 2026-12-05 ("ok lets try this."), with the overnight landing granted the same day ("sure").
+A stopped push reaching the morning report, and the upstream fetch before it, follow his go on 2026-12-10 for turning the standing rules into scripts ("Yep ok go").
 Details: [Reviewed line](docs/configuration.md#reviewed-line-configreviewed-line) and [`fm-reviewed-line.sh`](bin/fm-reviewed-line.sh).
 
 Upstream: none.

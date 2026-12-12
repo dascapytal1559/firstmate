@@ -8,7 +8,9 @@
 # these functions, and bin/fm-hold-count.sh prints the same facts for
 # bin/fm-wake-drain.sh's WAITING FOR CAPTAIN section and the parked and put-off
 # marks on OPEN DECISIONS, so firstmate reads out what waits on the captain by
-# the rule the cards show it by.
+# the rule the cards show it by. bin/fm-watch.sh's opt-in open-decision
+# reminder reads the same holds (fm_hold_reminder_quiet), so it never reminds
+# about a call the captain set aside.
 #
 # Backlog holds. The input of fm_hold_counts is bin/fm-fleet-snapshot.sh's JSON
 # (its --contribution-input form is enough), whose hold_bucket is the
@@ -25,7 +27,8 @@
 #   parked   the captain set it aside in the parked pile (a parked hold,
 #            bin/fm-parked-pile.sh). A park has no date and never comes back
 #            by itself, so a date written around that script is ignored.
-#   future   a future hold: firstmate planned the work for later. Also counted
+#   future   a future hold: firstmate planned the work for later, to its
+#            hold-until date when it has one. Also counted
 #            as bedtime when its reason starts "At bedtime", and as t3-restart
 #            when its reason starts "After the T3 restart": a step only a newly
 #            installed T3 build can take, which bin/fm-t3-restart.sh recover
@@ -123,6 +126,29 @@ fm_hold_put_off() {  # <task> [<key>]
 # call only, not the task's other business.
 fm_hold_set_aside() {  # <task>
   awk -F '\t' -v task="$1" '$2 == task && $3 == task && ($1 == "parked" || $1 == "put-off") { found = 1; exit } END { exit !found }'
+}
+
+# fm_hold_reminder_quiet <task> <key> [<today>]: read fm_hold_counts lines on
+# stdin; exit 0 when the open decision <key> of <task> is not one to remind about, because
+# the captain set it aside or already holds it: a call that follows it (by
+# fm_hold_counted's key rule) is parked, put off to a date that has not come,
+# planned for later (a future hold with no date, with one after <today>, or
+# bound to bedtime or the next T3 restart, whatever its date), waiting behind
+# unfinished work, or a due captain call with no date, which is in his hands.
+# Exit 1 when no such call counts, including when the only one is a call he put
+# off, or firstmate planned, to a date that has come: that call is due now, so
+# it is reminded about again. <today> is the local date as YYYY-MM-DD, by
+# default the clock's. bin/fm-watch.sh's open-decision reminder asks this.
+fm_hold_reminder_quiet() {  # <task> <key> [<today>]
+  local today=${3:-}
+  [ -n "$today" ] || today=$(date +%Y-%m-%d)
+  awk -F '\t' -v task="$1" -v key="$2" -v today="$today" '
+    $2 == task && ($3 == task || $8 == "-" || $8 == key) {
+      if ($1 == "parked" || $1 == "put-off" || $1 == "behind" || $1 == "bedtime" || $1 == "t3-restart") { found = 1; exit }
+      if ($1 == "future" && ($5 == "-" || $5 > today)) { found = 1; exit }
+      if ($1 == "captain" && $5 == "-") { found = 1; exit }
+    }
+    END { exit !found }'
 }
 
 # fm_hold_scheduled <task> [<today>]: read fm_hold_counts lines on stdin; exit 0

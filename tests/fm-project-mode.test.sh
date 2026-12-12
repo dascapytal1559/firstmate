@@ -199,4 +199,35 @@ assert_equals "local-only on" "$(FM_HOME="$GL_HOME" "$PROJECT_MODE" gone 2>/dev/
 assert_equals "" "$(FM_HOME="$GL_HOME" "$PROJECT_MODE" --branch-prefix app 2>/dev/null)" "an empty branch= after a go-live token survives"
 pass "fm-project-mode: go-live names a command or a runbook, refuses a broken path, and leaves the posture alone"
 
+# copy=<path>: the captain's own copy of a project, declared and never
+# inferred. It follows the go-live path rules, names a directory, and never
+# changes how the project ships.
+mkdir -p "$TMP_ROOT/user/Projects/site" "$GL_HOME/copies/pages"
+cat > "$GL_HOME/data/projects.md" <<'EOF2'
+- site [local-only +yolo copy=~/Projects/site go-live=projects/site/deploy/send.sh] - a copy beside the user's home (added 2026-01-01)
+- pages [copy=copies/pages no-mistakes] - a copy inside the home, token first (added 2026-01-01)
+- plain [local-only] - no copy (added 2026-01-01)
+- blank [local-only copy=] - an empty value (added 2026-01-01)
+- gone [local-only +yolo copy=~/Projects/missing] - a path that names nothing (added 2026-01-01)
+- file [local-only copy=projects/site/deploy/send.sh] - a path that names a file (added 2026-01-01)
+EOF2
+run_copy() {
+  HOME="$TMP_ROOT/user" FM_HOME="$GL_HOME" "$PROJECT_MODE" --copy "$1" 2>/dev/null
+}
+assert_equals "$TMP_ROOT/user/Projects/site" "$(run_copy site)" "a ~/ copy resolves against the user's home"
+assert_equals "$GL_HOME/copies/pages" "$(run_copy pages)" "a relative copy resolves against the home, wherever the token sits"
+assert_equals "none" "$(run_copy plain)" "a project with no copy token has no copy"
+assert_equals "none" "$(run_copy unregistered)" "an unregistered project has no copy"
+for n in blank gone file; do
+  out=$(run_copy "$n"); rc=$?
+  expect_code 3 "$rc" "a malformed copy is refused: $n"
+  assert_equals "" "$out" "a refused copy prints nothing on stdout: $n"
+done
+err=$(HOME="$TMP_ROOT/user" FM_HOME="$GL_HOME" "$PROJECT_MODE" --copy gone 2>&1 >/dev/null)
+assert_contains "$err" "names no directory" "the refusal says the declared directory is missing"
+assert_equals "command $GL_HOME/projects/site/deploy/send.sh" "$(run_go_live site)" "a copy token leaves the go-live alone"
+assert_equals "local-only on" "$(FM_HOME="$GL_HOME" "$PROJECT_MODE" gone 2>/dev/null)" "a broken copy never changes how the project ships"
+assert_equals "no-mistakes off" "$(FM_HOME="$GL_HOME" "$PROJECT_MODE" pages 2>/dev/null)" "a copy token first leaves the mode to the next token"
+pass "fm-project-mode: copy names the captain's own copy, refuses a broken path, and leaves the posture alone"
+
 echo "# fm-project-mode.test.sh: all assertions passed"

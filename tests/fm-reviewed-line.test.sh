@@ -42,7 +42,7 @@ make_case() {  # <name> [--same]
   git init -q --bare "$GATE"
   git -C "$LAND" remote add no-mistakes "$GATE"
   git -C "$COPY" branch nightly-reviewed main
-  printf 'proj landing=%s copy=%s main=main marker=nightly-reviewed cloud=origin/main guard=none\n' "$LAND" "$COPY" \
+  printf 'proj landing=%s copy=%s main=main marker=nightly-reviewed cloud=origin/main upstream=none guard=none\n' "$LAND" "$COPY" \
     > "$HOME_DIR/config/reviewed-line"
   sqlite3 "$NM/state.sqlite" <<'SQL'
 CREATE TABLE runs (id TEXT PRIMARY KEY, repo_id TEXT NOT NULL, branch TEXT NOT NULL, head_sha TEXT NOT NULL,
@@ -493,6 +493,17 @@ test_the_guard_is_required_and_runs() {
   pass 'a project that requires the privacy guard moves nothing without it, and its push runs through it'
 }
 
+morning() { printf '%s/data/morning/%s.md\n' "$HOME_DIR" "$(date +%F)"; }
+
+# Install a pre-push hook in the captain's copy that runs <script body>.
+copy_hook() {  # <script body>
+  local hooks
+  hooks=$(git -C "$COPY" rev-parse --path-format=absolute --git-common-dir)/hooks
+  mkdir -p "$hooks"
+  printf '#!/bin/sh\n%s\n' "$1" > "$hooks/pre-push"
+  chmod +x "$hooks/pre-push"
+}
+
 test_a_failed_push_is_visible_and_retried() {
   local f out rc=0 extra
   make_case push-fail
@@ -503,19 +514,132 @@ test_a_failed_push_is_visible_and_retried() {
   out=$(rl land "$TASK" 2>&1) || rc=$?
   [ "$rc" -eq 4 ] || fail "a rejected push exited $rc, not 4: $out"
   [ "$(marker)" = "$f" ] || fail 'the line did not move before its push'
-  assert_grep 'push=failed' "$HOME_DIR/data/reviewed-line.log"
+  assert_contains "$out" 'did not go through (rejected): origin refused it' 'the landing did not say the cloud refused the push'
+  assert_grep 'push=rejected' "$HOME_DIR/data/reviewed-line.log"
+  assert_grep 'why=origin refused it: [rejected]' "$HOME_DIR/data/reviewed-line.log"
+  assert_grep '- **proj not published:**' "$(morning)"
   git -C "$COPY" fetch -q origin
   out=$(rl status proj)
   assert_contains "$out" 'NOT PUBLISHED: reviewed is 1 commit(s) ahead of origin/main' 'status hid the missed push'
   assert_contains "$out" 'holds 1 commit(s) not on the reviewed line' 'status hid the cloud'"'"'s stray commit'
+  assert_contains "$out" 'was refused: origin refused it' 'status did not say why the push did not go through'
   git -C "$CLOUD" update-ref refs/heads/main "$BASE"
   git -C "$COPY" fetch -q --prune origin '+refs/heads/main:refs/remotes/origin/main'
   out=$(rl push proj 2>&1) || fail "the retry failed: $out"
   [ "$(cloud)" = "$f" ] || fail 'the retry did not publish the line'
   [ "$(grep -c 'event=push' "$HOME_DIR/data/reviewed-line.log")" = 1 ] || fail 'the retry wrote no record line'
+  assert_grep '- **proj published after all:**' "$(morning)"
   out=$(rl push proj 2>&1) || fail "a second retry failed: $out"
   assert_contains "$out" 'nothing to publish' 'a published line was pushed again'
-  pass 'a failed push leaves the line moved, exits 4 and shows as not published until push retries it'
+  pass 'a refused push leaves the line moved, exits 4 with the reason, and shows in status and the morning report until push retries it'
+}
+
+test_a_guard_stop_is_recorded_shown_and_reported() {
+  local f out rc=0
+  make_case guard-stop
+  sed -i.bak 's/guard=none/guard=required/' "$HOME_DIR/config/reviewed-line"
+  copy_hook 'echo "privacy guard: 1 finding stopped (rule private-term, finding f1)" >&2; exit 1'
+  f=$(work a.txt 'reviewed')
+  nm_run completed "$BASE" "$f" "$f" "$f|a.txt"
+  out=$(rl land "$TASK" 2>&1) || rc=$?
+  [ "$rc" -eq 4 ] || fail "a guard-stopped push exited $rc, not 4: $out"
+  [ "$(marker)" = "$f" ] || fail 'the line did not move before its push'
+  [ "$(cloud)" = "$BASE" ] || fail 'a stopped push reached the cloud'
+  assert_contains "$out" 'did not go through (stopped)' 'the landing did not say the guard stopped the push'
+  assert_grep 'push=stopped' "$HOME_DIR/data/reviewed-line.log"
+  assert_grep "why=the copy's pre-push hook (its privacy guard) said: privacy guard: 1 finding stopped (rule private-term, finding f1)" "$HOME_DIR/data/reviewed-line.log"
+  out=$(rl status proj)
+  assert_contains "$out" 'NOT PUBLISHED: reviewed is 1 commit(s) ahead of origin/main' 'status hid the stopped push'
+  assert_contains "$out" 'was stopped before anything was sent: the copy'"'"'s pre-push hook (its privacy guard) said: privacy guard: 1 finding stopped' 'status did not say the guard stopped it'
+  assert_grep '## Pushes after review' "$(morning)"
+  assert_grep '- **proj not published:** the reviewed line is 1 commit(s) ahead of origin/main' "$(morning)"
+  assert_grep 'privacy guard: 1 finding stopped' "$(morning)"
+  rc=0; out=$(rl report 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "the report failed: $out"
+  [ "$(grep -c 'proj not published' "$(morning)")" = 1 ] || fail 'the report wrote a second morning line for the same stop'
+  copy_hook 'exit 0'
+  out=$(rl push proj 2>&1) || fail "the retry after the stop was settled failed: $out"
+  [ "$(cloud)" = "$f" ] || fail 'the retry did not publish the line'
+  assert_grep '- **proj published after all:**' "$(morning)"
+  pass 'a push the privacy guard stops is recorded with its words, shown by status and put in the morning report at once, once a day'
+}
+
+# The known case (5 and 9 Dec): after an upstream merge the guard stops on
+# upstream authors' commits until the copy's upstream remote-tracking branch
+# holds them. This hook stands in for that rule of the guard.
+test_an_upstream_merge_pushes_once_upstream_is_fetched() {
+  local up u f out rc=0
+  make_case upstream
+  sed -i.bak 's/guard=none/guard=required/' "$HOME_DIR/config/reviewed-line"
+  up="$CASE/upstream.git"
+  git clone -q --bare "$CLOUD" "$up"
+  git clone -q "$up" "$CASE/up-work"
+  printf 'upstream work\n' > "$CASE/up-work/u.txt"
+  git -C "$CASE/up-work" add u.txt
+  GIT_AUTHOR_EMAIL=someone@upstream.invalid git -C "$CASE/up-work" commit -qm 'upstream change'
+  git -C "$CASE/up-work" push -q origin HEAD:main
+  u=$(git -C "$up" rev-parse main)
+  git -C "$COPY" remote add upstream "$up"
+  # shellcheck disable=SC2016 # the hook's own shell expands these
+  copy_hook 'while read -r _ local _ remote; do
+  for c in $(git rev-list "$local" --not --remotes=origin --remotes=upstream); do
+    [ "$(git log -1 --format=%ae "$c")" = fmtest@example.invalid ] && continue
+    echo "privacy guard: commit $c has an author address that is not a noreply address" >&2; exit 1
+  done
+done
+exit 0'
+  git -C "$WT" fetch -q "$up" main
+  git -C "$WT" merge -q --no-edit FETCH_HEAD
+  f=$(git -C "$WT" rev-parse HEAD)
+  nm_run completed "$BASE" "$f" "$f" "$f|u.txt"
+  out=$(rl land "$TASK" 2>&1) || rc=$?
+  [ "$rc" -eq 4 ] || fail "with no upstream configured the stand-in guard should have stopped the push, exit $rc: $out"
+  assert_contains "$out" 'did not go through (stopped)' 'the stop on upstream authors was not named'
+  sed -i.bak 's/upstream=none/upstream=upstream\/main/' "$HOME_DIR/config/reviewed-line"
+  out=$(rl push proj 2>&1) || fail "the push with upstream fetched first was stopped: $out"
+  [ "$(cloud)" = "$f" ] || fail 'the line was not published'
+  [ "$(git -C "$COPY" rev-parse refs/remotes/upstream/main)" = "$u" ] || fail 'the push did not fetch upstream first'
+  git -C "$COPY" remote remove upstream
+  rl status proj >/dev/null 2>&1 && fail 'a project naming an upstream its copy lacks was accepted'
+  pass 'a project naming its upstream fetches it before every push, so the guard passes over upstream authors'"'"' commits'
+}
+
+# The 2-4 Dec nights: the line was moved by hand and its push never ran. No
+# review covers such a commit, so push refuses it ("Nothing reaches the cloud
+# unreviewed"); setting the line back to its recorded commit settles it.
+test_a_line_moved_by_hand_is_caught_in_the_morning() {
+  local f out rc=0
+  make_case by-hand
+  f=$(work a.txt 'reviewed')
+  git -C "$COPY" fetch -q "$WT" HEAD
+  git -C "$COPY" update-ref refs/heads/nightly-reviewed "$f"
+  out=$(rl status proj)
+  assert_contains "$out" "NOT PUBLISHED: reviewed is 1 commit(s) ahead of origin/main; no landing or push of $(short_sha "$f") is recorded" 'status did not show the unrecorded move'
+  [ ! -e "$(morning)" ] || fail 'status wrote to the morning report'
+  out=$(rl push proj 2>&1) || rc=$?
+  expect_code 1 "$rc" 'a push of a line nothing recorded'
+  assert_contains "$out" "no landing or push of $(short_sha "$f") is recorded, so the line was moved outside this script and no review covers it; nothing pushed. Settle how it moved; nothing records nightly-reviewed at all" 'the refusal did not say why'
+  [ "$(cloud)" = "$BASE" ] || fail 'a line moved by hand was pushed'
+  assert_absent "$HOME_DIR/data/reviewed-line.log" 'a refused push wrote a record line'
+  git -C "$COPY" branch -D -q nightly-reviewed
+  rl init proj >/dev/null 2>&1 || fail 'init failed'
+  git -C "$COPY" update-ref refs/heads/nightly-reviewed "$f"
+  out=$(rl report 2>&1) || fail "the report failed: $out"
+  assert_contains "$out" 'proj: NOT PUBLISHED' 'the report did not print the unpublished line'
+  assert_grep "- **proj not published:** the reviewed line is 1 commit(s) ahead of origin/main; no landing or push of $(short_sha "$f") is recorded, so the line was moved outside this script and never pushed. Push refuses it. Settle how it moved and set nightly-reviewed back to its last recorded commit $(short_sha "$BASE")." "$(morning)" 'the morning line did not name the recorded commit to go back to'
+  assert_no_grep 'bin/fm-reviewed-line.sh push proj' "$(morning)" 'the morning line advised pushing a line moved by hand'
+  rc=0
+  out=$(rl push proj 2>&1) || rc=$?
+  expect_code 1 "$rc" 'a push of a line moved by hand past its init'
+  [ "$(cloud)" = "$BASE" ] || fail 'a line moved by hand past its init was pushed'
+  assert_no_grep 'event=push' "$HOME_DIR/data/reviewed-line.log" 'a refused push wrote a record line'
+  git -C "$COPY" update-ref refs/heads/nightly-reviewed "$BASE"
+  out=$(rl report 2>&1) || fail "the report failed: $out"
+  [ -z "$out" ] || fail "the report printed a published line: $out"
+  [ "$(grep -c 'published after all' "$(morning)")" = 1 ] || fail 'the morning report did not say the line was published after all, once'
+  rm -f "$HOME_DIR/config/reviewed-line"
+  out=$(rl report 2>&1) || fail "the report failed with no projects configured: $out"
+  pass 'a line moved outside the script is named by status and the morning report, and push refuses it until it is back at a recorded commit'
 }
 
 test_init_and_status_without_a_line() {
@@ -527,7 +651,12 @@ test_init_and_status_without_a_line() {
   out=$(rl init proj 2>&1) || fail "init failed: $out"
   [ "$(marker)" = "$(cloud)" ] || fail 'init did not start the line at the cloud'
   rl init proj >/dev/null 2>&1 && fail 'init moved an existing line'
-  pass 'init creates a missing line at the cloud and never moves an existing one'
+  git -C "$COPY" branch -D -q nightly-reviewed
+  git -C "$COPY" commit -q --allow-empty -m 'ahead of the cloud'
+  rl init proj --at "$(git -C "$COPY" rev-parse HEAD)" >/dev/null 2>&1 || fail 'init --at failed'
+  out=$(rl status proj)
+  assert_contains "$out" 'NOT PUBLISHED: reviewed is 1 commit(s) ahead of origin/main; init set the line there and nothing has pushed it since' 'status misnamed a line init set ahead of the cloud'
+  pass 'init creates a missing line at the cloud and never moves an existing one; a line it sets ahead of the cloud shows as never pushed'
 }
 
 away_land() { FM_SUPERVISION_ACTOR=branch rl land "$TASK" "$@"; }
@@ -696,8 +825,10 @@ test_help_and_bad_requests() {
   rc=0; rl land >/dev/null 2>&1 || rc=$?
   expect_code 2 "$rc" 'land with no task'
   make_case bad
-  printf 'proj landing=relative copy=%s main=main marker=nightly-reviewed cloud=none guard=none\n' "$COPY" > "$HOME_DIR/config/reviewed-line"
+  printf 'proj landing=relative copy=%s main=main marker=nightly-reviewed cloud=none upstream=none guard=none\n' "$COPY" > "$HOME_DIR/config/reviewed-line"
   rl status proj >/dev/null 2>&1 && fail 'a relative landing path was accepted'
+  printf 'proj landing=%s copy=%s main=main marker=nightly-reviewed cloud=none guard=none\n' "$LAND" "$COPY" > "$HOME_DIR/config/reviewed-line"
+  rl status proj >/dev/null 2>&1 && fail 'a project with no upstream setting was accepted'
   pass 'help prints the usage, and bad requests and configuration are refused'
 }
 
@@ -715,6 +846,9 @@ fm_test_run test_a_clean_review_lands_and_publishes \
   test_a_run_with_no_approved_commit_and_a_pull_request_reads_its_own_columns \
   test_the_guard_is_required_and_runs \
   test_a_failed_push_is_visible_and_retried \
+  test_a_guard_stop_is_recorded_shown_and_reported \
+  test_an_upstream_merge_pushes_once_upstream_is_fetched \
+  test_a_line_moved_by_hand_is_caught_in_the_morning \
   test_init_and_status_without_a_line \
   test_the_supervisor_lands_a_finished_review_only_while_away \
   test_lines_after_the_done_report_hold_only_when_they_ask \

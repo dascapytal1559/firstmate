@@ -118,7 +118,8 @@
 #                          tool process.
 #                          At escalation time a T3 Code thread whose shared
 #                          classification still reads running resets the timer
-#                          while its latest turn boundary is under
+#                          while its latest progress - turn boundary or the
+#                          agent's own activity in the turn - is under
 #                          BUSY_TURN_MAX_SECS old (wedge_defer_t3code_running).
 #   stale: <window> (unread firstmate instruction: ...)
 #   stale: <window> (steering-inbox ladder bookkeeping unwritable: ...)
@@ -326,6 +327,10 @@ WATCH_HOME_EXISTED=0
 # and wake emission (secondmate_liveness_tick below).
 # shellcheck source=/dev/null # Analyzed separately as a canonical lint root.
 . "$SCRIPT_DIR/fm-secondmate-liveness-lib.sh"
+# The one rule of what waits on the captain now, which the open-decision
+# reminder reads (open_decision_reminder_tick below); functions only.
+# shellcheck source=bin/fm-hold-count-lib.sh
+. "$SCRIPT_DIR/fm-hold-count-lib.sh"
 
 WATCH_LOCK="$STATE/.watch.lock"
 WATCH_PATH="$SCRIPT_DIR/fm-watch.sh"
@@ -2534,21 +2539,25 @@ wedge_timer_check() {  # <window> <since-file> <triage-label> <escalation-count-
 # quiet transcript is reported. Only the adapter's `running` word defers,
 # covering V2's running turn and waiting post-turn drain. Starting, settled,
 # failed, missing, and unreadable threads keep the unchanged escalation.
-# The deferral is itself bounded by BUSY_TURN_MAX_SECS, measured from the latest
-# run boundary T3 records: a turn or post-turn drain that has lasted that long
-# without a newer boundary escalates like any
-# busy pane past the bound, and a missing turn timestamp never defers.
+# The deferral is itself bounded by BUSY_TURN_MAX_SECS, measured from the
+# thread's latest progress: its latest run boundary, or the agent's own latest
+# item in the running turn (a reasoning step, a tool call, a message), so a
+# long turn that keeps working is never reported as a wedge however long it
+# runs, while a turn with no agent activity for that long - one tool call hung
+# past the bound - escalates like any busy pane past the bound. A prompt queued
+# into the thread is not the agent's progress, and missing timestamps never
+# defer.
 # Returns 0 when it has handled the window, 1 to escalate on the unchanged path.
 wedge_defer_t3code_running() {  # <window> <since-file> <triage-label> <idle-age>
-  local win=$1 since_file=$2 label=$3 age=$4 turn_age
+  local win=$1 since_file=$2 label=$3 age=$4 progress_age
   [ "$(window_backend "$win")" = t3code ] || return 1
   fm_backend_source t3code || return 1
   [ "$(fm_backend_t3code_probe "$win")" = running ] || return 1
-  turn_age=$(fm_backend_t3code_turn_age "$win") || return 1
-  [ "$turn_age" -lt "$BUSY_TURN_MAX_SECS" ] || return 1
+  progress_age=$(fm_backend_t3code_progress_age "$win") || return 1
+  [ "$progress_age" -lt "$BUSY_TURN_MAX_SECS" ] || return 1
   clear_write_tracking "$(window_key "$win")"
   date +%s > "$since_file"
-  triage_log "absorbed $label (T3 session still running, turn ${turn_age}s, idle ${age}s), timer reset: $win"
+  triage_log "absorbed $label (T3 session still running, last progress ${progress_age}s ago, idle ${age}s), timer reset: $win"
   return 0
 }
 
@@ -3053,8 +3062,6 @@ pause_state_class() {  # <window> <task>
 # before this bound and admits only status-declared waits: a backlog-only hold
 # whose mate still says `working:` or `done:` does not reach this read. Reaching
 # it would put backlog reads into windows deliberately skipped on ordinary polls.
-# The opt-in open-decision reminder tick also reads it for overdue keys whose
-# per-key backoff has elapsed, independently of pane classification.
 STALE_WAIT_DECLARATION=
 
 CAPTAIN_CALL_IDENTITY=
@@ -3102,7 +3109,16 @@ open_decision_hold_deferred() {  # <until-column> <now-epoch>
 # view keeps that time across an unchanged republish of a still-open key, so
 # the republish keeps its backoff, while a resolution and reopen or a changed
 # verb or note starts a new episode. Resolution removes a row on the next poll;
-# pauses and captain calls suppress reminders without resetting it.
+# pauses and quiet backlog holds suppress reminders without resetting it.
+# Whether a hold quiets a key is bin/fm-hold-count-lib.sh's
+# fm_hold_reminder_quiet, over the same holds the wake drain's WAITING FOR
+# CAPTAIN reads (bin/fm-hold-count.sh --holds): a parked call, one put off to a
+# date that has not come, one planned for later or behind unfinished work, and
+# an undated call in the captain's hands stay quiet, while a call put off or
+# planned to a date that has come reminds again. The holds are read once per tick, only when
+# a key is otherwise due, bounded by OPEN_DECISION_HOLD_READ_TIMEOUT_SECS; a
+# read that fails or times out quiets nothing, so a wait this watcher cannot
+# prove is not a wait.
 # A `captain-hold-` key is a child home's captain hold relayed on its parent
 # channel (bin/fm-captain-hold.sh), already in the captain's hands, so it is
 # exempt by that key prefix alone. Its optional structured [until=YYYY-MM-DD]
@@ -3114,12 +3130,15 @@ open_decision_hold_deferred() {  # <until-column> <now-epoch>
 # Both settings must be canonical positive integers of at most nine digits,
 # and the cap must be at least the threshold. Invalid enabled settings fail
 # the tick rather than creating an unbounded reminder loop.
+OPEN_DECISION_HOLD_READ_TIMEOUT_SECS=${OPEN_DECISION_HOLD_READ_TIMEOUT_SECS:-20}
+
 open_decision_reminder_tick() {  # [now-epoch], for deterministic clock callers
   local now=${1:-} threshold=${FM_OPEN_DECISION_OVERDUE_SECS:-1800}
   local cap=${FM_OPEN_DECISION_BACKOFF_MAX_SECS:-14400} value
   local f task open key verb opened until exclude ledger rows='' old=''
   local old_task old_key old_opened old_last old_delay last delay
   local due_task='' due_key='' due_opened='' due_delay='' tmp reason
+  local holds='' holds_read=false
   OPEN_DECISION_REMINDER=
   [ -e "$CONFIG/open-decision-reminders" ] || return 0
   for value in "$threshold" "$cap"; do
@@ -3162,7 +3181,12 @@ EOF
         captain-hold-*) open_decision_hold_deferred "$until" "$now" && continue ;;
       esac
       status_is_paused_or_captain_held "$(status_declared_wait_line "$f")" && continue
-      task_captain_call_open "$task" && continue
+      if [ "$holds_read" = false ]; then
+        holds_read=true
+        holds=$(fm_run_timed "$OPEN_DECISION_HOLD_READ_TIMEOUT_SECS" env FM_HOME="$FM_HOME" \
+          "$SCRIPT_DIR/fm-hold-count.sh" --holds 2>/dev/null </dev/null) || holds=
+      fi
+      printf '%s\n' "$holds" | fm_hold_reminder_quiet "$task" "$key" && continue
       if [ -z "$due_opened" ] || [ "$opened" -lt "$due_opened" ]; then
         due_task=$task; due_key=$key; due_opened=$opened; due_delay=$delay
         if [ "$last" -ne 0 ]; then

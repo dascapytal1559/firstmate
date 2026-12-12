@@ -3613,3 +3613,307 @@ The choices made:
 - T3 Code's own usage page is unchanged and keeps showing the real figures.
 
 The evidence: the carve-out suite covers adding, changing, ending and listing entries, both stop points, and the startup line; the sizing suite covers both treatments, each guard, an unmeasured carved-out account, an explicit choice, and an entry ending at its stop point; the quota, dispatch and account quota suites check that the inflated figure is marked, and that a carve-out raises only its own account's figure, never another provider's.
+
+## 130. Each rule says how it is held, and a rule goes in with one command (10 December 2026)
+
+![Before: writing a rule took six hand steps (edit the text, copy the old version aside, add the registry row, write the history entry, give the confidence level, run the check), and a missed step was found only by the turn-end check. Now: firstmate writes a card holding his words, each recorded miss, the level and the rung, and one command writes every record, carries a renamed label through the corrections ledger and runs the check. Below, a bar of how the 333 instruction lines are held: built in 16, refused 3, caught 8, delivered 26, remembered 280, of which 73 are judgment, 47 are reference facts and 160 are planned to move up](media/rule-intake-command.svg)
+
+A plan written on 9 December counted the instruction lines in a firstmate home: 333 of them, and 280 are held only by the reader remembering them.
+It proposed a five-rung ladder, strongest first: built in (a tool does the step), refused (a guard blocks the wrong step), caught (a check flags the miss after), delivered (the text is put in front of the agent when it applies) and remembered (prose only).
+His words, after the idea that account entries should be fields a tool reads:
+
+> Yeah, this is likely a good idea. This reminds me of potatoes treat that we should try to turn as many run books. into scripts as possible. I'm interested in giving back. Which is part of a tweet, giving that a go at identifying the tiers of... quality targets in our rule set. This is likely a large sale effort. But we have the tokens, so let's do it.
+>
+> (9 December 2026, dictated; the tweet is poteto's ladder for removing a correction for good)
+
+Shown the plan's three calls, the answer was "Yep ok go" (10 December 2026): adopt the ladder, move his words into the tool once a tool holds a rule, and start all six first-wave changes at once.
+This is the one the others depend on: the rule registry gains the ladder, and writing a rule becomes one command.
+
+What changed in the rule registry, which lives in each home's private data:
+
+- Every row names its rung and what holds it: the script, guard or check for the four strong rungs, and for a remembered rule either nothing yet, `judgment: ...` for a call only a reader can make, or `reference: ...` for a fact looked up when needed.
+- A path a row names as its holder must exist.
+- The 34 guards and checks that live only in code, with no rule line naming them, now have rows of their own under a `code:` key, so a guard that is deleted shows up as a gone row.
+
+What changed in writing a rule:
+
+- `rule_intake.py status` lists each rule text that changed since the last passing check, with a blank card for it. Firstmate fills in the judgment: his words, each recorded miss with its date, the confidence level and the rung.
+- `rule_intake.py apply` writes every record from the cards: the registry row, the archived before-version, the history entry and the level. It refuses a card that is short of what its level needs, such as a level 3 rule with fewer than two dated misses. Running the same cards twice writes nothing twice.
+- A renamed rule carries its label through the corrections ledger and the files that count by it, so old misses keep counting against the rule.
+- The turn-end check refuses a new or changed rule with no rung.
+- A second recorded miss on a remembered rule that is not marked judgment opens a "move it up" item in the backlog, once per rule, so a rule that keeps being missed is put forward for a stronger rung instead of being reworded again.
+
+The choices made:
+
+- The before-version comes from a copy of every rule file kept at the last passing check, so firstmate edits rule text with its normal tools and the command still knows what the text said before. The old steps asked firstmate to copy the file aside by hand before editing.
+- The move-up item opens only on a miss recorded after the change, so the misses already in the ledger did not open a batch of items on the first day.
+- A guard gets a row of its own only when no rule row already names it as its holder.
+- The rule that only one model may judge rule changes stays remembered: the command starts no agents, so nothing in it can hold that rule.
+
+The evidence: each new check and the command were proved by replaying a recorded miss.
+Replaying a 9 December reword through a card produced the same archive and an equivalent history entry to the ones written by hand.
+A hand-written registry row like the one refused on 7 December is now refused for its missing rung, and the command writes the row instead.
+Carrying four orphaned labels to their rules' current names cut the misses counted against no rule from 20 to 8.
+Replaying the ledger week of 15 November opened five move-up items and left the one marked judgment alone.
+The intake check's suite (28 tests) and the new intake command's suite (21 tests) pass.
+
+## 131. A date that passes wakes Firstmate (10 December 2026)
+
+![Before: the weekly rule review's date passed on 30 November and nothing woke anyone for ten days. After, replaying the 30 November backlog on 1 December: the overdue check wakes Firstmate once naming nine items past their date, starts the review's mechanical half, and its summary says which reviews to start next](media/overdue-check-replay.svg)
+
+The weekly fact check and rule review last ran on 22 November.
+Its backlog item's date passed on 30 November, and nothing brought it up, so the home's own record of how its rules hold up went dark.
+His words, on the plan to turn as many runbooks as possible into scripts:
+
+> This is likely a large sale effort. But we have the tokens, so let's do it.
+>
+> (9 December 2026)
+
+What was built:
+
+- A standing check, `bin/fm-backlog-due-check.sh`, that the watcher runs with its other checks. When a queued item's date has passed and nobody has started it, it wakes Firstmate once for that item and date.
+  It covers every dated item, not only the weekly review, and leaves out the captain's own calls, which his waiting list already shows when their date comes, and his parked pile.
+- A home can name a command to start when a given item falls due. This home starts the weekly review's mechanical half: the registry check, the tool-call counts, his messages since the last reviewed week cut into chunks to read, and the counts that need no reading.
+  Reading those results and proposing changes stays with the reviewing agents.
+
+The choices made:
+
+- A standing check, not a timer: this home once replaced a one-shot timer with a standing check for the same kind of miss.
+- The date is the backlog's own `hold-until` field, never words in a title, and an item still waiting on unfinished work wakes Firstmate only once that work is done.
+- After a lapse, the collection runs from the last reviewed week to today, so one run catches up every missed week.
+
+The evidence: replaying the backlog as it stood on 30 November with 1 December as the day, the check named the lapsed review and eight other items already past their date, started the collection, and stayed silent on the second run.
+The check's suite covers which rows count, waking once per date and again after a new date, the started command, a backlog it cannot read, and arming.
+
+## 132. A push that does not go through reaches the morning report (10 December 2026)
+
+![Before, a stopped push left only push=failed in the record; now the record keeps the guard's or git's own words, the morning report gets a line under "Pushes after review" at once, and the 05:30 checks raise any line still ahead of GitHub every morning](media/push-stop-morning-report.svg)
+
+The ask, answering the idea of turning standing rules into tools:
+
+> This reminds me of potatoes treat that we should try to turn as many run books. into scripts as possible.
+>
+> — 9 December 2026
+
+And the go for the first wave, which includes this piece:
+
+> Yep ok go
+>
+> — 10 December 2026
+
+On 2, 3 and 4 December the T3 Code reviews were landed and the reviewed line moved, but the push to GitHub never ran: the push was a sentence in the nightly routine.
+The landing script added on 5 December already pushes as part of the landing.
+What was left was the push that does not go through: on 9 December two landings' pushes were stopped and retried by hand, and on 10 December at 02:41 the T3 Code push was stopped by the privacy guard, and the record said only `push=failed`.
+
+What was built, in `bin/fm-reviewed-line.sh`:
+
+- Each push's outcome is one word: pushed, stopped (the copy's pre-push hook, the privacy guard, refused before anything was sent), rejected (GitHub refused it), or failed (anything else). Git's machine-readable push output tells these apart.
+- The record keeps the guard's or git's own words for why, and `status` shows them on a line that is not published.
+- The morning report gets a line at once, and a second line if a later push publishes it the same day.
+- A new `report` step in the 05:30 nightly checks raises every line still not published, so a line moved without its push is named the next morning.
+- A fork's upstream branch is fetched before every push, so the guard passes over upstream's own commits after an upstream merge instead of stopping on their authors' addresses, the known stop from 5 and 9 December.
+
+The choices made:
+
+- The upstream branch is a new required setting (`upstream=<remote>/<branch>` or `none`), named for each project rather than guessed from the copy's remotes.
+- The nightly check writes only when something is wrong, like the other nightly checks.
+
+The evidence: the reviewed-line suite stops a push with a stand-in guard and finds the reason in the record, in `status` and once in the morning report; stops a push on upstream authors until the upstream branch is fetched; and raises a line moved by hand.
+A replay of the 4 December state of the T3 Code line, in a throwaway copy, names the line as moved and never pushed and puts it in the morning report.
+`push` refuses such a line, since no review covers a commit the script did not record, and the suite checks that too.
+
+## 133. Every account order is a field the picker reads (10 December 2026)
+
+![Who picks the account, before and after: a worker's start was already the picker's; a headless trial, a worker stopped by a limit, and a shareable page were each the reader's own pick from the Accounts text, and now each asks the picker](media/account-orders-as-fields.svg)
+
+His words, answering the idea that account entries should be fields a tool reads rather than free text to remember:
+
+> Yeah, this is likely a good idea. This reminds me of potatoes treat [poteto's tweet] that we should try to turn as many run books. into scripts as possible.
+>
+> (9 December 2026)
+
+And to the plan that followed, with its five-rung ladder from "built in" down to "remembered": "Yep ok go" (10 December 2026).
+
+Entries 127 and 128 put the reset carve-outs into the account picker.
+Three account orders were still applied by whoever read the Accounts text: where a headless trial runs, where a worker stopped by a usage limit moves, and which account publishes a shareable page.
+On 9 December a new session put two headless trials on account three, against his words of 08:07 that the session before had obeyed.
+
+What was built:
+
+- `bin/fm-size.sh headless` prints the launcher of the account a worker would start on now, reset carve-outs first, so a headless trial or evaluator goes where the account order says. It is starting now, so where a worker would wait it takes the highest-ranked account whose week is not out.
+- `bin/fm-usage-limit.sh move <task>` with no account named takes it from the same order, never moving back onto the account that stopped. When that account's reset carve-out allows a reset, nothing moves and it says to apply the reset instead; when no other account has room, it names the soonest reset for firstmate to escalate.
+- A kind of job only one account can do is a named purpose in the sizing settings, with his words beside it. `bin/fm-spawn.sh --for shareable-page` starts the page publisher there, fit or not, and the spawn's reason quotes him.
+
+The choices made:
+
+- A purpose's start ignores both the fit check and the carve-outs: the order is about which login can share the page, which no amount of room elsewhere changes.
+- A stopped worker's move is sized like a new start of its kind, model and effort, so it lands where a fresh start would. It is never queued, because a stopped worker is not a start to retry later.
+- The existing `pipeline_launcher` key names each account's launcher for headless runs too, rather than a second key for the same path.
+- Recognising that a job is a shareable page stays the reader's judgment: the account is held by the tool, but the tool cannot tell a page from any other job.
+
+The evidence: a replay of the 9 December morning, his 08:07 words written as a field and every later step asked from a fresh process, puts both scouts and their headless trials on account two, where the old tool had no answer for the trials at all.
+The sizing suite covers a purpose's start (fit or not, a carve-out elsewhere, sizing unable to run), a move that never returns to the stopped account and is never queued, and headless picks with a carve-out, with nothing fitting, and for a purpose.
+The T3 backend suite covers the move with no account named: no settings file, a carve-out reset to apply instead, and a picked move that rebinds and records.
+
+## 134. Finished work lands overnight (10 December 2026)
+
+![Before, a finished piece in a project that lands without asking waited for the first message of the day; now the overnight session hands it to the main session, which lands it and makes it live at once, and anything with a question still waits](media/overnight-handback-landing.svg)
+
+On the night of 9 December ten finished pieces of work, all in projects where Firstmate lands green work without asking, waited until morning, and by then nine had to be rebased before they could land.
+The away rules said local-only work waits for the captain while he is away, which took away an authority the rest of the rules say away mode never changes.
+His answer, choosing to land such work overnight:
+
+> Yep ok im convinced
+>
+> — 10 December 2026
+
+What changed:
+
+- The overnight session still never lands local work itself.
+  When such a piece reports ready with no open question or blocker, it hands it to the main session, the way it already hands back a dropped start or a journal note.
+- The main session is woken at once and lands it as it does by day: it applies the work's rule changes, lands the reported commit, and runs the project's go-live.
+- The away entry's landing line now names this work separately from what waits for the return.
+
+The choices made:
+
+- No change to who may land: the landing script already lets the main session land while away, and a new test pins that it does while the overnight session still may not.
+- Work with an open question or blocker, a rule change that needs his word, or a project that asks before landing still waits for his return.
+
+The evidence: the landing suite lands a ready piece in such a project from the main session under an away record and refuses the same landing from the overnight session; the away entry suite names the piece on its new line and a project that asks before landing on the waiting one.
+
+## 135. Going live is one step after every landing, and cleanup waits for it (10 December 2026)
+
+![After a landing: the landing names the step; fm-go-live.sh fast-forwards his copy, runs the declared go-live, and records it live; cleanup passes only then, or with a stated reason](media/go-live-one-step.svg)
+
+His direction on 29 November, answering how projects should go live:
+
+> We should make each projects go live into a command ... Go Live can either be a run book or a command. I don't mind that. 1st mate handles it.
+
+And on 10 December, starting the rules-to-scripts plan's first wave: "Yep ok go".
+
+Before, everything after a landing was a step FirstMate remembered: fast-forward his own copy of the project (about 28 times a day by hand), then build, install, restart or deploy as that project's rules said.
+Nothing brought those steps up, so they were missed: while this was being built, the night's T3 Code landing had sat for hours with his copy 247 commits behind and no build.
+
+What was built:
+
+- `bin/fm-go-live.sh run <project>` is the one step after a landing. It fast-forwards his copy and stops, changing nothing, when the copy is off its branch, has his edits where the landing changes files, or has diverged; then it runs the project's declared go-live command, or hands back its runbook with the exact command that records it; then it records which commit is live.
+- A project's registry line now also names his copy (`copy=`), declared rather than guessed from a folder name; `bin/fm-project-mode.sh` stays the one reader of the registry.
+- Cleanup of landed work refuses while the project is not live at that commit, naming the step to run, unless FirstMate records it not live with a reason (a build batched with the next landing, say).
+- `bin/fm-go-live.sh status` lists every project landed but not live, with where his copy stands.
+- The local landing prints the go-live step for a project that has one, and runs nothing itself: he declined a landing hook on 29 November, so the tie is cleanup, not the landing.
+- Caffeine curve is the first project on a command: its declared `send.sh` runs through the new step.
+
+The choices made:
+
+- His copy is declared per project, not inferred, so a folder that only looks like his copy is never fast-forwarded.
+- A runbook project's go-live counts as live only once FirstMate records it live after following the runbook, so a fast-forward alone never reads as live for T3 Code or the life archive.
+- The rule text moved into the command: the contract's fast-forward line is gone and its go-live lines are one pointer; his words for both sit in the command's header.
+
+The evidence: a replay of the 10 December T3 landing on a throwaway clone of his copy, where cleanup refused, the step fast-forwarded the copy by 247 commits and handed back the T3 runbook, and cleanup passed once the runbook was recorded followed; a replay of caffeine curve's real `send.sh` through the step, with only the upload stood in, which read the live site back; and the new suite's cases for each way his copy can stop the step.
+
+## 136. The overnight report is checked for three layout slips before it reaches him (10 December 2026)
+
+![The 22 Nov overnight report replayed: each recommended label, the "Approve" title and the unlettered options are named by line, and the turn cannot end until they are fixed](media/call-layout-check.svg)
+
+His correction on 17 November, while the call layout was being set:
+
+> We can remove the recommended wording from it
+
+The weekly rule review asked on 22 November whether the overnight report should be checked for his layout before it reaches him, and he answered on 10 December:
+
+> ur call
+
+FirstMate chose the check.
+The 21, 22 and 23 November reports still carried "(recommended)" labels, a title starting "Approve" and an option list without letters, and between 23 November and 8 December he asked on nine more days for a call to be restated.
+
+What was built:
+
+- `bin/fm-call-layout-check.sh` reads a report's "Decisions" section and names, by line, each of three slips: "recommend" wording in place of bold, a call or sub-call title starting "Approve", and an option without a letter.
+- It is wired into the home's turn-end check, so the turn that writes or presents today's overnight report cannot end while a slip remains; the refusal names each line to fix.
+
+The choices made:
+
+- Only these three slips are checked; the rest of his layout stays with the writer, and the layout's wording is unchanged, on trial until a clean week.
+- Any "recommend" wording in a call counts, as his correction asked, except inside quotes, which hold his own words.
+- A list counts as options when it follows "Options:" or a numbered question, or when any of its items is lettered; a list after plain text is information and is left alone.
+- Upper-case letters count as letters: the slip is a missing letter, not its case.
+
+The evidence: the 21, 22 and 23 November reports replayed through the check, which names every slip the weekly review counted (five "(recommended)" labels, the "Approve" title and the unlettered list, and the 23 November repeats), plus the other recommend wording in those calls; the 22 November report with its slips fixed by hand passes; and a run through the real turn-end hook in a throwaway home, which holds the turn on the slipped report and lets it end once fixed.
+
+## 137. Calls go back to upstream's layout, and the rules about rules move into the rules skill (10 December 2026)
+
+![Before: FirstMate's preferences carried its own call layout and three rules about rules, with a check on three layout slips; after: upstream's section 9 alone shapes calls, and the rules about rules sit in the rules skill](media/no-call-layout.svg)
+
+After seeing real replies written under a topic-first layout and with no layout line at all, he chose no layout:
+
+> Okay, we're going with no layout for decision presentation. My reasoning is that I don't see a clear improvement in in short of a clear improvement I prefer minimum deviation.
+
+Asked whether every rule about rules should live in the rules skill, he answered:
+
+> yep ok do it
+
+What changed:
+
+- The call layout line in `preferences/firstmate.md` "How calls are made" is gone; the section's other lines stay, and upstream's `AGENTS.md` section 9 alone shapes how a call reaches him.
+- `bin/fm-call-layout-check.sh` and its suite, landed earlier the same day (entry 136) to police three slips of that layout in the overnight report, are removed with it, along with their line in `docs/configuration.md`.
+- The "Rules about rules" section leaves `preferences/firstmate.md`: what a rule is, proposing one only after a repeat miss, and asking permanent, narrower or one-off when he overrides a rule just cited now live in the home's rules skill, which is loaded at those moments.
+
+The choices made:
+
+- No layout replaces the old one, as his minimum-deviation reasoning asks; the check had nothing left to police.
+- The rule definition no longer leans on the removed layout: it names "make it a standing rule" as one option of an ordinary question.
+- The rules skill's own text and the home's preference header move through the home's rules intake when this lands, since they live outside the tracked repository.
+
+The evidence: the always-loaded set measured on a copy of the home before and after the move, and the call-layout suite removed with the script it tested.
+
+## 138. A long turn that keeps working is not stuck, and a board's preview does not keep the fleet busy (10 December 2026)
+
+On 3 December monitoring raised ten "possibly stuck" alerts on one T3 Code worker that was working the whole time, and a review board's preview server kept the "install when quiet" watch from ever seeing a quiet fleet.
+FirstMate told him so at the time and offered one fix for both; the 10 December backlog sort put it in the first wave, ahead of switching the stuck-work warning on.
+
+What the 3 December records showed:
+
+- The worker's turn started at 07:02Z after its board ended, and the first "possible wedge" alert came at 08:09Z, then one about every four minutes until 09:11Z.
+  A T3 thread's transcript does not change during a long tool call, so the watcher asks T3 whether the turn is still running before it raises an alert, and that check was capped at one hour from the turn's start.
+  A worker does its whole task in one turn, so once the turn passed an hour, every quiet stretch of four minutes became an alert, however much work it did in between.
+- The quiet check named the board worker's own restart script as "work still running": the script had started the preview server and stayed up beside it for 27 hours.
+  His private quiet check only left out the board's listener, by name, and nothing left out the preview.
+
+What was built:
+
+- The one-hour cap now runs from the thread's latest progress: the turn's start or end, or the agent's own latest step in the running turn (a thought, a tool call, a message), which T3 records with a time.
+  A prompt queued into the thread does not count as progress, so a doorbell cannot hide a turn that really has hung.
+- `bin/fm-fleet-idle.sh` leaves out a board's listener and its preview server when the worker holds a board.
+  The listener is the process group its recorded runner leads; the preview server is whatever listens on the port the board recorded with `arm --preview <port>`, a launcher whose children all serve that port, and anything under them.
+
+The choices made:
+
+- A turn with no agent activity at all for an hour still raises the alert: a single command hung that long is what the alert is for.
+- The preview rule applies only to the port a worker's board recorded, so a board holder's test run still counts, and so does a server on any other port or one left up by a worker with no board.
+- With no way to read listening ports (no `lsof` or `ss`), a server counts as work, as before.
+
+The evidence: on the code before the change, the new cases reproduce both faults (a running turn past the hour with fresh tool activity raised an alert; the board's launcher script was named as running work), and both pass after it, beside the existing T3 watcher and fleet-idle cases.
+
+## 139. An inbox note can be answered more than once (10 December 2026)
+
+Another agent system on the same Mac sent FirstMate a handover request through the inbox, and FirstMate answered that one release was waiting on him.
+When he approved, FirstMate's second answer to the same note was refused, because the inbox took one reply per note, so the other side kept the old answer until it sent a new note.
+His words, on FirstMate's note that allowing a follow-up reply was a small fix worth making:
+
+> Yeah, I think we should probably do this just so we can have a s smooth communication channel between infinitarian T three's first mate.
+>
+> — 10 December 2026
+
+What was built:
+
+- `bin/fm-inbox.sh reply` records any number of replies against a note, pending or already acknowledged, each with its own place in the one reply sequence.
+- `receipts` lists every reply a note carries, in order, and the reply cursor delivers each one once, so the sender reads a first answer and then each follow-up.
+- `reply --request-id` makes a retry safe: the same request id on the same note returns the original reply instead of recording a second one.
+
+The choices made:
+
+- The rule upstream had protected a retry from recording twice; the request id, the same idea upstream's notes already use, keeps that protection, and a reply without one records a new reply each time, as a note without one does.
+- A request id is scoped to its note, so two notes can use the same one without clashing.
+- Replies recorded before the change are read as they are, and the receipts format is marked as a new version because each note now carries a list of replies instead of one.
+
+The evidence: the inbox suite now records three follow-ups across two notes, one on an acknowledged note, reads them in order past a cursor and one step at a time, and replays a retried reply without recording it twice.

@@ -23,7 +23,8 @@
 #   fm-inbox.sh note [--request-id <id>] [--json] [--] <text>...
 #   fm-inbox.sh note [--request-id <id>] [--json] -   (body from stdin)
 #   fm-inbox.sh announce [--json] <id>
-#   fm-inbox.sh reply [--json] <id> <text>... | reply [--json] <id> -
+#   fm-inbox.sh reply [--request-id <id>] [--json] [--] <note-id> <text>...
+#   fm-inbox.sh reply [--request-id <id>] [--json] [--] <note-id> -   (body from stdin)
 #   fm-inbox.sh receipts [--after <cursor>] [--all-pending] [--all-handled] [--all-replies]
 #   fm-inbox.sh ready
 #   fm-inbox.sh say  [<file.wav>]       (default: audio on stdin)
@@ -63,13 +64,25 @@
 # tell it from a genuine failure (exit 1, nothing saved) and repair rather than
 # enqueue again.
 # `receipts` is the bounded JSON view of pending and handled notes, their
-# acknowledgement, announcement, and any recorded reply. Default bounds omit
+# acknowledgement, announcement, and every recorded reply. Default bounds omit
 # rather than implying the first page is everything; omitted[] names the
 # surface and how to reveal it, the same convention as fm-bearings-snapshot.sh.
-# `reply` is how the primary publishes its actual answer against a note id.
-# Each reply is stamped with a durable per-home sequence, so the receipts cursor
-# is a strict total order and two replies recorded in the same second are both
-# readable. One reply per note: a second one is refused.
+# `reply` is how the primary publishes its actual answer against a note id,
+# pending or acknowledged. A note may carry several replies - a first answer,
+# then a follow-up when the situation changes - each its own record under
+# state/inbox/.replies/ stamped with a durable per-home sequence, so the
+# receipts cursor is a strict total order across every note and two replies
+# recorded in the same second are both readable, in order. A record's headers
+# (id=<note-id>, seq=, optional request_id=), not its file name, say what it
+# answers and where it sorts.
+# `reply --request-id` is the idempotent publish path, scoped to the note: a
+# repeat of the same request id on the same note returns the original reply
+# instead of recording a second one, and prints `replay` (or JSON
+# `"outcome":"replay"`). The request id is written into the reply record itself
+# under the sequence lock, so there is no window in which a reply exists without
+# its binding. Without --request-id every call records a new reply, as `note`
+# does without one, so a caller that may retry after an unseen success passes
+# one.
 # `ready` is the read-only primary-readiness projection (lock, wake-consumer
 # health, away posture, observation time). It never acquires the session lock
 # and never infers liveness from a lock file, a session, or a pane.
@@ -601,21 +614,70 @@ next_reply_seq() {
   printf '%s\n' "$seq"
 }
 
-cmd_reply() {
-  local json=0 id body path staging seq
-  if [ "${1:-}" = "--json" ]; then
-    json=1
-    shift
+# The reply record already published for <note-id> under <request-id>, or
+# nothing. Called under REPLY_SEQ_LOCK, so a record it does not find cannot
+# appear before the caller writes its own.
+find_reply_by_request() {  # <note-id> <request-id>
+  find "$REPLIES" -maxdepth 1 -type f ! -name '.*' -exec awk -v id="$1" -v rid="$2" '
+    FNR == 1 { head = 1; mid = 0; mrid = 0 }
+    head && /^--$/ { head = 0; if (mid && mrid) print FILENAME }
+    head && $0 == "id=" id { mid = 1 }
+    head && $0 == "request_id=" rid { mrid = 1 }' {} + 2>/dev/null | head -n 1
+}
+
+reply_usage() {
+  die "usage: fm-inbox.sh reply [--request-id <id>] [--json] [--] <note-id> <text>... (or: <note-id> -)"
+}
+
+emit_reply_result() {  # <outcome> <note-id> <request-id> <seq> <path> <json>
+  if [ "$6" -eq 1 ]; then
+    need_python
+    python3 - "$1" "$2" "$3" "$4" "$5" <<'PY'
+import json, sys
+outcome, note_id, request_id, seq, path = sys.argv[1:6]
+json.dump({
+    "schema": "fm-inbox-reply.v1",
+    "outcome": outcome,
+    "id": note_id,
+    "request_id": request_id or None,
+    "cursor": "%012d" % int(seq),
+    "path": path,
+}, sys.stdout, separators=(",", ":"))
+sys.stdout.write("\n")
+PY
+  elif [ "$1" = replay ]; then
+    printf 'replay %s\n' "$2"
+  else
+    printf 'replied %s\n' "$2"
   fi
+}
+
+cmd_reply() {
+  local json=0 request_id="" id body staging seq existing record
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --json) json=1; shift ;;
+      --request-id)
+        [ "$#" -ge 2 ] || reply_usage
+        request_id=$2
+        valid_request_id "$request_id" \
+          || die "invalid request id (use 1-128 characters: A-Za-z0-9._:-)"
+        shift 2
+        ;;
+      --) shift; break ;;
+      -h|--help) reply_usage ;;
+      *) break ;;
+    esac
+  done
   id=${1:-}
-  [ -n "$id" ] || die "usage: fm-inbox.sh reply [--json] <id> <text>... (or: reply [--json] <id> -)"
+  [ -n "$id" ] || reply_usage
   shift
   valid_note_id "$id" || die "invalid note id"
-  path=$(note_path "$id") || die "no such note: $id"
+  note_path "$id" >/dev/null || die "no such note: $id"
   if [ "$#" -eq 0 ]; then
-    die "usage: fm-inbox.sh reply [--json] <id> <text>... (or: reply [--json] <id> -)"
+    reply_usage
   elif [ "$1" = "-" ]; then
-    [ "$#" -eq 1 ] || die "usage: fm-inbox.sh reply [--json] <id> -"
+    [ "$#" -eq 1 ] || reply_usage
     body=$(cat; printf .)
     body=${body%.}
   else
@@ -625,9 +687,15 @@ cmd_reply() {
   mkdir -p "$REPLIES"
   load_wake_lib || die "the reply sequence needs $FM_ROOT/bin/fm-wake-lib.sh"
   fm_lock_acquire_wait "$REPLY_SEQ_LOCK" || die "could not claim the reply sequence"
-  if [ -f "$REPLIES/$id" ]; then
-    fm_lock_release "$REPLY_SEQ_LOCK"
-    die "reply already recorded for $id"
+  if [ -n "$request_id" ]; then
+    existing=$(find_reply_by_request "$id" "$request_id")
+    if [ -n "$existing" ]; then
+      fm_lock_release "$REPLY_SEQ_LOCK"
+      seq=$(sed -n '/^--$/q;s/^seq=\([0-9][0-9]*\)$/\1/p' "$existing" | head -n 1)
+      [ -n "$seq" ] || die "reply $existing for request id $request_id has no valid sequence"
+      emit_reply_result replay "$id" "$request_id" "$seq" "$existing" "$json"
+      return 0
+    fi
   fi
   if ! seq=$(next_reply_seq); then
     fm_lock_release "$REPLY_SEQ_LOCK"
@@ -638,6 +706,7 @@ cmd_reply() {
     printf 'id=%s\n' "$id"
     printf 'at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     printf 'seq=%s\n' "$seq"
+    [ -z "$request_id" ] || printf 'request_id=%s\n' "$request_id"
     printf -- '--\n'
     printf '%s' "$body"
     case "$body" in
@@ -645,24 +714,10 @@ cmd_reply() {
       *) printf '\n' ;;
     esac
   } >"$staging"
-  mv "$staging" "$REPLIES/$id"
+  record="$REPLIES/$(printf '%012d' "$seq")-$id"
+  mv "$staging" "$record"
   fm_lock_release "$REPLY_SEQ_LOCK"
-  if [ "$json" -eq 1 ]; then
-    need_python
-    python3 - "$id" "$REPLIES/$id" <<'PY'
-import json, sys
-note_id, path = sys.argv[1], sys.argv[2]
-json.dump({
-    "schema": "fm-inbox-reply.v1",
-    "outcome": "created",
-    "id": note_id,
-    "path": path,
-}, sys.stdout, separators=(",", ":"))
-sys.stdout.write("\n")
-PY
-  else
-    printf 'replied %s\n' "$id"
-  fi
+  emit_reply_result created "$id" "$request_id" "$seq" "$record" "$json"
 }
 
 cmd_receipts() {
@@ -749,28 +804,40 @@ def list_notes(folder):
     return notes
 
 # The cursor is the reply sequence, a strict total order in creation order.
-# Every reply is recorded with one, so a reply without a valid sequence is
-# malformed: it is reported in omitted[] rather than given a made-up position.
+# Every reply is recorded with one and with the note id it answers, so a reply
+# without either is malformed: it is reported in omitted[] rather than given a
+# made-up position or owner. A note may carry several replies; each note lists
+# its own in sequence order.
 malformed_replies = []
+replies_by_note = {}
 
-def reply_record(note_id):
-    path = Path(replies_dir) / note_id
-    if not path.is_file():
-        return None
-    record = parse_record(path)
-    if record is None:
-        return None
-    meta, body = record
-    raw_seq = meta.get("seq") or ""
-    if not (raw_seq.isascii() and raw_seq.isdigit()):
-        malformed_replies.append(note_id)
-        return None
-    return {
-        "id": note_id,
-        "at": meta.get("at"),
-        "body": body,
-        "cursor": "%012d" % int(raw_seq),
-    }
+def load_replies():
+    folder = Path(replies_dir)
+    if not folder.is_dir():
+        return
+    for path in sorted(folder.iterdir(), key=lambda p: p.name):
+        if path.name.startswith(".") or not path.is_file():
+            continue
+        record = parse_record(path)
+        if record is None:
+            continue
+        meta, body = record
+        note_id = meta.get("id") or ""
+        raw_seq = meta.get("seq") or ""
+        if not note_id or not (raw_seq.isascii() and raw_seq.isdigit()):
+            malformed_replies.append(path.name)
+            continue
+        replies_by_note.setdefault(note_id, []).append({
+            "id": note_id,
+            "at": meta.get("at"),
+            "request_id": meta.get("request_id"),
+            "body": body,
+            "cursor": "%012d" % int(raw_seq),
+        })
+    for rows in replies_by_note.values():
+        rows.sort(key=lambda r: r["cursor"])
+
+load_replies()
 
 # announced is null - not false - for a note written before this home tracked
 # announcement markers: it appended its own wake at creation and left no record
@@ -785,7 +852,7 @@ def enrich(note, acknowledged):
         rec["announced"] = False
     else:
         rec["announced"] = None
-    rec["reply"] = reply_record(note_id)
+    rec["replies"] = replies_by_note.get(note_id, [])
     rec.pop("path", None)
     rec.pop("announce_marker", None)
     return rec
@@ -809,8 +876,7 @@ handled, handled_omitted = bound_list(handled_all, handled_bound, all_handled)
 replies_all = []
 for group in (pending_all, handled_all):
     for note in group:
-        if note.get("reply"):
-            replies_all.append(note["reply"])
+        replies_all.extend(note["replies"])
 replies_all.sort(key=lambda r: r["cursor"])
 
 if after:
@@ -837,14 +903,14 @@ if replies_omitted:
     })
 if malformed_replies:
     omitted.append({
-        "surface": "malformed replies without a valid sequence: %d (%s)"
+        "surface": "malformed replies without a note id or valid sequence: %d (%s)"
             % (len(malformed_replies), ", ".join(sorted(malformed_replies))),
         "reveal": "inspect %s" % replies_dir,
     })
 
 home_label = "/".join(Path(home).parts[-2:]) if home else home
 json.dump({
-    "schema": "fm-inbox-receipts.v1",
+    "schema": "fm-inbox-receipts.v2",
     "home": home_label,
     "generated": generated,
     "pending": pending,

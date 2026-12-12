@@ -1,39 +1,52 @@
 #!/usr/bin/env bash
 # fm-usage-limit.sh - act on a T3 worker stopped by a provider usage limit.
 # Usage:
-#   fm-usage-limit.sh move <task-id> --instance <instance-id>
+#   fm-usage-limit.sh move <task-id> [--instance <instance-id>]
 #   fm-usage-limit.sh resume <instance-id>
 #
-# move: carry out firstmate's move of a stopped worker to another account, at
-#   once. It rebinds the task's T3 thread to provider instance <instance-id>
-#   with the same model and options, effort included, checked against T3's
-#   catalog and proven by reading the binding back (bin/fm-t3-mcp.mjs move owns
-#   the checks and refusals; a running, archived, or missing thread is
-#   refused), records the move in the task's usage-limit record
-#   (bin/fm-usage-limit-lib.sh), then sends the continuation through the
-#   ordinary steer (bin/fm-send.sh), which rings a failed thread. Choosing the
-#   instance is firstmate's, under the captain's account rules; this command
-#   never chooses or waits. A moved worker stays on its new account.
-# resume: for the captain's word that the account <instance-id> was reset,
-#   ring every worker whose record says it is stopped on that account (not
-#   moved since) and whose thread still reads failed, through the ordinary
-#   steer, and note resumed_at. Nothing detects a reset on its own.
+# move: move a stopped worker to another account, at once. With no
+#   --instance the account comes from the captain's account order, never from
+#   the caller: when the account the task's usage-limit record says it
+#   stopped on has a reset carve-out that allows a reset now
+#   (bin/fm-reset-carve-out.sh allows), nothing moves and it exits 5, as that
+#   reset is applied instead and the worker resumed on its own account (resume
+#   below); otherwise bin/fm-size.sh pick --moving-from sizes the move as a
+#   start of the task's kind, model and effort on every other account, reset
+#   carve-outs first, and names the account, or exits 6 when none has room,
+#   with the soonest reset that would let it fit, for firstmate to escalate.
+#   Only a Claude worker's account is picked; --instance <instance-id> is
+#   firstmate's explicit choice, such as Codex where the work suits it, and
+#   skips both. The move rebinds the task's T3 thread to the instance with the
+#   same model and options, effort included, checked against T3's catalog and
+#   proven by reading the binding back (bin/fm-t3-mcp.mjs move owns the checks
+#   and refusals; a running, archived, or missing thread is refused), records
+#   the move in the task's usage-limit record (bin/fm-usage-limit-lib.sh),
+#   then sends the continuation through the ordinary steer (bin/fm-send.sh),
+#   which rings a failed thread. This command never waits. A moved worker
+#   stays on its new account.
+# resume: for word that the account <instance-id> was reset (the captain's,
+#   or firstmate's own applied carve-out reset), ring every worker whose
+#   record says it is stopped on that account (not moved since) and whose
+#   thread still reads failed, through the ordinary steer, and note
+#   resumed_at. Nothing detects a reset on its own.
 #
 # Needs an explicit FM_HOME, as bin/fm-send.sh does. Exit 0 when everything
-# asked was done; 1 when a move, record, or steer failed (each says which);
-# 2 invalid use; a move refusal exits with bin/fm-t3-mcp.mjs's own status (3
-# T3 refused the change, 4 a check refused it; nothing was moved either way).
+# asked was done; 1 when a move, record, or steer failed, or no account could
+# be picked (each says which); 2 invalid use; a move refusal exits with
+# bin/fm-t3-mcp.mjs's own status (3 T3 refused the change, 4 a check refused
+# it); 5 the stopped account's reset is to be applied instead; 6 no other
+# account has room. Nothing was moved on any refusal.
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 usage() {
-  sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,4p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
 [ "$#" -ge 1 ] || usage
-case "$1" in -h|--help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
+case "$1" in -h|--help) sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
 if [ -z "${FM_HOME:-}" ]; then
   echo "error: FM_HOME is not set; fm-usage-limit refuses to act without an explicit firstmate home" >&2
   exit 2
@@ -64,12 +77,51 @@ steer() {  # <task> <text>
   "$SCRIPT_DIR/fm-send.sh" "$1" "$2"
 }
 
+# picked_instance <task>: the account the captain's account order
+# moves the stopped task to, on stdout; exits 5 or 6 (header) or 1 with why.
+picked_instance() {
+  local id=$1 rec stopped meta harness model allows rc=0 target
+  rec=$(fm_usage_limit_path "$STATE" "$id")
+  stopped=$(fm_usage_limit_get "$rec" instance)
+  [ -n "$stopped" ] || { echo "error: $id has no usage-limit record naming the account it stopped on; pass --instance" >&2; return 1; }
+  meta="$STATE/$id.meta"
+  harness=$(fm_meta_get "$meta" harness)
+  [ "$harness" = claude ] || { echo "error: $id runs harness ${harness:-unknown}; only a Claude worker's account is picked, so pass --instance" >&2; return 1; }
+  if allows=$(FM_HOME=$FM_HOME "$SCRIPT_DIR/fm-reset-carve-out.sh" allows "$stopped" 2>/dev/null); then
+    printf 'not moved: %s can apply a banked reset now (%s)\napply that banked reset, then run bin/fm-usage-limit.sh resume %s; --instance moves it anyway\n' \
+      "$stopped" "$allows" "$stopped"
+    return 5
+  fi
+  model=$(fm_usage_limit_get "$rec" model)
+  case "$model" in ''|-) model=$(fm_meta_get "$meta" model) ;; esac
+  target=$(FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE "$SCRIPT_DIR/fm-size.sh" pick --task "$id" --kind "$(fm_meta_get "$meta" kind)" \
+    --model "${model:-default}" --effort "$(fm_meta_get "$meta" effort)" --backend t3code --moving-from "$stopped" </dev/null) || rc=$?
+  case "$rc" in
+    0) ;;
+    76) echo "not moved: no account but $stopped has room for $id (the sizing lines above name the soonest reset); escalate to the captain with the account and reset time"; return 6 ;;
+    *) echo "error: sizing the move of $id failed (exit $rc); pass --instance" >&2; return 1 ;;
+  esac
+  [ -n "$target" ] || { echo "error: worker sizing picked no account for $id (is config/worker-sizing.json present?); pass --instance" >&2; return 1; }
+  printf '%s\n' "$target"
+}
+
 cmd_move() {
-  local id thread target out rc=0 rec from
-  [ "$#" -eq 3 ] && [ "$2" = --instance ] && [ -n "$3" ] || usage
-  id=$1 target=$3
+  local id thread target='' out rc=0 rec from
+  case "$#" in
+    1) ;;
+    3) [ "$2" = --instance ] && [ -n "$3" ] || usage; target=$3 ;;
+    *) usage ;;
+  esac
+  id=$1
   case "$id" in ''|*[!A-Za-z0-9._-]*) echo "error: '$id' is not a task id" >&2; exit 2 ;; esac
   thread=$(t3_thread_of "$id") || exit 1
+  if [ -z "$target" ]; then
+    target=$(picked_instance "$id") || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      [ -z "$target" ] || printf '%s\n' "$target"
+      exit "$rc"
+    fi
+  fi
   fm_backend_source t3code || exit 1
   out=$(fm_backend_t3code_move "$thread" "$target") || rc=$?
   if [ "$rc" -ne 0 ]; then

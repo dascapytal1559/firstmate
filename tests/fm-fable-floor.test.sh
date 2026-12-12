@@ -90,6 +90,7 @@ run_tool() {
   env -i HOME="$USER_HOME" PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" \
     QUOTA_AXI_SNAPSHOT="$CASE/shared-fixture.json" QUOTA_AXI_CLAUDE_PROFILES="$CASE/x:$CASE/y" \
     ${T3CODE_HOME_TEST:+T3CODE_HOME="$T3CODE_HOME_TEST"} \
+    ${VP_HOME:+VP_HOME="$VP_HOME"} \
     "$TOOL" check "$@" 2>&1
 }
 

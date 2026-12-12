@@ -8,6 +8,7 @@
 #   fm-deferred-start.sh due
 #   fm-deferred-start.sh list
 #   fm-deferred-start.sh expired [--since <epoch>]
+#   fm-deferred-start.sh requeue <task>
 #   fm-deferred-start.sh forget <task>
 #   fm-deferred-start.sh start-by <HH:MM | YYYY-MM-DDTHH:MMZ>
 #
@@ -74,6 +75,10 @@
 #   <start_by>\t<queued>\t<why>` rows, with --since only those that expired
 #   then or later; forget removes an entry (fm-spawn runs it after every fresh
 #   launch).
+# requeue puts a dropped start back as it was recorded, its start-by time
+#   included, so `run` can try it again (bin/fm-night.sh retries a bedtime item
+#   this way). A start still recorded is left as it is; exit 1 when the task
+#   has no dropped start either.
 # start-by prints the epoch of a start-by time: HH:MM is its next local
 #   occurrence after now, and a UTC ISO time must be in the future; anything
 #   else exits 2.
@@ -507,6 +512,28 @@ cmd_expired() {
   done
 }
 
+cmd_requeue() {
+  local task=${1:-}
+  valid_task "$task" || die "requeue needs a task id"
+  lock_take || { echo "error: could not take $LOCK" >&2; return 1; }
+  if [ ! -f "$QUEUE_DIR/$task" ]; then
+    if [ ! -f "$EXPIRED_DIR/$task" ]; then
+      lock_drop
+      echo "error: no recorded or dropped start for $task" >&2
+      return 1
+    fi
+    if ! grep -v -e '^fired=' -e '^redeferred=' -e '^warned=' -e '^expired=' -e '^why=' "$EXPIRED_DIR/$task" \
+      | write_file "$QUEUE_DIR/$task"; then
+      lock_drop
+      echo "error: could not write $QUEUE_DIR/$task" >&2
+      return 1
+    fi
+    rm -f "$EXPIRED_DIR/$task"
+    ensure_check_script || echo "warning: could not write or register $CHECK_SCRIPT; run bin/fm-deferred-start.sh run $task by hand" >&2
+  fi
+  lock_drop
+}
+
 cmd_forget() {
   local task=${1:-}
   valid_task "$task" || die "forget needs a task id"
@@ -523,8 +550,9 @@ case "${1-}" in
   due) shift; cmd_due ;;
   list) shift; cmd_list ;;
   expired) shift; cmd_expired "$@" ;;
+  requeue) shift; cmd_requeue "$@" ;;
   forget) shift; cmd_forget "$@" ;;
   start-by) shift; cmd_start_by "$@" ;;
   -h|--help|help) usage ;;
-  *) die "usage: fm-deferred-start.sh record|run|due|list|expired|forget|start-by (see --help)" ;;
+  *) die "usage: fm-deferred-start.sh record|run|due|list|expired|requeue|forget|start-by (see --help)" ;;
 esac

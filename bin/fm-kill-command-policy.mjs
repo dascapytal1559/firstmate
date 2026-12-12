@@ -22,7 +22,8 @@
 //                 from a pipe or a search
 //   substitution  a kill target that is a command substitution, other than
 //                 $(jobs -p...) (the shell's own children) and $(cat <file>)
-//                 (a pid file the worker wrote)
+//                 (a pid file the worker wrote: one word of literal text and
+//                 plain variables, such as $DIR/name.pid, with no glob)
 //   broadcast     a kill target of 0, 1, or any negative number (-1 is every
 //                 process, 0 and -N whole process groups, 1 launchd), and a
 //                 lone `kill -N`, whose -N reads either as a signal or as -1
@@ -30,6 +31,9 @@
 //                 while the same command runs a process finder (pgrep, pidof,
 //                 lsof or ps without -p, fuser), which is how a pid found by
 //                 name reaches a variable or a file
+//   signals       a kill given more than one signal (kill -0 -s 9 -1): bash
+//                 sends the last, zsh and /bin/kill send the first and read
+//                 the rest as targets
 //   unreadable    a kill target that is neither a number, a job spec, nor one
 //                 plain variable ($pid, "${pid}", $!, $$, ${pids[@]}): another
 //                 expansion, or a word such as the `{}` xargs fills in
@@ -38,8 +42,9 @@
 //                 mentions kill
 // Allowed: kill [-SIGNAL | -s SIGNAL | -n NUMBER] <pid>... with literal pids
 // of 2 or more, job specs (%1), plain variables, $(jobs -p) and
-// $(cat <file>) (the file a literal path or one plain variable); kill -l and
-// kill -L; kill with no target (a usage error).
+// $(cat <file>); kill -0 (or -s 0, -n 0) as its only signal, with any target,
+// since signal 0 only asks whether a process exists; kill -l and kill -L; kill
+// with no target (a usage error).
 //
 // Usage: node fm-kill-command-policy.mjs --command '<cmd>'
 // Prints `allow`, or `deny<TAB><code><TAB><what>` for the first refusal, where
@@ -93,6 +98,10 @@ const SSH_ARGUMENT_OPTIONS = new Set(["B", "b", "c", "D", "E", "e", "F", "I", "i
 const PLAIN_VARIABLE = /^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\}|!|\$)$/;
 const NUMBER = /^[0-9]+$/;
 const NEGATIVE = /^-[0-9]+$/;
+// A pid file's name: literal text and plain variables ($DIR, ${DIR}, $$), with
+// no other expansion and no glob, which could select pid files the worker
+// never wrote.
+const PID_FILE = /^(?:[^$*?[\]`\\]|\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\}|\$))+$/;
 
 const DESCRIPTIONS = {
   "by-name": (name) => `${name} picks processes by name or pattern`,
@@ -100,6 +109,7 @@ const DESCRIPTIONS = {
   substitution: () => "kill takes its targets from a command substitution",
   broadcast: (target) => `kill ${target} signals a whole process group, every process, or launchd, not one process`,
   found: (finder) => `this command searches for processes (${finder}) and kills a pid held in a variable or a file`,
+  signals: () => "kill names more than one signal, which shells read as different signals and targets",
   unreadable: (target) => `kill's target ${target} is not a pid, a job, or one variable holding a recorded pid`,
   stdin: (shell) => `${shell} reads its commands from a pipe, a file or the terminal, which this check cannot read`,
 };
@@ -329,16 +339,18 @@ function recordedSubstitution(content) {
   const [program, file] = words;
   const pidFile = words.length === 2 && words.every((token) => token.type === "word" && token.subs.length === 0)
     && program.literal && basename(program.value) === "cat"
-    && (file.literal ? !file.value.startsWith("-") : PLAIN_VARIABLE.test(file.value));
+    && !file.value.startsWith("-") && PID_FILE.test(file.value);
   return pidFile ? "file" : "";
 }
 
-// The kill targets: the words after its signal and options. kill -l and -L
-// list signals and target nothing.
+// The kill's signals and targets, read as bash reads kill's options: -s SIG
+// and -n NUM, also written -sSIG and -nNUM, may repeat, -SIG counts once, and
+// `--` ends them. kill -l and -L list signals and target nothing.
 function killTargets(args) {
-  if (args.length > 0 && /^-[lL]/.test(args[0].value)) return { list: true, targets: [] };
+  if (args.length > 0 && /^-[lL]/.test(args[0].value)) return { list: true, signals: [], targets: [] };
+  const signals = [];
+  let sawSignal = false;
   let index = 0;
-  let signal = false;
   while (index < args.length) {
     const word = args[index];
     const value = word.value;
@@ -346,27 +358,36 @@ function killTargets(args) {
       index += 1;
       break;
     }
-    if (!signal && (value === "-s" || value === "-n")) {
+    if (value === "-s" || value === "-n") {
+      signals.push(args[index + 1]?.literal ? args[index + 1].value : "");
       index += 2;
-      signal = true;
       continue;
     }
-    if (!signal && index === 0 && value.startsWith("-") && value.length > 1) {
+    if (/^-(?:s[A-Za-z]|n[0-9])/.test(value)) {
+      signals.push(word.literal ? value.slice(2) : "");
+      index += 1;
+      continue;
+    }
+    if (!sawSignal && value.startsWith("-") && value.length > 1) {
       // A lone -N is read as a target below, never as a signal.
       if (NEGATIVE.test(value) && args.length === 1) break;
+      sawSignal = true;
+      signals.push(word.literal ? value.slice(1) : "");
       index += 1;
-      signal = true;
       continue;
     }
     break;
   }
-  return { list: false, targets: args.slice(index) };
+  return { list: false, signals, targets: args.slice(index) };
 }
 
 function judgeKill(run, context) {
   if (run.feeders.length > 0) return ["piped", DESCRIPTIONS.piped(run.feeders[0])];
-  const { list, targets } = killTargets(run.args);
+  const { list, signals, targets } = killTargets(run.args);
   if (list) return null;
+  if (signals.length > 1) return ["signals", DESCRIPTIONS.signals()];
+  // Signal 0 is sent to nothing, so its targets are only asked about.
+  if (signals[0] === "0") return null;
   for (const target of targets) {
     const value = target.value;
     if (target.subs.length > 0) {
