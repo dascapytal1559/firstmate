@@ -1033,7 +1033,7 @@ spawn_ship() {  # <id> [fm-spawn args...]
 }
 
 test_spawn_starts_on_the_pick_or_defers() {
-  local out rc line why
+  local out rc line why wt
   new_spawn_case spawn
   sizing_config
   account "$CASE/a1" 50 300 50 48
@@ -1074,6 +1074,9 @@ test_spawn_starts_on_the_pick_or_defers() {
   [ "$(grep '^purpose=' "$HOME_DIR/state/sz-page.meta")" = purpose=shareable-page ] ||
     fail "the task record must keep the purpose as one line: $(cat "$HOME_DIR/state/sz-page.meta")"
   assert_no_regex '^purpose=' "$HOME_DIR/state/sz-carved.meta" "a start with no --for records no purpose"
+  wt=$(sed -n 's/^worktree=//p' "$HOME_DIR/state/sz-page.meta")
+  [ "$(sed -n 's/^spawn_head=//p' "$HOME_DIR/state/sz-page.meta")" = "$(git -C "$wt" rev-parse HEAD)" ] ||
+    fail "the task record must name the commit its worktree started on: $(cat "$HOME_DIR/state/sz-page.meta")"
   assert_contains "$(printf '%s\n' "$out" | grep '^spawned sz-page ')" " sizing=\"for shareable-page: $CASE/a2 $(printf '%s' "$PURPOSE_WORDS" | tr '"' "'")" \
     "the spawned line's reason names the purpose and his words"
   out=$(spawn_ship sz-page2 --model claude-opus-5-5 --for shareable-page --account "$CASE/a1"); rc=$?

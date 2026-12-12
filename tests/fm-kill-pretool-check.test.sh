@@ -103,12 +103,22 @@ broadcast	watch --interval=1 kill 0
 broadcast	ionice --class 3 kill 0
 broadcast	kill -0
 broadcast	kill -9 -- -1 2>/dev/null; kill -0 1234
-broadcast	kill -0 -s 9 -1
-broadcast	kill -n 0 -s KILL -1
-broadcast	kill -s 0 -s 9 0
-broadcast	kill -0 -sKILL -1
-broadcast	kill -0 -n9 -1
+unreadable	kill -0 -s 9 -1
+unreadable	kill -n 0 -s KILL -1
+unreadable	kill -s 0 -s 9 0
+unreadable	kill -0 -sKILL -1
+unreadable	kill -0 -n9 -1
 broadcast	kill -0 -$X 9 -1
+unreadable	kill -TERM -s 0 -1
+unreadable	kill -TERM -l -1
+unreadable	kill -9 -n 0 -1
+unreadable	kill -0 1234 -l
+broadcast	kill -l -1
+broadcast	kill -l 9 -1
+broadcast	kill -0 -- -1
+broadcast	kill -s0 -1
+substitution	kill -s 0 $(pgrep -f vite)
+substitution	kill -0 $(echo -s 9 -1)
 found	pid=$(pgrep x); kill "$pid"
 found	for p in $(pgrep x); do kill $p; done
 found	pgrep x | while read p; do kill "$p"; done
@@ -139,6 +149,7 @@ allow	sleep 30 & pid=$!; kill "$pid"
 allow	kill %1
 allow	kill -l
 allow	kill -l 9
+allow	kill -l TERM
 allow	kill $(jobs -p)
 allow	kill "$(cat /tmp/server.pid)"
 allow	kill "$(cat "$PIDFILE")"
@@ -157,17 +168,19 @@ allow	kill $(cat $DIR/name.pid)
 allow	kill "$(cat "$DIR/name.pid")"
 allow	kill -INT $(cat ${W}/run.pid) $(cat $W/b.$$.pid)
 allow	until ! kill -0 $(cat $E/a.pid) 2>/dev/null; do sleep 2; done
-allow	kill -0 -- -1
-allow	kill -s 0 $(pgrep -f vite)
+allow	kill -0 -1
+allow	kill -s 0 -1 %1
 allow	kill -n 0 0
-allow	kill -9 -s 0 -1
+allow	pid=$(pgrep -f vite); kill -0 "$pid"
+allow	pgrep x; kill -0 1234 $p
+unreadable	kill -9 -s 0 -1
 unreadable	kill -s 0 -x 1234
 broadcast	kill -0 $A 9 -1
 unreadable	K=kill; $K -1
 unreadable	$(which kill) -1
 unreadable	K=kill; sudo "$K" -9 -1
 allow	"$ROOT/bin/fm-kill-pretool-check.sh" --command x
-by-name	kill -0 $(pkill x)
+substitution	kill -0 $(pkill x)
 allow	pgrep -fl chrome
 allow	pgrep -f x; kill 4567
 allow	echo pkill is refused

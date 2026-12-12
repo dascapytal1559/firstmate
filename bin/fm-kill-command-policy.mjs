@@ -41,9 +41,11 @@
 //                 mentions kill
 // Allowed: kill [-SIGNAL | -s SIGNAL | -n NUMBER] <pid>... with literal pids
 // of 2 or more, job specs (%1), plain variables, $(jobs -p) and
-// $(cat <file>); kill -0 (or -s 0, -n 0) with any target when 0 is the last
-// signal its options set, since signal 0 only asks whether a process exists;
-// kill -l and kill -L; kill with no target (a usage error). A command the
+// $(cat <file>); a probe written kill -0, kill -s 0 or kill -n 0 followed only
+// by literal pids, process groups, job specs or plain variables, even ones a
+// process finder filled, since signal 0 only asks whether a process exists;
+// kill -l alone or with one signal name or number; kill with no target (a
+// usage error). A command the
 // tokenizer cannot read is allowed only when no word of it, quotes and
 // backslashes removed, is kill, pkill or killall (the word kill only as data:
 // a file name, process.kill(, a here-document line).
@@ -354,62 +356,60 @@ function recordedSubstitution(content) {
   return pidFile ? "file" : "";
 }
 
-// The kill targets: the words after its signal and options, read as bash's
-// kill reads them: -l or -L lists signals and targets nothing; every -s, -n,
-// -sNAME and -nNUMBER sets the signal and the last one wins; a -SIGNAL counts
-// only before any other signal; `--` or the first other word ends the
-// options. Signal 0 is sent to nothing, so its targets are only asked about,
-// and only a literal 0 is that signal. A word with an expansion that starts
-// with - may still expand to an option, so it leaves the signal unknown, and
-// so does a first target with an expansion that other words follow, since it
-// may expand to options that turn those words into a signal and targets.
+// The kill targets. A probe (signal 0 asks only whether a process exists)
+// and a signal list are read only in their plainest spellings, where bash and
+// zsh agree: -0, -s 0 or -n 0 first and then only targets (a literal pid,
+// process group or job spec, or a plain variable, which comes first only when
+// it is the one target, since it may expand to options); -l alone or with one
+// signal name or number. Any other spelling is read as kill always was: the
+// first -SIGNAL, -s or -n sets the signal, `--` ends the options, and every
+// later word is a target.
+function probeTarget(word) {
+  if (word.literal) return NUMBER.test(word.value) || NEGATIVE.test(word.value) || word.value.startsWith("%");
+  return word.subs.length === 0 && PLAIN_VARIABLE.test(word.value);
+}
+
 function killTargets(args) {
-  if (args.length > 0 && /^-[lL]/.test(args[0].value)) return { list: true, targets: [] };
-  let index = 0;
-  let signal = null;
-  while (index < args.length) {
-    const word = args[index];
-    const value = word.value;
-    if (word.literal && value === "--") {
-      index += 1;
-      break;
-    }
-    if (word.literal && (value === "-l" || value === "-L")) return { list: true, targets: [] };
-    if (word.literal && (value === "-s" || value === "-n")) {
-      signal = args[index + 1]?.literal ? args[index + 1].value : "";
-      index += 2;
-      continue;
-    }
-    if (word.literal && /^-(?:s[A-Za-z]|n[0-9])/.test(value)) {
-      signal = value.slice(2);
-      index += 1;
-      continue;
-    }
-    if (!value.startsWith("-") || value.length === 1) break;
-    if (!word.literal && signal !== null) {
-      signal = "";
-      break;
-    }
-    if (signal !== null) break;
-    // A lone -N is read as a target below, never as a signal.
-    if (NEGATIVE.test(value) && args.length === 1) break;
-    signal = word.literal ? value.slice(1) : "";
-    index += 1;
+  const literal = (index, value) => args[index]?.literal && args[index].value === value;
+  if (literal(0, "-l") && args.length <= 2 && (args.length === 1 || (args[1].literal && /^(?:[0-9]+|[A-Za-z][A-Za-z0-9+]*)$/.test(args[1].value)))) {
+    return { list: true, targets: [] };
   }
-  const targets = args.slice(index);
-  return { list: false, probe: signal === "0" && (targets.length <= 1 || targets[0].literal), targets };
+  const probeStart = literal(0, "-0") ? 1 : (literal(0, "-s") || literal(0, "-n")) && literal(1, "0") ? 2 : 0;
+  const probed = args.slice(probeStart);
+  if (probeStart > 0 && probed.length > 0 && probed.every(probeTarget) && (probed.length === 1 || probed[0].literal)) {
+    return { list: false, probe: true, targets: [] };
+  }
+  let index = 0;
+  let signal = false;
+  while (index < args.length) {
+    const value = args[index].value;
+    if (value === "--") {
+      index += 1;
+      break;
+    }
+    if (!signal && (value === "-s" || value === "-n")) {
+      index += 2;
+      signal = true;
+      continue;
+    }
+    if (!signal && index === 0 && value.startsWith("-") && value.length > 1) {
+      // A lone -N is read as a target below, never as a signal.
+      if (NEGATIVE.test(value) && args.length === 1) break;
+      index += 1;
+      signal = true;
+      continue;
+    }
+    break;
+  }
+  return { list: false, probe: false, targets: args.slice(index) };
 }
 
 function judgeKill(run, context) {
   if (run.feeders.length > 0) return ["piped", DESCRIPTIONS.piped(run.feeders[0])];
   const { list, probe, targets } = killTargets(run.args);
-  if (list) return null;
+  if (list || probe) return null;
   for (const target of targets) {
     const value = target.value;
-    if (probe) {
-      if (target.literal && value.startsWith("-") && !NEGATIVE.test(value)) return ["unreadable", DESCRIPTIONS.unreadable(value)];
-      continue;
-    }
     if (target.subs.length > 0) {
       // The value holds only the word's text outside its substitutions, so an
       // empty value is a word that is nothing but substitutions.

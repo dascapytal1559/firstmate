@@ -465,6 +465,20 @@ test_abacusai_interrupt_settles_busy_from_pinned_screen() {
   pass "fm-control abacusai interrupt: one Escape, idle only from the pinned screen read, unknown otherwise"
 }
 
+# A record write the busy-state writer refuses for a reason other than a newer
+# event (here a re-arm that made the settle's gen stale) settled nothing, so
+# the interrupt reports write-failed, never the screen's verdict.
+test_abacusai_interrupt_reports_a_refused_record_write() {
+  local dir out status_row='────────────── Example Model • /work/project'
+  dir=$(abacusai_case abacusai-write-failed 2.10.23 '● Interrupted by user' "$status_row" '❯' '────')
+  printf '#!/bin/sh\nexec "%s" arm "%s" t1 >/dev/null\n' "$ROOT/bin/fm-busy-event.sh" "$dir/home/state" > "$dir/fake/on-escape"
+  chmod +x "$dir/fake/on-escape"
+  out=$(run_control "$dir" t1 interrupt) || fail "abacusai interrupt failed: $out"
+  assert_contains "$out" 'screen=write-failed' 'a refused record write was reported as the screen verdict'
+  ! grep -q 'source=abacusai-screen' "$dir/home/state/t1.busy-state" || fail 'the refused write still left a screen-sourced record'
+  pass "fm-control abacusai interrupt: a refused record write reports write-failed"
+}
+
 # abacusai_busy_after_read <case-dir> <event>: after the Escape, abacusai's
 # viewport is read once for the Rewind picker and then by the settle read. At
 # that settle read, which still shows the idle pane, <event> lands as a busy
@@ -1512,6 +1526,7 @@ test_interrupt_sends_each_harness_verified_key
 test_devin_interrupt_invalidates_busy
 test_abacusai_interrupt_settles_busy_from_pinned_screen
 test_abacusai_interrupt_keeps_newer_and_idle_records
+test_abacusai_interrupt_reports_a_refused_record_write
 test_devin_idle_interrupt_sends_one_press
 test_devin_exit_after_turn_ended_types_quit_once
 test_devin_interrupt_dismisses_revert_picker

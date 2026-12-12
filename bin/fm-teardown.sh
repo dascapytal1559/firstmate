@@ -2385,7 +2385,7 @@ read_worktree_dirt() {
 }
 
 validate_worktree_teardown_safety() {
-  local dirty unpushed_raw unpushed DEFAULT unmerged_raw unmerged branch
+  local dirty unpushed_raw unpushed DEFAULT unmerged_raw unmerged branch head
   [ -d "$WT" ] || return 0
   [ "$FORCE" != "--force" ] || return 0
   case "$KIND" in
@@ -2473,8 +2473,11 @@ validate_worktree_teardown_safety() {
       return 1
     fi
   fi
-  # Landed work is also live, or not live for a stated reason (bin/fm-go-live.sh check).
-  "$SCRIPT_DIR/fm-go-live.sh" check "${PROJ##*/}" "$(git -C "$WT" rev-parse HEAD)" "$PROJ" || return 1
+  # Landed work is also live, or not live for a stated reason (bin/fm-go-live.sh
+  # check); a task still on the commit it started from landed nothing of its own.
+  head=$(git -C "$WT" rev-parse HEAD)
+  [ "$head" != "$(meta_value "$META" spawn_head)" ] || return 0
+  "$SCRIPT_DIR/fm-go-live.sh" check "${PROJ##*/}" "$head" "$PROJ" || return 1
 }
 
 # Fix 1 (see script header): does the active-or-most-recent no-mistakes run in

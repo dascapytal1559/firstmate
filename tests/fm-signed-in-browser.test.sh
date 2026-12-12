@@ -206,6 +206,39 @@ test_tool_error_keeps_session_then_idle_closes() {
   pass "a tool error keeps the session; an abandoned session closes every page when idle"
 }
 
+# The idle limit counts only time with no request running: a call longer than
+# the limit gets its answer, and the session ends idle only after it.
+test_idle_limit_waits_for_a_running_call() {
+  fresh
+  export FM_SIGNED_IN_BROWSER_IDLE_SECS=1
+  sib start start "$TASK"
+  [ "$(rc_of start)" = 0 ] || fail "start failed: $(cat "$OUT/start")"
+  local pid
+  pid=$(holder_pid)
+  sib wait call "$TASK" browser_wait_for '{"time":3}'
+  expect wait 0 'browser_wait_for done' "a call longer than the idle limit lost its answer"
+  wait_gone "$pid" || fail "the session did not end idle after the call"
+  grep -q 'idle for 1s' "$SESSION_DIR/holder.log" || fail "the log does not say the session ended idle"
+  pass "the idle limit waits for a running call"
+}
+
+# A pid file left by a holder that is gone, whose number now names another
+# process, does not hold start closed.
+test_stale_pid_file_does_not_block_start() {
+  fresh
+  local other
+  sleep 30 &
+  other=$!
+  mkdir -p "$SESSION_DIR"
+  printf '%s\n' "$other" > "$SESSION_DIR/holder.pid"
+  sib start start "$TASK"
+  kill "$other" 2>/dev/null || true
+  expect start 0 "session $TASK connected" "a pid file naming another process blocked start"
+  [ "$(holder_pid)" != "$other" ] || fail "start kept the stale pid file"
+  sib stop stop "$TASK"
+  pass "a stale pid file naming another process does not block start"
+}
+
 test_interrupt_closes_every_page() {
   local sig pid
   for sig in TERM INT HUP; do
@@ -356,6 +389,8 @@ fm_test_run \
   test_single_connect_attempt \
   test_stop_closes_every_page \
   test_tool_error_keeps_session_then_idle_closes \
+  test_idle_limit_waits_for_a_running_call \
+  test_stale_pid_file_does_not_block_start \
   test_interrupt_closes_every_page \
   test_lost_connection_never_reconnects \
   test_sign_in_pages_do_not_end_the_session \

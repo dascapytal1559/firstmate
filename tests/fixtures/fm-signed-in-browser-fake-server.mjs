@@ -12,6 +12,7 @@
 // FAKE_CONNECT  "fail": the first tool call fails as a wrong token does.
 // FAKE_LOSE     a file; once it exists, every tool call fails as a lost
 //               connection does.
+// browser_wait_for answers after its `time` argument in seconds.
 // Pages: a URL holds its own title in its query, ?title=..., so a test can
 // build any page it needs.
 import fs from "node:fs";
@@ -96,7 +97,7 @@ function call(name, args) {
   return ok(`### Result\n${name} done`);
 }
 
-const TOOLS = ["browser_tabs", "browser_navigate", "browser_type", "browser_evaluate", "browser_close", "browser_echo_token"].map((name) => ({
+const TOOLS = ["browser_tabs", "browser_navigate", "browser_type", "browser_evaluate", "browser_close", "browser_echo_token", "browser_wait_for"].map((name) => ({
   name,
   description: `${name} (fake)`,
   inputSchema: { type: "object", properties: { url: { type: "string" } }, required: [] },
@@ -116,7 +117,10 @@ process.stdin.on("data", (d) => {
     else if (m.method === "tools/list") result = { tools: TOOLS };
     else if (m.method === "tools/call") result = call(m.params.name, m.params.arguments || {});
     else result = {};
-    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\n");
+    const reply = JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\n";
+    const wait = m.method === "tools/call" && m.params.name === "browser_wait_for" ? Number(m.params.arguments?.time || 0) * 1000 : 0;
+    if (wait > 0) setTimeout(() => process.stdout.write(reply), wait);
+    else process.stdout.write(reply);
   }
 });
 process.stdin.on("end", () => process.exit(0));

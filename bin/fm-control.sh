@@ -596,8 +596,9 @@ interrupt_cancel_claim() {
 # UserPromptSubmit, or a PostToolUse from work that kept running) keeps its
 # busy record, and so does any event that lands after the fresh seq. A newer
 # non-busy event always wins. Prints the outcome: idle, working,
-# prompt, unknown, unverified-version, or superseded, with ` record=kept` when
-# nothing was written for an already-idle record.
+# prompt, unknown, unverified-version, superseded, or write-failed (the record
+# write was refused for any other reason, so nothing was settled), with
+# ` record=kept` when nothing was written for an already-idle record.
 settle_abacusai_interrupt() {  # <gen> <seq> <prior-state>
   local gen=$1 seq=$2 prior=${3:-} version verdict=unknown elapsed=0 screen state=unknown rc=0 rec
   local -a if_seq=()
@@ -639,6 +640,10 @@ settle_abacusai_interrupt() {  # <gen> <seq> <prior-state>
   fi
   if [ "$rc" = 3 ]; then
     printf 'superseded'
+    return 0
+  fi
+  if [ "$rc" != 0 ]; then
+    printf 'write-failed'
     return 0
   fi
   printf '%s' "$verdict"

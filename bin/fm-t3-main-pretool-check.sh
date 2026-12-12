@@ -7,8 +7,9 @@
 # home's config directory, and a Bash command that names the file (except a lone ls,
 # stat, test, chmod, rm, or file), or that hands a glob over config/ to a
 # command that prints file contents (cat, head, tail, grep, and the like), is
-# denied with the reason, unless it reads config/ only through searches that
-# list file names or count matches (bin/fm-t3-token-command-policy.mjs). A
+# denied with the reason, unless it is one search that lists file names or
+# counts matches, at most piped to `wc -l` or `head -<n>`
+# (bin/fm-t3-token-command-policy.mjs). A
 # glob character counts only inside the config/ path word itself. This is a
 # guard against an agent's mistake, not a security boundary: anything the
 # main can run can still read the file.
@@ -90,10 +91,10 @@ case "$TOOL" in
 esac
 
 [ -n "$CMD" ] || exit 0
-# A command the checks below would refuse still passes when it reads this
-# home's config folder only through searches that list file names or count
-# matches (bin/fm-t3-token-command-policy.mjs owns that decision); without node
-# or the policy, the refusal stands.
+# A command the checks below would refuse still passes when it is one search
+# that lists file names or counts matches, at most piped to `wc -l` or
+# `head -<n>` (bin/fm-t3-token-command-policy.mjs owns that decision); without
+# node or the policy, the refusal stands.
 POLICY="$SCRIPT_DIR/fm-t3-token-command-policy.mjs"
 deny_command() {
   if [ -f "$POLICY" ] && command -v node >/dev/null 2>&1 &&

@@ -2229,6 +2229,10 @@ test_usage_limit_move_keeps_a_purpose_on_its_account() {
   expect_code 6 "$rc" "a moved purpose worker is still not moved by the account order"$'\n'"$out"
   assert_not_contains "$out" "resume claudeAgent" "a moved worker is never told to apply a reset and resume"
   assert_contains "$out" "its fixed account claudeAgent (soonest reset: unknown)" "a worker off its fixed account knows no reset for it"
+  printf 'thread=%s\nrun=run-1\ninstance=claudeAgent_2\nmodel=claude-sonnet-5\nreset=1794669600\nmoved_to=claudeAgent\n' "$thread" > "$CTRL_STATE/$id.usage-limit"
+  out=$(run_usage_limit move "$id"); rc=$?
+  expect_code 6 "$rc" "a purpose worker moved back to its fixed account is still not moved"$'\n'"$out"
+  assert_contains "$out" "its fixed account claudeAgent (soonest reset: unknown)" "the reset of the account it stopped on is not reported as its fixed account's"
   pass "fm-usage-limit.sh move: a purpose stays on its account, its reset applied or the move refused, and a moved worker never gets a dead-end resume"
 }
 
@@ -4075,18 +4079,18 @@ test_t3_main_guard_keeps_the_token_out_of_the_transcript() {
   pass "t3code main guard: commands that would print config/t3code-token are denied, ordinary reads pass"
 }
 
-# A search that only lists file names or counts matches cannot print the
-# credential, nor can a bracket after a named file such as a Python subscript,
-# so both pass; every form that could print it, including listed names handed
-# to a reader, is still refused, and without the policy the refusal stands.
+# One search that only lists file names or counts matches, alone or piped to
+# exactly `wc -l` or `head -<n>`, cannot print the credential, nor can a
+# bracket after a named file such as a Python subscript, so both pass; any
+# other shape keeps the refusal, including every form that could print it, and
+# without the policy the refusal stands.
 test_t3_main_guard_lets_list_only_searches_through() {
   local home cmd
   home=$(t3_main_home list-only)
   for cmd in 'grep -rl x config' 'grep -rln x config 2>/dev/null | head -5' 'grep -c x config/*' 'grep -L x config/*' \
-    'grep -rq x config && echo found' 'grep -rl --exclude=t3code-token x data config' 'grep -rl x config/t3code-token' \
-    'grep -ril x config/ data | grep -v t3code-token; ls config/' 'rg -l x config' 'rg --count x config' 'rg --files config' \
-    'echo "hits: $(grep -rlF x config | wc -l)"' "grep -rIl 'x' \"$home/config\" | sort | uniq" \
-    '(grep -rl x config)' 'grep -rl x config >/dev/null 2>&1' \
+    'grep -rl --exclude=t3code-token x data config' 'grep -rl x config/t3code-token' 'grep -rlF x config | wc -l' \
+    'rg -l x config' 'rg --count x config' 'rg --files config' "grep -rIl 'x' \"$home/config\"" \
+    'grep -rl x config >/dev/null 2>&1' 'grep -rq x config 2>&1' \
     "python3 -c \"import json;d=json.load(open('config/crew-dispatch.json'));print(json.dumps(d)[:1500])\"" \
     "python3 -c \"import json;d=json.load(open('$home/config/crew-dispatch.json'));print(d['rules'][2])\""; do
     t3_guard "$home" "$(t3_bash_payload "$cmd")"
@@ -4104,6 +4108,10 @@ test_t3_main_guard_lets_list_only_searches_through() {
     'grep -l x config/* >> /tmp/l' 'grep -l x config/* &> /tmp/l' 'grep -l x config/* >& /tmp/l' 'grep -l x config/* > >(xargs cat)' \
     'grep -l x config/* | sort -o /tmp/l' 'grep -l x config/* | uniq - /tmp/l' 'xargs cat < <(grep -l x config/*)' \
     'echo "$(grep -l x config/*)" | xargs cat' 'cat $(echo $(grep -l x config/*))' 'RIPGREP_CONFIG_PATH=/tmp/c rg -l x config' \
+    'rg -l x config | sort config/*' 'rg -l x config | uniq config/t3cod?-token' "rg -l x config | tr '\\n' '\\0' | sort --files0-from=-" \
+    'rg -l x config | grep -r t' '(rg -l x config) | sort config/*' 'rg -l x config | sort --out=names' \
+    'grep -rl x config | head -5 | cat' 'grep -l x config/* {a,--json}' 'grep -rl "$X" config' \
+    'grep -rq x config && echo found' '(grep -rl x config)' 'echo "hits: $(grep -rlF x config | wc -l)"' \
     "python3 -c \"import glob;[print(open(f).read()) for f in glob.glob('config/*')]\"" "cat 'config/'*" \
     "$(printf "python3 - <<'EOF'\nimport glob\nfor f in glob.glob('config/*'): print(open(f).read())\nEOF\ngrep -rl x config")"; do
     t3_guard "$home" "$(t3_bash_payload "$cmd")"

@@ -40,7 +40,7 @@
 #          cleared and is run through bin/fm-deferred-start.sh run; one with
 #          no recorded start is `waiting`, printed with its hold reason, for
 #          firstmate to start by hand and `note`.
-#          A project with a reviewed line and no review job in the plan is
+#          A project with a reviewed line and no review job due tonight is
 #          `waiting` too (review:<project>), so a project cannot silently drop
 #          out of the night; when the reviewed lines cannot be listed at all,
 #          review:coverage is `failed`.
@@ -53,7 +53,9 @@
 #          started again (`skipped`, or `already` for tonight's own start),
 #          and a range that moved, such as work landed after an early-morning
 #          goodnight, starts a review that same night. A deferred start that
-#          was dropped never ran, so its range is started again. A skip or
+#          was dropped never ran, so its range is started again, and a review
+#          from another night holds its range only while its task record
+#          exists, so one that ended without landing is started again. A skip or
 #          refusal is decided afresh at each call, but never recorded over a
 #          review already started or deferred tonight: that call prints
 #          `already` and the night keeps its start.
@@ -341,7 +343,9 @@ record_state() {  # <job>
 # The newest review of exactly <range> for <job> on any night that is under
 # way: started, started now, or deferred while its recorded start still waits
 # (bin/fm-deferred-start.sh list) or has launched. A deferred start that was
-# dropped never ran, so it does not count. Prints
+# dropped never ran, so it does not count, and one that ran on another night
+# counts only while its task record (state/<task>.meta) exists, so a review
+# that ended without landing is started again on a later night. Prints
 # "<outcome>\t<task>\t<night>", or nothing.
 range_started() {  # <job> <range>
   local files=("$NIGHTS_DIR"/*.tsv) outcome task night found='' queued
@@ -351,6 +355,8 @@ range_started() {  # <job> <range>
     [ -n "$outcome" ] || continue
     if [ "$outcome" = deferred ] && [ ! -f "$DATA/$task/launch-brief.md" ]; then
       case "$NL$queued" in *"$NL$task: "*) ;; *) continue ;; esac
+    elif [ "$night" != "$NIGHT" ] && [ ! -f "$STATE/$task.meta" ]; then
+      continue
     fi
     found=$outcome$TAB$task$TAB$night
   done <<EOF
@@ -696,11 +702,11 @@ check_review_coverage() {
   for name in $projects; do
     found=0
     for j in $JOB_NAMES; do
-      [ "$(job_get "$j" kind)" = review ] && [ "$(job_get "$j" project)" = "$name" ] && found=1
+      [ "$(job_get "$j" kind)" = review ] && [ "$(job_get "$j" project)" = "$name" ] && job_due "$j" && found=1
     done
     [ "$found" -eq 1 ] && continue
     case "$(record_state "review:$name")" in noted*) continue ;; esac
-    settle waiting "review:$name" - "$name has a reviewed line (config/reviewed-line) but no review job in $PLAN_FILE: add one, or note why not"
+    settle waiting "review:$name" - "$name has a reviewed line (config/reviewed-line) but no review job due tonight in $PLAN_FILE: add one, or note why not"
   done
 }
 

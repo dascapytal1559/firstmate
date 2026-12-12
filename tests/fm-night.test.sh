@@ -153,6 +153,7 @@ test_a_review_runs_by_its_range_not_the_date() {
   assert_line '^[0-9a-f]{10} Land the day after the late goodnight$' "$HOME_DIR/data/proj-nightly-20261212b/brief.md" "the new review's range"
   assert_no_grep 'Land the second change' "$HOME_DIR/data/proj-nightly-20261212b/brief.md" "the new review reviewed the reviewed range again"
   rc=0
+  printf 'kind=ship\n' > "$HOME_DIR/state/proj-nightly-20261212b.meta"
   out=$(night '2026-12-13 23:00' start --words 'night' --only proj-review 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || fail "the next night exited $rc: $out"
   assert_contains "$out" "skipped proj-review: the same range" "a range under review on an earlier night"
@@ -177,6 +178,7 @@ test_a_range_is_held_only_by_a_review_that_ran() {
   out=$(STANDIN_RC=75 night '2026-12-12 23:00' start --words 'bed' --only proj-review 2>&1)
   assert_contains "$out" "deferred proj-review (proj-nightly-20261212)" "the deferred start"
   printf 'launch\n' > "$HOME_DIR/data/proj-nightly-20261212/launch-brief.md"
+  printf 'kind=ship\n' > "$HOME_DIR/state/proj-nightly-20261212.meta"
   out=$(night '2026-12-13 23:00' start --words 'bed' --only proj-review 2>&1)
   assert_contains "$out" "already under review as proj-nightly-20261212 (deferred, night 20261212)" "a launched deferred start holds its range"
 
@@ -189,6 +191,24 @@ test_a_range_is_held_only_by_a_review_that_ran() {
   out=$(night '2026-12-12 23:05' check 2>&1)
   assert_not_contains "$out" "proj-review" "the held range left the review open in the check"
   pass "only a review that started, launched or was started now holds its range"
+}
+
+# A review from an earlier night holds its range only while its task record
+# exists: one that ended without landing leaves the reviewed line where it was,
+# so a later night reviews that range again. Within its own night it still
+# holds the range, so a failed review is not started twice in one night.
+test_an_ended_review_holds_its_range_only_on_its_night() {
+  local out rc=0
+  make_world ended
+  out=$(night '2026-12-12 23:00' start --words 'bed' --only proj-review 2>&1) || fail "the goodnight failed: $out"
+  assert_contains "$out" "started proj-review as proj-nightly-20261212" "the night's review"
+  out=$(night '2026-12-13 01:00' start --words 'bed' --only proj-review 2>&1)
+  assert_contains "$out" "already proj-review started tonight as proj-nightly-20261212" "the same night with no task record"
+  out=$(night '2026-12-13 23:00' start --words 'bed' --only proj-review 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "the next night exited $rc: $out"
+  assert_contains "$out" "started proj-review as proj-nightly-20261213" "an ended review's range is reviewed again on a later night"
+  [ "$(grep -c '^proj-nightly' "$W/spawns")" -eq 2 ] || fail "the spawns: $(cat "$W/spawns")"
+  pass "an ended review holds its range only on its own night"
 }
 
 # A call after the review window closes, on the night a review started, keeps
@@ -276,6 +296,19 @@ test_skips_and_gaps_are_stated() {
   assert_line '^weekly-20261212 .* --scout --harness claude' "$W/spawns" "the scout's spawn arguments"
   assert_contains "$out" "WAITING FOR FIRSTMATE review:other: other has a reviewed line" "a project with no review job"
   pass "nothing landed, a skipped job and a project with no review job each get a stated outcome"
+}
+
+# A review job past its until= date is not due, so it does not cover its
+# project: the project waits for firstmate instead of dropping out of the night.
+test_an_expired_review_job_does_not_cover_its_project() {
+  local out rc=0
+  make_world expired
+  sed -i.bak 's/^job proj-review kind=review /job proj-review kind=review until=2026-12-01 /' "$HOME_DIR/config/night-plan"
+  out=$(night '2026-12-12 23:10' start --words 'night' 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "a night with an expired review job exited $rc: $out"
+  assert_not_contains "$out" "started proj-review" "an expired review job started"
+  assert_contains "$out" "WAITING FOR FIRSTMATE review:proj: proj has a reviewed line" "the project the expired job covered"
+  pass "an expired review job leaves its project waiting for firstmate"
 }
 
 # A project whose reviewed-line settings cannot be read is listed as refused,
@@ -387,10 +420,12 @@ fm_test_run \
   test_a_second_call_starts_only_what_is_missing \
   test_a_review_runs_by_its_range_not_the_date \
   test_a_range_is_held_only_by_a_review_that_ran \
+  test_an_ended_review_holds_its_range_only_on_its_night \
   test_a_later_call_keeps_tonights_review_start \
   test_filled_values_are_not_read_as_placeholders \
   test_a_review_waits_for_the_night_unless_it_is_now \
   test_skips_and_gaps_are_stated \
+  test_an_expired_review_job_does_not_cover_its_project \
   test_an_unreadable_project_does_not_hide_the_others \
   test_the_check_holds_the_bedtime_turn_until_every_start_is_answered \
   test_the_dry_run_changes_nothing \

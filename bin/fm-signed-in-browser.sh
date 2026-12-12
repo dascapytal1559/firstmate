@@ -44,7 +44,7 @@
 #   further call, because the server's next call would open a fresh connect
 #   page.
 # - Every page the session opened is closed before it ends: on stop, on an
-#   idle session (no call for FM_SIGNED_IN_BROWSER_IDLE_SECS, a whole number
+#   idle session (no call running or made for FM_SIGNED_IN_BROWSER_IDLE_SECS, a whole number
 #   of seconds from 1 to 2147483, default 600; any other value refuses start), on
 #   SIGINT, SIGTERM or SIGHUP, and on an error inside the holder. Only a
 #   connection already lost, or a SIGKILL, leaves them; the session then says

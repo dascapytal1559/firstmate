@@ -8203,6 +8203,11 @@ preserve_relaunch_meta() {
   # The purpose a --for start named, read by bin/fm-usage-limit.sh move; not an
   # owned key, so a relaunch carries it forward unchanged.
   [ "$FOR_SET" -eq 0 ] || echo "purpose=$FOR_ARG"
+  # The commit a fresh start's worktree begins on, read by bin/fm-teardown.sh's
+  # go-live check; not an owned key, so a relaunch carries it forward unchanged.
+  if [ "$RELAUNCH" -eq 0 ] && [ -n "$WT" ] && SPAWN_HEAD=$(git -C "$WT" rev-parse --verify -q HEAD 2>/dev/null); then
+    echo "spawn_head=$SPAWN_HEAD"
+  fi
   # The per-secondmate omp profile pin, only when one applies, so every other
   # task record stays byte-identical.
   [ -z "$OMP_PROFILE_PIN" ] || echo "omp_profile=$OMP_PROFILE_PIN"

@@ -1017,6 +1017,48 @@ test_landed_but_not_live_waits_for_go_live() {
   pass "a landed task whose project is not live at its commit waits for the go-live, then cleans up"
 }
 
+# A task still on the commit it started from landed nothing of its own, so a
+# not-live landing it started on does not hold its cleanup; once it lands a
+# commit of its own, that commit's go-live does.
+test_task_without_own_commits_skips_go_live_check() {
+  local case_dir rc base own
+  case_dir=$(make_case no-own-commits)
+  write_meta "$case_dir" local-only ship
+  wt_commit "$case_dir" "work another task landed"
+  base=$(git -C "$case_dir/wt" rev-parse HEAD)
+  git -C "$case_dir/project" update-ref refs/heads/main "$base"
+  printf 'spawn_head=%s\n' "$base" >> "$case_dir/state/task-x1.meta"
+  printf '# Going live\n' > "$case_dir/runbook.md"
+  printf -- '- project [local-only +yolo go-live=%s] - a runbook project (added 2026-01-01)\n' \
+    "$case_dir/runbook.md" > "$case_dir/data/projects.md"
+
+  set +e
+  run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 0 "$rc" "no-own-commits: a task on its start commit is not held by that commit's go-live"
+  ! grep -q "is not live" "$case_dir/stderr" || fail "no-own-commits: cleanup judged the start commit's go-live"
+
+  case_dir=$(make_case own-commit)
+  write_meta "$case_dir" local-only ship
+  wt_commit "$case_dir" "work another task landed"
+  base=$(git -C "$case_dir/wt" rev-parse HEAD)
+  printf 'spawn_head=%s\n' "$base" >> "$case_dir/state/task-x1.meta"
+  wt_commit "$case_dir" "the task's own work"
+  own=$(git -C "$case_dir/wt" rev-parse HEAD)
+  git -C "$case_dir/project" update-ref refs/heads/main "$own"
+  printf '# Going live\n' > "$case_dir/runbook.md"
+  printf -- '- project [local-only +yolo go-live=%s] - a runbook project (added 2026-01-01)\n' \
+    "$case_dir/runbook.md" > "$case_dir/data/projects.md"
+  set +e
+  run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 1 "$rc" "own-commit: the task's own landed commit still waits for its go-live"
+  assert_grep "is not live at ${own:0:12}" "$case_dir/stderr" "own-commit: the refusal names the task's own commit"
+  pass "cleanup checks the go-live of only the work a task landed itself"
+}
+
 # A local-only task that recorded a base branch is judged landed against that
 # local branch - the one bin/fm-merge-local.sh fast-forwarded - never against
 # the default branch the clone's origin/HEAD record names, and a recorded base
@@ -7468,6 +7510,7 @@ test_teardown_manual_backend_leaves_the_backlog_to_the_operator
 test_local_only_truly_unpushed_refuses
 test_local_only_merged_to_local_main_allows
 test_landed_but_not_live_waits_for_go_live
+test_task_without_own_commits_skips_go_live_check
 test_local_only_landed_check_uses_recorded_base_branch
 test_teardown_leaves_the_merge_cleanup_request_to_its_cleanup
 test_landed_on_other_origin_branch_with_stale_refs_allows

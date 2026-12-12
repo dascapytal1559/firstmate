@@ -109,7 +109,7 @@ picked_instance() {
   if [ -n "$purpose" ]; then
     fixed=$(jq -r --arg p "$purpose" '.purposes[$p].account // empty' "$CONFIG/worker-sizing.json" 2>/dev/null) || fixed=
     reset=unknown
-    [ -z "$fixed" ] || [ "$fixed" != "$current" ] || reset=$(fm_usage_limit_reset_text "$(fm_usage_limit_get "$rec" reset)")
+    [ -n "$moved" ] || [ -z "$fixed" ] || [ "$fixed" != "$stopped" ] || reset=$(fm_usage_limit_reset_text "$(fm_usage_limit_get "$rec" reset)")
     printf 'not moved: %s is a %s job, which runs only on its fixed account %s (soonest reset: %s); escalate to the captain with the account and reset time, or --instance moves it anyway\n' \
       "$id" "$purpose" "${fixed:-unknown (config/worker-sizing.json names no such purpose)}" "$reset"
     return 6

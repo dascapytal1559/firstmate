@@ -4,7 +4,7 @@
 // through that script, which pins and installs the server it names in
 // FM_SIGNED_IN_BROWSER_SERVER.
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
@@ -122,6 +122,21 @@ function pidAlive(pid) {
   }
 }
 
+// Whether <pid> is this task's session holder. A pid file outlives a reboot or
+// a killed holder, and its number may since name another process, so a live
+// pid counts only when its command is the holder's. A process list that cannot
+// be read counts as the holder.
+function holderRunning(pid, task) {
+  if (!pidAlive(pid)) return false;
+  let command;
+  try {
+    command = execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  } catch (e) {
+    return e.status !== 1;
+  }
+  return command.trim().endsWith(` __holder ${task}`);
+}
+
 // --- client ----------------------------------------------------------------
 
 function request(sock, message, timeoutMs = CALL_TIMEOUT_MS + 30_000) {
@@ -167,7 +182,7 @@ async function startCommand(task) {
   if (existing) die(`a session for ${task} is already running; use call, or stop it first`);
   try {
     const old = Number(fs.readFileSync(p.pid, "utf8"));
-    if (old && pidAlive(old)) die(`a session holder for ${task} (pid ${old}) is still running but not answering; stop it before starting another`);
+    if (old && holderRunning(old, task)) die(`a session holder for ${task} (pid ${old}) is still running but not answering; stop it before starting another`);
   } catch {}
   fs.rmSync(p.sock, { force: true });
   fs.rmSync(p.pid, { force: true });
@@ -465,7 +480,7 @@ async function holderMain(task) {
   let queue = Promise.resolve();
   const handle = async (msg) => {
     if (ending) return { code: EXIT.ended, text: "the session is ending" };
-    resetIdle();
+    clearTimeout(idleTimer);
     if (msg.op === "status") return { code: EXIT.ok, text: `session ${task}: connected, ${lastTabs.length} page${lastTabs.length === 1 ? "" : "s"} last seen; output in ${p.out}` };
     if (msg.op === "tools") {
       const lines = tools
@@ -518,6 +533,7 @@ async function holderMain(task) {
         // The holder exits only once the reply has reached the client.
         await new Promise((resolve) => conn.end(JSON.stringify(wire), resolve));
         if (exitAfter !== undefined) process.exit(exitAfter);
+        if (!ending) resetIdle();
       });
     });
     conn.on("error", () => {});

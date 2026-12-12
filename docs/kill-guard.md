@@ -37,7 +37,8 @@ A wrapper's options are skipped with their values, long options included, such a
 - Job specs of the worker's own shell, such as `kill %1`.
 - One plain variable per target: `$pid`, `"${pid}"`, `$!`, `$$`, or an array such as `"${pids[@]}"`.
 - `$(jobs -p)`, the shell's own background jobs, and `$(cat <file>)`, a pid file the worker wrote, named by one word of literal text and plain variables with no glob (`kill "$(cat "$PIDFILE")"`, `kill $(cat $DIR/server.pid)`), in a command that does not also search for processes.
-- `kill -0`, `kill -s 0` and `kill -n 0` with any target when 0 is the last signal the options set, read as bash reads them (every `-s` and `-n` counts and the last wins, so `kill -0 -s 9 -1` is a broadcast, and a first target with an expansion that other words follow, as in `kill -0 $A 9 -1`, leaves the signal unknown), since signal 0 is never delivered and only asks whether the process exists; `kill -l`, `kill -L`, and `ps -p "$pid"` to check a recorded pid.
+- A probe written exactly `kill -0`, `kill -s 0` or `kill -n 0` and followed only by targets: literal pids, process groups or job specs, and plain variables, with a variable first only when it is the one target, since it may expand to options. Signal 0 is never delivered and only asks whether the process exists. Any other spelling, such as `kill -TERM -s 0 -1`, `kill -0 -s 9 -1` or `kill -0 -- -1`, is judged as an ordinary kill, because bash and zsh read a later signal option differently.
+- `kill -l` alone or with one signal name or number, and `ps -p "$pid"` to check a recorded pid.
 - Any command that only mentions these names, such as `grep pkill notes.txt` or `man pkill`.
 - A command the shell tokenizer cannot read in which kill, pkill and killall never appear as a whole word, once the body of each quoted here-document whose opening line names no shell is dropped and quoting is removed: `kill` only as data, such as a file name `fm-kill-guard.sh`, `process.kill(` in a script given to `python3` as a here-document, or the prose in one.
 
@@ -48,7 +49,7 @@ A wrapper's options are skipped with their values, long options included, such a
 - **A lone `kill -N` is refused.** Shells read `-N` as a signal, but `-1` is also the every-process target, so the shape is too close to the incident to allow.
 - **`$(jobs -p)` and `$(cat <file>)` are allowed.** Both name only processes the worker started and recorded; every other substitution is refused because the policy cannot tell what it selects.
 A glob in the pid file's name is refused because it can select pid files the worker never wrote; a variable in it is trusted for the reason below.
-- **Signal 0 is allowed with any target.** It delivers nothing, so `kill -0 -- -1` or `kill -0 $(pgrep x)` stops no process; a `pkill` or another `kill` inside its substitution is still judged on its own.
+- **A plain signal-0 probe is allowed with any target.** It delivers nothing, so `kill -0 -1` or a probe of a pid `pgrep` found stops no process. A substitution is still refused as a probe's target, since its output may put a signal option back in place, as `kill -0 $(echo -s 9 -1)` would.
 - **A variable or a pid file is trusted unless the same command searches for processes.** A tool call cannot see a variable set or a file written by an earlier call, so either is taken to hold a recorded pid.
 - **`ps -eopid,comm` is a search.** Only `-p` as an option of its own selects a pid; the `p` there is part of the `-o` column list.
 - **`ssh` payloads are read.** The captain's other machines are shared too.
